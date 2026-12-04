@@ -209,6 +209,7 @@ describe("panelCommandSuggestions", () => {
         description: "Start side chat",
         argumentHint: null,
         pluginId: "side-chat",
+        submitOnSelect: false,
         panelAction: {
           pluginId: "side-chat",
           actionId: "side-chat",
