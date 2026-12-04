@@ -215,10 +215,12 @@ describe("bindSdkToPlugin", () => {
       expect(created).toMatchObject({
         experimental_pluginContext: { team: { memberId: "A" } },
       });
-      await bound.threads.fork({
-        sourceThreadId: "thr_1",
-        experimental_pluginContext: {},
-      });
+      await settleLazyModules(
+        bound.threads.fork({
+          sourceThreadId: "thr_1",
+          experimental_pluginContext: {},
+        }),
+      );
       expect(capture).toHaveBeenCalledTimes(1);
       expect(threads.fork.mock.calls[0]?.[0]).toMatchObject({
         experimental_pluginContext: {},

@@ -288,12 +288,13 @@ export function bindSdkToPlugin(
         });
       },
       async fork(args: ThreadForkArgs) {
+        const request = withThreadCreationContext(
+          withPluginThreadAttribution(args, pluginId),
+        );
         const { applyCreateThreadResult, beginCreateThreadTransaction } =
           await import("@/hooks/cache-owners/thread-runtime-cache-owner");
         await beginCreateThreadTransaction({ queryClient });
-        const thread = await sdk.threads.fork(
-          withThreadCreationContext(withPluginThreadAttribution(args, pluginId)),
-        );
+        const thread = await sdk.threads.fork(request);
         applyCreateThreadResult({
           queryClient,
           request: {
