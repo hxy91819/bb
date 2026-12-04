@@ -96,7 +96,7 @@ function quoted(text: string): string {
   return `${text
     .split("\n")
     .map((line) => (line.length > 0 ? `> ${line}` : ">"))
-    .join("\n")}\n`;
+    .join("\n")}\n\n`;
 }
 
 function messageActionRegistrationSet(
@@ -727,12 +727,12 @@ describe("ThreadTimelineRows actions", () => {
     {
       role: "assistant",
       text: "Quote this agent response.",
-      quote: "> Quote this agent response.\n",
+      quote: "> Quote this agent response.\n\n",
     },
     {
       role: "user",
       text: "  Quote this user prompt.  ",
-      quote: "> Quote this user prompt.\n",
+      quote: "> Quote this user prompt.\n\n",
     },
     { role: "user", text: "", quote: "" },
   ] as const)(
@@ -909,7 +909,7 @@ describe("ThreadTimelineRows actions", () => {
     await flushSelectionFrames();
     fireEvent.click(await screen.findByRole("button", { name: "Add to chat" }));
 
-    expect(composer.draft().text).toBe("> earlier answer\n");
+    expect(composer.draft().text).toBe("> earlier answer\n\n");
   });
 
   it("shows the floating selection menu on coarse pointers", async () => {
@@ -951,7 +951,7 @@ describe("ThreadTimelineRows actions", () => {
       name: "Add to chat",
     });
     fireEvent.click(addToChat);
-    expect(composer.draft().text).toBe("> chat actions\n");
+    expect(composer.draft().text).toBe("> chat actions\n\n");
   });
 
   it("keeps the floating selection menu on compact fine-pointer viewports", async () => {
@@ -1787,7 +1787,7 @@ describe("ThreadTimelineRows actions", () => {
       screen.getByRole("button", { name: "Needs composer" }),
     ).not.toBeNull();
     selectMessageMenuItem("Add to chat");
-    expect(queuedEdit.draft().text).toBe("> Quote me.\n");
+    expect(queuedEdit.draft().text).toBe("> Quote me.\n\n");
     expect(otherThread.draft().text).toBe("");
   });
 
