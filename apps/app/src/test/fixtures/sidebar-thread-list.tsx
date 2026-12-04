@@ -1,3 +1,4 @@
+import { ThreadListContributions } from "@/components/plugin/ThreadListContributions";
 import { resolve } from "node:path";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -203,7 +204,9 @@ export function SidebarThreadListHarness({
         <QueryClientProvider client={queryClient}>
           <MemoryRouter>
             <SidebarProvider>
-              <Sidebar>{children}</Sidebar>
+              <ThreadListContributions>
+                <Sidebar>{children}</Sidebar>
+              </ThreadListContributions>
             </SidebarProvider>
           </MemoryRouter>
         </QueryClientProvider>
