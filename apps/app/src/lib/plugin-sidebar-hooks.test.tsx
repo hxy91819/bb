@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createStore, getDefaultStore, Provider } from "jotai";
-import { useCallback, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { useRootComposeProjectId } from "./root-compose-selection";
 import { PERSONAL_PROJECT_ID, type ThreadListEntry } from "@bb/domain";
@@ -38,7 +38,7 @@ const renderHook: typeof renderHookBase = (callback, options) => {
     ...options,
     wrapper: ({ children }) => (
       <SidebarThreadEntriesTestProvider>
-        {Wrapper ? <Wrapper>{children}</Wrapper> : children}
+        {Wrapper ? <Wrapper>{children}</Wrapper> : <Router>{children}</Router>}
       </SidebarThreadEntriesTestProvider>
     ),
   });
@@ -46,8 +46,11 @@ const renderHook: typeof renderHookBase = (callback, options) => {
 
 const actions = vi.hoisted(() => ({
   navigate: vi.fn(),
-  setRootComposeProjectId: vi.fn(),
 }));
+
+function composeProjectId(): string {
+  return renderHook(() => useRootComposeProjectId()).result.current[0];
+}
 
 const mutations = vi.hoisted(() => ({
   pinThreadAsync: vi.fn(),
@@ -126,25 +129,6 @@ vi.mock("@/components/ui/app-route-anchor", async (importOriginal) => ({
 vi.mock("@bb/shared-ui/hooks/use-compact-viewport", () => ({
   useIsCompactViewport: () => false,
 }));
-
-vi.mock("./root-compose-selection", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("./root-compose-selection")>();
-  return {
-    ...actual,
-    useSetRootComposeProjectId: () => {
-      const setProjectId = actual.useSetRootComposeProjectId();
-      const setSelection = useCallback(
-        (nextProjectId: string) => {
-          actions.setRootComposeProjectId(nextProjectId);
-          setProjectId(nextProjectId);
-        },
-        [setProjectId],
-      );
-      return setSelection;
-    },
-  };
-});
 
 function Router({ children }: { children: ReactNode }) {
   return <MemoryRouter>{children}</MemoryRouter>;
@@ -533,7 +517,7 @@ describe("useSidebarThreadActions", () => {
       });
     });
 
-    expect(actions.setRootComposeProjectId).toHaveBeenCalledWith("proj_target");
+    expect(composeProjectId()).toBe("proj_target");
     expect(actions.navigate).toHaveBeenCalledWith("/", {
       state: {
         focusPrompt: true,
@@ -567,7 +551,6 @@ describe("useSidebarThreadActions", () => {
     expect(actions.navigate).toHaveBeenCalledWith("/", {
       state: {
         focusPrompt: true,
-        sectionId: "sec_later",
         placement: { sectionId: "sec_later", pinned: false },
       },
     });
@@ -630,7 +613,6 @@ describe("useSidebarThreadActions", () => {
     );
     expect(actions.navigate).toHaveBeenCalledWith("/", {
       state: {
-        sectionId: "sec_old",
         placement: { sectionId: "sec_managers", pinned: true },
       },
     });
