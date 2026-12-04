@@ -104,7 +104,9 @@ Spawning:
   --parent-notifications chooses which child outcomes wake the parent. auto
   reports every finished, failed, or interrupted turn and every blocker; a
   turn that only compacted the child's context (such as /compact) is not
-  reported. stuck
+  reported. A child that fails before a turn starts is reported as failed,
+  including when bb stops it because its provider did not start the turn
+  within 5 minutes. stuck
   skips completed turns and keeps failures, interruptions, and blockers on an
   approval or question; the child sends its results with `bb thread tell`, so
   say so in its prompt. off reports nothing. Under stuck and off, unassigning
@@ -135,10 +137,14 @@ Spawning:
   Worktree, and Personal workspace.
 
 Handoff:
-  The app's Handoff to new thread (in the follow-up model picker) starts a new
-  thread that references the source. From the CLI, run bb thread spawn with
-  --provider, --model, --environment and --prompt 'Continue from
-  @thread:THREAD_ID ...'; SDK callers pass the same fields to threads.spawn.
+  The app's Hand off to new thread (in the follow-up model picker) starts a new
+  thread that references the source. The new thread is a sibling of the
+  source: it reuses the source environment and copies the source's parent
+  thread, parent notifications and section. A handoff of a root thread stays
+  a root thread. From the CLI, run bb thread spawn with --provider, --model,
+  --environment, the source's --parent-thread, --parent-notifications and
+  --section, and --prompt 'Continue from @thread:THREAD_ID ...'; SDK callers
+  pass the same fields to threads.spawn.
 
 Forking:
 
@@ -169,7 +175,9 @@ Forking:
   personal workspace or --new-environment worktree for a fresh worktree on the
   source machine; --environment can select another environment or unmanaged
   path on that machine. A different machine is rejected because the source
-  provider session lives on its original machine. Omit --prompt to create an
+  provider session lives on its original machine. A fork takes the model and
+  reasoning level the source would use for its next turn (its picker choice,
+  else its last turn's), plus its section and pin. Omit --prompt to create an
   idle fork. A visible idle fork without --title is named after its source with
   a numbered prefix: "foo" becomes "(1) foo" and "(1) foo" becomes "(2) foo".
   Forks created with a first prompt get a title from that prompt.
