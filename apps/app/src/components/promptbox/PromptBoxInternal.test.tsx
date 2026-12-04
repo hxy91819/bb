@@ -6734,6 +6734,7 @@ describe("thread URL clipboard paste", () => {
           description: "Start side chat",
           argumentHint: null,
           pluginId: "side-chat",
+          submitOnSelect: false,
           panelAction: {
             pluginId: "side-chat",
             actionId: "side-chat",
@@ -6766,6 +6767,7 @@ describe("thread URL clipboard paste", () => {
           description: "Start side chat",
           argumentHint: null,
           pluginId: "side-chat",
+          submitOnSelect: false,
           panelAction: {
             pluginId: "side-chat",
             actionId: "side-chat",

@@ -13,6 +13,7 @@ import type { CommandSuggestionPanelCommand } from "@/hooks/useCommandSuggestion
 import { usePluginSlots, isThreadTab } from "@/lib/plugin-slots";
 import { runPluginPanelAction } from "@/components/plugin/PluginPanelActions";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
+import { useBindPluginActionContext } from "@/lib/plugin-action-context-provider";
 import { UNAVAILABLE_APP_PANEL_CONTROLLER } from "@/lib/app-fixed-tab-navigation";
 import {
   SIDE_CHAT_COMMAND_NAME,
@@ -62,7 +63,9 @@ export function useComposerTypeahead({
   );
   const { promptActions, skillsTriggers } = providerPromptActions;
   const mentionSourceProjectId = mentionsProjectId ?? projectId;
-  const { panel } = useAppNavigationHost();
+  const host = useAppNavigationHost();
+  const { panel } = host;
+  const bindActionContext = useBindPluginActionContext();
   const { tabs } = usePluginSlots();
   const threadPanelActions = useMemo(
     () =>
@@ -101,12 +104,12 @@ export function useComposerTypeahead({
       if (!action) return false;
       runPluginPanelAction({
         action,
-        panel,
+        actionContext: bindActionContext(action.pluginId, () => host),
         context: { kind: "thread", threadId: currentThreadId, environment: environmentId === null ? null : { id: environmentId } },
       });
       return true;
     },
-    [currentThreadId, environmentId, panel, threadPanelActions],
+    [bindActionContext, currentThreadId, environmentId, host, panel, threadPanelActions],
   );
 
   const typeaheadConfig = useMemo<TypeaheadConfig>(

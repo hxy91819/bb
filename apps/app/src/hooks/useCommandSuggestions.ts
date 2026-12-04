@@ -67,6 +67,7 @@ export function panelCommandSuggestions({
       description: command.description,
       argumentHint: null,
       pluginId: command.pluginId,
+      submitOnSelect: false,
       panelAction: {
         pluginId: command.pluginId,
         actionId: command.actionId,

@@ -166,8 +166,8 @@ describe("useComposerTypeahead /side command", () => {
   it("runs the panel action and opens its tab on the thread surface", () => {
     const openThreadPanel = vi.fn(() => true);
     const run = vi.fn(
-      ({ experimental_panel }: ExperimentalThreadTabActionContext) => {
-        experimental_panel.openTab({
+      ({ panel }: ExperimentalThreadTabActionContext) => {
+        panel.openTab({
           tab: { id: "side-chat", context: { kind: "thread" }, availability: "action" },
           title: "Side chat",
           params: { source: "command" },
@@ -186,7 +186,7 @@ describe("useComposerTypeahead /side command", () => {
     expect(run).toHaveBeenCalledWith({
       threadId: "thr_1",
       environment: { id: "env_1" },
-      experimental_panel: expect.objectContaining({ openTab: expect.any(Function) }),
+      panel: expect.objectContaining({ openTab: expect.any(Function) }),
       openPanel: expect.any(Function),
     });
     expect(openThreadPanel).toHaveBeenCalledWith({
