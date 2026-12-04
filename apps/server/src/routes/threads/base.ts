@@ -1,4 +1,5 @@
 import { queryThreadActivity } from "../../services/threads/thread-activity.js";
+import { operationComplete } from "../../services/lib/operation-response.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { listThreadCascades } from "../../services/threads/thread-cascade.js";
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
@@ -205,6 +206,7 @@ function buildThreadSearchGroupResponse(
 
   return {
     total: args.group.total,
+    totalCapped: args.group.totalCapped,
     results: args.group.results.flatMap((result) => {
       const thread = threadEntriesById.get(result.thread.id);
       if (thread === undefined) {
@@ -546,6 +548,6 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
           : getEnvironment(deps.db, deleted.environmentId),
       );
     }
-    return context.json({ ok: true });
+    return context.json(operationComplete());
   });
 }

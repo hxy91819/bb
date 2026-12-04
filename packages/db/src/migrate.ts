@@ -1409,6 +1409,16 @@ function validateAppliedMigrationHistory(
   );
 }
 
+function removeSupersededForkActivityMigration(db: DbConnection): void {
+  if (!tableExists(db, "__drizzle_migrations")) return;
+  db.$client
+    .prepare("DELETE FROM __drizzle_migrations WHERE hash = ? AND created_at = ?")
+    .run(
+      "6122ee20e6fe0c0fcabcbd106956b5188b68e6e94ac8397e7fdfa425cb6b79c3",
+      1794470099287,
+    );
+}
+
 function applyMarketplaceMigrationAfterForkActivityIndexes(
   db: DbConnection,
   migrationsFolder: string,
@@ -1488,6 +1498,7 @@ export function migrate(db: DbConnection, options: MigrateOptions = {}): void {
   }
   sqlite.pragma("foreign_keys = OFF");
   try {
+    removeSupersededForkActivityMigration(db);
     stageQueuedMessageGroups(db, migrationsFolder);
     applyMarketplaceMigrationAfterForkActivityIndexes(db, migrationsFolder);
     assertNoDuplicatePendingInteractionProviderRequests(db);

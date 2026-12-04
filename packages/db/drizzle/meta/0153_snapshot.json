@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "72406dc9-c6b0-44ad-8a1a-6bd82e9745e1",
+  "id": "89ac4b8a-45f4-4c5d-81af-880c10ae2d5e",
   "prevId": "78bdb439-f973-400a-8a92-3d57a5d420b5",
   "tables": {
     "app_settings": {
@@ -1024,15 +1024,6 @@
             "sequence"
           ],
           "isUnique": true
-        },
-        "events_thread_created_sequence_idx": {
-          "name": "events_thread_created_sequence_idx",
-          "columns": [
-            "thread_id",
-            "created_at",
-            "sequence"
-          ],
-          "isUnique": false
         },
         "events_delegating_item_lookup_idx": {
           "name": "events_delegating_item_lookup_idx",
@@ -3924,6 +3915,66 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "sweep_item_failures": {
+      "name": "sweep_item_failures",
+      "columns": {
+        "sweep": {
+          "name": "sweep",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "item_key": {
+          "name": "item_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "first_failed_at": {
+          "name": "first_failed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "retry_at": {
+          "name": "retry_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "sweep_item_failures_sweep_item_key_pk": {
+          "columns": [
+            "sweep",
+            "item_key"
+          ],
+          "name": "sweep_item_failures_sweep_item_key_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "system_experiments": {
       "name": "system_experiments",
       "columns": {
@@ -4325,16 +4376,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "thread_plugin_metadata_plugin_thread_idx": {
-          "name": "thread_plugin_metadata_plugin_thread_idx",
-          "columns": [
-            "plugin_id",
-            "thread_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "thread_plugin_metadata_thread_id_threads_id_fk": {
           "name": "thread_plugin_metadata_thread_id_threads_id_fk",

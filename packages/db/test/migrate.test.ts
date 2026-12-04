@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publishedMigrationWhensByTag } from "../src/migration-history.js";
@@ -10,6 +11,19 @@ import {
   dropMarketplaceSourceGitSubdirectoryColumn,
   dropThreadParentNotificationsColumn,
   dropQueuedMessageDeliveryColumns,
+  dropPluginFailureLabelColumns,
+  dropPluginMarketplaceEnabledColumn,
+  rewindMachineTeardownRecoveryColumns,
+  dropEnvironmentHoldColumns,
+  dropForkHistoryCopyIndex,
+  dropQueuedMessageRecheckAtColumn,
+  dropProjectFolderSchema,
+  dropThreadSearchOrderIndex,
+  rewindThreadFailureKindColumn,
+  rewindThreadPurgeStartedColumn,
+  dropQueuedMessageSourcesAndCompactFirstColumns,
+  dropThreadRunStateTables,
+  dropServerAccessRouteTables,
   dropThreadStatusChangedAtColumn,
   restoreDiffViewedFilesTable,
   dropQueuedMessageEditHeldUntilColumn,
@@ -264,6 +278,14 @@ const threadStatusChangedAtMigrationWhen = (
   ) as { entries: { tag: string; when: number }[] }
 ).entries.find((entry) => entry.tag === "0150_thread_status_changed_at")!.when;
 
+const projectSourcesDefaultIndexMigrationWhen = (
+  JSON.parse(
+    readFileSync(resolve(__dirname, "../drizzle/meta/_journal.json"), "utf-8"),
+  ) as { entries: { tag: string; when: number }[] }
+).entries.find(
+  (entry) => entry.tag === "0155_declare_project_sources_default_index",
+)!.when;
+
 function restoreWideExperimentsTable(db: DbConnection): void {
   const columns = db.$client
     .prepare<[], TableInfoRow>("PRAGMA table_info(system_experiments)")
@@ -364,6 +386,7 @@ function dropRewindAddedTables(db: DbConnection): void {
   dropNewOnboardingExperimentColumn(db);
   dropSteerActiveThreadOnEnterColumn(db);
   dropOnboardingCompletedAtColumn(db);
+  dropThreadSearchOrderIndex(db);
   db.$client.prepare("ALTER TABLE threads DROP COLUMN visibility").run();
   db.$client.exec("DROP INDEX IF EXISTS `threads_origin_plugin_archived_idx`");
   db.$client.prepare("ALTER TABLE threads DROP COLUMN origin_plugin_id").run();
@@ -532,6 +555,12 @@ const eventLargeValuesMigrationPath = resolve(
   "..",
   "drizzle",
   "0031_mysterious_zaran.sql",
+);
+const serverAccessRoutesMigrationPath = resolve(
+  __dirname,
+  "..",
+  "drizzle",
+  "0167_server_access_routes.sql",
 );
 const machineProvidersMigrationPath = resolve(
   __dirname,
@@ -748,6 +777,19 @@ function rewindEnvironmentProvisioningMigration(db: DbConnection): void {
   dropThreadParentNotificationsColumn(db);
   dropQueuedMessageDeliveryColumns(db);
   dropThreadStatusChangedAtColumn(db);
+  dropThreadRunStateTables(db);
+  dropServerAccessRouteTables(db);
+  dropPluginFailureLabelColumns(db);
+  rewindMachineTeardownRecoveryColumns(db);
+  dropPluginMarketplaceEnabledColumn(db);
+  dropQueuedMessageRecheckAtColumn(db);
+  dropProjectFolderSchema(db);
+  dropForkHistoryCopyIndex(db);
+  dropEnvironmentHoldColumns(db);
+  dropThreadSearchOrderIndex(db);
+  rewindThreadFailureKindColumn(db);
+  rewindThreadPurgeStartedColumn(db);
+  dropQueuedMessageSourcesAndCompactFirstColumns(db);
   db.$client.exec("DROP TRIGGER IF EXISTS threads_lifecycle_owner_insert");
   db.$client.exec("DROP TRIGGER IF EXISTS threads_lifecycle_owner_immutable");
   db.$client.exec("DROP INDEX IF EXISTS threads_lifecycle_owner_idx");
@@ -797,6 +839,19 @@ function dropQueuedMessageAttemptColumns(db: DbConnection): void {
   dropThreadParentNotificationsColumn(db);
   dropQueuedMessageDeliveryColumns(db);
   dropThreadStatusChangedAtColumn(db);
+  dropThreadRunStateTables(db);
+  dropServerAccessRouteTables(db);
+  dropPluginFailureLabelColumns(db);
+  rewindMachineTeardownRecoveryColumns(db);
+  dropPluginMarketplaceEnabledColumn(db);
+  dropQueuedMessageRecheckAtColumn(db);
+  dropProjectFolderSchema(db);
+  dropForkHistoryCopyIndex(db);
+  dropEnvironmentHoldColumns(db);
+  dropThreadSearchOrderIndex(db);
+  rewindThreadFailureKindColumn(db);
+  rewindThreadPurgeStartedColumn(db);
+  dropQueuedMessageSourcesAndCompactFirstColumns(db);
   const columns = db.$client
     .prepare<[], TableInfoRow>("PRAGMA table_info(queued_thread_messages)")
     .all();
@@ -878,6 +933,19 @@ function rewindMachineProvidersMigration(db: DbConnection): void {
   dropThreadParentNotificationsColumn(db);
   dropQueuedMessageDeliveryColumns(db);
   dropThreadStatusChangedAtColumn(db);
+  dropThreadRunStateTables(db);
+  dropServerAccessRouteTables(db);
+  dropPluginFailureLabelColumns(db);
+  rewindMachineTeardownRecoveryColumns(db);
+  dropPluginMarketplaceEnabledColumn(db);
+  dropQueuedMessageRecheckAtColumn(db);
+  dropProjectFolderSchema(db);
+  dropForkHistoryCopyIndex(db);
+  dropEnvironmentHoldColumns(db);
+  dropThreadSearchOrderIndex(db);
+  rewindThreadFailureKindColumn(db);
+  rewindThreadPurgeStartedColumn(db);
+  dropQueuedMessageSourcesAndCompactFirstColumns(db);
   db.$client.exec("DROP TABLE IF EXISTS ui_preference_defaults");
   const queuedDispatchOrigin = db.$client
     .prepare<[], TableInfoRow>("PRAGMA table_info(queued_thread_messages)")
@@ -1570,26 +1638,35 @@ describe("migrate", () => {
     prepareMigratedConnectionTemplate();
   });
 
-  it.each([1791953791435, 1792377646956])(
-    "upgrades the published fork activity-index ledger at %s without skipping upstream migrations",
-    (legacyTimestamp) => {
-      const db = createMigratedConnection();
+  it.each([
+    { legacyTimestamp: 1791953791435, upstreamCount: 142 },
+    { legacyTimestamp: 1792377646956, upstreamCount: 142 },
+    { legacyTimestamp: 1794470099287, upstreamCount: 153 },
+  ])(
+    "upgrades the published fork activity ledger at $legacyTimestamp",
+    ({ legacyTimestamp, upstreamCount }) => {
+      const db = createConnection(":memory:");
+      const migrationsFolder = resolve(__dirname, "..", "drizzle");
       try {
-        rewindQueuedMessageStateMigration(db);
-        dropThreadStatusChangedAtColumn(db);
-        restoreDiffViewedFilesTable(db);
-        dropMarketplaceSourceGitSubdirectoryColumn(db);
-        db.$client.exec("ALTER TABLE threads DROP COLUMN parent_notifications");
-        db.$client.exec(
-          "DROP INDEX IF EXISTS terminal_sessions_status_thread_idx",
-        );
-        db.$client.exec(
-          "DELETE FROM __drizzle_migrations WHERE created_at >= 1791840325007",
-        );
+        db.$client.exec(`
+          CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric);
+          CREATE TEMP TABLE bb_migration_local_host (id text PRIMARY KEY);
+          CREATE TEMP TABLE bb_migration_existing_installation (existing INTEGER NOT NULL);
+          CREATE TEMP TABLE bb_migration_queued_message_groups (id text PRIMARY KEY, group_with_next integer NOT NULL);
+        `);
+        const migrations = readMigrationFiles({ migrationsFolder });
+        for (const migration of migrations.slice(0, upstreamCount)) {
+          for (const sql of migration.sql) db.$client.exec(sql);
+          db.$client
+            .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+            .run(migration.hash, migration.folderMillis);
+        }
+        runMigrationFile({
+          db,
+          migrationPath: resolve(migrationsFolder, "0173_fork_activity_indexes.sql"),
+        });
         db.$client
-          .prepare(
-            "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
-          )
+          .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
           .run(
             "6122ee20e6fe0c0fcabcbd106956b5188b68e6e94ac8397e7fdfa425cb6b79c3",
             legacyTimestamp,
@@ -1599,41 +1676,18 @@ describe("migrate", () => {
         );
         migrate(db);
         migrate(db);
-        expect(
-          db.$client
-            .prepare(
-              "SELECT value FROM plugin_kv WHERE plugin_id = 'migration-test' AND key = 'saved'",
-            )
-            .get(),
-        ).toEqual({ value: "kept" });
-        expect(
-          db.$client
-            .prepare(
-              "SELECT source_git_subdirectory FROM plugin_marketplaces LIMIT 1",
-            )
-            .all(),
-        ).toBeDefined();
-        expect(
-          db.$client
-            .prepare("SELECT state FROM queued_thread_messages LIMIT 1")
-            .all(),
-        ).toBeDefined();
-        expect(
-          db.$client
-            .prepare(
-              "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('events_thread_created_sequence_idx', 'thread_plugin_metadata_plugin_thread_idx')",
-            )
-            .all(),
-        ).toHaveLength(2);
-        expect(
-          db.$client
-            .prepare(
-              "SELECT created_at FROM __drizzle_migrations WHERE created_at IN (1791840325007, 1792010323040)",
-            )
-            .all(),
-        ).toHaveLength(2);
+        expect(db.$client.prepare(
+          "SELECT value FROM plugin_kv WHERE plugin_id = 'migration-test' AND key = 'saved'",
+        ).get()).toEqual({ value: "kept" });
+        expect(db.$client.prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('events_thread_created_sequence_idx', 'thread_plugin_metadata_plugin_thread_idx')",
+        ).all()).toHaveLength(2);
+        const applied = readAppliedMigrationCreatedAts(db);
+        expect(applied).toEqual(expect.arrayContaining(
+          migrations.map((migration) => migration.folderMillis),
+        ));
       } finally {
-        db.$client.close();
+        closeConnection(db);
       }
     },
   );
@@ -1848,6 +1902,63 @@ describe("migrate", () => {
     }
   });
 
+  it.each([
+    { name: "opt-in", experiment: 1, existing: null, expected: "true" },
+    { name: "opt-out", experiment: 0, existing: null, expected: "false" },
+    { name: "no experiment", experiment: null, existing: null, expected: null },
+    {
+      name: "existing general setting",
+      experiment: 1,
+      existing: "false",
+      expected: "false",
+    },
+  ])(
+    "migrates restart recovery: $name",
+    ({ experiment, existing, expected }) => {
+      const db = createMigratedConnection();
+      try {
+        if (experiment !== null) {
+          db.$client
+            .prepare(
+              "INSERT INTO system_experiments (key, value, updated_at) VALUES ('resumeThreadsAfterRestart', ?, 1234)",
+            )
+            .run(experiment);
+        }
+        if (existing !== null) {
+          db.$client
+            .prepare(
+              "INSERT INTO app_settings_values (key, value, updated_at) VALUES ('resumeThreadsAfterRestart', ?, 5678)",
+            )
+            .run(existing);
+        }
+        runMigrationFile({
+          db,
+          migrationPath: resolve(
+            __dirname,
+            "..",
+            "drizzle",
+            "0158_resume_threads_general_setting.sql",
+          ),
+        });
+        const row = db.$client
+          .prepare<[], { value: string; updatedAt: number }>(
+            "SELECT value, updated_at AS updatedAt FROM app_settings_values WHERE key = 'resumeThreadsAfterRestart'",
+          )
+          .get();
+        expect(row ?? null).toEqual(
+          expected === null
+            ? null
+            : { value: expected, updatedAt: existing === null ? 1234 : 5678 },
+        );
+        expect(getAppSettings(db).resumeThreadsAfterRestart).toBe(
+          expected === "true",
+        );
+      } finally {
+        closeConnection(db);
+      }
+    },
+  );
+
   it("moves app settings columns into key/value rows without losing values", () => {
     const db = createConnection(":memory:");
 
@@ -1883,14 +1994,17 @@ describe("migrate", () => {
         steerActiveThreadOnEnter: true,
         terminalCopyOnSelect: true,
         confirmThreadArchive: true,
+        confirmDesktopQuit: true,
         showDiagnosticEvents: true,
         keepHistoryAfterContextClear: false,
         summarizeShellCommands: true,
+        resumeThreadsAfterRestart: false,
         providerOrder: [],
         defaultProviderId: null,
         providerCompletedTurnDisplay: {},
         machineServerUrl: null,
-        defaultMachineAccess: null,
+        serverAccessOrder: [],
+        localNetworkEnabled: false,
         machineGitCredentialsEnabled: true,
         streamerMode: false,
         allowFastServiceTier: true,
@@ -2689,6 +2803,19 @@ describe("migrate", () => {
         providerId: "codex",
       });
       dropThreadStatusChangedAtColumn(db);
+      dropThreadRunStateTables(db);
+      dropServerAccessRouteTables(db);
+      dropPluginFailureLabelColumns(db);
+      rewindMachineTeardownRecoveryColumns(db);
+      dropPluginMarketplaceEnabledColumn(db);
+      dropQueuedMessageRecheckAtColumn(db);
+      dropProjectFolderSchema(db);
+      dropForkHistoryCopyIndex(db);
+      dropEnvironmentHoldColumns(db);
+      dropThreadSearchOrderIndex(db);
+      rewindThreadFailureKindColumn(db);
+      rewindThreadPurgeStartedColumn(db);
+      dropQueuedMessageSourcesAndCompactFirstColumns(db);
       restoreDiffViewedFilesTable(db);
       db.$client
         .prepare<[number, string]>(
@@ -3524,6 +3651,19 @@ describe("migrate", () => {
       dropThreadParentNotificationsColumn(db);
       dropQueuedMessageDeliveryColumns(db);
       dropThreadStatusChangedAtColumn(db);
+      dropThreadRunStateTables(db);
+      dropServerAccessRouteTables(db);
+      dropPluginFailureLabelColumns(db);
+      rewindMachineTeardownRecoveryColumns(db);
+      dropPluginMarketplaceEnabledColumn(db);
+      dropQueuedMessageRecheckAtColumn(db);
+      dropProjectFolderSchema(db);
+      dropForkHistoryCopyIndex(db);
+      dropEnvironmentHoldColumns(db);
+      dropThreadSearchOrderIndex(db);
+      rewindThreadFailureKindColumn(db);
+      rewindThreadPurgeStartedColumn(db);
+      dropQueuedMessageSourcesAndCompactFirstColumns(db);
       db.$client.prepare("DROP INDEX projects_deleted_idx").run();
       db.$client.prepare("ALTER TABLE projects DROP COLUMN deleted_at").run();
       db.$client.prepare("ALTER TABLE events ADD producer_event_id text").run();
@@ -3922,6 +4062,46 @@ describe("migrate", () => {
       expect(readLatestAppliedMigrationCreatedAt(db)).toBe(latestMigrationWhen);
       expect(readTableNames(db)).not.toContain("event_large_values");
       expectEventLargeValuesInline(db, values);
+    } finally {
+      closeConnection(db);
+    }
+  });
+
+  it("declares the default project source index on a database that already has it", () => {
+    const db = createConnection(":memory:");
+
+    try {
+      migrate(db);
+      db.$client
+        .prepare<DeleteMigrationParameters>(
+          `
+            DELETE FROM __drizzle_migrations
+            WHERE created_at >= ?
+          `,
+        )
+        .run(projectSourcesDefaultIndexMigrationWhen);
+      dropThreadRunStateTables(db);
+      dropServerAccessRouteTables(db);
+      dropPluginFailureLabelColumns(db);
+      rewindMachineTeardownRecoveryColumns(db);
+      dropPluginMarketplaceEnabledColumn(db);
+      dropQueuedMessageRecheckAtColumn(db);
+      dropProjectFolderSchema(db);
+      dropForkHistoryCopyIndex(db);
+      dropEnvironmentHoldColumns(db);
+      dropThreadSearchOrderIndex(db);
+      rewindThreadFailureKindColumn(db);
+      rewindThreadPurgeStartedColumn(db);
+      dropQueuedMessageSourcesAndCompactFirstColumns(db);
+
+      expect(() => migrate(db)).not.toThrow();
+      expect(
+        db.$client
+          .prepare<[], IndexNameRow>(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'project_sources_default_project_idx'",
+          )
+          .all(),
+      ).toEqual([{ name: "project_sources_default_project_idx" }]);
     } finally {
       closeConnection(db);
     }
@@ -5318,6 +5498,69 @@ describe("machine providers migration", () => {
       ).toEqual([
         { id: "direct", providerId: null, type: "persistent" },
         { id: "legacy", providerId: "connect", type: "persistent" },
+      ]);
+    } finally {
+      closeConnection(db);
+    }
+  });
+});
+
+describe("server access routes migration", () => {
+  it("copies each host's grant into the grants table and the default access choice into the route order, keeping the old values", () => {
+    const db = createConnection(":memory:");
+    try {
+      db.$client.exec(`
+        CREATE TABLE hosts (
+          id text PRIMARY KEY NOT NULL,
+          server_access_provider_id text,
+          server_access_grant_id text,
+          updated_at integer NOT NULL
+        );
+        CREATE TABLE host_daemon_sessions (id text PRIMARY KEY NOT NULL);
+        CREATE TABLE app_settings_values (
+          key text PRIMARY KEY NOT NULL,
+          value text NOT NULL,
+          updated_at integer NOT NULL
+        );
+        INSERT INTO hosts VALUES
+          ('relayed', 'connect', 'grant-1', 10),
+          ('interrupted', 'connect', NULL, 20),
+          ('local', NULL, NULL, 30);
+        INSERT INTO app_settings_values VALUES
+          ('defaultMachineAccess', '"direct"', 40);
+      `);
+
+      runMigrationFile({ db, migrationPath: serverAccessRoutesMigrationPath });
+
+      expect(
+        db.$client
+          .prepare<
+            [],
+            { hostId: string; providerId: string; grantId: string | null }
+          >(
+            "SELECT host_id AS hostId, provider_id AS providerId, grant_id AS grantId FROM host_server_access_grants ORDER BY host_id",
+          )
+          .all(),
+      ).toEqual([
+        { hostId: "interrupted", providerId: "connect", grantId: null },
+        { hostId: "relayed", providerId: "connect", grantId: "grant-1" },
+      ]);
+      expect(
+        db.$client
+          .prepare<[], { grantId: string | null }>(
+            "SELECT server_access_grant_id AS grantId FROM hosts WHERE id = 'relayed'",
+          )
+          .get(),
+      ).toEqual({ grantId: "grant-1" });
+      expect(
+        db.$client
+          .prepare<[], { key: string; value: string }>(
+            "SELECT key, value FROM app_settings_values ORDER BY key",
+          )
+          .all(),
+      ).toEqual([
+        { key: "defaultMachineAccess", value: '"direct"' },
+        { key: "serverAccessOrder", value: '["direct"]' },
       ]);
     } finally {
       closeConnection(db);
