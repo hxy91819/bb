@@ -111,11 +111,24 @@ export function requestPendingInteractionParentNotice(
     },
     logger: deps.logger,
     name: "Child thread needs-attention notification",
-    work: () =>
-      queueChildThreadNeedsAttentionNotificationBestEffort(deps, {
-        blockerSummary: buildChildThreadBlockerSummary(interaction),
+    work: async () => {
+      const current = deps.pendingInteractions.getThreadInteraction({
+        threadId: thread.id,
+        interactionId: interaction.id,
+      });
+      if (current.status !== "pending" && current.status !== "resolving") return;
+      const summary = buildChildThreadBlockerSummary(current);
+      const formGuidance = isPluginPendingInteraction(current)
+        ? [
+            `Inspect the current form: bb thread interactions show ${current.id} ${thread.id} --json`,
+            `Submit the form with bb thread interactions respond ${current.id} ${thread.id} --value '<json>' using its response instructions. A thread message does not submit this form.`,
+          ].join("\n")
+        : null;
+      await queueChildThreadNeedsAttentionNotificationBestEffort(deps, {
+        blockerSummary: [summary, formGuidance].filter(Boolean).join("\n\n") || null,
         childThread: thread,
         parentThreadId,
-      }),
+      });
+    },
   });
 }
