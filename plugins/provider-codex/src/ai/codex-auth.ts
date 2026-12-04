@@ -166,7 +166,7 @@ function classifyAuthJson(value: JsonValue): ClassifiedAuthJson {
 }
 
 export async function readCodexAuthFile(
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv,
 ): Promise<CodexAuthFile> {
   const authPath = codexAuthPath(env);
   let raw: string;
@@ -200,8 +200,10 @@ const UNUSABLE_AUTH_MESSAGES: Record<
     "Codex auth tokens do not include a ChatGPT account id. Run codex login on this host.",
 };
 
-export async function readCodexAuthCredentials(): Promise<CodexAuthCredentials> {
-  const auth = await readCodexAuthFile();
+export async function readCodexAuthCredentials(
+  env: NodeJS.ProcessEnv,
+): Promise<CodexAuthCredentials> {
+  const auth = await readCodexAuthFile(env);
   switch (auth.state) {
     case "ok":
       return auth.credentials;
