@@ -343,7 +343,7 @@ export async function readForkExecutionOptions(
   args: { historyEndSequence: number; sourceThreadId: string },
 ) {
   const rows = await selectInheritedForkEventRows(deps, args);
-  const lastRequest = rows.findLast((row) => row.type === "client/turn/requested");
+  const lastRequest = rows.reverse().find((row) => row.type === "client/turn/requested");
   if (lastRequest === undefined) return null;
   const [row] = listStoredEventRows(deps.db, {
     afterSequence: lastRequest.sequence - 1,

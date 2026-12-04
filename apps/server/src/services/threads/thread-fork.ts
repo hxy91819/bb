@@ -1,6 +1,6 @@
 import { getEnvironment, getThread } from "@bb/db";
 import type { EnvironmentRow } from "@bb/db";
-import type { PromptInput, Thread } from "@bb/domain";
+import { normalizeRecordedPermissionMode, type PromptInput, type Thread } from "@bb/domain";
 import type { ForkThreadRequest } from "@bb/server-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
@@ -117,8 +117,9 @@ export async function createThreadForkFromRequest(
       originKind: "fork",
       permissionMode:
         request.permissionMode ??
-        sourceExecution?.permissionMode ??
-        resolveExistingThreadPermissionMode(deps, sourceThread.id),
+        (sourceExecution === null
+          ? resolveExistingThreadPermissionMode(deps, sourceThread.id)
+          : normalizeRecordedPermissionMode(sourceExecution.permissionMode)),
       ...(sourceExecution?.model ? { model: sourceExecution.model } : {}),
       ...(sourceExecution?.reasoningLevel
         ? { reasoningLevel: sourceExecution.reasoningLevel }
