@@ -1,3 +1,4 @@
+import { settleLazyModules } from "@/test/lazy-modules";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mermaid = vi.hoisted(() => ({
@@ -17,7 +18,9 @@ describe("loadMermaid", () => {
   it("registers the ELK loader once before sharing Mermaid", async () => {
     const { loadMermaid } = await import("./markdown-mermaid-loader.js");
 
-    const [first, second] = await Promise.all([loadMermaid(), loadMermaid()]);
+    const [first, second] = await settleLazyModules(
+      Promise.all([loadMermaid(), loadMermaid()]),
+    );
 
     expect(first).toBe(mermaid);
     expect(second).toBe(mermaid);
