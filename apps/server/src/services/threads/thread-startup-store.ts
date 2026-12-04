@@ -2,11 +2,11 @@ import { z } from "zod";
 import {
   createThreadProvisioningId,
   getThreadStartupContext,
-  threads,
+  getThreadStatus,
+  setStartingThreadProvisioningStartupContext,
   type DbConnection,
   type DbTransaction,
 } from "@bb/db";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
 import {
   environmentMachineSelectionSchema,
   jsonValueSchema,
@@ -14,6 +14,7 @@ import {
   resolvedThreadExecutionOptionsSchema,
   clientTurnRequestIdSchema,
   threadTurnInitiatorSchema,
+  type ThreadStatus,
 } from "@bb/domain";
 
 const reuseIntentSchema = z.object({
@@ -141,13 +142,22 @@ export function getThreadProvisionContext(
   db: DbConnection | DbTransaction,
   threadId: string,
 ): ThreadProvisionContext | null {
-  const thread = db
-    .select({ status: threads.status })
-    .from(threads)
-    .where(eq(threads.id, threadId))
-    .get();
-  return thread?.status === "starting" || thread?.status === "stopping"
+  const status = getThreadStatus(db, threadId);
+  return status === "starting" || status === "stopping"
     ? readThreadProvisionContext(db, threadId)
+    : null;
+}
+
+export function getThreadProvisionContextFromRow(thread: {
+  status: ThreadStatus;
+  startupContext: string | null;
+}): ThreadProvisionContext | null {
+  return thread.status === "starting" || thread.status === "stopping"
+    ? parseThreadStartupContextOfKind(
+        thread.startupContext,
+        "provisioning",
+        persistedThreadProvisionContextSchema,
+      )
     : null;
 }
 
@@ -165,26 +175,12 @@ function persistThreadProvisionContext(
   replace: boolean,
 ): boolean {
   const persisted = persistedThreadProvisionContextSchema.parse(context);
-  return (
-    db
-      .update(threads)
-      .set({
-        startupContext: JSON.stringify({ kind: "provisioning", ...persisted }),
-      })
-      .where(
-        and(
-          eq(threads.id, threadId),
-          eq(threads.status, "starting"),
-          replace
-            ? undefined
-            : or(
-                isNull(threads.startupContext),
-                sql`json_extract(${threads.startupContext}, '$.kind') = 'provisioning' AND json_extract(${threads.startupContext}, '$.state.provisioningId') = ${context.state.provisioningId}`,
-              ),
-        ),
-      )
-      .run().changes > 0
-  );
+  return setStartingThreadProvisioningStartupContext(db, {
+    provisioningId: context.state.provisioningId,
+    replace,
+    startupContext: JSON.stringify({ kind: "provisioning", ...persisted }),
+    threadId,
+  });
 }
 
 export function readThreadStartupContextOfKind<T>(
@@ -194,6 +190,14 @@ export function readThreadStartupContextOfKind<T>(
   schema: z.ZodType<T>,
 ): T | null {
   const stored = getThreadStartupContext(db, threadId);
+  return parseThreadStartupContextOfKind(stored, kind, schema);
+}
+
+function parseThreadStartupContextOfKind<T>(
+  stored: string | null,
+  kind: "pending" | "provisioning" | "dispatched",
+  schema: z.ZodType<T>,
+): T | null {
   if (stored === null) return null;
   const value: unknown = JSON.parse(stored);
   const header = z

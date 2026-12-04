@@ -1,5 +1,5 @@
 import { matchPath, useLocation } from "react-router-dom";
-import { usePluginSlots } from "@/lib/plugin-slots";
+import { usePluginSlotKind } from "@/lib/plugin-slots";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import {
   SETTINGS_MACHINE_ROUTE_PATH,
@@ -71,7 +71,7 @@ export function useSettingsNavSections(): readonly SettingsNavSection[] {
 
 export function useSettingsNavState(): SettingsNavState {
   const location = useLocation();
-  const { settingsSections } = usePluginSlots();
+  const settingsSections = usePluginSlotKind("settingsSections");
   const sections = useSettingsNavSections();
   const pluginListQuery = usePluginList({ enabled: true });
 
