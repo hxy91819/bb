@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publishedMigrationWhensByTag } from "../src/migration-history.js";
@@ -1636,6 +1637,60 @@ describe("migrate", () => {
   beforeAll(() => {
     prepareMigratedConnectionTemplate();
   });
+
+  it.each([
+    { legacyTimestamp: 1791953791435, upstreamCount: 142 },
+    { legacyTimestamp: 1792377646956, upstreamCount: 142 },
+    { legacyTimestamp: 1794470099287, upstreamCount: 153 },
+  ])(
+    "upgrades the published fork activity ledger at $legacyTimestamp",
+    ({ legacyTimestamp, upstreamCount }) => {
+      const db = createConnection(":memory:");
+      const migrationsFolder = resolve(__dirname, "..", "drizzle");
+      try {
+        db.$client.exec(`
+          CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric);
+          CREATE TEMP TABLE bb_migration_local_host (id text PRIMARY KEY);
+          CREATE TEMP TABLE bb_migration_existing_installation (existing INTEGER NOT NULL);
+          CREATE TEMP TABLE bb_migration_queued_message_groups (id text PRIMARY KEY, group_with_next integer NOT NULL);
+        `);
+        const migrations = readMigrationFiles({ migrationsFolder });
+        for (const migration of migrations.slice(0, upstreamCount)) {
+          for (const sql of migration.sql) db.$client.exec(sql);
+          db.$client
+            .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+            .run(migration.hash, migration.folderMillis);
+        }
+        runMigrationFile({
+          db,
+          migrationPath: resolve(migrationsFolder, "0173_fork_activity_indexes.sql"),
+        });
+        db.$client
+          .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+          .run(
+            "6122ee20e6fe0c0fcabcbd106956b5188b68e6e94ac8397e7fdfa425cb6b79c3",
+            legacyTimestamp,
+          );
+        db.$client.exec(
+          "INSERT INTO plugin_kv (plugin_id, key, value, updated_at) VALUES ('migration-test', 'saved', 'kept', 1)",
+        );
+        migrate(db);
+        migrate(db);
+        expect(db.$client.prepare(
+          "SELECT value FROM plugin_kv WHERE plugin_id = 'migration-test' AND key = 'saved'",
+        ).get()).toEqual({ value: "kept" });
+        expect(db.$client.prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('events_thread_created_sequence_idx', 'thread_plugin_metadata_plugin_thread_idx')",
+        ).all()).toHaveLength(2);
+        const applied = readAppliedMigrationCreatedAts(db);
+        expect(applied).toEqual(expect.arrayContaining(
+          migrations.map((migration) => migration.folderMillis),
+        ));
+      } finally {
+        closeConnection(db);
+      }
+    },
+  );
 
   it("adds retained outputs without rewriting events", () => {
     const db = createMigratedConnection();
