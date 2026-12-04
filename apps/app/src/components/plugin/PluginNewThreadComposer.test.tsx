@@ -2536,7 +2536,7 @@ describe("PluginNewThreadComposer seeding", () => {
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
       experimental_pluginContext: { team: { memberId: "B" } },
     });
-    expect(latestPromptBoxProps().value).toBe("");
+    expect(promptBoxText()).toBe("");
     expect(screen.queryByText("identity unavailable")).toBeNull();
   });
 
