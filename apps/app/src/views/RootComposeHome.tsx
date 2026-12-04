@@ -156,7 +156,6 @@ export function RootComposeHome({
                   wideContentClassName,
                 )
           }
-          style={isCompact ? undefined : PAGE_SHELL_CONTENT_STYLE}
         >
           {isCompact ? (
             <div

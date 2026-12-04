@@ -6,7 +6,6 @@ import { ConversationMessageContent } from "@/components/thread/timeline/Convers
 import { ThreadTimelineRows } from "@/components/thread/timeline/ThreadTimelineRows";
 import { PluginComposerHostProvider } from "@/components/plugin/plugin-composer-host";
 import { useStoryPromptDraft } from "@/components/thread/timeline/StoryDraftPromptBox";
-import { PAGE_SHELL_CONTENT_STYLE } from "@/components/ui/page-shell-content-style";
 import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
 import { StoryCard, StoryRow } from "../../../../../.ladle/story-card";
 
