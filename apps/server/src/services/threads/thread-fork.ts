@@ -4,8 +4,10 @@ import type { PromptInput, Thread } from "@bb/domain";
 import type { ForkThreadRequest } from "@bb/server-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
-import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
-import { getLastExecutionOptions } from "./thread-events.js";
+import {
+  resolveExistingThreadPermissionMode,
+  tryResolveExistingThreadExecutionPlan,
+} from "./thread-execution-plan.js";
 import { createThreadFromRequest } from "./thread-create.js";
 import {
   readForkExecutionOptions,
@@ -79,11 +81,18 @@ export async function createThreadForkFromRequest(
         });
   const sourceExecution =
     forkPoint?.historyEndSequence != null
-      ? readForkExecutionOptions(deps, {
+      ? await readForkExecutionOptions(deps, {
           sourceThreadId: sourceThread.id,
           historyEndSequence: forkPoint.historyEndSequence,
         })
-      : getLastExecutionOptions(deps, sourceThread.id);
+      : (
+      await tryResolveExistingThreadExecutionPlan(deps, {
+        executionSource: "client/thread/start",
+        input: {},
+        threadId: sourceThread.id,
+      })
+    )?.resolvedExecution ?? null;
+
   const visibleInput = request.input ?? [];
   const agentContextSeed = request.agentContextSeed ?? [];
   const input: PromptInput[] = [...agentContextSeed, ...visibleInput];
@@ -108,6 +117,7 @@ export async function createThreadForkFromRequest(
       originKind: "fork",
       permissionMode:
         request.permissionMode ??
+        sourceExecution?.permissionMode ??
         resolveExistingThreadPermissionMode(deps, sourceThread.id),
       ...(sourceExecution?.model ? { model: sourceExecution.model } : {}),
       ...(sourceExecution?.reasoningLevel
@@ -118,6 +128,12 @@ export async function createThreadForkFromRequest(
         : {}),
       projectId: sourceThread.projectId,
       providerId: sourceThread.providerId,
+      ...(request.visibility === "visible"
+        ? {
+            sectionId: sourceThread.sectionId,
+            pinned: sourceThread.pinnedAt !== null,
+          }
+        : {}),
       ...(request.sourceSeqEnd === undefined
         ? {}
         : { sourceSeqEnd: request.sourceSeqEnd }),

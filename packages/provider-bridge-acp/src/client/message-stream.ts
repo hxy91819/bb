@@ -1,5 +1,8 @@
 import type { AnyMessage, Stream } from "@agentclientprotocol/sdk";
-import { createInterface } from "node:readline";
+import {
+  readBoundedLines,
+  serializeJsonRpcLine,
+} from "@bb/provider-bridge-protocol/bridge-kit";
 import type { Readable, Writable } from "node:stream";
 import { isJsonObject } from "../session/decode.js";
 
@@ -33,7 +36,6 @@ export function createAcpMessageStream(
   const outstandingRequestIds = new Set<JsonRpcId>();
 
   let closed = false;
-  let detach = () => {};
 
   function issuedRequestId(id: JsonRpcId): JsonRpcId | undefined {
     if (outstandingRequestIds.has(id)) {
@@ -50,7 +52,6 @@ export function createAcpMessageStream(
 
   const readable = new ReadableStream<AnyMessage>({
     start(controller) {
-      const lines = createInterface({ input: options.input, terminal: false });
       const close = () => {
         if (closed) {
           return;
@@ -58,8 +59,7 @@ export function createAcpMessageStream(
         closed = true;
         controller.close();
       };
-      detach = () => lines.close();
-      lines.on("line", (line) => {
+      const onLine = (line: string) => {
         if (closed || line.trim() === "") {
           return;
         }
@@ -92,15 +92,23 @@ export function createAcpMessageStream(
           }
         }
         controller.enqueue(parsed as AnyMessage);
+      };
+      readBoundedLines({
+        input: options.input,
+        onLine,
+        onOverflow(bytes) {
+          process.stderr.write(
+            `acp bridge: dropped a ${bytes}-byte stdout line\n`,
+          );
+        },
+        ...(options.closeOnInputEnd ? { onClose: close } : {}),
       });
       if (options.closeOnInputEnd) {
-        lines.on("close", close);
         options.input.on("error", close);
       }
     },
     cancel() {
       closed = true;
-      detach();
     },
   });
 
@@ -115,7 +123,7 @@ export function createAcpMessageStream(
           outstandingRequestIds.add(id);
         }
       }
-      options.output.write(`${JSON.stringify(message)}\n`);
+      options.output.write(`${serializeJsonRpcLine(message)}\n`);
       if ("method" in message && "id" in message) {
         options.onRequestSubmitted?.(message.method, message.params);
       }

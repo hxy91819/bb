@@ -12,6 +12,7 @@ import {
   providerRawEventSchema,
   threadEventItemPresentationSchema,
   threadEventItemStatusSchema,
+  threadEventMcpSignInSchema,
   threadEventPlanStepSchema,
   threadEventSearchModeSchema,
   threadEventTokenUsageBreakdownSchema,
@@ -71,6 +72,7 @@ export const deltaBackgroundTaskShapeSchema = z.object({
   summary: z.string().optional(),
   error: z.string().optional(),
   outputFile: z.string().optional(),
+  stoppable: z.literal(true).optional(),
 });
 export type DeltaBackgroundTaskShape = z.infer<
   typeof deltaBackgroundTaskShapeSchema
@@ -233,6 +235,13 @@ export const threadDeltaSchema = z.discriminatedUnion("kind", [
     kind: z.literal("input.provider"),
     text: z.string().min(1),
     parentRef: deltaKeyPartSchema.optional(),
+  }),
+
+  z.object({
+    kind: z.literal("input.rejected"),
+    clientRequestId: clientTurnRequestIdSchema,
+    reason: z.string().min(1),
+    message: z.string().min(1),
   }),
 
   z.object({
@@ -408,6 +417,7 @@ export const threadDeltaSchema = z.discriminatedUnion("kind", [
     details: z.string().optional(),
     category: threadEventWarningCategorySchema.optional(),
     vouchedTurn: z.boolean().optional(),
+    mcpSignIn: threadEventMcpSignInSchema.optional(),
   }),
 
   z.object({

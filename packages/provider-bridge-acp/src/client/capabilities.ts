@@ -32,6 +32,7 @@ export interface AcpAgentCapabilities {
     fork: boolean;
     checkpointFork: boolean;
     additionalDirectories: boolean;
+    systemPrompt: boolean;
   };
   logout: boolean;
   authMethods: AcpAuthMethod[];
@@ -162,6 +163,7 @@ export function readAcpAgentCapabilities(
       checkpointFork:
         readMeta(objectAt(session, "fork"))?.["cursor-acp/checkpoint"] === true,
       additionalDirectories: isPresent(session, "additionalDirectories"),
+      systemPrompt: isPresent(session, "systemPrompt"),
     },
     logout: isPresent(auth, "logout"),
     authMethods: decodeAuthMethods(initializeResult["authMethods"]),
