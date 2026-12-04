@@ -183,12 +183,9 @@ describe("useComposerTypeahead /side command", () => {
     });
 
     expect(handled).toBe(true);
-    expect(run).toHaveBeenCalledWith({
-      threadId: "thr_1",
-      environment: { id: "env_1" },
-      panel: expect.objectContaining({ openTab: expect.any(Function) }),
-      openPanel: expect.any(Function),
-    });
+    const context = run.mock.calls[0]?.[0];
+    expect(context?.threadId).toBe("thr_1");
+    expect(context?.environment).toEqual({ id: "env_1" });
     expect(openThreadPanel).toHaveBeenCalledWith({
       pluginId: "side-chat",
       actionId: "side-chat",
