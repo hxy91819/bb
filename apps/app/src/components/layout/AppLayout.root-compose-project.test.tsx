@@ -34,6 +34,7 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
     dispatch: () => false,
     isCommandAvailable: () => false,
   }),
+  useIsAppCommandAvailable: () => false,
   useIsAppCommandModifierHeld: () => false,
 }));
 
@@ -46,10 +47,8 @@ vi.mock("@/hooks/queries/system-queries", () => ({
   useSystemConfig: () => ({
     data: {
       experiments: {
-        changelogPreview: false,
         serverMove: false,
         performanceDiagnostics: false,
-        timelinePush: false,
       },
     },
   }),

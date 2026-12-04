@@ -9,15 +9,15 @@ export {
 } from "./provider-models.js";
 export { shellSingleQuote, waitForSetupMarkerCount } from "./setup-markers.js";
 export {
-  makeWorkspaceMergeBase,
-  makeWorkspaceStatus,
-  makeWorkspaceWorkingTree,
-} from "./workspace-status.js";
-export {
   listOpenFilePids,
   readPositivePidFile,
   resolveProjectEnvCandidates,
 } from "./process-fixtures.js";
+export {
+  killProcessesReferencingPath,
+  signalDescendantProcesses,
+} from "./process-sweep.js";
+export type { ListedProcess } from "./process-sweep.js";
 export {
   corpusAvailable,
   listCorpusThreads,
@@ -27,3 +27,16 @@ export {
 export type { CorpusThread } from "./provider-corpus.js";
 export { makeTempDir, makeTempDirSync } from "./temp-dir.js";
 export { createMemoryStorage } from "./memory-storage.js";
+export {
+  createDescendantPipe,
+  createProcessLifeline,
+  hasExited,
+  trackChildProcesses,
+  waitForExit,
+} from "./child-processes.js";
+export type {
+  ChildProcessTracker,
+  DescendantPipe,
+  LifelineHolder,
+  ProcessLifeline,
+} from "./child-processes.js";

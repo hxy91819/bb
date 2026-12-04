@@ -7,7 +7,7 @@ Host components:
   settings sections). This is the deliberate exception to the
   no-host-components rule: a stable product capability, not a UI kit. Props:
   `{ threadId, variant?, layout?, focusRequest?, permissionPolicy?,
-className?, leadingContent?, messageActions? }` —
+className?, leadingContent?, experimental_messageActions? }` —
   `variant` is `"full"` (standard chat controls, default), `"compact"`
   (side-panel presentation), or `"timeline"` (transcript without a
   composer); `layout` is `"contained"` (fills and scrolls within the
@@ -19,16 +19,14 @@ className?, leadingContent?, messageActions? }` —
   instance gets a live picker, letting the user set a mode for this thread
   independently of the one it was forked from);
   `leadingContent` is a `ReactNode` rendered above the conversation,
-  scrolling with it; `messageActions` is a list of
-  `ThreadChatMessageAction` entries `{ id, title, icon?, roles?, run }`
-  rendered in this instance's per-message action bar after the native
-  actions (slot-registered `messageAction`s do not appear in `ThreadChat`) — `roles` limits the action to `"user"` and/or
-  `"assistant"` messages (omitted = both), and `run(message)` receives the
-  same narrow `ThreadChatMessageReference` as the `messageAction` slot;
-  errors from `run` are contained and logged, never breaking the timeline.
-  Unlike the global `messageAction` slot, these actions are scoped to the
-  one `ThreadChat` instance that supplied them. The
-  host owns timeline loading, streaming, drafts, send/queue/steer/stop,
+  scrolling with it; `experimental_messageActions` takes `messageAction`
+  registrations in the item form for this instance only, without
+  `experimental_surfaces` or `experimental_useData` (read the component's own
+  state instead), validated and ordered like the slot's and run with the
+  rendering plugin's context. It replaces the retired `messageActions`
+  prop: turn each old `{ id, title, icon?, roles?, run(message) }` entry into
+  `{ id, title, icon?, experimental_item: ({ message }) => roles includes
+message.role ? { label: title, run: () => run(message) } : null }`. The host owns timeline loading, streaming, drafts, send/queue/steer/stop,
   attachments, execution controls, pending interactions, and read tracking —
   do not proxy thread data through your own RPC or rebuild the composer.
 - `experimental_ProviderModelPicker` — bb's controlled provider, model, and
@@ -108,8 +106,8 @@ routing?, allowProviderChange?, align?, disabled?, className? }`, where `routing
   as the Worktree provider does.
 - `experimental_useBranches({ hostId, projectId, query? })` — returns
   `{ branches, remoteBranches, isLoading, refresh }` for the same project-source
-  query as the host picker. `refresh()` performs a blocking refresh from the
-  enrolled machine. Use this when the plugin owns the menu or selection model.
+  query as the host picker. `refresh()` performs a blocking fetch of `origin` (or
+  the only remote when there is no `origin`) on the enrolled machine. Use this when the plugin owns the menu or selection model.
 - `experimental_useCheckoutState({ hostId, projectId })` — returns
   `{ isGit, unborn, detached, dirty, currentBranch, operation }`. Combine it
   with `experimental_useBranches` for checkout-specific controls. The Project
@@ -121,6 +119,16 @@ routing?, allowProviderChange?, align?, disabled?, className? }`, where `routing
   drives language detection, `overflow` is `"scroll"` (default) or `"wrap"`,
   and `highlightedLines` is a 1-based inclusive `{ start, end }` (default
   null). bb owns syntax highlighting, gutters, and the live code theme.
+- `experimental_FilePreview` — bb's side-panel preview of one live file:
+  its header (path, Preview/Raw, open in browser, Open in editor, download,
+  file menu with refresh) and its loading, empty, missing and error states.
+  Props (`ExperimentalFilePreviewProps`): `{ target, renderPreview }` — `target` is an
+  `ExperimentalLiveFileTarget`; `renderPreview({ content, url })` (an
+  `ExperimentalFilePreviewFile`) draws the
+  Preview body of an HTML, Markdown or CSV file instead of bb's, with `url`
+  the absolute raw-file URL for sibling assets. Raw mode and other file types
+  stay bb's. A malformed target renders nothing. Reference: the Inline
+  visualizations `page` file opener (`plugins/inline-vis/app.tsx`).
 - `experimental_Diff` — bb's diff viewer. Props:
   `{ patch, path, view?, overflow?, showLineNumbers?, experimental_fullFileContents?,
 className? }` —
@@ -151,13 +159,31 @@ className? }` —
 - `experimental_InfoSection`, `experimental_DetailRow`, `experimental_InfoList`,
   `experimental_InfoListRow` — the thread Info tab's building blocks, the ones
   bb's own rows and sections use. `experimental_InfoSection` takes
-  `{ label, count?, accessory?, trailing?, children }` and collapses inside an
-  `experimental_threadInfoSection`. `experimental_DetailRow` takes
+  `{ label, count?, accessory?, trailing?, children }`; it collapses inside an
+  `experimental_threadInfoSection` and folds in the card's style inside a
+  thread context item's card section. `experimental_DetailRow` takes
   `{ label, icon?, align?, children }`, where `icon` is any name
   `experimental_Icon` accepts. `experimental_InfoList` takes
   `{ items, getKey, renderItem, limit? }`. `experimental_InfoListRow` takes
   `{ leading, leadingLabel?, name, title?, context?, trailing?, onSelect? }`.
   Usage is in frontend-registration.md. Experimental: see
+  `docs/api_to_audit.md`.
+
+- `experimental_searchPickerOptions({ options, query, getLabel, getAliases? })`
+  — bb's own picker search: fuzzy matches on each option's label and aliases,
+  best first, non-matches dropped, `options` unchanged for a blank query. Use
+  it so a plugin picker ranks like bb's. Experimental: see
+  `docs/api_to_audit.md`.
+
+- `experimental_ThreadContextCardRow` — the thread context card's row, the one
+  bb's own rows use: `{ icon?, leading?, label, trailing?, title?, disabled?,
+onClick?, action? }`. `icon` is any name `experimental_Icon` accepts and
+  `leading` draws any node in its place (an app or site icon), `trailing`
+  draws at the row's end (a count or `+4 −1`), `onClick` makes the label a
+  button, and `action` is a second control, such as a `…` that opens a menu,
+  shown in place of `trailing` while the row is hovered or focused (always on
+  touch screens). Usage is in
+  frontend-thread-context-card.md. Experimental: see
   `docs/api_to_audit.md`.
 
 - `Markdown` — bb's chat-message markdown renderer (same typography,
@@ -184,24 +210,36 @@ className? }` —
   target, available client apps, and copy actions. Valid targets expose an
   encoded, scheme-safe href; traversal paths, ill-formed Unicode, and other
   malformed runtime targets are inert in both the app and SDK test harness.
+  A workspace target's optional `experimental_ref` (`"HEAD"` or a 4–40
+  character commit SHA; anything else makes the target invalid) previews the
+  file read-only at that Git revision, labelled with the ref; external opens
+  ignore it and open the working copy.
   Optional `location` is a one-based line/column or line range. For buttons and
   effects use
   `useBbNavigate().experimental_openFilePreview({ target, location })` or
   `.experimental_openFileExternally({ target, location })`; the boolean means
-  host acceptance, not completed I/O. Every identity is explicit—never invent
+  host acceptance, not completed I/O. `experimental_openFilePreview` also
+  takes `opener`, the id of one of your `fileOpener` registrations, to show
+  that file with it for this open; an unregistered id falls back to BB's
+  preview.
+  The `experimental_useCanOpenFileExternally(target)` hook is true when the
+  target resolves on its host and this client has an external file target
+  for it; it is false while loading and re-renders the component when it
+  changes. Every identity is explicit—never invent
   an environment id or turn a project id into a workspace target. The testing
   harness records both calls in `navigateCalls` and gates them with the
-  `openFilePreview` / `openFileExternally` behavior options.
-- `experimental_useAppPanel` — returns the generic current-surface fixed-tab
-  controller. `openFixedTab({ surface: { kind: "current" }, tab, target? })`
-  accepts a plugin's own eligible fixed-tab registration, validates any target
-  through that registration's `experimental_target` contract, opens the shared
-  panel, and returns host acceptance. The controller does not interpret target
-  shapes. Targeted fixed tabs use `experimental_useFixedTabTarget(tab)` to read
-  current-session state and call `clear()` when returning to an untargeted
-  state. The frontend harness records accepted calls in
-  `experimental_fixedTabOpenCalls`, gates them with
-  `experimental_openFixedTab`, and seeds state with
+  `openFilePreview` / `openFileExternally` behavior options; its
+  `canOpenFileExternally` option answers the hook.
+- `experimental_PanelTabIcon` — `{ tabKey }`; the icon bb's tab strip draws
+  for an open side panel tab, from `experimental_usePanelTabs()`; see
+  frontend-panel-tabs.md.
+- `experimental_useAppPanel` — returns the current surface's
+  `ExperimentalPanelController`; see
+  [Panel controller](frontend-hooks-and-ui.md#panel-controller). Targeted
+  fixed tabs use `experimental_useFixedTabTarget(tab)` to read current-session
+  state and call `clear()` when returning to an untargeted state. The frontend
+  harness records every call in `experimental_panelCalls`, gates them with the
+  `experimental_panel` option, and seeds state with
   `experimental_fixedTabTarget`.
 - `experimental_NewThreadComposer` — bb's complete compose surface for
   CREATING a thread (the create-side counterpart to `ThreadChat`): prompt
@@ -219,10 +257,16 @@ className?, draftKey? }` — the `default*` props are SEEDS, not controlled
   render; changing any of them after mount re-seeds every selection
   (including ones the user touched), so switching between two saved records
   in one mounted composer reloads that record's values. `initialPrompt`
-  seeds the draft only while it is still empty; `layout` is `"contained"`
+  seeds the draft only while it is still empty, as a string or as
+  `ComposerInsertPart[]` (the same parts `useComposer().insert()` takes, so
+  path, attachment, and your own mentions arrive as pills; parts `insert()`
+  would reject leave the draft empty and log a warning); `layout` is `"contained"`
   (default) or `"document"` like `ThreadChat`; `focusRequest` is a
   change-detected nonce that focuses the editor; `draftKey` picks where the
-  draft persists (default: a key scoped to your plugin).
+  draft persists (default: a key scoped to your plugin). The project selector
+  offers the same "New project" entry as bb's main new-thread view; the
+  project it creates becomes this composer's selection without navigating
+  away.
 
   This component has no plugin composer-host binding. Composer customizations
   and `useComposer()` writes do not reach this composer instance.
@@ -278,7 +322,9 @@ className?, draftKey? }` — the `default*` props are SEEDS, not controlled
   `{ projectId, providerId, model, reasoningLevel, permissionMode,
 serviceTier?, sessionOptions?, executionInputSources, environment, input }`
   (`sessionOptions` only when the user changed an agent option the provider
-  declares). Hand it to
+  declares), plus `sendAt` for a scheduled send and `pluginSubmission` when a
+  plugin row such as Drafts' "Save draft" submitted with `experimental_data`;
+  keep both, or those rows turn into ordinary sends. Hand it to
   `useSdk().threads.spawn` from the frontend (or forward it verbatim to your
   backend rpc and `bb.sdk.threads.spawn` when the create needs server-side
   work), adding `sectionId` / `parentThreadId` / `title` / `visibility`

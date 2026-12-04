@@ -1,8 +1,10 @@
+import { openApplicationUrl } from "@/lib/shell/application-url";
 import {
   buildBridgeEventScript,
   parsePageToShellMessage,
   type BridgeResponse,
   type NativeScreen,
+  type PageCapability,
   type PageToShellMessage,
   type ShellToPageEvent,
 } from "@bb/mobile-bridge";
@@ -17,7 +19,9 @@ import { updateAppBadgeCount } from "@/notifications/AppBadgeSync";
 export interface ShellBridgeCallbacks {
   onReady(path: string): void;
   onPath(path: string): void;
+  onCapabilities(capabilities: readonly PageCapability[]): void;
   onOpenNative(screen: NativeScreen): void;
+  onSwitchServer(id: string): void;
 }
 
 export interface ShellBridge {
@@ -55,6 +59,9 @@ export function useShellBridge(
         case "title":
           callbacksRef.current.onPath(message.path);
           return;
+        case "capabilities":
+          callbacksRef.current.onCapabilities(message.capabilities);
+          return;
         case "haptic":
           haptic(message.kind);
           return;
@@ -64,12 +71,24 @@ export function useShellBridge(
         case "open-native":
           callbacksRef.current.onOpenNative(message.screen);
           return;
+        case "switch-server":
+          callbacksRef.current.onSwitchServer(message.id);
+          return;
         case "open-external": {
           if (!isExternallyOpenable(message.url)) return;
           await Linking.openURL(message.url).catch(() => undefined);
           return;
         }
         case "request": {
+          if (message.request.kind === "open-application") {
+            try {
+              await openApplicationUrl(message.request.payload.url);
+              respond(message.id, { ok: true, result: null });
+            } catch (error) {
+              respond(message.id, { ok: false, error: describeError(error) });
+            }
+            return;
+          }
           if (message.request.kind === "share") {
             const payload = buildBridgeSharePayload(
               Platform.OS,

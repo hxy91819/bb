@@ -1,3 +1,4 @@
+import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
 import { createServer, type Server } from "node:http";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -64,8 +65,11 @@ function createConnectFakeHost(options?: {
                 ? { id: REMOTE_HOST_ID, name: REMOTE_HOST_NAME }
                 : null;
           if (!host) {
-            throw Object.assign(new Error(`host ${hostId} not found`), {
+            throw new experimental_BbHttpError({
               status: 404,
+              code: null,
+              message: `host ${hostId} not found`,
+              body: null,
             });
           }
           return host as never;
@@ -2009,10 +2013,16 @@ describe("connect plugin", () => {
           suspendedAt: null,
           message: null,
           pendingLog: "",
-          teardown: { status: "removed", attempt: 0 },
+          teardown: {
+            status: "removed",
+            attempt: 0,
+            needsRecovery: false,
+            blockedByEnvironmentId: null,
+          },
         },
         maxPermissionMode: "full",
         lastSeenAt: null,
+        route: null,
         lastRejectedProtocolVersion: null,
         createdAt: 1,
         updatedAt: 2,
@@ -2363,6 +2373,49 @@ describe("connect plugin", () => {
     await expect(current.harness.callRpc("createMachineCode")).rejects.toThrow(
       "machine_limit",
     );
+  });
+
+  it("lookupMachineCode reports whether a phone redeemed the code", async () => {
+    const current = await loadPlugin();
+    const lookups: unknown[] = [];
+    account.route(
+      "api",
+      "POST",
+      "/api/connect/machine-code-lookup",
+      (request) => {
+        lookups.push(request.body);
+        return {
+          status: 200,
+          body: { consumed: true, machineId: "machine-1" },
+        };
+      },
+    );
+    await signIn(current);
+
+    await expect(
+      current.harness.callRpc("lookupMachineCode", { code: "ABCD-EFGH" }),
+    ).resolves.toEqual({ consumed: true, machineId: "machine-1" });
+    expect(lookups).toEqual([{ code: "ABCD-EFGH" }]);
+  });
+
+  it("lookupMachineCode reports not_paired without making a request", async () => {
+    const { harness } = await loadPlugin();
+    await expect(
+      harness.callRpc("lookupMachineCode", { code: "ABCD-EFGH" }),
+    ).rejects.toThrow("not_paired");
+    expect(account.fetches).toEqual([]);
+  });
+
+  it("lookupMachineCode maps a failed lookup to network", async () => {
+    const current = await loadPlugin();
+    account.route("api", "POST", "/api/connect/machine-code-lookup", () => ({
+      status: 500,
+      body: { error: "boom" },
+    }));
+    await signIn(current);
+    await expect(
+      current.harness.callRpc("lookupMachineCode", { code: "ABCD-EFGH" }),
+    ).rejects.toThrow("network");
   });
 
   it("revokeMachine posts through bb account", async () => {

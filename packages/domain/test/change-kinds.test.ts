@@ -41,15 +41,15 @@ const maximalThreadMetadata: ThreadChangeMetadata = {
   projectId: "proj_1",
   statusChange: {
     status: "active",
-    runtime: { displayStatus: "active" },
+    runtime: { displayStatus: "active", failure: null },
     activity: {
       activeBackgroundAgentCount: 1,
       activeBackgroundCommandCount: 1,
-      activeGoalCount: 1,
       activePlanModeCount: 1,
       activeWorkflowCount: 1,
     },
     latestAttentionAt: 1_000,
+    statusChangedAt: 2_000,
     updatedAt: 2_000,
   },
 };
@@ -85,7 +85,6 @@ const maximalChangedMessages: ChangedMessage[] = [
     entity: "system",
     changes: [...SYSTEM_CHANGE_KINDS],
   },
-  { type: "changed", entity: "tags", tags: ["ui-preferences"] },
   {
     type: "changed",
     entity: "plugin",
@@ -136,11 +135,11 @@ describe("lenient changed-message schema parity", () => {
           activity: {
             activeBackgroundAgentCount: 0,
             activeBackgroundCommandCount: 0,
-            activeGoalCount: 0,
             activePlanModeCount: 0,
             activeWorkflowCount: 0,
           },
           latestAttentionAt: 1_000,
+          statusChangedAt: 2_000,
           updatedAt: 2_000,
         },
       },

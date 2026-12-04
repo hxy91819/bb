@@ -10,7 +10,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Provider, createStore } from "jotai";
 import { mobileRecentsCollapsedThreadIdsAtom } from "./mobile-recents-collapse";
 import { MemoryRouter } from "react-router-dom";
@@ -22,6 +22,7 @@ import { RootComposeMobileRecents } from "./RootComposeMobileRecents";
 import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 import { CORE_THREAD_ACTIONS } from "@/lib/thread-actions/core-thread-actions";
 import { ThreadActionCollectors } from "@/lib/thread-actions/thread-action-registry";
+import { holdSidebarThreads } from "@/test/fixtures/related-threads";
 
 const threadActions = vi.hoisted(() => ({
   requestArchive: vi.fn(),
@@ -67,13 +68,20 @@ const personalProvider: SystemEnvironmentProvider = {
 function TestProviders({
   children,
   store = createStore(),
+  threads = [],
 }: {
   children: ReactNode;
   store?: ReturnType<typeof createStore>;
+  threads?: readonly ThreadListEntry[];
 }) {
+  const [queryClient] = useState(() => {
+    const client = new QueryClient();
+    holdSidebarThreads(client, threads);
+    return client;
+  });
   return (
     <Provider store={store}>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <MemoryRouter>
           <ThreadActionCollectors
             coreRegistrations={CORE_THREAD_ACTIONS}
@@ -88,7 +96,7 @@ function TestProviders({
 
 function storeWithCollapsedThreads(threadIds: string[]) {
   const store = createStore();
-  store.set(mobileRecentsCollapsedThreadIdsAtom, threadIds);
+  void store.set(mobileRecentsCollapsedThreadIdsAtom, threadIds);
   return store;
 }
 
@@ -108,7 +116,6 @@ function makeThread(overrides: Partial<ThreadListEntry> = {}): ThreadListEntry {
       activeBackgroundAgentCount: 0,
       activeBackgroundCommandCount: 0,
       activePlanModeCount: 1,
-      activeGoalCount: 1,
     },
     runtime: {
       displayStatus: "active",
@@ -122,7 +129,6 @@ const IDLE_ACTIVITY: ThreadListEntry["activity"] = {
   activeBackgroundAgentCount: 0,
   activeBackgroundCommandCount: 0,
   activePlanModeCount: 0,
-  activeGoalCount: 0,
 };
 
 function makeIdleThread(
@@ -386,7 +392,6 @@ describe("mobile recent thread rows", () => {
                 activeBackgroundAgentCount: 0,
                 activeBackgroundCommandCount: 0,
                 activePlanModeCount: 0,
-                activeGoalCount: 0,
               },
             }),
           ]}
@@ -415,7 +420,6 @@ describe("mobile recent thread rows", () => {
                 activeBackgroundAgentCount: 0,
                 activeBackgroundCommandCount: 0,
                 activePlanModeCount: 0,
-                activeGoalCount: 0,
               },
             }),
           ]}
@@ -451,7 +455,6 @@ describe("mobile recent thread rows", () => {
                   activeBackgroundAgentCount: 0,
                   activeBackgroundCommandCount: 0,
                   activePlanModeCount: 0,
-                  activeGoalCount: 0,
                 },
               }),
             ]}
@@ -484,7 +487,6 @@ describe("mobile recent thread rows", () => {
                 activeBackgroundAgentCount: 0,
                 activeBackgroundCommandCount: 0,
                 activePlanModeCount: 0,
-                activeGoalCount: 0,
               },
             }),
           ]}
@@ -505,7 +507,7 @@ describe("RootComposeMobileRecents", () => {
     vi.useFakeTimers();
     const thread = makeThread();
     render(
-      <TestProviders>
+      <TestProviders threads={[thread]}>
         <CompactViewportOverrideProvider isCompactViewport>
           <RootComposeMobileRecents
             highlightedThreadId={null}
@@ -525,12 +527,16 @@ describe("RootComposeMobileRecents", () => {
       clientX: 100,
       clientY: 100,
     });
-    act(() => vi.advanceTimersByTime(700));
+    act(() => {
+      vi.advanceTimersByTime(700);
+    });
     fireEvent.pointerUp(link, { pointerId: 1, pointerType: "touch" });
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     fireEvent(link, click);
     expect(click.defaultPrevented).toBe(true);
-    act(() => vi.advanceTimersByTime(500));
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
     const pin = screen.getByRole("menuitem", { name: "Pin" });
     fireEvent.pointerDown(pin, { pointerType: "touch" });
     fireEvent.click(pin);
@@ -604,7 +610,6 @@ describe("RootComposeMobileRecents", () => {
                 activeBackgroundAgentCount: 0,
                 activeBackgroundCommandCount: 0,
                 activePlanModeCount: 0,
-                activeGoalCount: 0,
               },
               runtime: {
                 displayStatus: "idle",

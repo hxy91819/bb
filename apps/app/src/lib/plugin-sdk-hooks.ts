@@ -1,5 +1,8 @@
 import { experimental_PluginRpcCallError } from "@get-bb/plugin-sdk";
-import { createRpcQueryHooks } from "@get-bb/plugin-sdk/internal/rpc-query-host";
+import {
+  createRpcQueryHooks,
+  type RpcQueryHost,
+} from "@get-bb/plugin-sdk/internal/rpc-query-host";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
   useCallback,
@@ -10,9 +13,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import type {
-  BbContext,
   ComposerView,
   PluginComposerApi,
   PluginComposerScope,
@@ -22,9 +28,9 @@ import type {
   PluginRpcClient,
   PluginEnvironmentProvider,
   PluginEnvironmentProvidersState,
-  PluginProvidersState,
   PluginSettingsState,
-  ExperimentalAppPanel,
+  ExperimentalPanelController,
+  ExperimentalPanelTabs,
   ExperimentalFixedTabTargetState,
   ExperimentalPluginFixedTabReference,
   JsonValue,
@@ -38,8 +44,14 @@ import {
   composerScopeIdentity,
   useOptionalPluginComposerView,
   usePluginComposerHost,
+  usePluginComposerHostDraft,
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
+import {
+  getActiveComposer,
+  subscribeActiveComposer,
+} from "@/lib/active-composer";
+import { activeComposerHandle } from "@/lib/active-composer-handle";
 import {
   getComposerEditorBridges,
   subscribeComposerEditorBridges,
@@ -51,7 +63,7 @@ import {
   listedComposerHandles,
   type ComposerSource,
 } from "@/lib/plugin-composer-handle";
-import { useSystemProviders } from "@/hooks/queries/system-queries";
+import { useThread } from "@/hooks/queries/thread-queries";
 import { useSystemEnvironmentProviders } from "@/hooks/queries/environment-provider-queries";
 import { requestComposerFocus } from "@/lib/composer-focus-requests";
 import { setComposerTextEffect } from "@/lib/composer-text-effects";
@@ -69,15 +81,16 @@ import { wsManager } from "@/lib/ws";
 import { pluginSdkSettingsQueryKey } from "@/hooks/queries/query-keys";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
 import {
+  createPluginPanelController,
+  withRetiredAppPanelMembers,
+} from "@/lib/plugin-panel-controller";
+import {
   getThreadFixedTabOwnerId,
   getPluginFixedTabOwnerId,
   useAppFixedTabTarget,
 } from "@/lib/app-fixed-tab-navigation";
-export {
-  isAutomationEditRoutePath,
-  useSdk,
-  useBbNavigate,
-} from "./plugin-navigation-hooks";
+export { useSdk, useBbNavigate } from "./plugin-navigation-hooks";
+export { usePluginCanOpenFileExternally } from "./plugin-file-open-hooks";
 type FetchLike = (
   input: string,
   init?: RequestInit,
@@ -273,23 +286,6 @@ export function useSettings(): PluginSettingsState {
   };
 }
 
-const EMPTY_PROVIDERS: readonly never[] = [];
-
-export function useProviders(): PluginProvidersState {
-  const query = useSystemProviders();
-  const providers = query.data;
-  return useMemo<PluginProvidersState>(
-    () =>
-      providers === undefined
-        ? {
-            status: query.isError ? "error" : "loading",
-            providers: EMPTY_PROVIDERS,
-          }
-        : { status: "ready", providers },
-    [providers, query.isError],
-  );
-}
-
 const EMPTY_ENVIRONMENT_PROVIDERS: readonly PluginEnvironmentProvider[] = [];
 
 export function useEnvironmentProviders(): PluginEnvironmentProvidersState {
@@ -314,71 +310,15 @@ export function useEnvironmentProviders(): PluginEnvironmentProvidersState {
   );
 }
 
-export function useBbContext(): BbContext {
-  const { projectId, threadId } = useRouteState();
-  return useMemo(
-    () => ({ projectId: projectId ?? null, threadId: threadId ?? null }),
-    [projectId, threadId],
-  );
-}
-
-function useExperimentalAppPanel(): ExperimentalAppPanel {
+function useExperimentalAppPanel(): ExperimentalPanelController {
   const pluginId = usePluginId();
-  const appNavigation = useAppNavigationHost();
-  const experimental_openTab = useCallback<
-    ExperimentalAppPanel["experimental_openTab"]
-  >(
-    (options) =>
-      appNavigation.openTab({
-        surface: options.surface,
-        tab: {
-          ownerId:
-            options.tab.context.kind === "thread"
-              ? getThreadFixedTabOwnerId(pluginId)
-              : getPluginFixedTabOwnerId(pluginId, options.tab.context.panelId),
-          tabId: options.tab.id,
-        },
-        availability: options.tab.availability,
-        ...("params" in options && options.params !== undefined
-          ? { params: options.params }
-          : {}),
-        ...("title" in options && options.title !== undefined
-          ? { title: options.title }
-          : {}),
-        ...("target" in options && options.target !== undefined
-          ? { target: options.target }
-          : {}),
-      }),
-    [appNavigation, pluginId],
-  );
-  const openFixedTab = useCallback<ExperimentalAppPanel["openFixedTab"]>(
-    (options) => {
-      if (options.tab.panelId === undefined) {
-        if (options.target !== undefined) return false;
-        return experimental_openTab({
-          surface: options.surface,
-          tab: {
-            id: options.tab.id,
-            context: { kind: "thread" },
-            availability: "fixed",
-          },
-        });
-      }
-      return experimental_openTab({
-        surface: options.surface,
-        tab: {
-          id: options.tab.id,
-          context: { kind: "nav-panel", panelId: options.tab.panelId },
-          availability: "fixed",
-        },
-        ...(options.target === undefined ? {} : { target: options.target }),
-      });
-    },
-    [experimental_openTab],
-  );
+  const { panel } = useAppNavigationHost();
   return useMemo(
-    () => ({ openFixedTab, experimental_openTab }),
-    [openFixedTab, experimental_openTab],
+    () =>
+      withRetiredAppPanelMembers(
+        createPluginPanelController(pluginId, () => panel),
+      ),
+    [panel, pluginId],
   );
 }
 
@@ -389,10 +329,11 @@ function useExperimentalFixedTabTarget<Target extends JsonValue>(
 ): ExperimentalFixedTabTargetState<Target> | null {
   const pluginId = usePluginId();
   const state = useAppFixedTabTarget(
-    getPluginFixedTabOwnerId(
-      pluginId,
-      "context" in tab ? tab.context.panelId : tab.panelId,
-    ),
+    !("context" in tab)
+      ? getPluginFixedTabOwnerId(pluginId, tab.panelId)
+      : tab.context.kind === "thread"
+        ? getThreadFixedTabOwnerId(pluginId)
+        : getPluginFixedTabOwnerId(pluginId, tab.context.panelId),
     tab.id,
   );
   if (state === null || tab.experimental_target === undefined) return null;
@@ -408,9 +349,19 @@ function useExperimentalFixedTabTarget<Target extends JsonValue>(
   };
 }
 
+function useExperimentalPanelTabs(): ExperimentalPanelTabs {
+  const { panel } = useAppNavigationHost();
+  return useSyncExternalStore(
+    panel.subscribeTabs,
+    panel.getTabs,
+    panel.getTabs,
+  );
+}
+
 export {
   useExperimentalAppPanel as experimental_useAppPanel,
   useExperimentalFixedTabTarget as experimental_useFixedTabTarget,
+  useExperimentalPanelTabs as experimental_usePanelTabs,
 };
 
 function createComposerScopeOwnership(scopeKey: string) {
@@ -430,6 +381,65 @@ function createComposerScopeOwnership(scopeKey: string) {
 }
 
 let composerVisualOwnerSequence = 0;
+
+interface ComposerReadTracking {
+  draft: boolean;
+  selection: boolean;
+}
+
+function createComposerReadTracking(): ComposerReadTracking {
+  return { draft: false, selection: false };
+}
+
+function trackComposerReads(
+  handle: PluginComposerApi,
+  tracking: ComposerReadTracking,
+): PluginComposerApi {
+  return new Proxy(handle, {
+    get(target, property, receiver) {
+      if (
+        property === "text" ||
+        property === "draft" ||
+        property === "isEmpty" ||
+        property === "attachmentCount"
+      ) {
+        tracking.draft = true;
+      }
+      if (property === "selection") {
+        tracking.selection = true;
+      }
+      return Reflect.get(target, property, receiver);
+    },
+  });
+}
+
+interface ComposerSubmissionSubscriptions {
+  add(unsubscribe: () => void): void;
+  delete(unsubscribe: () => void): void;
+  unsubscribeAll(): void;
+}
+
+function createComposerSubmissionSubscriptions(): ComposerSubmissionSubscriptions {
+  const unsubscribes = new Set<() => void>();
+  return {
+    add(unsubscribe) {
+      unsubscribes.add(unsubscribe);
+    },
+    delete(unsubscribe) {
+      unsubscribes.delete(unsubscribe);
+    },
+    unsubscribeAll() {
+      for (const unsubscribe of unsubscribes) unsubscribe();
+      unsubscribes.clear();
+    },
+  };
+}
+
+function nextComposerVisualOwnerOrder(): number {
+  const order = composerVisualOwnerSequence;
+  composerVisualOwnerSequence += 1;
+  return order;
+}
 
 type ComposerInputLockListener = () => void;
 type ComposerInputLockOwner = string | symbol;
@@ -516,6 +526,23 @@ function useComposerDraftSource(
   );
 }
 
+function useFallbackComposerScope(
+  hostScope: PluginComposerScope | undefined,
+): PluginComposerScope {
+  const { projectId, threadId } = useRouteState();
+  const { data: routeThread } = useThread(threadId ?? "", {
+    enabled: hostScope === undefined,
+  });
+  const environmentId = routeThread?.environmentId ?? null;
+  return useMemo(() => {
+    if (hostScope !== undefined) return hostScope;
+    if (threadId === undefined || projectId === undefined) {
+      return { kind: "new-thread", projectId: projectId ?? null };
+    }
+    return { kind: "thread", threadId, projectId, environmentId };
+  }, [environmentId, hostScope, projectId, threadId]);
+}
+
 export function useComposerView(): ComposerView {
   const providedView = useOptionalPluginComposerView();
   const composerHost = usePluginComposerHost();
@@ -532,13 +559,12 @@ export function useComposerView(): ComposerView {
   const draft = usePromptDraftSnapshot(
     providedView === undefined ? draftSource : NO_COMPOSER_DRAFT_SOURCE,
   );
+  const scope = useFallbackComposerScope(
+    providedView?.scope ?? composerHost?.scope,
+  );
   const fallback = useMemo<ComposerView>(
     () => ({
-      scope:
-        composerHost?.scope ??
-        (threadId !== undefined
-          ? { kind: "thread", threadId }
-          : { kind: "new-thread", projectId: projectId ?? null }),
+      scope,
       layout: "expanded",
       draft: {
         text: draft.text,
@@ -547,7 +573,7 @@ export function useComposerView(): ComposerView {
       },
       run: { isRunning: false, isSubmitting: false },
     }),
-    [composerHost?.scope, draft, projectId, threadId],
+    [draft, scope],
   );
   return providedView ?? fallback;
 }
@@ -556,8 +582,7 @@ export function useComposer(): PluginComposerApi {
   const pluginId = usePluginId();
   const slotOwnershipRegistry = useContext(PluginSlotOwnershipContext);
   const composerHost = usePluginComposerHost();
-  const tracksDraft = useRef(false);
-  const tracksSelection = useRef(false);
+  const [readTracking] = useState(createComposerReadTracking);
   const { projectId, threadId } = useRouteState();
   const routeScope: PromptDraftScope = useMemo(
     () =>
@@ -571,9 +596,9 @@ export function useComposer(): PluginComposerApi {
   const subscribeToReadDraft = useCallback(
     (onChange: () => void) =>
       draftSource.subscribe(() => {
-        if (tracksDraft.current) onChange();
+        if (readTracking.draft) onChange();
       }),
-    [draftSource],
+    [draftSource, readTracking],
   );
   useSyncExternalStore(
     subscribeToReadDraft,
@@ -586,9 +611,9 @@ export function useComposer(): PluginComposerApi {
       subscribeSelection === undefined
         ? subscribeToNoComposerSelection()
         : subscribeSelection(() => {
-            if (tracksSelection.current) onChange();
+            if (readTracking.selection) onChange();
           }),
-    [subscribeSelection],
+    [readTracking, subscribeSelection],
   );
   const selectionSnapshot = useCallback(
     () => composerHost?.getSelection?.() ?? null,
@@ -602,15 +627,7 @@ export function useComposer(): PluginComposerApi {
   const textEffectKey = composerHost?.textEffectKey ?? routeDraft.storageKey;
   useComposerEditorBridge(textEffectKey);
 
-  const composerScope = composerHost?.scope;
-  const scope: PluginComposerScope = useMemo(
-    () =>
-      composerScope ??
-      (threadId !== undefined
-        ? { kind: "thread", threadId }
-        : { kind: "new-thread", projectId: projectId ?? null }),
-    [composerScope, projectId, threadId],
-  );
+  const scope = useFallbackComposerScope(composerHost?.scope);
   const scopeOwnershipKey = [
     pluginId,
     composerScopeIdentity(scope),
@@ -623,7 +640,7 @@ export function useComposer(): PluginComposerApi {
   const { visualStateOwner, visualStateOwnerOrder } = useMemo(
     () => ({
       visualStateOwner: Symbol(`${pluginId}:${scopeOwnershipKey}`),
-      visualStateOwnerOrder: composerVisualOwnerSequence++,
+      visualStateOwnerOrder: nextComposerVisualOwnerOrder(),
     }),
     [pluginId, scopeOwnershipKey],
   );
@@ -683,24 +700,23 @@ export function useComposer(): PluginComposerApi {
     visualStateOwner,
   ]);
 
-  const submissionSubscriptions = useRef(new Set<() => void>());
+  const [submissionSubscriptions] = useState(
+    createComposerSubmissionSubscriptions,
+  );
   useEffect(
-    () => () => {
-      for (const unsubscribe of submissionSubscriptions.current) unsubscribe();
-      submissionSubscriptions.current.clear();
-    },
-    [],
+    () => () => submissionSubscriptions.unsubscribeAll(),
+    [submissionSubscriptions],
   );
   const onSubmitted = useCallback(
     (listener: () => void) => {
       const unsubscribe = subscribeComposerSubmitted(scope, listener);
-      submissionSubscriptions.current.add(unsubscribe);
+      submissionSubscriptions.add(unsubscribe);
       return () => {
         unsubscribe();
-        submissionSubscriptions.current.delete(unsubscribe);
+        submissionSubscriptions.delete(unsubscribe);
       };
     },
-    [scope],
+    [scope, submissionSubscriptions],
   );
 
   const source = useMemo<ComposerSource>(
@@ -739,24 +755,8 @@ export function useComposer(): PluginComposerApi {
   }
   currentBinding.update(controller);
   return useMemo(
-    () =>
-      new Proxy(currentBinding.handle, {
-        get(target, property, receiver) {
-          if (
-            property === "text" ||
-            property === "draft" ||
-            property === "isEmpty" ||
-            property === "attachmentCount"
-          ) {
-            tracksDraft.current = true;
-          }
-          if (property === "selection") {
-            tracksSelection.current = true;
-          }
-          return Reflect.get(target, property, receiver);
-        },
-      }),
-    [currentBinding],
+    () => trackComposerReads(currentBinding.handle, readTracking),
+    [currentBinding, readTracking],
   );
 }
 
@@ -818,43 +818,63 @@ export function useComposers(): readonly PluginComposerApi[] {
   );
 }
 
+export function useActiveComposer(): PluginComposerApi | null {
+  const pluginId = usePluginId();
+  const active = useSyncExternalStore(
+    subscribeActiveComposer,
+    getActiveComposer,
+    getActiveComposer,
+  );
+  const host = active?.host ?? null;
+  usePluginComposerHostDraft(host);
+  return useMemo(() => activeComposerHandle(pluginId, host), [host, pluginId]);
+}
+
+const rpcQueryHosts = new WeakMap<
+  QueryClient,
+  Map<string | null, RpcQueryHost>
+>();
+
+function rpcQueryHostFor(
+  pluginId: string | null,
+  queryClient: QueryClient,
+): RpcQueryHost {
+  let hosts = rpcQueryHosts.get(queryClient);
+  if (hosts === undefined) {
+    hosts = new Map();
+    rpcQueryHosts.set(queryClient, hosts);
+  }
+  const cached = hosts.get(pluginId);
+  if (cached !== undefined) return cached;
+  const host: RpcQueryHost = {
+    pluginId,
+    queryClient,
+    call: (id, method, input) => callPluginRpc(fetch, id, method, input),
+    watch: (id, method, read) => {
+      const target = {
+        kind: "plugin-read",
+        pluginId: id,
+        method,
+        read,
+      } as const;
+      wsManager.subscribe(target);
+      return () => wsManager.unsubscribe(target);
+    },
+    subscribe: (id) => {
+      const target = { kind: "plugin", pluginId: id } as const;
+      wsManager.subscribe(target);
+      return () => wsManager.unsubscribe(target);
+    },
+  };
+  hosts.set(pluginId, host);
+  return host;
+}
+
 export const {
   experimental_useRpcQuery,
   experimental_useRpcKeyedQuery,
   experimental_useRpcMutation,
   experimental_useRpcRefresh,
-} = createRpcQueryHooks(() => {
-  const pluginId = useContext(PluginContext);
-  const queryClient = useQueryClient();
-  return useMemo(
-    () => ({
-      pluginId,
-      queryClient,
-      call: (
-        id: string,
-        method: string,
-        input: import("@bb/domain").JsonValue,
-      ) => callPluginRpc(fetch, id, method, input),
-      watch: (
-        id: string,
-        method: string,
-        read: { input: import("@bb/domain").JsonValue } | { key: string },
-      ) => {
-        const target = {
-          kind: "plugin-read",
-          pluginId: id,
-          method,
-          read,
-        } as const;
-        wsManager.subscribe(target);
-        return () => wsManager.unsubscribe(target);
-      },
-      subscribe: (id: string) => {
-        const target = { kind: "plugin", pluginId: id } as const;
-        wsManager.subscribe(target);
-        return () => wsManager.unsubscribe(target);
-      },
-    }),
-    [pluginId, queryClient],
-  );
-});
+} = createRpcQueryHooks(() =>
+  rpcQueryHostFor(useContext(PluginContext), useQueryClient()),
+);

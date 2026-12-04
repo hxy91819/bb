@@ -30,7 +30,11 @@ export async function resolveServerMoveMode(
   plugins: ServerMoveModePlugins,
 ): Promise<ServerMoveModeResolution> {
   const access = await serverAccessStatus(deps);
-  if (access.defaultProviderId !== CONNECT_SERVER_ACCESS_PROVIDER_ID) {
+  if (
+    !access.providers.some(
+      (provider) => provider.id === CONNECT_SERVER_ACCESS_PROVIDER_ID,
+    )
+  ) {
     return { mode: "direct" };
   }
   const connectPlugin = plugins
@@ -47,11 +51,12 @@ export async function resolveServerMoveMode(
     };
   }
   const result = await plugins.invokeRpcHandler(
-    connectPlugin.id,
+    handler.owner,
     "status",
     handler.value,
     null,
     { kind: "client" },
+    null,
   );
   if (!result.ok) {
     return { mode: "unavailable", message: result.error.message };

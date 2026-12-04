@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { makeActionContext, makePanelController } from "../fixtures.js";
 import { useEffect, useState } from "react";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,6 +111,12 @@ const taskDetailsTab = {
   },
 } satisfies ExperimentalPluginFixedTabReference<TestTaskTarget>;
 
+const taskDetailsTabReference = {
+  id: "details",
+  context: { kind: "nav-panel", panelId: "tasks" },
+  availability: "fixed",
+} as const;
+
 function FixedTabProbe() {
   const panel = experimental_useAppPanel();
   const targetState = experimental_useFixedTabTarget(taskDetailsTab);
@@ -118,9 +125,8 @@ function FixedTabProbe() {
       <button
         type="button"
         onClick={() =>
-          panel.openFixedTab({
-            surface: { kind: "current" },
-            tab: taskDetailsTab,
+          panel.openTab({
+            tab: taskDetailsTabReference,
             target: { kind: "task", taskId: "TASK-42" },
           })
         }
@@ -129,12 +135,7 @@ function FixedTabProbe() {
       </button>
       <button
         type="button"
-        onClick={() =>
-          panel.openFixedTab({
-            surface: { kind: "current" },
-            tab: taskDetailsTab,
-          })
-        }
+        onClick={() => panel.openTab({ tab: taskDetailsTabReference })}
       >
         Select details
       </button>
@@ -473,15 +474,17 @@ function ThreadChatPage({ subPath }: PluginNavPanelProps) {
       focusRequest={2}
       className="demo-chat"
       leadingContent={<div>Replying to something earlier</div>}
-      messageActions={[
+      experimental_messageActions={[
         {
           id: "send-to-main",
           title: "Send to main thread",
           icon: "ArrowTurnBackward",
-          roles: ["assistant"],
-          run: (message) => {
-            messageActionRuns.push(message);
-          },
+          experimental_item: ({ message }) => ({
+            label: "Send to main thread",
+            run: () => {
+              messageActionRuns.push(message);
+            },
+          }),
         },
       ]}
     />
@@ -568,6 +571,40 @@ describe("loadPluginApp", () => {
         }),
       ),
     ).rejects.toThrow('slots.experimental_appOverlay: duplicate id "office"');
+  });
+
+  it("captures and validates setup guide section registrations", async () => {
+    function Section() {
+      return <li>section</li>;
+    }
+    const captured = await loadPluginApp(
+      definePluginApp((builder) => {
+        builder.slots.internal_DO_NOT_USE_setupGuideSection({
+          id: "connect",
+          component: Section,
+        });
+      }),
+    );
+
+    expect(captured.setupGuideSections).toEqual([
+      { id: "connect", component: Section },
+    ]);
+    await expect(
+      loadPluginApp(
+        definePluginApp((builder) => {
+          builder.slots.internal_DO_NOT_USE_setupGuideSection({
+            id: "connect",
+            component: Section,
+          });
+          builder.slots.internal_DO_NOT_USE_setupGuideSection({
+            id: "connect",
+            component: Section,
+          });
+        }),
+      ),
+    ).rejects.toThrow(
+      'slots.internal_DO_NOT_USE_setupGuideSection: duplicate id "connect"',
+    );
   });
 
   it("captures and validates New thread panel action registrations", async () => {
@@ -1314,15 +1351,12 @@ describe("loadPluginApp", () => {
     await expect(
       loadPluginApp(
         definePluginApp((builder) => {
-          builder.slots.messageAction({
-            id: "no-run",
-            title: "No run",
-            // @ts-expect-error deliberately invalid: run is required
-            run: undefined,
-          });
+          builder.slots.messageAction({ id: "no-run", title: "No run" });
         }),
       ),
-    ).rejects.toThrow('slots.messageAction: "run" must be a function');
+    ).rejects.toThrow(
+      'slots.messageAction: needs "experimental_item" and/or "experimental_selectionItem", or "run" alone',
+    );
     await expect(
       loadPluginApp(
         definePluginApp((builder) => {
@@ -1339,6 +1373,51 @@ describe("loadPluginApp", () => {
         }),
       ),
     ).rejects.toThrow('slots.messageAction: duplicate id "dup"');
+  });
+
+  it("validates message metadata components and placement", async () => {
+    const component = () => null;
+    const captured = await loadPluginApp(
+      definePluginApp((builder) => {
+        builder.slots.experimental_messageMetadata({
+          id: "timestamp",
+          placement: "above",
+          component,
+        });
+      }),
+    );
+    expect(captured.messageMetadata[0]?.placement).toBe("above");
+
+    await expect(
+      loadPluginApp(
+        definePluginApp((builder) => {
+          builder.slots.experimental_messageMetadata({
+            id: "bad-placement",
+            placement: "outside" as never,
+            component,
+          });
+        }),
+      ),
+    ).rejects.toThrow('"placement" must be "above" or "actionRow"');
+
+    await expect(
+      loadPluginApp(
+        definePluginApp((builder) => {
+          builder.slots.experimental_messageMetadata({
+            id: "bad",
+            component: undefined as never,
+          });
+        }),
+      ),
+    ).rejects.toThrow('"component" must be a React component');
+    await expect(
+      loadPluginApp(
+        definePluginApp((builder) => {
+          builder.slots.experimental_messageMetadata({ id: "dup", component });
+          builder.slots.experimental_messageMetadata({ id: "dup", component });
+        }),
+      ),
+    ).rejects.toThrow('slots.experimental_messageMetadata: duplicate id "dup"');
   });
 
   it("collects separate provider kinds and the legacy all-kinds registration", async () => {
@@ -1391,13 +1470,13 @@ describe("loadPluginApp", () => {
       definePluginApp((builder) => {
         builder.slots.experimental_providerIcon({
           providerKind: "agent",
-          providerId: "acp-cursor",
+          providerId: "acp-grok",
           icon: () => null,
         });
       }),
     );
     expect(captured.providerIcons).toHaveLength(1);
-    expect(captured.providerIcons[0]?.providerId).toBe("acp-cursor");
+    expect(captured.providerIcons[0]?.providerId).toBe("acp-grok");
     await expect(
       loadPluginApp(
         definePluginApp((builder) => {
@@ -1431,10 +1510,14 @@ describe("loadPluginApp", () => {
     );
   });
 
-  it("invokes a captured messageAction run with a plugin-authored context", () => {
-    const openPanel = (options: { actionId: string }) =>
-      options.actionId === "panel";
-    app.messageActions[0]!.run({
+  it("invokes a captured messageAction run with a plugin-authored context", async () => {
+    const panel = makePanelController({
+      openTab: () => true,
+      toggleTab: () => true,
+      close: () => true,
+    });
+    await app.messageActions[0]!.run!({
+      ...makeActionContext({ panel }),
       threadId: "thr_main",
       message: {
         id: "msg_1",
@@ -1443,9 +1526,11 @@ describe("loadPluginApp", () => {
         text: "An answer.",
         sourceSeqEnd: 12,
         experimental_messageSeq: 12,
+        experimental_settled: true,
+        experimental_attachments: [],
+        experimental_imageUrls: [],
       },
       selectedText: "answer",
-      openPanel,
       composer: null,
     });
     expect(messageActionRuns).toHaveLength(1);
@@ -1453,6 +1538,38 @@ describe("loadPluginApp", () => {
       threadId: "thr_main",
       selectedText: "answer",
     });
+  });
+
+  it("records the default members of a hand-built action context and names unstubbed sdk calls", async () => {
+    const context = makeActionContext();
+
+    await context.threadRequests.requestArchive(["thr_a", "thr_b"]);
+    await context.threadRequests.requestDelete(["thr_c"]);
+    expect(context.navigate.openUrl("https://example.com")).toBe(false);
+    expect(
+      context.navigate.experimental_threadHref("thr_a", { messageSeq: 4 }),
+    ).toBe("/threads/thr_a#msg=4");
+    expect(
+      context.navigate.experimental_settingsHref({ section: "appearance" }),
+    ).toBe("/settings/appearance");
+    await expect(
+      context.sdk.threads.get({ threadId: "thr_a" }),
+    ).rejects.toThrow("sdk.threads.get is not stubbed");
+
+    expect(context.calls).toEqual([
+      { member: "threadRequests.requestArchive", args: [["thr_a", "thr_b"]] },
+      { member: "threadRequests.requestDelete", args: [["thr_c"]] },
+      { member: "navigate.openUrl", args: ["https://example.com"] },
+      {
+        member: "navigate.experimental_threadHref",
+        args: ["thr_a", { messageSeq: 4 }],
+      },
+      {
+        member: "navigate.experimental_settingsHref",
+        args: [{ section: "appearance" }],
+      },
+      { member: "sdk.threads.get", args: [{ threadId: "thr_a" }] },
+    ]);
   });
 
   it("renders the ThreadChat stub with recorded props inside a slot", () => {
@@ -1467,15 +1584,17 @@ describe("loadPluginApp", () => {
     expect(stub.className).toBe("demo-chat");
   });
 
-  it("renders leadingContent and drives messageActions through the stub", () => {
+  it("renders leadingContent and drives experimental_messageActions through the stub", () => {
     const chatPanel = app.navPanels.find((panel) => panel.id === "chat")!;
     const slot = renderSlot(chatPanel, { subPath: "thr_42" });
     expect(
       slot.getByTestId("bb-thread-chat-leading-content").textContent,
     ).toContain("Replying to something earlier");
 
-    const action = slot.getByTestId("bb-thread-chat-action-send-to-main");
-    expect(action.getAttribute("data-roles")).toBe("assistant");
+    const action = slot.getByTestId(
+      "bb-thread-chat-experimental-action-send-to-main",
+    );
+    expect(action.textContent).toBe("Send to main thread");
     fireEvent.click(action);
     expect(messageActionRuns).toEqual([
       {
@@ -1485,6 +1604,9 @@ describe("loadPluginApp", () => {
         text: "test message text",
         sourceSeqEnd: 1,
         experimental_messageSeq: 1,
+        experimental_settled: true,
+        experimental_attachments: [],
+        experimental_imageUrls: [],
       },
     ]);
   });
@@ -1652,12 +1774,55 @@ describe("renderSlot", () => {
     ]);
   });
 
-  it("records fixed-tab opens and retains target state until the owner clears it", () => {
+  it("rejects the message seqs and settings sections bb rejects, and records only valid opens", () => {
+    let navigate: ReturnType<typeof useBbNavigate> | null = null;
+    const slot = renderSlot(
+      {
+        component: () => {
+          navigate = useBbNavigate();
+          return null;
+        },
+      },
+      {},
+    );
+    const nav = (): ReturnType<typeof useBbNavigate> => {
+      if (navigate === null) throw new Error("navigate probe did not render");
+      return navigate;
+    };
+    const section = JSON.parse('"billing"') as "general";
+    expect(() => nav().toThread("thr_1", { messageSeq: -1 })).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      nav().experimental_threadHref("thr_1", { messageSeq: 1.5 }),
+    ).toThrow(RangeError);
+    expect(() => nav().experimental_toSettings({ section })).toThrow(
+      RangeError,
+    );
+    expect(() => nav().experimental_settingsHref({ section })).toThrow(
+      RangeError,
+    );
+    nav().toThread("thr_1", { messageSeq: 3 });
+    nav().experimental_toSettings({ section: "appearance" });
+    expect(nav().experimental_threadHref("thr_1", { messageSeq: 3 })).toBe(
+      "/threads/thr_1#msg=3",
+    );
+    expect(slot.inspection.navigateCalls).toEqual([
+      {
+        method: "toThread",
+        threadId: "thr_1",
+        options: { messageSeq: 3 },
+      },
+      { method: "experimental_toSettings", target: { section: "appearance" } },
+    ]);
+  });
+
+  it("records panel calls and retains target state until the owner clears it", () => {
     const slot = renderSlot(
       { component: FixedTabProbe },
       {},
       {
-        experimental_openFixedTab: () => true,
+        experimental_panel: { openTab: () => true },
         experimental_fixedTabTarget: {
           panelId: "tasks",
           tabId: "details",
@@ -1673,19 +1838,74 @@ describe("renderSlot", () => {
     expect(slot.getByRole("button", { name: "Clear TASK-42" })).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Select details" }));
     expect(slot.getByRole("button", { name: "Clear TASK-42" })).toBeTruthy();
-    expect(slot.inspection.experimental_fixedTabOpenCalls).toEqual([
+    expect(slot.inspection.experimental_panelCalls).toEqual([
       {
-        surface: { kind: "current" },
-        panelId: "tasks",
-        tabId: "details",
-        target: { kind: "task", taskId: "TASK-42" },
+        method: "openTab",
+        options: {
+          tab: taskDetailsTabReference,
+          target: { kind: "task", taskId: "TASK-42" },
+        },
       },
-      {
-        surface: { kind: "current" },
-        panelId: "tasks",
-        tabId: "details",
-      },
+      { method: "openTab", options: { tab: taskDetailsTabReference } },
     ]);
+  });
+
+  it("keeps retired panel openers and their host options working through the controller", () => {
+    type RetiredPanel = {
+      openFixedTab(options: {
+        surface: { kind: "current" };
+        tab: typeof taskDetailsTab;
+        target?: TestTaskTarget;
+      }): boolean;
+    };
+    type RetiredNavigate = {
+      openThreadPanel(options: { actionId: string; params?: string }): boolean;
+    };
+    const results: boolean[] = [];
+    function RetiredProbe() {
+      const panel = experimental_useAppPanel() as unknown as RetiredPanel;
+      const navigate = useBbNavigate() as unknown as RetiredNavigate;
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            results.push(
+              panel.openFixedTab({
+                surface: { kind: "current" },
+                tab: taskDetailsTab,
+                target: { kind: "task", taskId: "TASK-9" },
+              }),
+              navigate.openThreadPanel({ actionId: "chat", params: "p" }),
+            );
+          }}
+        >
+          Open retired
+        </button>
+      );
+    }
+    const openFixedTab = vi.fn(() => true);
+    const openThreadPanel = vi.fn(() => false);
+    const retiredOptions = {
+      pluginId: "test-plugin",
+      experimental_openFixedTab: openFixedTab,
+      openThreadPanel,
+    };
+    const slot = renderSlot({ component: RetiredProbe }, {}, retiredOptions);
+    fireEvent.click(slot.getByRole("button", { name: "Open retired" }));
+    expect(results).toEqual([true, false]);
+    expect(openFixedTab).toHaveBeenCalledWith({
+      surface: { kind: "current" },
+      panelId: "tasks",
+      tabId: "details",
+      target: { kind: "task", taskId: "TASK-9" },
+    });
+    expect(openThreadPanel).toHaveBeenCalledWith({
+      actionId: "chat",
+      params: "p",
+    });
+    expect(
+      slot.inspection.experimental_panelCalls.map((call) => call.method),
+    ).toEqual(["openTab", "openTab"]);
   });
 
   it("drives the shared realtime connection lifecycle", async () => {
@@ -1798,10 +2018,14 @@ describe("renderSlot", () => {
       kind: "queued-message",
       threadId: "thr_1",
       queuedMessageId: "qmsg_1",
+      projectId: "proj_test",
+      environmentId: null,
     } satisfies PluginComposerScope;
     const nextScope = {
       kind: "thread",
       threadId: "thr_2",
+      projectId: "proj_test",
+      environmentId: null,
     } satisfies PluginComposerScope;
     const slot = renderSlot(
       app.composerCustomizations[0]!.actions![0]!,
@@ -1947,6 +2171,8 @@ describe("renderSlot", () => {
             kind: "queued-message",
             threadId: "thr_1",
             queuedMessageId: "qmsg_1",
+            projectId: "proj_test",
+            environmentId: null,
           },
         },
       },
@@ -2085,10 +2311,12 @@ describe("thread actions menu fake", () => {
     id: "thr_menu",
     projectId: "proj_menu",
     parentThreadId: null,
+    parentNotifications: "auto" as const,
     archivedAt: null,
     pinnedAt: null,
     sectionId: null,
     isUnread: false,
+    isHidden: false,
     status: "idle" as const,
     environment: null,
   };

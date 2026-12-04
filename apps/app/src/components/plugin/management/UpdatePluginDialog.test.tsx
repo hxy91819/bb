@@ -71,7 +71,7 @@ describe("UpdatePluginDialog", () => {
     const { wrapper } = createDialogTestHarness();
     render(
       <UpdatePluginDialog
-        plugin={plugin({ availableVersion: "1.7.0" })}
+        plugin={plugin({ availableVersion: "1.7.0", availableLabel: "1.7.0" })}
         open
         onOpenChange={() => {}}
       />,
@@ -96,6 +96,7 @@ describe("UpdatePluginDialog", () => {
       <UpdatePluginDialog
         plugin={plugin({
           blockedVersion: "1.9.0",
+          blockedLabel: "1.9.0",
           blockedReasons: ["needs bb >= 0.15 — you have 0.14.1"],
         })}
         open
@@ -143,8 +144,10 @@ describe("UpdatePluginDialog", () => {
       <UpdatePluginDialog
         plugin={plugin({
           availableVersion: "1.8.0",
+          availableLabel: "1.8.0",
           lastFailure: {
             version: "1.7.0",
+            label: "1.7.0",
             at: failedAt,
             detail: "factory threw during activation",
           },
@@ -180,6 +183,7 @@ describe("UpdatePluginDialog", () => {
         plugin={plugin({
           lastFailure: {
             version: "1.7.0",
+            label: "1.7.0",
             at: null,
             detail: "factory threw during activation",
           },
@@ -210,7 +214,7 @@ describe("UpdatePluginDialog", () => {
     const onOpenChange = vi.fn();
     render(
       <UpdatePluginDialog
-        plugin={plugin({ availableVersion: "1.7.0" })}
+        plugin={plugin({ availableVersion: "1.7.0", availableLabel: "1.7.0" })}
         open
         onOpenChange={onOpenChange}
       />,
@@ -221,6 +225,64 @@ describe("UpdatePluginDialog", () => {
     expect(queryClient.getQueryData(pluginUpdateJobsQueryKey())).toEqual([job]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(getNotifications()).toHaveLength(0);
+  });
+
+  it("changes the range only for the reviewed release outside it", async () => {
+    const fetchMock = vi.fn(async (_input: string, _init?: RequestInit) =>
+      Response.json(
+        {
+          job: {
+            id: "update-1",
+            pluginId: "linear",
+            displayName: "Linear",
+            state: "running",
+            phase: "preparing",
+          },
+        },
+        { status: 202 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { wrapper } = createDialogTestHarness();
+    const onOpenChange = vi.fn();
+    render(
+      <UpdatePluginDialog
+        plugin={plugin({
+          outcome: "current",
+          rangeUpgrade: {
+            currentRange: "^1.6.0",
+            range: "^2.0.0",
+            basis: "catalog",
+            candidate: {
+              version: "2.0.0",
+              label: "2.0.0",
+              display: "@example/linear@2.0.0",
+            },
+            breaking: true,
+            reasons: [],
+          },
+        })}
+        open
+        onOpenChange={onOpenChange}
+      />,
+      { wrapper },
+    );
+
+    expect(screen.getByText("Update Linear to 2.0.0?")).toBeTruthy();
+    expect(
+      screen.getByText(/so updating changes it to \^2\.0\.0/),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/2\.0\.0 may include breaking changes/),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Update to 2.0.0" }));
+
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      range: "^2.0.0",
+      expectedVersion: "2.0.0",
+    });
   });
 
   it("records one alert when an update request fails", async () => {
@@ -236,7 +298,7 @@ describe("UpdatePluginDialog", () => {
     const { wrapper } = createDialogTestHarness();
     render(
       <UpdatePluginDialog
-        plugin={plugin({ availableVersion: "1.7.0" })}
+        plugin={plugin({ availableVersion: "1.7.0", availableLabel: "1.7.0" })}
         open
         onOpenChange={() => {}}
       />,
@@ -264,7 +326,7 @@ describe("UpdatePluginDialog", () => {
     const { wrapper } = createDialogTestHarness();
     render(
       <UpdatePluginDialog
-        plugin={plugin({ availableVersion: "1.7.0" })}
+        plugin={plugin({ availableVersion: "1.7.0", availableLabel: "1.7.0" })}
         open
         onOpenChange={() => {}}
       />,

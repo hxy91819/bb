@@ -1,10 +1,14 @@
 import { z } from "zod";
 import { threadCreateOriginSchema } from "./thread-create-origin.js";
-import { environmentWorkspaceDisplayKindSchema } from "./environment.js";
-import { gitCheckoutRefSchema } from "./git-checkout.js";
+import {
+  environmentHostLifecycleSchema,
+  environmentStatusSchema,
+  environmentWorkspaceDisplayKindSchema,
+} from "./environment.js";
 import {
   queuedMessageFailureReasonSchema,
   queuedMessagePayloadSchema,
+  queuedMessageSystemNoticeSchema,
   queuedMessageWaitingOnSchema,
 } from "./queued-message.js";
 import { queuedMessageStateSchema } from "./queued-message-lifecycle.js";
@@ -30,6 +34,11 @@ export {
 export { threadStatusSchema, threadStatusValues } from "./thread-status.js";
 export type { ThreadStatus } from "./thread-status.js";
 export { threadOriginKindSchema } from "./thread-origin-kind.js";
+export {
+  threadFailureKindSchema,
+  threadFailureKindValues,
+} from "./thread-failure-kind.js";
+export type { ThreadFailureKind } from "./thread-failure-kind.js";
 export type { ThreadOriginKind } from "./thread-origin-kind.js";
 
 /**
@@ -50,87 +59,6 @@ export type ThreadRuntimeDisplayStatus = z.infer<
 export type ThreadRuntimeState = z.infer<typeof threadRuntimeStateSchema>;
 
 export type ThreadActivityState = z.infer<typeof threadActivityStateSchema>;
-
-const workspaceStateValues = [
-  "clean",
-  "untracked",
-  "dirty_uncommitted",
-  "committed_unmerged",
-  "dirty_and_committed_unmerged",
-] as const;
-const workspaceStateSchema = z.enum(workspaceStateValues);
-
-const workspaceFileStatusKindSchema = z.enum([
-  "M",
-  "A",
-  "D",
-  "R",
-  "C",
-  "U",
-  "??",
-  "?",
-]);
-export type WorkspaceFileStatusKind = z.infer<
-  typeof workspaceFileStatusKindSchema
->;
-
-const workspaceFileStatusSchema = z.object({
-  path: z.string(),
-  status: workspaceFileStatusKindSchema,
-  insertions: z.number().nullable(),
-  deletions: z.number().nullable(),
-});
-export type WorkspaceFileStatus = z.infer<typeof workspaceFileStatusSchema>;
-
-const workspaceCommitSummarySchema = z.object({
-  sha: z.string(),
-  shortSha: z.string(),
-  subject: z.string(),
-  authorName: z.string(),
-  authoredAt: z.number(),
-});
-export type WorkspaceCommitSummary = z.infer<
-  typeof workspaceCommitSummarySchema
->;
-
-const workspaceChangeStatsSchema = z.object({
-  insertions: z.number(),
-  deletions: z.number(),
-  lineStatsComplete: z.boolean(),
-  fileCount: z.number().int().nonnegative(),
-  files: z.array(workspaceFileStatusSchema),
-});
-export type WorkspaceChangeStats = z.infer<typeof workspaceChangeStatsSchema>;
-
-const workspaceWorkingTreeSchema = workspaceChangeStatsSchema.extend({
-  hasUncommittedChanges: z.boolean(),
-  state: workspaceStateSchema,
-});
-export type WorkspaceWorkingTree = z.infer<typeof workspaceWorkingTreeSchema>;
-
-const workspaceBranchSchema = z.object({
-  currentBranch: z.string().nullable(),
-  defaultBranch: z.string(),
-});
-
-const workspaceMergeBaseSchema = workspaceChangeStatsSchema.extend({
-  mergeBaseBranch: z.string(),
-  baseRef: z.string().nullable(),
-  aheadCount: z.number(),
-  behindCount: z.number(),
-  squashMergeCheckComplete: z.boolean(),
-  hasCommittedUnmergedChanges: z.boolean(),
-  commits: z.array(workspaceCommitSummarySchema),
-});
-export type WorkspaceMergeBase = z.infer<typeof workspaceMergeBaseSchema>;
-
-export const workspaceStatusSchema = z.object({
-  workingTree: workspaceWorkingTreeSchema,
-  checkout: gitCheckoutRefSchema,
-  branch: workspaceBranchSchema,
-  mergeBase: workspaceMergeBaseSchema.nullable(),
-});
-export type WorkspaceStatus = z.infer<typeof workspaceStatusSchema>;
 
 export const threadQueuedMessageSchema = z.object({
   id: z.string(),
@@ -175,6 +103,7 @@ export const threadQueuedMessageSchema = z.object({
    */
   failureReason: queuedMessageFailureReasonSchema.nullable(),
   payload: queuedMessagePayloadSchema,
+  systemNotice: queuedMessageSystemNoticeSchema.nullable(),
   /**
    * Whether the sender may still rewrite this row's input. Not derivable from
    * `payload` alone: a `retry` row is never editable, and an `inline` row
@@ -235,6 +164,7 @@ export const threadQueuedWorkSchema = z.enum(threadQueuedWorkValues);
 export type ThreadQueuedWork = z.infer<typeof threadQueuedWorkSchema>;
 
 export const threadListEntrySchema = threadWithRuntimeSchema.extend({
+  statusChangedAt: z.number(),
   activity: threadActivityStateSchema,
   queuedWork: threadQueuedWorkSchema,
   pinSortKey: z.string().nullable(),
@@ -243,6 +173,8 @@ export const threadListEntrySchema = threadWithRuntimeSchema.extend({
   environmentName: z.string().nullable(),
   environmentBranchName: z.string().nullable(),
   environmentPath: z.string().nullable(),
+  environmentStatus: environmentStatusSchema.nullable(),
+  environmentHostLifecycle: environmentHostLifecycleSchema.nullable(),
   environmentProviderId: z.string().nullable(),
   environmentIsWorktree: z.boolean().nullable(),
   environmentWorkspaceDisplayKind: environmentWorkspaceDisplayKindSchema,

@@ -1,5 +1,10 @@
 import { performance } from "node:perf_hooks";
-import { getAppSettings, getLatestThreadSequence, getThread } from "@bb/db";
+import {
+  getAppSettings,
+  getLatestThreadSequence,
+  getThread,
+  getThreadEventRewriteGeneration,
+} from "@bb/db";
 import {
   DEFAULT_COMPLETED_TURN_DISPLAY,
   type AppSettings,
@@ -8,12 +13,14 @@ import {
   type ThreadTimelineSubscriptionTarget,
 } from "@bb/domain";
 import {
-  computeTimelineRowDelta,
+  computeThreadTimelineDelta,
+  isThreadTimelineDelta,
+  type ThreadTimelineReadResponse,
   type ThreadTimelineResponse,
   type ThreadTimelineSignal,
 } from "@bb/server-contract";
 import type { AppDeps } from "../../types.js";
-import { resolveProviderPlanCommand } from "../providers/provider-plan-command.js";
+import type { ThreadTimelineSubscriber } from "../../ws/hub.js";
 import { observeTimelinePushTrace } from "../system/turn-trace.js";
 import {
   buildThreadTimelineWithProfile,
@@ -24,12 +31,16 @@ import {
 import { createSlowThreadTimelineBuildLogger } from "./timeline-build-log.js";
 import {
   buildThreadTimelineCacheKey,
-  buildThreadTimelineParamsKey,
-  createThreadTimelineCache,
+  buildThreadTimelineCacheRevision,
+  createThreadTimelineWindowCache,
 } from "./timeline-cache.js";
-import { clearTimelineOrderingContextCache } from "./timeline-context-order.js";
-import { createTimelineLatestRowsCache } from "./timeline-latest-rows-cache.js";
-import { isCompactionOfferEnabled } from "./compaction-offer.js";
+import { forgetTimelineGroupingContexts } from "./timeline-context-order.js";
+import { forgetTimelineProjectionFolds } from "./timeline-projection-fold.js";
+import { forgetLatestTimelineSelections } from "./timeline-selection-memo.js";
+import { createTimelineServedWindowsCache } from "./timeline-served-windows-cache.js";
+import { timelineRowHash, timelineWindowTag } from "./timeline-window-tag.js";
+import { resolveThreadHeadStateOptions } from "./thread-head-state.js";
+import { reuseUnchangedTimelineWindowParts } from "./timeline-window-reuse.js";
 import {
   DEFAULT_MAX_INLINE_OUTPUT_CHARS,
   shortenTimelineResponseOutputs,
@@ -45,10 +56,20 @@ export interface ThreadTimelineWindowRequest {
   deferContent: boolean;
   includeNestedRows: boolean;
   page: ThreadTimelinePageRequest;
-  summaryOnly: boolean;
 }
 
 const MAX_PUSH_PAUSE_MS = 1_000;
+
+interface TimelinePush {
+  signal: ThreadTimelineSignal;
+  subscribers: ThreadTimelineSubscriber[];
+}
+
+interface TargetPushes {
+  pushes: TimelinePush[];
+  response: ThreadTimelineResponse;
+  windowKey: string;
+}
 
 interface ThreadPushSchedule {
   nextAllowedAt: number;
@@ -59,8 +80,8 @@ export interface ThreadTimelineWindows {
   read(
     thread: Thread,
     request: ThreadTimelineWindowRequest,
-    afterSequence: number | undefined,
-  ): ThreadTimelineResponse;
+    afterTag: string | undefined,
+  ): ThreadTimelineReadResponse;
 }
 
 export function resolveThreadProviderDisplayName(
@@ -82,13 +103,23 @@ export function resolveThreadCompletedTurnDisplay(
   );
 }
 
+function latestWindowKey(
+  request: ThreadTimelineWindowRequest,
+  segmentLimit: number,
+): string {
+  return [segmentLimit, request.deferContent, request.includeNestedRows].join(
+    "|",
+  );
+}
+
 export function createThreadTimelineWindows(
   deps: ThreadTimelineWindowDeps,
 ): ThreadTimelineWindows {
-  const timelineCache = createThreadTimelineCache();
-  const latestRowsCache = createTimelineLatestRowsCache();
-  const deltaFloorByThreadId = new Map<string, number>();
-  let lastPushedByTarget = new WeakMap<
+  const timelineCache = createThreadTimelineWindowCache();
+  const servedWindows = createTimelineServedWindowsCache({
+    subscriberTags: (threadId) => deps.hub.listThreadTimelineTags(threadId),
+  });
+  const lastPushedByTarget = new WeakMap<
     ThreadTimelineSubscriptionTarget,
     ThreadTimelineResponse
   >();
@@ -100,7 +131,7 @@ export function createThreadTimelineWindows(
   function buildWindow(
     thread: Thread,
     request: ThreadTimelineWindowRequest,
-  ): { paramsKey: string; response: ThreadTimelineResponse } {
+  ): ThreadTimelineResponse {
     const providerDisplayName = resolveThreadProviderDisplayName(
       deps,
       thread.providerId,
@@ -115,115 +146,128 @@ export function createThreadTimelineWindows(
     );
     const maxSeq = getLatestThreadSequence(deps.db, { threadId: thread.id });
     const surfaceOptions = {
-      compactionOfferEnabled: isCompactionOfferEnabled(deps, thread.providerId),
+      ...resolveThreadHeadStateOptions(deps, thread.providerId),
       completedTurnDisplay,
       deferContent: request.deferContent,
       includeClearedContextHistory,
       includeDiagnosticOperations,
       includeNestedRows: request.includeNestedRows,
       maxInlineOutputChars: DEFAULT_MAX_INLINE_OUTPUT_CHARS,
-      planCommand: resolveProviderPlanCommand(
-        deps.providerRegistry,
-        thread.providerId,
-      ),
       providerDisplayName,
       summarizeShellCommands: settings.summarizeShellCommands,
     };
-    const keyArgs = {
+    return timelineCache.getOrBuild({
       threadId: thread.id,
-      status: thread.status,
-      surface: resolveThreadTimelineSurface(deps.db, thread, surfaceOptions)
-        .cacheKey,
-      page: request.page,
-      summaryOnly: request.summaryOnly,
-    };
-    const response = timelineCache.getOrBuild(
-      thread.id,
-      buildThreadTimelineCacheKey({ ...keyArgs, maxSeq }),
-      () => {
-        const { profile, response: built } = buildThreadTimelineWithProfile(
-          deps.db,
-          thread,
-          {
-            ...surfaceOptions,
-            eventBudget: deps.config.featureFlags.timelineWindowEventBudget,
-            maxSeq,
-            page: request.page,
-            summaryOnly: request.summaryOnly,
-          },
-        );
-        slowTimelineBuildLogger.log({ profile, threadId: thread.id });
-        return shortenTimelineResponseOutputs(built, {
-          maxInlineOutputChars: DEFAULT_MAX_INLINE_OUTPUT_CHARS,
-          preview: !request.includeNestedRows,
+      slot: buildThreadTimelineCacheKey({
+        threadId: thread.id,
+        page: request.page,
+        deferContent: request.deferContent,
+        includeNestedRows: request.includeNestedRows,
+      }),
+      revision: buildThreadTimelineCacheRevision({
+        maxSeq,
+        page: request.page,
+        rewriteGeneration: getThreadEventRewriteGeneration(thread.id),
+        status: thread.status,
+        surface: resolveThreadTimelineSurface(deps.db, thread, surfaceOptions)
+          .cacheKey,
+      }),
+      build: (previous) => {
+        const {
+          cost,
+          expiresAt,
+          profile,
+          response: built,
+        } = buildThreadTimelineWithProfile(deps.db, thread, {
+          ...surfaceOptions,
+          eventBudget: deps.config.featureFlags.timelineWindowEventBudget,
+          maxSeq,
+          page: request.page,
         });
-      },
-    );
-    return { paramsKey: buildThreadTimelineParamsKey(keyArgs), response };
-  }
-
-  function deltaSince(
-    threadId: string,
-    paramsKey: string,
-    afterSequence: number | undefined,
-    full: ThreadTimelineResponse,
-  ): ThreadTimelineResponse | undefined {
-    const deltaFloor = deltaFloorByThreadId.get(threadId);
-    const previous =
-      afterSequence === undefined ||
-      (deltaFloor !== undefined && afterSequence <= deltaFloor)
-        ? undefined
-        : latestRowsCache.get(threadId, paramsKey, afterSequence);
-    latestRowsCache.set(threadId, paramsKey, {
-      maxSeq: full.maxSeq,
-      rows: full.rows,
-    });
-    return previous === undefined
-      ? undefined
-      : {
-          ...full,
-          rows: [],
-          delta: computeTimelineRowDelta(previous.rows, full.rows),
+        slowTimelineBuildLogger.log({ cost, profile, threadId: thread.id });
+        const window = reuseUnchangedTimelineWindowParts(
+          shortenTimelineResponseOutputs(built, {
+            maxInlineOutputChars: DEFAULT_MAX_INLINE_OUTPUT_CHARS,
+            preview: !request.includeNestedRows,
+          }),
+          previous,
+        );
+        return {
+          expiresAt,
+          value: { ...window, tag: timelineWindowTag(window) },
         };
+      },
+    });
   }
 
   function pushTarget(
     thread: Thread,
     target: ThreadTimelineSubscriptionTarget,
-  ): ThreadTimelineSignal | null {
+  ): TargetPushes | null {
     const segmentLimit =
       target.segmentLimit ?? THREAD_TIMELINE_DEFAULT_SEGMENT_LIMIT;
     if (segmentLimit > THREAD_TIMELINE_SEGMENT_LIMIT_MAX) {
       return null;
     }
-    const { response } = buildWindow(thread, {
+    const subscribers = deps.hub
+      .listThreadTimelineSubscribers(target)
+      .filter(({ baseline }) => baseline.kind !== "pending");
+    if (subscribers.length === 0) {
+      return null;
+    }
+    const request: ThreadTimelineWindowRequest = {
       deferContent: target.deferContent,
       includeNestedRows: false,
       page: { kind: "latest", segmentLimit },
-      summaryOnly: false,
-    });
-    const previous = lastPushedByTarget.get(target);
-    if (previous?.maxSeq === response.maxSeq) {
+    };
+    const windowKey = latestWindowKey(request, segmentLimit);
+    const response = buildWindow(thread, request);
+    const hasLegacySubscribers = subscribers.some(
+      ({ baseline }) => baseline.kind === "legacy",
+    );
+    const legacyBaseline = hasLegacySubscribers
+      ? (lastPushedByTarget.get(target) ??
+        servedWindows.latest(thread.id, windowKey))
+      : undefined;
+    if (hasLegacySubscribers) {
+      lastPushedByTarget.set(target, response);
+    }
+    const groups = new Map<
+      string | null,
+      {
+        baseline: ThreadTimelineResponse | undefined;
+        subscribers: ThreadTimelineSubscriber[];
+      }
+    >();
+    for (const subscriber of subscribers) {
+      const baseline =
+        subscriber.baseline.kind === "tag"
+          ? servedWindows.get(thread.id, subscriber.baseline.tag)
+          : legacyBaseline;
+      if (baseline?.tag === response.tag) {
+        continue;
+      }
+      const groupKey = baseline?.tag ?? null;
+      const group = groups.get(groupKey) ?? { baseline, subscribers: [] };
+      group.subscribers.push(subscriber);
+      groups.set(groupKey, group);
+    }
+    if (groups.size === 0) {
       return null;
     }
-    lastPushedByTarget.set(target, response);
-    return previous === undefined
-      ? {
-          type: "thread-timeline",
-          target,
-          afterSequence: null,
-          timeline: response,
-        }
-      : {
-          type: "thread-timeline",
-          target,
-          afterSequence: previous.maxSeq,
-          timeline: {
-            ...response,
-            rows: [],
-            delta: computeTimelineRowDelta(previous.rows, response.rows),
-          },
-        };
+    const pushes = [...groups.values()].map(({ baseline, subscribers }) => ({
+      subscribers,
+      signal: {
+        type: "thread-timeline" as const,
+        target,
+        afterSequence: null,
+        timeline:
+          baseline === undefined
+            ? response
+            : computeThreadTimelineDelta(baseline, response, timelineRowHash),
+      },
+    }));
+    return { pushes, response, windowKey };
   }
 
   function pushThread(threadId: string): void {
@@ -239,21 +283,28 @@ export function createThreadTimelineWindows(
     }
     for (const target of targets) {
       const startedAt = performance.now();
-      const signal = pushTarget(thread, target);
-      if (signal === null) {
+      const targetPushes = pushTarget(thread, target);
+      if (targetPushes === null) {
         continue;
       }
       const builtAt = performance.now();
-      const bytes = deps.hub.sendThreadTimelineSignal(signal);
-      observeTimelinePushTrace(deps, {
-        builtAt,
-        bytes,
-        maxSeq: signal.timeline.maxSeq,
-        sentAt: performance.now(),
-        startedAt,
-        threadId,
-        withDelta: signal.afterSequence !== null,
-      });
+      for (const { signal, subscribers } of targetPushes.pushes) {
+        const bytes = deps.hub.sendThreadTimelineSignal(subscribers, signal);
+        observeTimelinePushTrace(deps, {
+          builtAt,
+          bytes,
+          maxSeq: signal.timeline.maxSeq,
+          sentAt: performance.now(),
+          startedAt,
+          threadId,
+          withDelta: isThreadTimelineDelta(signal.timeline),
+        });
+      }
+      servedWindows.recordPushed(
+        thread.id,
+        targetPushes.windowKey,
+        targetPushes.response,
+      );
     }
   }
 
@@ -295,12 +346,18 @@ export function createThreadTimelineWindows(
     );
   }
 
+  deps.hub.onThreadTimelineTag((target, tag) => {
+    servedWindows.release(target.threadId, tag);
+    schedulePush(target.threadId);
+  });
+
   deps.hub.onChangedMessage((message) => {
     if (message.entity !== "thread") {
       return;
     }
     if (message.changes.includes("thread-deleted")) {
-      deltaFloorByThreadId.delete(message.id);
+      servedWindows.invalidateThread(message.id);
+      timelineCache.invalidateThread(message.id);
       const schedule = pushSchedulesByThreadId.get(message.id);
       if (schedule?.timer) {
         clearTimeout(schedule.timer);
@@ -321,23 +378,31 @@ export function createThreadTimelineWindows(
       return;
     }
     if (rewritten) {
-      clearTimelineOrderingContextCache(deps.db);
+      forgetTimelineGroupingContexts(deps.db, message.id);
     }
+    forgetLatestTimelineSelections(deps.db, message.id);
+    forgetTimelineProjectionFolds(deps.db, message.id);
     timelineCache.invalidateThread(message.id);
-    latestRowsCache.invalidateThread(message.id);
-    lastPushedByTarget = new WeakMap();
-    deltaFloorByThreadId.set(
-      message.id,
-      getLatestThreadSequence(deps.db, { threadId: message.id }),
-    );
   });
 
   return {
-    read(thread, request, afterSequence) {
-      const { paramsKey, response } = buildWindow(thread, request);
-      return (
-        deltaSince(thread.id, paramsKey, afterSequence, response) ?? response
-      );
+    read(thread, request, afterTag) {
+      const response = buildWindow(thread, request);
+      const previous =
+        afterTag === undefined
+          ? undefined
+          : servedWindows.get(thread.id, afterTag);
+      if (request.page.kind === "latest") {
+        servedWindows.recordRead(
+          thread.id,
+          latestWindowKey(request, request.page.segmentLimit),
+          response,
+          afterTag,
+        );
+      }
+      return previous === undefined
+        ? response
+        : computeThreadTimelineDelta(previous, response, timelineRowHash);
     },
   };
 }

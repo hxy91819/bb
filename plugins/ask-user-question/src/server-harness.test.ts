@@ -69,7 +69,7 @@ describe("provider gating", () => {
     },
   );
 
-  it.each(["codex", "pi", "acp-cursor"])(
+  it.each(["codex", "pi", "acp-grok"])(
     "registers the tool for %s with the schema generated from its input parser",
     async (providerId) => {
       const host = createHost();
@@ -85,7 +85,7 @@ describe("provider gating", () => {
     },
   );
 
-  it.each(["codex", "pi", "acp-cursor"])(
+  it.each(["codex", "pi", "acp-grok"])(
     "does not prescribe provider-specific plan tools to %s",
     async (providerId) => {
       const host = createHost();
@@ -110,7 +110,7 @@ describe("provider gating", () => {
       properties: {
         questions: {
           minItems: 1,
-          maxItems: 4,
+          maxItems: 10,
           items: {
             additionalProperties: false,
             required: ["question", "header", "options"],
@@ -258,6 +258,27 @@ describe("asking a question", () => {
     });
   });
 
+  it("asks seven questions in one card (#3264)", async () => {
+    const host = createHost();
+    const seven = Array.from({ length: 7 }, (_, index) => ({
+      ...questions[0]!,
+      question: `Decision ${index + 1}?`,
+      header: `D${index + 1}`,
+    }));
+    void host.harness.callAgentTool(TOOL_NAME, { questions: seven });
+
+    await vi.waitFor(() =>
+      expect(host.harness.pendingInteractions).toHaveLength(1),
+    );
+    const pending = host.harness.pendingInteractions[0]!;
+    expect(pending.title).toBe("7 questions");
+    expect(
+      (pending.payload as InteractionPayload).questions.map(
+        (question) => question.shortLabel,
+      ),
+    ).toEqual(["D1", "D2", "D3", "D4", "D5", "D6", "D7"]);
+  });
+
   it("keeps a question open for the configured timeout", async () => {
     const host = createHost();
     const first = host.harness.callAgentTool(TOOL_NAME, { questions });
@@ -291,6 +312,22 @@ describe("asking a question", () => {
     const result = await call;
     expect(result).toMatchObject({ isError: true });
     expect(await resultText(result)).toContain("dismissed the question");
+  });
+
+  it("does not tell the model the user dismissed a question the host closed (#7347)", async () => {
+    const host = createHost();
+    const call = host.harness.callAgentTool(TOOL_NAME, { questions });
+    await vi.waitFor(() =>
+      expect(host.harness.pendingInteractions).toHaveLength(1),
+    );
+    await host.harness.dispose();
+
+    const result = await call;
+    expect(result).toMatchObject({ isError: true });
+    const text = await resultText(result);
+    expect(text).not.toContain("dismissed");
+    expect(text).toContain("plugin-disposed");
+    expect(text).toContain("the user has not responded");
   });
 
   it("reports an empty submission as an error instead of a blank answer", async () => {

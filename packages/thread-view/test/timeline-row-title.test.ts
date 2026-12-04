@@ -17,6 +17,7 @@ import type {
 import {
   buildTimelineActivityIntentTitles,
   buildTimelineRowTitle,
+  workRowGlyph,
   type BuildTimelineRowTitleOptions,
   type TimelineViewTurnRow,
   type TimelineViewWorkRow,
@@ -101,6 +102,7 @@ function commandRow(): TimelineCommandWorkRow {
     callId: "call-1",
     command: "pnpm exec turbo run test --filter=@bb/app",
     cwd: null,
+    description: null,
     source: null,
     output: "",
     exitCode: 0,
@@ -1027,6 +1029,21 @@ describe("buildTimelineRowTitle", () => {
     });
   });
 
+  it("opens files outside the workspace as local files instead of diffs", () => {
+    const outsideRow: TimelineFileChangeWorkRow = {
+      ...editedFileRow(),
+      change: {
+        ...editedFileRow().change,
+        path: "/Users/me/.bb/thread-storage/thr_1/notes.md",
+      },
+    };
+
+    expect(buildTimelineRowTitle(outsideRow, DEFAULT_OPTIONS).action).toEqual({
+      kind: "open-local-file",
+      path: "/Users/me/.bb/thread-storage/thr_1/notes.md",
+    });
+  });
+
   it("does not declare an action on non-file-change titles", () => {
     const commandRow = {
       ...baseRow("cmd-1"),
@@ -1035,6 +1052,7 @@ describe("buildTimelineRowTitle", () => {
       status: "completed" as const,
       callId: "cmd-call-1",
       command: "ls",
+      description: null,
       cwd: null,
       source: null,
       output: "",
@@ -1328,7 +1346,7 @@ describe("buildTimelineRowTitle", () => {
         completedAt: 3_001,
       } satisfies TimelineImageViewWorkRow,
       expectedPlain:
-        "Interrupted image view: /tmp/sightglass-quote-merge-check/dashboard-main.png (3s, interrupted)",
+        "Viewed image /tmp/sightglass-quote-merge-check/dashboard-main.png (3s, interrupted)",
     },
   ])(
     "renders interrupted $row.workKind titles with elapsed duration",
@@ -1351,7 +1369,7 @@ describe("buildTimelineRowTitle", () => {
     const title = buildTimelineRowTitle(imageViewRow(), DEFAULT_OPTIONS);
 
     expect(title.plain).toBe(
-      "Viewed image: /tmp/sightglass-quote-merge-check/dashboard-main.png",
+      "Viewed image /tmp/sightglass-quote-merge-check/dashboard-main.png",
     );
     expect(title.segments[1]).toMatchObject({
       text: "dashboard-main.png",
@@ -1360,23 +1378,55 @@ describe("buildTimelineRowTitle", () => {
     });
   });
 
-  it("renders pending image view rows with active viewing title text", () => {
-    const title = buildTimelineRowTitle(
-      {
+  it.each([
+    { status: "pending", completedAt: null },
+    { status: "completed", completedAt: 3_001 },
+    { status: "error", completedAt: 3_001 },
+    { status: "interrupted", completedAt: 3_001 },
+  ] as const)(
+    "renders a $status image view saved without a label like a labelled one",
+    ({ status, completedAt }) => {
+      const unlabelled: TimelineImageViewWorkRow = {
         ...imageViewRow(),
-        completedAt: null,
-        status: "pending",
-      },
-      DEFAULT_OPTIONS,
-    );
+        status,
+        completedAt,
+      };
+      const labelled: TimelineImageViewWorkRow = {
+        ...unlabelled,
+        presentation: {
+          label: { pending: "Viewing image", completed: "Viewed image" },
+          icon: { glyph: "Eye" },
+          title: "dashboard-main.png",
+        },
+      };
+      const isHostGlyph = (glyph: string): glyph is string => glyph.length > 0;
 
-    expect(title.plain).toBe(
-      "Viewing image: /tmp/sightglass-quote-merge-check/dashboard-main.png",
+      expect(buildTimelineRowTitle(unlabelled, DEFAULT_OPTIONS)).toEqual(
+        buildTimelineRowTitle(labelled, DEFAULT_OPTIONS),
+      );
+      expect(workRowGlyph(unlabelled, isHostGlyph)).toBe(
+        workRowGlyph(labelled, isHostGlyph),
+      );
+    },
+  );
+
+  it("keeps an integration's own image view label and icon", () => {
+    const row: TimelineImageViewWorkRow = {
+      ...imageViewRow(),
+      presentation: {
+        label: {
+          pending: "Inspecting screenshot",
+          completed: "Inspected screenshot",
+        },
+        icon: { glyph: "Camera" },
+      },
+    };
+    const isHostGlyph = (glyph: string): glyph is string => glyph.length > 0;
+
+    expect(buildTimelineRowTitle(row, DEFAULT_OPTIONS).plain).toBe(
+      "Inspected screenshot /tmp/sightglass-quote-merge-check/dashboard-main.png",
     );
-    expect(title.segments[0]).toMatchObject({
-      text: "Viewing image:",
-      shimmer: true,
-    });
+    expect(workRowGlyph(row, isHostGlyph)).toBe("Camera");
   });
 
   it("can render step summaries as bundle titles or muted background summaries", () => {
@@ -1677,6 +1727,70 @@ describe("buildTimelineRowTitle", () => {
     }
   });
 
+  it("titles a described command with only its description outside approval states", () => {
+    const presentation = {
+      label: { pending: "Running command", completed: "Ran command" },
+      icon: { glyph: "Terminal" },
+      title: "pnpm exec turbo run test --filter=@bb/app",
+    };
+    const describedRow = (
+      overrides: Partial<TimelineCommandWorkRow>,
+    ): TimelineCommandWorkRow => ({
+      ...commandRow(),
+      startedAt: 100,
+      description: "Run the app tests",
+      presentation,
+      ...overrides,
+    });
+
+    const cases: [Partial<TimelineCommandWorkRow>, string][] = [
+      [{}, "Run the app tests (2s)"],
+      [
+        { status: "pending", completedAt: null, exitCode: null },
+        "Run the app tests",
+      ],
+      [{ status: "error", exitCode: 127 }, "Run the app tests (2s, error)"],
+      [
+        { status: "interrupted", exitCode: null },
+        "Run the app tests (2s, interrupted)",
+      ],
+      [
+        {
+          status: "pending",
+          approvalStatus: "waiting_for_approval",
+          completedAt: null,
+          exitCode: null,
+        },
+        "Waiting for approval to run pnpm exec turbo run test --filter=@bb/app",
+      ],
+      [
+        { status: "interrupted", approvalStatus: "denied", exitCode: null },
+        "Permission denied: pnpm exec turbo run test --filter=@bb/app (2s)",
+      ],
+      [
+        { description: null },
+        "Ran pnpm exec turbo run test --filter=@bb/app (2s)",
+      ],
+      [
+        { activityIntents: [searchIntent("TODO", "src")] },
+        "Searched for TODO in src",
+      ],
+    ];
+    for (const [overrides, expected] of cases) {
+      expect(
+        buildTimelineRowTitle(describedRow(overrides), DEFAULT_OPTIONS).plain,
+      ).toBe(expected);
+    }
+    expect(
+      buildTimelineRowTitle(
+        describedRow({ status: "pending", completedAt: null, exitCode: null }),
+        DEFAULT_OPTIONS,
+      ).segments,
+    ).toEqual([
+      expect.objectContaining({ text: "Run the app tests", shimmer: true }),
+    ]);
+  });
+
   it("appends an (interrupted) decoration to compact exploration intents on interrupted rows", () => {
     const row = {
       ...commandRow(),
@@ -1728,6 +1842,7 @@ const branchQuestion = {
   shortLabel: "Branch",
   multiSelect: false,
   allowFreeText: true,
+  required: true,
   options: [
     { value: "main", label: "main" },
     { value: "release", label: "release/1.0" },
@@ -1740,6 +1855,7 @@ const testsQuestion = {
   shortLabel: "Tests",
   multiSelect: false,
   allowFreeText: true,
+  required: true,
   options: [
     { value: "yes", label: "Yes" },
     { value: "no", label: "No" },

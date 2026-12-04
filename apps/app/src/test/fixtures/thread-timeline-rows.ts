@@ -227,6 +227,7 @@ interface WorkflowRowArgs extends RowBaseOverrideArgs {
   sourceSeqEnd?: number;
   sourceSeqStart?: number;
   status?: TimelineRowStatus;
+  stoppable?: boolean;
   summary?: string | null;
   taskStatus?: TimelineWorkflowWorkRow["taskStatus"];
   taskType?: string;
@@ -547,6 +548,7 @@ export function commandRow({
     status,
     callId: callId ?? id,
     command,
+    description: null,
     cwd,
     source,
     output,
@@ -948,6 +950,7 @@ export function workflowRow({
   sourceSeqStart,
   startedAt,
   status = "completed",
+  stoppable = false,
   summary = null,
   taskStatus = "completed",
   taskType = "local_workflow",
@@ -978,6 +981,7 @@ export function workflowRow({
     description,
     model,
     taskStatus,
+    stoppable,
     workflow,
     usage,
     summary,
@@ -1096,6 +1100,7 @@ export function questionRow({
         { value: "complete", label: "Complete" },
       ],
       allowFreeText: true,
+      required: true,
     },
   ],
   seq,

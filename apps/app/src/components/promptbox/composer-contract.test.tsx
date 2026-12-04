@@ -10,14 +10,18 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import { useLayoutEffect, type ReactNode, type RefObject } from "react";
 import {
-  useLayoutEffect,
-  useSyncExternalStore,
-  type ReactNode,
-  type RefObject,
-} from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type {
+  ComposerCustomization,
   PluginComposerApi,
   PluginComposerScope,
 } from "@get-bb/plugin-sdk";
@@ -26,10 +30,16 @@ import { makeHost } from "@bb/test-helpers/domain-fixtures";
 import { TooltipProvider } from "@bb/shared-ui/tooltip";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
-import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
+import {
+  type ComposerDraftStore,
+  type PluginComposerHost,
+} from "@/components/plugin/plugin-composer-host";
 import { FollowUpPromptBox } from "@/components/promptbox/FollowUpPromptBox";
 import { NewThreadPromptBoxUI } from "@/components/promptbox/NewThreadPromptBox";
-import type { PromptBoxHandle } from "@/components/promptbox/ComposerBox";
+import type {
+  AttachmentsConfig,
+  PromptBoxHandle,
+} from "@/components/promptbox/ComposerBox";
 import { focusPaneComposer } from "@/lib/pane-composer-focus";
 import { useComposers } from "@/lib/plugin-sdk-hooks";
 import {
@@ -38,10 +48,18 @@ import {
 } from "@/lib/plugin-slots";
 import { resolveThreadMentionDropTarget } from "@/lib/thread-mention-drop";
 import { registerComposerPlugin } from "@/test/fixtures/composer-plugin";
-import { registerMinimalComposer } from "@/test/fixtures/minimal-composer";
+import {
+  minimalComposerLastRender,
+  registerMinimalComposer,
+} from "@/test/fixtures/minimal-composer";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createInertScrollPositionKeeper } from "@/test/scroll-position-keeper";
 import { testTypeaheadConfig } from "@/test/fixtures/composer-search";
+
+const renderRecorder = await vi.hoisted(async () => {
+  const { installRenderRecorder } = await import("@/test/render-recorder");
+  return installRenderRecorder();
+});
 
 const voice = vi.hoisted(() => ({
   promptBoxRef: null as RefObject<PromptBoxHandle | null> | null,
@@ -73,7 +91,6 @@ vi.mock("@/components/ui/bottom-anchored-scroll-body.js", () => ({
     isAtBottom: true,
     scrollToBottom: () => {},
     scrollElementIntoView: () => {},
-    scrollElementIntoViewClampedToMaxScroll: () => {},
     positionKeeper: createInertScrollPositionKeeper(),
     holdContentPosition: () => {},
   }),
@@ -102,9 +119,10 @@ type EnterAction = "submit" | "modifier";
 
 interface SurfaceHarness {
   host: PluginComposerHost;
-  draft: () => PromptDraftState;
+  store: ComposerDraftStore;
   onSubmit: () => void;
   onModifierSubmit: () => void;
+  attachments: AttachmentsConfig;
 }
 
 interface Surface {
@@ -113,6 +131,7 @@ interface Surface {
   customizable: boolean;
   enter: EnterAction;
   pluginSubmit: EnterAction | "rejects";
+  running: boolean;
   render(harness: SurfaceHarness): ReactNode;
 }
 
@@ -152,6 +171,7 @@ function createDraftStore(
   };
   return {
     host,
+    store: host,
     draft: () => draft,
     subscribe: host.subscribeDraft,
     setText: (text: string, mentions: PromptDraftState["mentions"]) =>
@@ -171,7 +191,12 @@ const execution = {
     loadFailed: false,
     onChange: () => {},
   },
-  reasoning: { value: "medium", options: [], onChange: () => {} },
+  reasoning: {
+    value: "medium",
+    options: [],
+    isLoading: false,
+    onChange: () => {},
+  },
 } as const;
 
 const permission = {
@@ -196,7 +221,7 @@ function followUpSurface({
   customizable: boolean;
   enter: EnterAction;
   pluginSubmit?: EnterAction | "rejects";
-  submitMode: "ready" | "steer";
+  submitMode: "ready" | "steer" | "stopping";
   inline: boolean;
   primary?: boolean;
 }): Surface {
@@ -206,21 +231,18 @@ function followUpSurface({
     customizable,
     enter,
     pluginSubmit,
-    render: ({ host, draft, onSubmit, onModifierSubmit }) => (
+    running: submitMode !== "ready",
+    render: ({ host, store, onSubmit, onModifierSubmit, attachments }) => (
       <FollowUpPromptBox
-        attachments={{ items: [], projectId: "proj_contract" }}
+        attachments={attachments}
         stack={null}
         composer={{
           history: {
-            currentDraft: draft(),
             entries: [],
             onSelectEntry: () => {},
           },
           isFollowUpSubmitting: false,
-          message: draft().text,
-          mentionRanges: draft().mentions,
-          onChangeMessage: (text, mentions) =>
-            host.setDraft({ ...draft(), text, mentions }),
+          draft: store,
           onSubmit,
           onModifierSubmit,
           compactPromptPlaceholder: "Ask a follow-up",
@@ -230,9 +252,11 @@ function followUpSurface({
           submitMode:
             submitMode === "steer"
               ? { kind: "queue", onStop: () => {} }
-              : { kind: "ready" },
+              : submitMode === "stopping"
+                ? { kind: "queue-while-stopping" }
+                : { kind: "ready" },
           threadRuntimeDisplayStatus:
-            submitMode === "steer" ? "active" : "idle",
+            submitMode === "ready" ? "idle" : "active",
         }}
         environmentSummary={null}
         contextWindowUsage={null}
@@ -253,7 +277,12 @@ function followUpSurface({
   };
 }
 
-const THREAD_SCOPE = { kind: "thread", threadId: "thr_contract" } as const;
+const THREAD_SCOPE = {
+  kind: "thread",
+  threadId: "thr_contract",
+  projectId: "proj_test",
+  environmentId: null,
+} as const;
 
 const SURFACES: readonly Surface[] = [
   followUpSurface({
@@ -274,7 +303,12 @@ const SURFACES: readonly Surface[] = [
   }),
   followUpSurface({
     name: "embedded thread chat",
-    scope: { kind: "thread", threadId: "thr_embedded" },
+    scope: {
+      kind: "thread",
+      threadId: "thr_embedded",
+      projectId: "proj_test",
+      environmentId: null,
+    },
     customizable: true,
     enter: "submit",
     submitMode: "ready",
@@ -287,6 +321,8 @@ const SURFACES: readonly Surface[] = [
       kind: "queued-message",
       threadId: "thr_contract",
       queuedMessageId: "qm_contract",
+      projectId: "proj_test",
+      environmentId: null,
     },
     customizable: true,
     enter: "submit",
@@ -309,24 +345,20 @@ const SURFACES: readonly Surface[] = [
     customizable: true,
     enter: "submit",
     pluginSubmit: "submit",
-    render: ({ host, draft, onSubmit }) => (
+    running: false,
+    render: ({ host, store, onSubmit, attachments }) => (
       <NewThreadPromptBoxUI
-        value={draft().text}
-        mentionRanges={draft().mentions}
-        onChange={(text, mentions) =>
-          host.setDraft({ ...draft(), text, mentions })
-        }
+        draft={store}
         onSubmit={onSubmit}
         isSubmitting={false}
         disabled={false}
         pluginComposerHost={host}
         history={{
-          currentDraft: draft(),
           entries: [],
           onSelectEntry: () => {},
         }}
         typeahead={typeahead}
-        attachments={{ items: [] }}
+        attachments={attachments}
         mentionMenuPlacement="bottom"
         modeConfig={{
           environment: {
@@ -370,27 +402,73 @@ function ComposersProbe() {
   return null;
 }
 
-function registerProbePlugin() {
+const PROBE_POPUP = {
+  id: "probe-popup",
+  label: "Probe popup",
+  component: () => <p>Probe popup body</p>,
+};
+
+function registerProbePlugin(
+  extra: readonly ComposerCustomization[] = [],
+): void {
   setPluginSlotRegistrations(
     PROBE_PLUGIN_ID,
     makePluginRegistrationSet({
       composerCustomizations: [
-        {
-          id: "probe",
-          experimental_popups: [
-            {
-              id: "probe-popup",
-              label: "Probe popup",
-              component: () => <p>Probe popup body</p>,
-            },
-          ],
-        },
+        { id: "probe", experimental_popups: [PROBE_POPUP] },
+        ...extra,
       ],
     }),
   );
 }
 
-function renderSurface(surface: Surface) {
+const ALL_SCOPE_KINDS = [
+  "thread",
+  "queued-message",
+  "new-thread",
+] as const satisfies readonly PluginComposerScope["kind"][];
+
+function contributionCustomization(
+  id: string,
+  name: string,
+  scopes?: readonly PluginComposerScope["kind"][],
+): ComposerCustomization {
+  return {
+    id,
+    ...(scopes === undefined ? {} : { scopes }),
+    experimental_popups: [
+      {
+        id: `${id}-popup`,
+        label: `${name} popup`,
+        component: () => <p>{name} popup body</p>,
+      },
+    ],
+    plusMenu: [
+      {
+        id: "row",
+        label: `${name} plus row`,
+        run: ({ composer }) => {
+          composer.experimental_openPopup(`${id}-popup`);
+        },
+      },
+    ],
+    sendMenu: [{ id: "row", label: `${name} send row`, run: () => {} }],
+    banners: [{ id: "banner", component: () => <p>{name} banner</p> }],
+    actions: [
+      {
+        id: "action",
+        component: () => <button type="button">{name} action</button>,
+      },
+    ],
+  };
+}
+
+const CONTRACT_ATTACHMENTS: AttachmentsConfig = { projectId: "proj_contract" };
+
+function renderSurface(
+  surface: Surface,
+  attachments: AttachmentsConfig = CONTRACT_ATTACHMENTS,
+) {
   const store = createDraftStore(
     surface.scope,
     `contract:${surface.name}`,
@@ -398,34 +476,35 @@ function renderSurface(surface: Surface) {
   );
   const onSubmit = vi.fn();
   const onModifierSubmit = vi.fn();
-  function Harness() {
-    useSyncExternalStore(store.subscribe, store.draft, store.draft);
-    return (
-      <>
-        {surface.render({
-          host: store.host,
-          draft: store.draft,
-          onSubmit,
-          onModifierSubmit,
-        })}
-        <PluginContext.Provider value={PROBE_PLUGIN_ID}>
-          <ComposersProbe />
-        </PluginContext.Provider>
-      </>
-    );
-  }
-  const view = render(
+  const queryClient = new QueryClient();
+  const tree = (current: AttachmentsConfig) => (
     <MemoryRouter>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <div data-testid="pane">
-            <Harness />
+            {surface.render({
+              host: store.host,
+              store: store.store,
+              onSubmit,
+              onModifierSubmit,
+              attachments: current,
+            })}
+            <PluginContext.Provider value={PROBE_PLUGIN_ID}>
+              <ComposersProbe />
+            </PluginContext.Provider>
           </div>
         </TooltipProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
-  return { view, store, onSubmit, onModifierSubmit };
+  const view = render(tree(attachments));
+  return {
+    view,
+    store,
+    onSubmit,
+    onModifierSubmit,
+    setAttachments: (next: AttachmentsConfig) => view.rerender(tree(next)),
+  };
 }
 
 async function composerBox(): Promise<HTMLElement> {
@@ -454,9 +533,56 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
+  renderRecorder.reset();
   resetPluginSlotStoreForTest();
   resetAllCrashedPluginSlotsForTest();
   vi.restoreAllMocks();
+});
+
+afterAll(() => {
+  renderRecorder.uninstall();
+});
+
+describe.each(SURFACES)("typing in the $name", (surface) => {
+  it("renders nothing outside the composer box and gives plugins the typed draft", async () => {
+    registerMinimalComposer();
+    renderSurface(surface);
+    const box = await composerBox();
+    const textarea = box.querySelector("textarea");
+    if (textarea === null) throw new Error("The composer has no textarea");
+    const historyBefore = minimalComposerLastRender.renderer?.input.history;
+    renderRecorder.reset();
+
+    for (const text of ["Draft text!", "Draft text!!", "Draft text!!!"]) {
+      fireEvent.change(textarea, { target: { value: text } });
+    }
+
+    expect(textarea.value).toBe("Draft text!!!");
+    const historyAfter = minimalComposerLastRender.renderer?.input.history;
+    expect(historyAfter).not.toBe(historyBefore);
+    expect(historyAfter?.currentDraft.text).toBe("Draft text!!!");
+    expect(renderRecorder.propsOf("MinimalComposer")).toHaveLength(3);
+    expect(
+      renderRecorder
+        .renderedOutside("ComposerRendererHostProvider")
+        .filter((name) => name !== "ComposersProbe"),
+    ).toEqual([]);
+  });
+});
+
+describe.each(SURFACES)("retired renderer members in the $name", (surface) => {
+  it("still match useComposer() for composers built before their removal", async () => {
+    registerMinimalComposer();
+    renderSurface(surface);
+    await composerBox();
+    const { renderer, composer } = minimalComposerLastRender;
+    expect(composer).not.toBeNull();
+    expect(Reflect.get(renderer ?? {}, "key")).toBe(composer?.key);
+    expect(Reflect.get(renderer ?? {}, "view")).toMatchObject({
+      scope: composer?.scope,
+    });
+  });
 });
 
 describe.each(COMPOSERS)("$name", (composer) => {
@@ -488,26 +614,30 @@ describe.each(COMPOSERS)("$name", (composer) => {
       expect(box.contains(document.activeElement)).toBe(true);
     });
 
-    it("turns a thread dropped from the sidebar into a thread mention", async () => {
+    it("turns threads dropped from the sidebar into thread mentions in order", async () => {
       const { store } = renderSurface(surface);
       const box = await composerBox();
       const form = box.querySelector("form")!;
       document.elementsFromPoint = () => [form];
-      const target = resolveThreadMentionDropTarget(1, 1, {
-        threadId: "thr_dropped",
-        label: "Dropped thread",
-      });
-      expect(target).not.toBeNull();
+      const target = resolveThreadMentionDropTarget(1, 1, [
+        { threadId: "thr_first", label: "First thread" },
+        { threadId: "thr_second", label: "Second thread" },
+      ]);
+      expect(target?.label).toBe("Mention 2 threads");
       act(() => target?.drop());
       await waitFor(() =>
-        expect(store.draft().mentions).toContainEqual(
-          expect.objectContaining({
-            resource: expect.objectContaining({
-              kind: "thread",
-              threadId: "thr_dropped",
-            }),
-          }),
-        ),
+        expect(
+          store
+            .draft()
+            .mentions.map((mention) =>
+              mention.resource.kind === "thread"
+                ? mention.resource.threadId
+                : null,
+            ),
+        ).toEqual(["thr_first", "thr_second"]),
+      );
+      expect(store.draft().text).toMatch(
+        /@thread:thr_first @thread:thr_second/,
       );
     });
 
@@ -548,6 +678,23 @@ describe.each(COMPOSERS)("$name", (composer) => {
       return;
     }
 
+    it("gives other plugins bb's run and submit state", async () => {
+      renderSurface(surface);
+      await composerBox();
+      const handle = await listedComposer();
+      expect({
+        isRunning: handle.isRunning,
+        isSubmitting: handle.isSubmitting,
+        isSubmittingBlocked: handle.isSubmittingBlocked,
+        submittingBlockedReason: handle.submittingBlockedReason,
+      }).toEqual({
+        isRunning: surface.running,
+        isSubmitting: false,
+        isSubmittingBlocked: false,
+        submittingBlockedReason: null,
+      });
+    });
+
     it("puts another plugin's insert at the editor's caret", async () => {
       const { store } = renderSurface(surface);
       await composerBox();
@@ -569,6 +716,9 @@ describe.each(COMPOSERS)("$name", (composer) => {
       );
       expect(rejected).toBe(surface.pluginSubmit === "rejects");
       if (surface.pluginSubmit === "rejects") {
+        await expect(handle.submit()).rejects.toThrow(
+          "This composer cannot submit programmatically.",
+        );
         expect(onSubmit).not.toHaveBeenCalled();
         expect(onModifierSubmit).not.toHaveBeenCalled();
         return;
@@ -610,5 +760,170 @@ describe.each(COMPOSERS)("$name", (composer) => {
         expect(screen.queryByText("Probe popup body")).toBeNull(),
       );
     });
+  });
+});
+
+async function openMenuRows(trigger: string): Promise<readonly string[]> {
+  const box = await composerBox();
+  act(() => {
+    focusPaneComposer(screen.getByTestId("pane"));
+  });
+  await waitFor(() => expect(box.contains(document.activeElement)).toBe(true));
+  await act(
+    () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
+  const button = screen.queryByRole("button", { name: trigger });
+  if (button === null) return [];
+  fireEvent.pointerDown(button, { button: 0 });
+  const rows = await waitFor(() => {
+    const realized = document.querySelectorAll(
+      '[role="menu"] [role="menuitem"]',
+    );
+    if (realized.length === 0) throw new Error(`${trigger} has no rows yet`);
+    return realized;
+  });
+  return Array.from(rows, (row) => row.textContent ?? "");
+}
+
+function menuRow(label: string): HTMLElement {
+  const row = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]'),
+  ).find((candidate) => candidate.textContent === label);
+  if (row === undefined) throw new Error(`No menu row "${label}"`);
+  return row;
+}
+
+describe.each(SURFACES)(
+  "other plugins' composer contributions in the $name",
+  (surface) => {
+    beforeEach(async () => {
+      registerProbePlugin([
+        contributionCustomization("everywhere", "Everywhere"),
+        contributionCustomization(
+          "elsewhere",
+          "Elsewhere",
+          ALL_SCOPE_KINDS.filter((kind) => kind !== surface.scope.kind),
+        ),
+      ]);
+      await registerComposerPlugin();
+    });
+
+    it("shows plus rows in scope, and each opens its popup in this composer", async () => {
+      renderSurface(surface);
+      await composerBox();
+      const rows = await openMenuRows("Prompt actions");
+      expect(rows).toContain("Everywhere plus row");
+      expect(rows).not.toContain("Elsewhere plus row");
+      fireEvent.click(menuRow("Everywhere plus row"));
+      expect(await screen.findByText("Everywhere popup body")).toBeTruthy();
+    });
+
+    it(
+      surface.customizable
+        ? "mounts send rows, banners and actions in scope"
+        : "mounts no send rows, banners or actions",
+      async () => {
+        renderSurface(surface);
+        await composerBox();
+        const expected = surface.customizable ? ["Everywhere"] : [];
+        await waitFor(() =>
+          expect(
+            ["Everywhere", "Elsewhere"].filter(
+              (name) =>
+                screen.queryByText(`${name} banner`) !== null &&
+                screen.queryByRole("button", { name: `${name} action` }) !==
+                  null,
+            ),
+          ).toEqual(expected),
+        );
+        expect(screen.queryByText("Elsewhere banner")).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: "Elsewhere action" }),
+        ).toBeNull();
+        if (!surface.customizable) {
+          expect(screen.queryByText("Everywhere banner")).toBeNull();
+          expect(
+            screen.queryByRole("button", { name: "Everywhere action" }),
+          ).toBeNull();
+        }
+        const sendRows = (await openMenuRows("Send options")).filter((row) =>
+          row.endsWith("send row"),
+        );
+        expect(sendRows).toEqual(expected.map((name) => `${name} send row`));
+      },
+    );
+  },
+);
+
+describe("a composer box that reports wrong run and upload state", () => {
+  const threadComposer = SURFACES[0]!;
+
+  beforeEach(() => {
+    registerMinimalComposer({
+      extraEditorState: {
+        isRunning: false,
+        isSubmitting: false,
+        isSubmittingBlocked: false,
+        submittingBlockedReason: null,
+        isAttaching: false,
+        attachmentError: null,
+      },
+    });
+  });
+
+  it.each([
+    followUpSurface({
+      name: "running thread composer",
+      scope: THREAD_SCOPE,
+      customizable: true,
+      enter: "submit",
+      submitMode: "steer",
+      inline: false,
+    }),
+    followUpSurface({
+      name: "stopping thread composer",
+      scope: THREAD_SCOPE,
+      customizable: true,
+      enter: "submit",
+      submitMode: "stopping",
+      inline: false,
+    }),
+  ])("leaves useComposer().isRunning true in the $name", async (surface) => {
+    renderSurface(surface);
+    await composerBox();
+    const handle = await listedComposer();
+    expect(handle.isRunning).toBe(true);
+  });
+
+  it("makes submit() wait for bb's upload and reject with bb's upload error", async () => {
+    const { onSubmit, setAttachments } = renderSurface(threadComposer, {
+      ...CONTRACT_ATTACHMENTS,
+      isAttaching: true,
+    });
+    await composerBox();
+    const handle = await listedComposer();
+    expect(handle.isSubmittingBlocked).toBe(true);
+    expect(handle.submittingBlockedReason).toBe("Uploading attachments...");
+
+    const submitted = handle.submit();
+    const outcome = submitted.then(
+      () => "submitted",
+      (error: unknown) => (error instanceof Error ? error.message : "failed"),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    act(() =>
+      setAttachments({
+        ...CONTRACT_ATTACHMENTS,
+        isAttaching: false,
+        error: "Failed to attach big.bin",
+      }),
+    );
+    await expect(outcome).resolves.toBe("Failed to attach big.bin");
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

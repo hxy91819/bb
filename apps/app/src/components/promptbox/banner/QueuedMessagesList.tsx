@@ -37,10 +37,16 @@ import type {
   QueuedMessagesListProps,
 } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import { QueuedMessagesCountPill } from "@/components/promptbox/banner/QueuedMessagesCountPill";
+import { QueuedMessageSendTimeDialog } from "@/components/promptbox/banner/QueuedMessageSendTimeDialog";
 import {
   getQueuedMessagesDrawerHeight,
   QUEUED_MESSAGES_COLLAPSED_HEIGHT,
+  useWindowHeight,
 } from "@/components/promptbox/banner/queued-messages-layout";
+import {
+  systemMessageIconName,
+  systemMessageTitleSegments,
+} from "@/components/thread/timeline/GeneratedConversationMessage";
 import {
   DndContext,
   KeyboardSensor,
@@ -67,7 +73,9 @@ import type { Transform } from "@dnd-kit/utilities";
 import type {
   PromptInput,
   PromptTextMention,
+  QueuedMessageSystemNotice,
   ThreadQueuedMessage,
+  ThreadStatus,
 } from "@bb/domain";
 import { Button } from "@bb/shared-ui/button";
 import { Icon } from "@bb/shared-ui/icon";
@@ -80,7 +88,7 @@ import {
   useDisclosureFocusHandoff,
 } from "@bb/shared-ui/prompt-stack-disclosure";
 import { PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS } from "@bb/shared-ui/prompt-banner-actions";
-import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
+import { useScrollOverflowState } from "@bb/shared-ui/use-scroll-overflow-state";
 import { OverflowFade } from "@bb/shared-ui/overflow-fade";
 import { InlineMessageEditorFrame } from "@/components/promptbox/InlineMessageEditorFrame";
 import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
@@ -90,6 +98,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@bb/shared-ui/tooltip";
+import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   countQueuedMessageAttachments,
@@ -106,7 +115,8 @@ import {
   shiftMentionsToTextRange,
 } from "@/components/thread/timeline/ConversationMessageMentions";
 import {
-  buildPromptMentionComponent,
+  PromptMentionElement,
+  PromptMentionsContext,
   remarkPromptMentions,
   substitutePromptMentions,
 } from "@/components/ui/markdown-prompt-mentions";
@@ -136,9 +146,11 @@ interface QueuedMessageRowProps {
   onExpandMobileActions: (id: string) => void;
   onSend: (id: string) => void;
   onEdit: (request: QueuedMessageEditRequest) => void;
+  onChangeSendTime: (id: string) => void;
   onDelete: (id: string) => void;
   compact: boolean;
   isGroupBoundary: boolean;
+  threadStatus: ThreadStatus;
 }
 
 const GROUP_DIVIDER_ID = "__queued_message_group_divider__";
@@ -234,6 +246,7 @@ const QUEUED_MARKDOWN_COMPONENTS: Components = {
   thead: ({ children }) => <span>{children}</span>,
   tr: ({ children }) => <span>{children} </span>,
   ul: ({ children }) => <span>{children}</span>,
+  "bb-prompt-mention": PromptMentionElement,
 };
 
 function CompactQueuedMarkdownPreview({
@@ -254,25 +267,24 @@ function CompactQueuedMarkdownPreview({
       normalizePromptBlockquoteBoundaries(promptMentionSubstitution.content),
     [promptMentionSubstitution.content],
   );
-  const components = useMemo<Components>(
+  const promptMentions = useMemo(
     () => ({
-      ...QUEUED_MARKDOWN_COMPONENTS,
-      "bb-prompt-mention": buildPromptMentionComponent({
-        mentions: promptMentionSubstitution.mentions,
-        resolveMentionLink,
-      }),
+      mentions: promptMentionSubstitution.mentions,
+      resolveMentionLink,
     }),
     [promptMentionSubstitution.mentions, resolveMentionLink],
   );
 
   return (
     <span className={queuedMarkdownPreviewClass(compact)}>
-      <ReactMarkdown
-        components={components}
-        remarkPlugins={QUEUED_MARKDOWN_REMARK_PLUGINS}
-      >
-        {markdownContent}
-      </ReactMarkdown>
+      <PromptMentionsContext.Provider value={promptMentions}>
+        <ReactMarkdown
+          components={QUEUED_MARKDOWN_COMPONENTS}
+          remarkPlugins={QUEUED_MARKDOWN_REMARK_PLUGINS}
+        >
+          {markdownContent}
+        </ReactMarkdown>
+      </PromptMentionsContext.Provider>
     </span>
   );
 }
@@ -477,7 +489,6 @@ function queuedMessageSenderLabel(
   senderThreadMetadataById: ReadonlyMap<string, SenderThreadMetadata>,
 ): string | null {
   if (queuedMessage.payload.kind === "retry") return null;
-  if (queuedMessage.initiator === "system") return "System";
   if (queuedMessage.initiator !== "agent") return null;
   return (
     senderThreadMetadataById.get(queuedMessage.senderThreadId ?? "")?.title ??
@@ -572,6 +583,36 @@ function QueuedMessageFallbackTitle({
   );
 }
 
+function systemNoticeTitle(notice: QueuedMessageSystemNotice): string {
+  return systemMessageTitleSegments(notice.kind, notice.subject)
+    .map((segment) => segment.plainText ?? segment.text)
+    .join(" ");
+}
+
+function SystemNoticePreview({
+  compact,
+  notice,
+}: {
+  compact: boolean;
+  notice: QueuedMessageSystemNotice;
+}) {
+  const title = systemNoticeTitle(notice);
+  return (
+    <div
+      data-queued-message-system-notice=""
+      className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-foreground"
+      title={title}
+    >
+      <Icon
+        name={systemMessageIconName(notice.kind)}
+        className="size-3.5 shrink-0 text-muted-foreground"
+        aria-hidden
+      />
+      <span className={queuedMarkdownPreviewClass(compact)}>{title}</span>
+    </div>
+  );
+}
+
 function QueuedMessagePreview({
   compact,
   queuedMessage,
@@ -592,6 +633,15 @@ function QueuedMessagePreview({
     () => buildQueuedMessagePreviewText(queuedMessage.content),
     [queuedMessage.content],
   );
+
+  if (queuedMessage.systemNotice !== null) {
+    return (
+      <SystemNoticePreview
+        compact={compact}
+        notice={queuedMessage.systemNotice}
+      />
+    );
+  }
 
   if (queuedMessage.payload.kind === "retry") {
     return (
@@ -625,9 +675,11 @@ function QueuedMessagePreview({
 function QueuedMessageWaitLine({
   pluginDisplayName,
   queuedMessage,
+  threadStatus,
 }: {
   pluginDisplayName: string;
   queuedMessage: ThreadQueuedMessage;
+  threadStatus: ThreadStatus;
 }) {
   const now = useSecondTick();
   const label = describeQueuedMessageWait({
@@ -636,6 +688,7 @@ function QueuedMessageWaitLine({
     payload: queuedMessage.payload,
     pluginDisplayName,
     sendAt: queuedMessage.sendAt,
+    threadStatus,
     waitingOn: queuedMessage.waitingOn,
   });
   if (label === null) return null;
@@ -675,14 +728,21 @@ function QueuedMessageWaitLine({
 
 function QueuedMessagesHeaderWait({
   queuedMessages,
+  threadStatus,
 }: {
   queuedMessages: readonly ThreadQueuedMessage[];
+  threadStatus: ThreadStatus;
 }) {
   const newestFirst = [...queuedMessages].sort(
     (first, second) => second.createdAt - first.createdAt,
   );
   const attentionMessage =
     newestFirst.find((queuedMessage) => queuedMessage.failureReason !== null) ??
+    newestFirst.find(
+      (queuedMessage) =>
+        queuedMessage.systemNotice === null &&
+        queuedMessageHasWaitLine(queuedMessage),
+    ) ??
     newestFirst.find(queuedMessageHasWaitLine);
   const pluginDisplayName = usePluginDisplayName(
     attentionMessage?.waitingOn?.kind === "plugin"
@@ -694,6 +754,7 @@ function QueuedMessagesHeaderWait({
     <QueuedMessageWaitLine
       pluginDisplayName={pluginDisplayName}
       queuedMessage={attentionMessage}
+      threadStatus={threadStatus}
     />
   );
 }
@@ -758,9 +819,11 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
   onExpandMobileActions,
   onSend,
   onEdit,
+  onChangeSendTime,
   onDelete,
   compact,
   isGroupBoundary,
+  threadStatus,
 }: QueuedMessageRowProps) {
   const actionsRef = useRef<HTMLDivElement>(null);
   const focusActionsOnExpandRef = useRef(false);
@@ -922,6 +985,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                 <QueuedMessageWaitLine
                   pluginDisplayName={pluginDisplayName}
                   queuedMessage={queuedMessage}
+                  threadStatus={threadStatus}
                 />
               ) : null}
             </div>
@@ -991,6 +1055,30 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                     </TooltipTrigger>
                     <TooltipContent className="max-md:hidden">
                       Edit
+                    </TooltipContent>
+                  </Tooltip>
+                ) : null}
+                {queuedMessage.state === "scheduled" &&
+                queuedMessage.systemNotice === null ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className={cn(
+                          "shrink-0 text-muted-foreground",
+                          compact ? "size-7" : "size-8",
+                        )}
+                        disabled={actionDisabled}
+                        onClick={() => onChangeSendTime(queuedMessage.id)}
+                        aria-label={`Change when queued message ${index + 1} sends`}
+                      >
+                        <Icon name="Calendar" className="size-4" aria-hidden />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-md:hidden">
+                      Change send time
                     </TooltipContent>
                   </Tooltip>
                 ) : null}
@@ -1190,9 +1278,11 @@ export function QueuedMessagesList({
   onReorder,
   onSetGroupBoundary,
   onEdit,
+  onChangeSendTime,
   onDelete,
   expanded,
   onExpandedChange,
+  threadStatus,
 }: QueuedMessagesListProps) {
   const senderThreadMetadataById = useSenderThreadMetadataById();
   const processingLabel =
@@ -1227,10 +1317,26 @@ export function QueuedMessagesList({
     number | null
   >(null);
   const inlineEditorActive = inlineEditor !== undefined;
+  if (
+    !inlineEditorActive &&
+    (inlineEditorMaxHeight !== null || inlineEditorDesiredHeight !== null)
+  ) {
+    setInlineEditorMaxHeight(null);
+    setInlineEditorDesiredHeight(null);
+  }
+  const [syncedInlineEditor, setSyncedInlineEditor] =
+    useState<typeof inlineEditor>(undefined);
+  if (syncedInlineEditor !== inlineEditor) {
+    setSyncedInlineEditor(inlineEditor);
+    if (inlineEditor) {
+      setWorkspaceOpen(true);
+    } else if (syncedInlineEditor !== undefined) {
+      setWorkspaceOpen(false);
+    }
+  }
   const getScrollElement = useBottomAnchoredScroll()?.getScrollElement;
   const surfaceRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const wasInlineEditingRef = useRef(false);
   useEffect(() => {
     if (expandedMobileActionsId === null) return;
 
@@ -1292,11 +1398,6 @@ export function QueuedMessagesList({
   }, [scrollRef]);
 
   const measureInlineEditorMaxHeight = useCallback(() => {
-    if (!inlineEditorActive) {
-      setInlineEditorMaxHeight(null);
-      setInlineEditorDesiredHeight(null);
-      return;
-    }
     const viewport = getScrollElement?.();
     const surface = surfaceRef.current;
     const composerShell = surface?.closest<HTMLElement>("[data-app-composer]");
@@ -1337,16 +1438,11 @@ export function QueuedMessagesList({
       currentHeight === desiredHeight ? currentHeight : desiredHeight,
     );
     scrollInlineEditorNeighborhoodIntoView();
-  }, [
-    getScrollElement,
-    inlineEditorActive,
-    scrollInlineEditorNeighborhoodIntoView,
-    scrollRef,
-  ]);
+  }, [getScrollElement, scrollInlineEditorNeighborhoodIntoView, scrollRef]);
 
   useLayoutEffect(() => {
-    measureInlineEditorMaxHeight();
     if (!inlineEditorActive) return;
+    measureInlineEditorMaxHeight();
 
     const viewport = getScrollElement?.();
     const surface = surfaceRef.current;
@@ -1355,23 +1451,24 @@ export function QueuedMessagesList({
     const animationFrame = window.requestAnimationFrame(
       measureInlineEditorMaxHeight,
     );
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(measureInlineEditorMaxHeight);
-    if (viewport) resizeObserver?.observe(viewport);
-    if (surface) resizeObserver?.observe(surface);
-    if (listRef.current) resizeObserver?.observe(listRef.current);
     const editorElement = listRef.current?.querySelector<HTMLElement>(
       "[data-queued-message-inline-editor]",
     );
-    if (editorElement) resizeObserver?.observe(editorElement);
-    if (composerShell) resizeObserver?.observe(composerShell);
-    if (container) resizeObserver?.observe(container);
+    const unobserve = observeSharedResize(
+      [
+        viewport,
+        surface,
+        listRef.current,
+        editorElement,
+        composerShell,
+        container,
+      ].filter((target) => target !== null && target !== undefined),
+      { read: () => undefined, write: measureInlineEditorMaxHeight },
+    );
     window.addEventListener("resize", measureInlineEditorMaxHeight);
     return () => {
       window.cancelAnimationFrame(animationFrame);
-      resizeObserver?.disconnect();
+      unobserve();
       window.removeEventListener("resize", measureInlineEditorMaxHeight);
     };
   }, [getScrollElement, inlineEditorActive, measureInlineEditorMaxHeight]);
@@ -1467,15 +1564,6 @@ export function QueuedMessagesList({
     [],
   );
 
-  useEffect(() => {
-    if (inlineEditor) {
-      setWorkspaceOpen(true);
-    } else if (wasInlineEditingRef.current) {
-      setWorkspaceOpen(false);
-    }
-    wasInlineEditingRef.current = inlineEditor !== undefined;
-  }, [inlineEditor]);
-
   const openWorkspace = useCallback(() => {
     setWorkspaceOpen(true);
   }, []);
@@ -1489,10 +1577,11 @@ export function QueuedMessagesList({
     onExpandedChange(true);
   }, [onExpandedChange]);
   const isExpanded = mode !== "collapsed";
-  const focus = useDisclosureFocusHandoff(
-    isExpanded,
-    isExpanded ? collapseDrawer : showDrawer,
-  );
+  const { triggerRef, collapseRef, onTriggerClick, onCollapseClick } =
+    useDisclosureFocusHandoff(
+      isExpanded,
+      isExpanded ? collapseDrawer : showDrawer,
+    );
   const handleEdit = useCallback(
     (request: QueuedMessageEditRequest) => {
       setExpandedMobileActionsId(null);
@@ -1501,6 +1590,25 @@ export function QueuedMessagesList({
     },
     [onEdit, openWorkspace],
   );
+  const [sendTimeQueuedMessageId, setSendTimeQueuedMessageId] = useState<
+    string | null
+  >(null);
+  const sendTimeQueuedMessage =
+    sendTimeQueuedMessageId === null
+      ? null
+      : (queuedMessages.find(
+          (queuedMessage) =>
+            queuedMessage.id === sendTimeQueuedMessageId &&
+            queuedMessage.state === "scheduled",
+        ) ?? null);
+  const handleOpenSendTime = useCallback((id: string) => {
+    setExpandedMobileActionsId(null);
+    setSendTimeQueuedMessageId(id);
+  }, []);
+  const windowHeight = useWindowHeight();
+  const systemNoticeCount = queuedMessages.filter(
+    (queuedMessage) => queuedMessage.systemNotice !== null,
+  ).length;
   const baseSurfaceHeight =
     inlineEditor || mode === "workspace"
       ? getWorkspaceHeight({
@@ -1510,6 +1618,7 @@ export function QueuedMessagesList({
         ? getQueuedMessagesDrawerHeight({
             queuedMessages,
             processingMessageId,
+            windowHeight,
           })
         : QUEUED_MESSAGES_COLLAPSED_HEIGHT;
   const surfaceHeight =
@@ -1569,7 +1678,11 @@ export function QueuedMessagesList({
           index={messageIndex}
           isProcessing={processingMessageId === queuedMessage.id}
           processingLabel={processingLabel}
-          dragDisabled={sortingDisabled || inlineEditor !== undefined}
+          dragDisabled={
+            sortingDisabled ||
+            inlineEditor !== undefined ||
+            queuedMessage.systemNotice !== null
+          }
           sendAction={sendAction}
           sendDisabled={sendDisabled}
           actionDisabled={actionDisabled}
@@ -1577,8 +1690,10 @@ export function QueuedMessagesList({
           onExpandMobileActions={setExpandedMobileActionsId}
           compact={mode !== "workspace"}
           isGroupBoundary={messageIndex === groupBoundaryIndex}
+          threadStatus={threadStatus}
           onSend={onSend}
           onEdit={handleEdit}
+          onChangeSendTime={handleOpenSendTime}
           onDelete={onDelete}
         />,
       );
@@ -1611,12 +1726,12 @@ export function QueuedMessagesList({
     >
       <header data-queued-messages-mode={mode} className="shrink-0">
         <button
-          ref={focus.triggerRef}
+          ref={triggerRef}
           type="button"
           aria-label="Toggle queued messages"
           aria-expanded={isExpanded}
           aria-controls={listId}
-          onClick={focus.onTriggerClick}
+          onClick={onTriggerClick}
           className={cn(
             PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
             "hover:bg-state-hover focus-visible:bg-state-hover active:bg-state-hover",
@@ -1624,8 +1739,19 @@ export function QueuedMessagesList({
           )}
         >
           <span className="font-normal">Queue</span>
+          {isExpanded || systemNoticeCount === 0 ? null : (
+            <span
+              data-queued-messages-system-count=""
+              className="shrink-0 text-2xs text-subtle-foreground"
+            >
+              · {systemNoticeCount} from bb
+            </span>
+          )}
           {isExpanded ? null : (
-            <QueuedMessagesHeaderWait queuedMessages={queuedMessages} />
+            <QueuedMessagesHeaderWait
+              queuedMessages={queuedMessages}
+              threadStatus={threadStatus}
+            />
           )}
           <QueuedMessagesCountPill
             arrivals={arrivals}
@@ -1681,17 +1807,24 @@ export function QueuedMessagesList({
       {isExpanded ? (
         <div className="shrink-0">
           <PromptStackCollapseRow
-            buttonRef={focus.collapseRef}
+            buttonRef={collapseRef}
             className={cn(
               "rounded-none",
               attachedToComposer && !inlineEditor && "-mb-3 min-h-7.5 pb-3",
             )}
             controlsId={listId}
             label="Collapse queued messages"
-            onCollapse={focus.onCollapseClick}
+            onCollapse={onCollapseClick}
           />
         </div>
       ) : null}
+      <QueuedMessageSendTimeDialog
+        queuedMessage={sendTimeQueuedMessage}
+        onOpenChange={(open) => {
+          if (!open) setSendTimeQueuedMessageId(null);
+        }}
+        onChangeSendTime={onChangeSendTime}
+      />
     </PromptStackCard>
   );
 }

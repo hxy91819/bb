@@ -7,6 +7,7 @@ import {
   THREAD_CHANGE_KINDS,
   type ThreadChangeKind,
 } from "@bb/domain";
+import { terminalServerMessageSchema } from "@bb/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NotificationHub } from "../../src/ws/hub.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
@@ -19,25 +20,6 @@ function appendRawChangeKind(changes: string[], kind: string): void {
 describe("NotificationHub", () => {
   afterEach(() => {
     vi.useRealTimers();
-  });
-
-  it("batches tag changes and delivers them to every connected client without subscriptions", async () => {
-    const hub = new NotificationHub();
-    const first = createMockHubSocket();
-    const second = createMockHubSocket();
-    const disconnected = createMockHubSocket();
-    for (const socket of [first, second, disconnected])
-      hub.registerClient(socket);
-    hub.unregisterClient(disconnected);
-    hub.notifyTags([]);
-    hub.notifyTags(["a", "b"]);
-    hub.notifyTags(["b", "c"]);
-    await Promise.resolve();
-    for (const socket of [first, second])
-      expect(socket.messages.map((message) => JSON.parse(message))).toEqual([
-        { type: "changed", entity: "tags", tags: ["a", "b", "c"] },
-      ]);
-    expect(disconnected.messages).toEqual([]);
   });
 
   it("includes thread notification metadata when provided", () => {
@@ -56,25 +38,6 @@ describe("NotificationHub", () => {
       id: "thread-1",
       metadata: { projectId: "project-1" },
       changes: ["archived-changed"],
-    });
-  });
-
-  it("subscribes clients and delivers environment notifications", () => {
-    const hub = new NotificationHub();
-    const socket = createMockHubSocket();
-
-    hub.subscribe(socket, {
-      kind: "environment-detail",
-      environmentId: "environment-1",
-    });
-    hub.notifyEnvironment("environment-1", ["metadata-changed"]);
-
-    expect(socket.messages).toHaveLength(1);
-    expect(JSON.parse(socket.messages[0])).toMatchObject({
-      type: "changed",
-      entity: "environment",
-      id: "environment-1",
-      changes: ["metadata-changed"],
     });
   });
 
@@ -221,6 +184,33 @@ describe("NotificationHub", () => {
         },
       },
     ]);
+  });
+
+  it("sends terminal output without a schema parse and still parses other terminal messages", () => {
+    const hub = new NotificationHub();
+    const socket = createMockHubSocket();
+    const parse = vi.spyOn(terminalServerMessageSchema, "parse");
+    const output = {
+      type: "output" as const,
+      chunk: { seq: 0, dataBase64: "aGVsbG8=" },
+    };
+    try {
+      hub.registerTerminalClient("term-1", socket);
+
+      hub.sendTerminalClientMessage("term-1", output);
+      hub.sendTerminalSocketMessage(socket, output);
+      expect(parse).not.toHaveBeenCalled();
+      hub.sendTerminalSocketMessage(socket, { type: "pong" });
+      expect(parse).toHaveBeenCalledTimes(1);
+
+      expect(socket.messages.map((message) => JSON.parse(message))).toEqual([
+        output,
+        output,
+        { type: "pong" },
+      ]);
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it("gives terminal resize ownership to the latest client and restores it on detach", () => {
@@ -594,6 +584,22 @@ describe("NotificationHub", () => {
     });
   });
 
+  it("stops delivering change notifications to clients once stopped", () => {
+    const hub = new NotificationHub();
+    const socket = createMockHubSocket();
+    const listener = vi.fn();
+    hub.onChangedMessage(listener);
+    hub.subscribe(socket, { kind: "system" });
+    hub.subscribe(socket, { kind: "host-list" });
+
+    hub.stopClientChangeNotifications();
+    hub.notifySystem(["provider-registrations-changed"]);
+    hub.notifyHost("host-1", ["provider-model-catalog-changed"]);
+
+    expect(socket.messages).toHaveLength(0);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it("delivers host notifications to list and detail subscribers", () => {
     const hub = new NotificationHub();
     const entityWideSocket = createMockHubSocket();
@@ -827,7 +833,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
 
     const waiter = hub.registerThreadEventWaiter("thread-1", 10_000).promise;
     hub.notifyThread("thread-1", ["events-appended"]);
-    await expect(waiter).resolves.toBe(true);
+    await expect(waiter).resolves.toEqual(["events-appended"]);
     vi.advanceTimersByTime(1_000);
     expect(listSocket.messages).toHaveLength(3);
     expect(messagesOf(listSocket)[2]).toEqual({
