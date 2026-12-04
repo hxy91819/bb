@@ -1,3 +1,4 @@
+import type { PendingInteraction } from "@bb/domain";
 import { useCallback } from "react";
 import { useStopThread } from "@/hooks/mutations/thread-runtime-mutations";
 import { sdk } from "@/lib/sdk";
@@ -13,7 +14,7 @@ export function usePendingInteractionCancel({
   threadId,
   origin,
 }: PendingInteractionCancelTarget): {
-  cancel: () => Promise<void>;
+  cancel: () => Promise<PendingInteraction | undefined>;
   isStopping: boolean;
 } {
   const stopThread = useStopThread();
@@ -23,7 +24,7 @@ export function usePendingInteractionCancel({
       await stop(threadId);
       return;
     }
-    await sdk.threads.interactions.cancel({ interactionId, threadId });
+    return sdk.threads.interactions.cancel({ interactionId, threadId });
   }, [interactionId, origin, stop, threadId]);
   return { cancel, isStopping: stopThread.isPending };
 }
