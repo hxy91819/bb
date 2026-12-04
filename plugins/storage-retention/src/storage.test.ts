@@ -1,5 +1,6 @@
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { spawn } from "node:child_process";
+import { experimental_BbHttpError, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,7 @@ import { resolveDevInstanceConfig } from "../../../packages/config/src/runtime.j
 import hostEntry from "./host.js";
 import plugin from "./server.js";
 import { hostStorageContract } from "./host-contract.js";
+import { storageRpc } from "./contract.js";
 import {
   hostStorageListResponseSchema,
   hostStorageResponseSchema,
@@ -40,7 +42,7 @@ async function directory() {
   return dir;
 }
 
-it("clears different threads concurrently, excludes overlapping maintenance and releases locks after success or failure", async () => {
+it("queues thread cleanup and bulk maintenance in order and continues after a failure", async () => {
   const threads = ["thr_one", "thr_two"].map((id) =>
     makeThreadResponse({ id, status: "idle", environmentId: "env_test" }),
   );
@@ -66,6 +68,7 @@ it("clears different threads concurrently, excludes overlapping maintenance and 
               children: threads.map((thread) => ({
                 name: thread.id,
                 sizeBytes: 1000,
+                empty: false,
               })),
             },
           ],
@@ -88,8 +91,9 @@ it("clears different threads concurrently, excludes overlapping maintenance and 
     sdk: {
       projects: { list: async () => [] },
       hosts: {
-        get: async () => ({
-          ...makeHostResponse({ id: "host_test", status: "connected" }),
+        list: async () => [],
+        get: async ({ hostId }) => ({
+          ...makeHostResponse({ id: hostId, status: "connected" }),
           threadStorageRootPath: "/storage",
         }),
       },
@@ -102,7 +106,7 @@ it("clears different threads concurrently, excludes overlapping maintenance and 
             environmentId: "env_test",
           }),
         storageLocation: async ({ threadId }) => ({
-          hostId: "host_test",
+          hostId: threadId === "thr_other" ? "host_other" : "host_test",
           storageRootPath: `/storage/${threadId}`,
         }),
       },
@@ -121,15 +125,40 @@ it("clears different threads concurrently, excludes overlapping maintenance and 
       )
       .toBe(2);
     const first = host.harness.callRpc("clearThread", { threadId: "thr_one" });
-    const second = host.harness.callRpc("clearThread", { threadId: "thr_two" });
-    const secondFailure = expect(second).rejects.toThrow("host disconnected");
-    await expect.poll(() => pending.size).toBe(2);
+    await expect.poll(() => pending.size).toBe(1);
+    const other = host.harness.callRpc("clearThread", {
+      threadId: "thr_other",
+    });
+    await expect.poll(() => pending.has("thr_other")).toBe(true);
+    pending.get("thr_other")!.resolve();
+    await other;
+    const queued = { kind: "thread", threadId: "thr_two" };
+    const second = storageRpc.startEntryCleanup.output.parse(
+      await host.harness.callRpc("startEntryCleanup", queued),
+    );
     await expect(
-      host.harness.callRpc("clearThread", { threadId: "thr_one" }),
-    ).rejects.toThrow("already being cleared");
-    await expect(
-      host.harness.callRpc("removeOrphans", { hostId: "host_test" }),
-    ).rejects.toThrow("already running");
+      host.harness.callRpc("startEntryCleanup", queued),
+    ).resolves.toEqual(second);
+    const entryCleanup = async () =>
+      hostStorageListResponseSchema
+        .parse(await host.harness.callRpc("hosts", null))
+        .entryCleanups.find((cleanup) => cleanup.id === second.id);
+    await expect(entryCleanup()).resolves.toEqual({
+      id: second.id,
+      target: queued,
+      status: { state: "queued" },
+    });
+    const notices = host.harness.inspection.realtimeSignals.length;
+    await host.harness.callRpc("startCleanup", {
+      hostId: "host_test",
+      kind: "orphans",
+    });
+    expect(
+      hostStorageResponseSchema.parse(
+        await host.harness.callRpc("host", { hostId: "host_test" }),
+      ).maintenance,
+    ).toEqual({ state: "queued", kind: "orphans" });
+    expect(pending.has("thr_two")).toBe(false);
     pending.get("thr_one")!.resolve();
     await first;
     expect(
@@ -137,8 +166,24 @@ it("clears different threads concurrently, excludes overlapping maintenance and 
         .parse(await host.harness.callRpc("host", { hostId: "host_test" }))
         .report?.largestThreads.map((thread) => thread.threadId),
     ).toEqual(["thr_two"]);
+    await expect.poll(() => pending.has("thr_two")).toBe(true);
     pending.get("thr_two")!.reject();
-    await secondFailure;
+    await expect
+      .poll(async () => (await entryCleanup())?.status)
+      .toEqual({ state: "failed", message: "host disconnected" });
+    expect(
+      host.harness.inspection.realtimeSignals
+        .slice(notices)
+        .filter((event) => event.channel === "changed").length,
+    ).toBeGreaterThanOrEqual(2);
+    await expect
+      .poll(
+        async () =>
+          hostStorageResponseSchema.parse(
+            await host.harness.callRpc("host", { hostId: "host_test" }),
+          ).maintenance.state,
+      )
+      .toBe("completed");
     hold = false;
     await host.harness.callRpc("clearThread", { threadId: "thr_two" });
     expect(
@@ -195,6 +240,7 @@ it.each([
                 children: threads.map((thread) => ({
                   name: thread.id,
                   sizeBytes: 10,
+                  empty: false,
                 })),
               },
             ],
@@ -251,7 +297,7 @@ it.each([
         });
         await expect(
           host.harness.callRpc("startCleanup", input),
-        ).rejects.toThrow("already running");
+        ).resolves.toBeNull();
         gate.pending!.reject();
         await expect
           .poll(async () => (await status()).maintenance)
@@ -291,7 +337,7 @@ it.each([
         host.harness.callRpc("startClearArchivedFiles", {
           hostId: "host_test",
         }),
-      ).rejects.toThrow("already running");
+      ).resolves.toBeNull();
       if (change === "unarchive") threads[100]!.archivedAt = null;
       if (change === "pin") threads[100]!.pinnedAt = Date.now();
       if (change === "active") threads[100]!.status = "active";
@@ -448,6 +494,8 @@ it.each([false, true])(
         largeFileCleanup: { state: "idle" },
         archivedFileCleanup: { state: "idle" },
         maintenance: { state: "idle" },
+        maintenanceJobs: [],
+        externalWorktreeRemovals: [],
       });
       await expect(
         host.harness.callRpc("clearThread", { threadId: "thr_live" }),
@@ -537,11 +585,56 @@ it.each([false, true])(
   },
 );
 
-it("builds every machine's report from one thread listing", async () => {
+it("reads only the threads a report needs: non-empty storage entries by id and threads in retired worktrees", async () => {
+  type Environment = Awaited<
+    ReturnType<BbPluginApi["sdk"]["environments"]["list"]>
+  >[number];
   const root = await directory();
+  const worktrees = await directory();
   await fs.mkdir(path.join(root, "thr_kept"));
+  await fs.writeFile(path.join(root, "thr_kept", "notes.md"), "kept");
+  for (const name of ["thr_cleared", "thr_ghost"])
+    await fs.mkdir(path.join(root, name));
+  for (const name of ["busy", "free"])
+    await fs.mkdir(path.join(worktrees, name));
+  const retired = (id: string, name: string): Environment => ({
+    id,
+    name: null,
+    projectId: "proj_work",
+    hostId: "host_test",
+    path: path.join(worktrees, name),
+    additionalPaths: [],
+    isGitRepo: true,
+    isWorktree: true,
+    branchName: name,
+    baseBranch: "main",
+    defaultBranch: "main",
+    mergeBaseBranch: "main",
+    status: "ready",
+    environmentProviderId: "bb--environment-git-worktree",
+    environmentProviderSelection: null,
+    environmentProviderInstanceKey: null,
+    lifecycle: { phase: "retiring", retireAt: 1, teardown: null },
+    hostLifecycle: "active",
+    managed: true,
+    heldBy: null,
+    statusMessage: null,
+    workspaceProvisionType: "managed-worktree",
+    createdAt: 0,
+    updatedAt: 0,
+  });
+  const threads = [
+    makeThreadResponse({ id: "thr_kept" }),
+    makeThreadResponse({ id: "thr_cleared", archivedAt: 1 }),
+    makeThreadResponse({ id: "thr_busy", environmentId: "env_busy" }),
+    makeThreadResponse({
+      id: "thr_done",
+      environmentId: "env_free",
+      archivedAt: 1,
+    }),
+  ];
+  const requestedThreadIds = new Set<string>();
   const worker = experimental_createHostEntryHarness(hostEntry);
-  const machineIds = ["host_a", "host_b", "host_c"];
   const host = createFakePluginHost({
     pluginId: "storage-retention",
     experimental_hostEntry: true,
@@ -557,21 +650,44 @@ it("builds every machine's report from one thread listing", async () => {
           "capacity",
           hostStorageContract.capacity.input.parse(call.input),
         );
+      if (call.method === "listGitWorktrees")
+        return { repositories: [], failures: [] };
       throw new Error("Unexpected host method");
     },
     sdk: {
       projects: { list: async () => [] },
       hosts: {
-        list: async () =>
-          machineIds.map((id) => makeHostResponse({ id, status: "connected" })),
-        get: async ({ hostId }) => ({
-          ...makeHostResponse({ id: hostId, status: "connected" }),
+        list: async () => [
+          makeHostResponse({ id: "host_test", status: "connected" }),
+        ],
+        get: async () => ({
+          ...makeHostResponse({ id: "host_test", status: "connected" }),
           threadStorageRootPath: root,
         }),
       },
-      environments: { list: async () => [] },
+      environments: {
+        list: async () => [
+          retired("env_busy", "busy"),
+          retired("env_free", "free"),
+        ],
+      },
       threads: {
-        list: async () => [makeThreadResponse({ id: "thr_kept" })],
+        list: async (input) => {
+          if (
+            input?.threadIds === undefined &&
+            input?.environmentId === undefined
+          )
+            throw new Error("Unfiltered thread listing");
+          for (const threadId of input.threadIds ?? [])
+            requestedThreadIds.add(threadId);
+          return threads.filter(
+            (thread) =>
+              (input.threadIds === undefined ||
+                input.threadIds.includes(thread.id)) &&
+              (input.environmentId === undefined ||
+                thread.environmentId === input.environmentId),
+          );
+        },
       },
     },
   });
@@ -579,19 +695,105 @@ it("builds every machine's report from one thread listing", async () => {
     plugin(host.bb);
     await host.harness.callRpc("scanAll", null);
     await expect
-      .poll(
-        async () =>
-          hostStorageListResponseSchema
-            .parse(await host.harness.callRpc("hosts", null))
-            .hosts.filter((machine) => machine.report !== null).length,
-      )
-      .toBe(machineIds.length);
-    const listed = host.harness.sdk.callsTo("threads.list").length;
-    await host.harness.callRpc("hosts", null);
-    expect(host.harness.sdk.callsTo("threads.list")).toHaveLength(listed + 1);
+      .poll(async () => {
+        const report = hostStorageListResponseSchema.parse(
+          await host.harness.callRpc("hosts", null),
+        ).hosts[0]?.report;
+        return (
+          report && {
+            threadsWithStorageCount: report.threadsWithStorageCount,
+            archivedThreadCount: report.archivedThreadCount,
+            orphanCount: report.orphanCount,
+            leftoverWorktrees: report.leftoverWorktrees.map(
+              (worktree) => worktree.environmentId,
+            ),
+          }
+        );
+      })
+      .toEqual({
+        threadsWithStorageCount: 1,
+        archivedThreadCount: 0,
+        orphanCount: 0,
+        leftoverWorktrees: ["env_free"],
+      });
+    expect([...requestedThreadIds]).toEqual(["thr_kept"]);
   } finally {
     await host.harness.dispose();
     await worker.experimental_dispose();
+  }
+});
+
+it("rescans only the machine that reconnected when development cleanup is on", async () => {
+  const fakeHome = await directory();
+  const machineIds = ["host_a", "host_b", "host_c"];
+  const scannedHostIds: string[] = [];
+  const subscriptions = new Set<
+    Parameters<BbPluginApi["sdk"]["subscribe"]>[0]
+  >();
+  const options = {
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    experimental_callHostRpc: async (call: {
+      hostId: string;
+      method: string;
+    }) => {
+      if (call.method === "homeDirectory") return fakeHome;
+      if (call.method === "capacity") {
+        scannedHostIds.push(call.hostId);
+        return { totalBytes: 10000, freeBytes: 5000 };
+      }
+      if (call.method === "measure") return [];
+      if (call.method === "inspectDeveloperEntries") return [];
+      throw new Error("Unexpected host method");
+    },
+    sdk: {
+      subscribe: (
+        subscription: Parameters<BbPluginApi["sdk"]["subscribe"]>[0],
+      ) => {
+        subscriptions.add(subscription);
+        return () => subscriptions.delete(subscription);
+      },
+      projects: { list: async () => [] },
+      environments: { list: async () => [] },
+      threads: { list: async () => [] },
+      hosts: {
+        list: async () =>
+          machineIds.map((id) => makeHostResponse({ id, status: "connected" })),
+        get: async ({ hostId }: { hostId: string }) => ({
+          ...makeHostResponse({ id: hostId, status: "connected" }),
+          threadStorageRootPath: path.join(fakeHome, "storage"),
+        }),
+      },
+    },
+  } satisfies Parameters<typeof createFakePluginHost>[0];
+  let host = createFakePluginHost(options);
+  try {
+    plugin(host.bb);
+    const saved = await host.harness.behavior.runCli([
+      "retention",
+      "--delete-dev-data-on-checkout-removal",
+      "true",
+      "--save",
+      "--yes",
+    ]);
+    expect(saved.exitCode).toBe(0);
+    host = await host.harness.lifecycle.reload(plugin);
+    host.harness.behavior.runService("development-storage-recovery");
+    await expect.poll(() => [...scannedHostIds].sort()).toEqual(machineIds);
+    scannedHostIds.length = 0;
+
+    for (const subscription of subscriptions)
+      if (subscription.event === "host:changed")
+        subscription.callback({
+          type: "changed",
+          entity: "host",
+          id: "host_b",
+          changes: ["host-connected"],
+        });
+
+    await expect.poll(() => scannedHostIds).toEqual(["host_b"]);
+  } finally {
+    await host.harness.dispose();
   }
 });
 
@@ -697,7 +899,7 @@ it("deletes only large files from archived threads on scanned online machines, k
     ).toBe("running");
     await expect(
       host.harness.callRpc("startClearLargeFiles", { hostId: "host_test" }),
-    ).rejects.toThrow("already running");
+    ).resolves.toBeNull();
     pendingCleanup!.reject(new Error("host disconnected"));
     await expect
       .poll(
@@ -856,16 +1058,7 @@ it.skipIf(process.platform === "win32")(
     const neighbor = run(path.join(root, "thr_neighbor"));
     const worker = experimental_createHostEntryHarness(hostEntry);
     try {
-      await expect
-        .poll(async () => {
-          try {
-            process.kill(busy.child.pid!, 0);
-            return true;
-          } catch {
-            return false;
-          }
-        })
-        .toBe(true);
+      await once(busy.child, "spawn");
       expect(
         await worker.experimental_call("discard", {
           rootPath: root,
@@ -943,6 +1136,7 @@ it("keeps cleanup available during a scan and leaves cleared storage out of its 
               children: threads.map((thread) => ({
                 name: thread.id,
                 sizeBytes: 1000,
+                empty: false,
               })),
             },
           ],
@@ -1096,6 +1290,7 @@ it("counts distinct live managed worktrees for machine projects, including empty
     projectId: "proj_work",
     hostId: "host_test",
     path: "/work/live",
+    additionalPaths: [],
     isGitRepo: true,
     isWorktree: true,
     branchName: "feature",
@@ -1109,6 +1304,8 @@ it("counts distinct live managed worktrees for machine projects, including empty
     lifecycle: { phase: "active", retireAt: null, teardown: null },
     hostLifecycle: "active",
     managed: true,
+    heldBy: null,
+    statusMessage: null,
     workspaceProvisionType: "managed-worktree",
     createdAt: 0,
     updatedAt: 0,
@@ -1126,6 +1323,7 @@ it("counts distinct live managed worktrees for machine projects, including empty
         teardown: {
           status: "failed",
           attempt: 1,
+          needsRecovery: false,
           message: "Permission denied",
         },
       },
@@ -1143,7 +1341,7 @@ it("counts distinct live managed worktrees for machine projects, including empty
       lifecycle: {
         phase: "destroyed",
         retireAt: 1,
-        teardown: { status: "removed", attempt: 1 },
+        teardown: { status: "removed", attempt: 1, needsRecovery: false },
       },
     },
     { ...base, id: "env_checkout", path: "/work/checkout", isWorktree: false },
@@ -1176,6 +1374,8 @@ it("counts distinct live managed worktrees for machine projects, including empty
       if (call.method === "homeDirectory") return "/missing-home";
       if (call.method === "capacity")
         return { totalBytes: 2048, freeBytes: 1024 };
+      if (call.method === "listGitWorktrees")
+        return { repositories: [], failures: [] };
       return { targets: [], largeFiles: [] };
     },
     sdk: {
@@ -1206,18 +1406,442 @@ it("counts distinct live managed worktrees for machine projects, including empty
           projectName: "work",
           worktreeCount: 2,
           cleanupPendingCount: 1,
+          externalCount: 0,
+          externalBytes: 0,
         },
         {
           projectId: "proj_empty",
           projectName: "empty",
           worktreeCount: 0,
           cleanupPendingCount: 0,
+          externalCount: 0,
+          externalBytes: 0,
         },
       ]);
   } finally {
     await host.harness.dispose();
   }
 });
+
+it("finds worktrees created outside BB, removes only safe ones in bulk, and force-removes the rest one at a time", async () => {
+  type Environment = Awaited<
+    ReturnType<
+      import("@get-bb/plugin-sdk").BbPluginApi["sdk"]["environments"]["list"]
+    >
+  >[number];
+  const root = await directory();
+  const repository = path.join(root, "repo");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    });
+  await fs.mkdir(repository);
+  git(repository, "init", "-q", "-b", "main");
+  await fs.writeFile(path.join(repository, ".gitignore"), "node_modules\n");
+  git(repository, "add", ".");
+  git(repository, "commit", "-q", "-m", "init");
+  const worktree = (name: string, ...args: string[]) => {
+    const target = path.join(root, name);
+    git(repository, "worktree", "add", "-q", ...args, target);
+    return target;
+  };
+  const managed = worktree("managed", "-b", "managed");
+  const managedFolder = worktree("managed-folder", "-b", "managed-folder");
+  const clean = worktree("clean", "-b", "clean");
+  await fs.mkdir(path.join(clean, "node_modules"));
+  await fs.writeFile(
+    path.join(clean, "node_modules", "dep.js"),
+    Buffer.alloc(64 * 1024, 1),
+  );
+  const dirty = worktree("dirty", "-b", "dirty");
+  await fs.writeFile(path.join(dirty, "draft.ts"), "unsaved");
+  const detached = worktree("detached", "--detach");
+  await fs.writeFile(path.join(detached, "note.md"), "note");
+  git(detached, "add", ".");
+  git(detached, "commit", "-q", "-m", "detached work");
+  const locked = worktree("locked", "-b", "locked");
+  git(repository, "worktree", "lock", locked);
+  await fs.writeFile(path.join(locked, "draft.ts"), "unsaved");
+  const environment: Environment = {
+    id: "env_managed",
+    name: null,
+    projectId: "proj_work",
+    hostId: "host_test",
+    path: managed,
+    additionalPaths: [
+      { path: managedFolder, replaces: path.join(root, "other-repo") },
+    ],
+    isGitRepo: true,
+    isWorktree: true,
+    branchName: "managed",
+    baseBranch: "main",
+    defaultBranch: "main",
+    mergeBaseBranch: "main",
+    status: "ready",
+    environmentProviderId: "bb--environment-git-worktree",
+    environmentProviderSelection: null,
+    environmentProviderInstanceKey: null,
+    lifecycle: { phase: "active", retireAt: null, teardown: null },
+    hostLifecycle: "active",
+    managed: true,
+    heldBy: null,
+    statusMessage: null,
+    workspaceProvisionType: "managed-worktree",
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  const worker = experimental_createHostEntryHarness(hostEntry);
+  let removalGate: Promise<void> | null = null;
+  let releaseRemoval = () => {};
+  let removalCompleted = (_paths: string[]) => {};
+  let scanMeasured = () => {};
+  const hostListedPaths: string[] = [];
+  const host = createFakePluginHost({
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "homeDirectory") return "/missing-home";
+      if (call.method === "measure") {
+        const input = hostStorageContract.measure.input.parse(call.input);
+        const result = await worker.experimental_call("measure", input);
+        if (
+          input.targets.some(
+            (target) => target.path === "/missing-home/.bb-dev",
+          )
+        )
+          scanMeasured();
+        return result;
+      }
+      if (call.method === "removeGitWorktrees") {
+        await removalGate;
+        const input = hostStorageContract.removeGitWorktrees.input.parse(
+          call.input,
+        );
+        const result = await worker.experimental_call(
+          "removeGitWorktrees",
+          input,
+        );
+        removalCompleted(input.paths);
+        return result;
+      }
+      if (call.method === "listGitWorktrees") {
+        const result = await worker.experimental_call(
+          "listGitWorktrees",
+          hostStorageContract.listGitWorktrees.input.parse(call.input),
+        );
+        hostListedPaths.push(
+          ...result.repositories.flatMap((repository) =>
+            repository.worktrees.map((entry) => entry.path),
+          ),
+        );
+        return result;
+      }
+      for (const method of ["capacity", "inspectGitWorktree"] as const)
+        if (call.method === method)
+          return worker.experimental_call(
+            method,
+            hostStorageContract[method].input.parse(call.input),
+          );
+      throw new Error("Unexpected host method");
+    },
+    sdk: {
+      hosts: {
+        get: async () => ({
+          ...makeHostResponse({ id: "host_test", status: "connected" }),
+          threadStorageRootPath: path.join(root, "storage"),
+        }),
+      },
+      threads: { list: async () => [] },
+      projects: {
+        list: async () => [
+          {
+            id: "proj_work",
+            name: "work",
+            kind: "standard" as const,
+            gitRemoteUrl: null,
+            createdAt: 0,
+            updatedAt: 0,
+            sources: [
+              {
+                id: "src_work",
+                projectId: "proj_work",
+                type: "local_path" as const,
+                hostId: "host_test",
+                path: repository,
+                isDefault: true,
+                createdAt: 0,
+                updatedAt: 0,
+              },
+            ],
+          },
+        ],
+      },
+      environments: { list: async () => [environment] },
+    },
+  });
+  const report = async () =>
+    hostStorageResponseSchema.parse(
+      await host.harness.callRpc("host", { hostId: "host_test" }),
+    ).report;
+  try {
+    plugin(host.bb);
+    await host.harness.callRpc("scanHost", { hostId: "host_test" });
+    await expect
+      .poll(async () => (await report()) !== null, { timeout: 30_000 })
+      .toBe(true);
+    const scanned = (await report())!;
+    expect(
+      scanned.externalWorktrees.map(
+        ({
+          path: target,
+          branch,
+          locked,
+          changedFileCount,
+          unsavedCommitCount,
+        }) => ({
+          target,
+          branch,
+          locked,
+          changedFileCount,
+          unsavedCommitCount,
+        }),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          target: clean,
+          branch: "clean",
+          locked: false,
+          changedFileCount: 0,
+          unsavedCommitCount: 0,
+        },
+        {
+          target: dirty,
+          branch: "dirty",
+          locked: false,
+          changedFileCount: 1,
+          unsavedCommitCount: 0,
+        },
+        {
+          target: detached,
+          branch: null,
+          locked: false,
+          changedFileCount: 0,
+          unsavedCommitCount: 1,
+        },
+        {
+          target: locked,
+          branch: "locked",
+          locked: true,
+          changedFileCount: 1,
+          unsavedCommitCount: 0,
+        },
+      ]),
+    );
+    expect(scanned.externalWorktrees).toHaveLength(4);
+    expect(hostListedPaths.sort()).toEqual(
+      [clean, detached, dirty, locked].sort(),
+    );
+    expect(
+      scanned.externalWorktrees.find((entry) => entry.path === clean)!
+        .sizeBytes,
+    ).toBeGreaterThanOrEqual(64 * 1024);
+    expect(scanned.projectWorktrees).toEqual([
+      expect.objectContaining({
+        projectId: "proj_work",
+        worktreeCount: 1,
+        externalCount: 4,
+      }),
+    ]);
+    const result = await host.harness.callRpc("removeExternalWorktrees", {
+      hostId: "host_test",
+      paths: null,
+    });
+    expect(result).toMatchObject({ removedCount: 1, failed: [] });
+    expect(
+      Object.fromEntries(
+        (
+          result as { skipped: { path: string; reasons: string[] }[] }
+        ).skipped.map((entry) => [entry.path, entry.reasons]),
+      ),
+    ).toEqual({
+      [dirty]: ["uncommittedChanges"],
+      [detached]: ["unsavedCommits"],
+      [locked]: ["locked", "uncommittedChanges"],
+    });
+    await expect(fs.stat(clean)).rejects.toThrow();
+    for (const kept of [managed, dirty, detached, locked])
+      await expect(fs.stat(kept)).resolves.toBeTruthy();
+    expect(git(repository, "branch", "--list", "clean").trim()).toBe("clean");
+    expect(
+      (await report())!.externalWorktrees.map((entry) => entry.path).sort(),
+    ).toEqual([detached, dirty, locked].sort());
+    await expect(
+      host.harness.callRpc("removeExternalWorktrees", {
+        hostId: "host_test",
+        paths: [managed],
+        force: true,
+      }),
+    ).rejects.toThrow("Not a worktree created outside BB");
+    await expect(
+      host.harness.callRpc("startRemoveExternalWorktree", {
+        hostId: "host_test",
+        path: dirty,
+        force: false,
+      }),
+    ).resolves.toEqual({ state: "skipped", reasons: ["uncommittedChanges"] });
+    removalGate = new Promise((resolve) => {
+      releaseRemoval = resolve;
+    });
+    await expect(
+      host.harness.callRpc("startRemoveExternalWorktree", {
+        hostId: "host_test",
+        path: dirty,
+        force: true,
+      }),
+    ).resolves.toEqual({ state: "started" });
+    const removals = async () =>
+      hostStorageResponseSchema.parse(
+        await host.harness.callRpc("host", { hostId: "host_test" }),
+      ).externalWorktreeRemovals;
+    expect(await removals()).toEqual([{ path: dirty, state: "running" }]);
+    await expect(
+      host.harness.callRpc("startRemoveExternalWorktree", {
+        hostId: "host_test",
+        path: dirty,
+        force: true,
+      }),
+    ).resolves.toEqual({ state: "started" });
+    await expect(
+      host.harness.callRpc("startCleanup", {
+        hostId: "host_test",
+        kind: "externalWorktrees",
+        paths: null,
+        force: false,
+      }),
+    ).resolves.toBeNull();
+    expect(
+      hostStorageResponseSchema.parse(
+        await host.harness.callRpc("host", { hostId: "host_test" }),
+      ).maintenance,
+    ).toEqual({ state: "queued", kind: "externalWorktrees" });
+    const bulkRemoval = new Promise<void>((resolve) => {
+      removalCompleted = (paths) => {
+        if (
+          paths.length === 2 &&
+          paths.includes(detached) &&
+          paths.includes(locked)
+        )
+          resolve();
+      };
+    });
+    releaseRemoval();
+    await bulkRemoval;
+    await expect
+      .poll(removals)
+      .toEqual([
+        { path: dirty, state: "completed", removedBytes: expect.any(Number) },
+      ]);
+    await expect
+      .poll(
+        async () =>
+          hostStorageResponseSchema.parse(
+            await host.harness.callRpc("host", { hostId: "host_test" }),
+          ).maintenance.state,
+      )
+      .toBe("completed");
+    await expect(
+      host.harness.callRpc("removeExternalWorktrees", {
+        hostId: "host_test",
+        paths: [detached, locked],
+        force: true,
+      }),
+    ).resolves.toMatchObject({ removedCount: 2, skipped: [], failed: [] });
+    for (const removed of [dirty, detached, locked])
+      await expect(fs.stat(removed)).rejects.toThrow();
+    await expect(fs.stat(managed)).resolves.toBeTruthy();
+    expect((await report())!.externalWorktrees).toEqual([]);
+    const queuedClean = worktree("queued-clean", "-b", "queued-clean");
+    const queuedDirty = worktree("queued-dirty", "-b", "queued-dirty");
+    const rescanned = new Promise<void>((resolve) => {
+      scanMeasured = resolve;
+    });
+    await host.harness.callRpc("scanHost", { hostId: "host_test" });
+    await rescanned;
+    await expect
+      .poll(async () => (await report())?.externalWorktrees.length)
+      .toBe(2);
+    removalGate = new Promise((resolve) => {
+      releaseRemoval = resolve;
+    });
+    await host.harness.callRpc("startCleanup", {
+      hostId: "host_test",
+      kind: "externalWorktrees",
+      paths: null,
+      force: false,
+    });
+    await expect
+      .poll(
+        async () =>
+          hostStorageResponseSchema.parse(
+            await host.harness.callRpc("host", { hostId: "host_test" }),
+          ).maintenance.state,
+      )
+      .toBe("running");
+    for (const target of [queuedClean, queuedDirty]) {
+      await expect(
+        host.harness.callRpc("startRemoveExternalWorktree", {
+          hostId: "host_test",
+          path: target,
+          force: false,
+        }),
+      ).resolves.toEqual({ state: "started" });
+      expect(
+        (await removals()).find((entry) => entry.path === target)?.state,
+      ).toBe("queued");
+    }
+    await fs.writeFile(
+      path.join(queuedDirty, "new-work.txt"),
+      "keep this work created while queued",
+    );
+    const queuedDirtyRemoval = new Promise<void>((resolve) => {
+      removalCompleted = (paths) => {
+        if (paths.length === 1 && paths[0] === queuedDirty) resolve();
+      };
+    });
+    releaseRemoval();
+    await queuedDirtyRemoval;
+    await expect
+      .poll(async () =>
+        (await removals()).filter((entry) =>
+          [queuedClean, queuedDirty].includes(entry.path),
+        ),
+      )
+      .toEqual([
+        { path: queuedClean, state: "completed", removedBytes: 0 },
+        {
+          path: queuedDirty,
+          state: "skipped",
+          reasons: ["uncommittedChanges"],
+        },
+      ]);
+    await expect(fs.stat(queuedClean)).rejects.toThrow();
+    expect(
+      await fs.readFile(path.join(queuedDirty, "new-work.txt"), "utf8"),
+    ).toBe("keep this work created while queued");
+  } finally {
+    releaseRemoval();
+    await host.harness.dispose();
+  }
+}, 60_000);
 
 it("recovers developer checkout paths from launch records, old runtime records, known paths and verified managed names", async () => {
   const homeDir = await directory();
@@ -1388,6 +2012,7 @@ it.skipIf(process.platform === "win32")(
       extra: path.join(fakeHome, "extra", "bb"),
       idle: path.join(fakeHome, "idle", "bb"),
       busy: path.join(fakeHome, "busy", "bb"),
+      self: path.join(fakeHome, "self", "bb"),
     };
     await fs.mkdir(checkouts.gone, { recursive: true });
     await fs.mkdir(checkouts.kept, { recursive: true });
@@ -1435,6 +2060,7 @@ it.skipIf(process.platform === "win32")(
     const worker = experimental_createHostEntryHarness(hostEntry);
     const host = createFakePluginHost({
       pluginId: "storage-retention",
+      dataDir: path.join(rootPath, "self"),
       experimental_hostEntry: true,
       experimental_callHostRpc: async (call) => {
         if (call.method === "homeDirectory") return fakeHome;
@@ -1494,8 +2120,19 @@ it.skipIf(process.platform === "win32")(
         ["idle", "exists", false],
         ["kept", "exists", false],
         ["revived", "missing", false],
+        ["self", "missing", false],
         ["spare", "missing", false],
       ]);
+      expect(
+        scanned.entries.filter((entry) => entry.current).map((e) => e.name),
+      ).toEqual(["self"]);
+      await expect(
+        host.harness.callRpc("removeDevInstances", {
+          hostId: "host_test",
+          names: ["self", "spare"],
+          stopRunning: true,
+        }),
+      ).rejects.toThrow("this BB is running from");
       await expect(
         host.harness.callRpc("removeDevInstances", {
           hostId: "host_test",
@@ -1556,11 +2193,11 @@ it.skipIf(process.platform === "win32")(
           .parse(await host.harness.callRpc("host", { hostId: "host_test" }))
           .report!.developerStorage!.entries.map((entry) => entry.name)
           .sort(),
-      ).toEqual(["gone", "kept", "revived"]);
+      ).toEqual(["gone", "kept", "revived", "self"]);
       expect(goneServer.child.exitCode).toBeNull();
       await expect
         .poll(async () => (await fs.readdir(rootPath)).sort())
-        .toEqual(["gone", "kept", "revived"]);
+        .toEqual(["gone", "kept", "revived", "self"]);
       await fs.mkdir(checkouts.revived, { recursive: true });
       expect(
         await host.harness.callRpc("removeDevInstances", {
@@ -1579,13 +2216,13 @@ it.skipIf(process.platform === "win32")(
       expect(keptServer.child.exitCode).toBeNull();
       await expect
         .poll(async () => (await fs.readdir(rootPath)).sort())
-        .toEqual(["kept", "revived"]);
+        .toEqual(["kept", "revived", "self"]);
       expect(
         hostStorageResponseSchema
           .parse(await host.harness.callRpc("host", { hostId: "host_test" }))
           .report!.developerStorage!.entries.map((entry) => entry.name)
           .sort(),
-      ).toEqual(["kept", "revived"]);
+      ).toEqual(["kept", "revived", "self"]);
       await expect
         .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
         .toBe(0);
@@ -1674,6 +2311,11 @@ it("only clears opted-in archives, retries stopped and offline threads after rel
     pluginId: "storage-retention",
     experimental_hostEntry: true,
     experimental_callHostRpc: async (call) => {
+      if (call.method === "measure")
+        return worker.experimental_call(
+          "measure",
+          hostStorageContract.measure.input.parse(call.input),
+        );
       if (call.method !== "discard") throw new Error("Unexpected host method");
       return worker.experimental_call(
         "discard",
@@ -1750,6 +2392,18 @@ it("only clears opted-in archives, retries stopped and offline threads after rel
       retryClock.mockRestore();
     }
     expect(await fs.readdir(path.join(root, "thr_wait"))).toEqual([]);
+    expect(
+      host.harness.inspection.logEntries.filter((entry) =>
+        entry.message.startsWith("Cleared archived storage"),
+      ),
+    ).toEqual([
+      {
+        level: "info",
+        message: expect.stringMatching(
+          /^Cleared archived storage for thread thr_wait \(archived_at 1970-01-01T00:00:00\.001Z\): removed [1-9]\d* bytes$/,
+        ),
+      },
+    ]);
     for (const id of ids.filter((id) => id !== "thr_wait"))
       expect(await fs.readdir(path.join(root, id))).toEqual(["artifact.txt"]);
     const recent = threads.get("thr_recent")!;
@@ -1803,6 +2457,11 @@ it("waits for storage inventory for detached archives and persists backoff for f
     pluginId: "storage-retention",
     experimental_hostEntry: true,
     experimental_callHostRpc: async (call) => {
+      if (call.method === "measure")
+        return {
+          targets: [{ outcome: "missing", path: "/storage/thr_detached" }],
+          largeFiles: [],
+        };
       if (call.method === "discard") return discard();
       throw new Error("Unexpected host method");
     },
@@ -1886,8 +2545,11 @@ it("stops retrying archive storage cleanup once its thread no longer exists", as
       threads: {
         get: async () => {
           if (exists) return thread;
-          throw Object.assign(new Error("HTTP 404: Thread not found"), {
+          throw new experimental_BbHttpError({
             status: 404,
+            code: null,
+            message: "Thread not found",
+            body: null,
           });
         },
       },
@@ -1914,7 +2576,7 @@ it("stops retrying archive storage cleanup once its thread no longer exists", as
   }
 });
 
-it("never clears thread storage that holds a workspace an environment still uses", async () => {
+it("clears a thread's workspace and deletes its environment once no live thread or hold uses it", async () => {
   type Environment = Awaited<
     ReturnType<
       import("@get-bb/plugin-sdk").BbPluginApi["sdk"]["environments"]["list"]
@@ -1926,19 +2588,22 @@ it("never clears thread storage that holds a workspace an environment still uses
     ["thr_owner/HANDOFF.md", 16],
     ["thr_owner/repair/src.ts", 16],
     ["thr_owner/repair/fixture.bin", large],
-    ["thr_plain/notes.md", 16],
+    ["thr_done/notes.md", 16],
+    ["thr_done/checkout/src.ts", 16],
+    ["thr_kept/scratch/src.ts", 16],
     ["thr_gone/worktrees/issue/src.ts", 16],
     ["thr_lonely/notes.md", 16],
   ] as const) {
     await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await fs.writeFile(path.join(root, file), Buffer.alloc(size, 1));
   }
-  const environment: Environment = {
+  const base: Environment = {
     id: "env_repair",
     name: null,
     projectId: "proj_work",
     hostId: "host_test",
     path: path.join(root, "thr_owner", "repair"),
+    additionalPaths: [],
     isGitRepo: true,
     isWorktree: true,
     branchName: "feature",
@@ -1952,35 +2617,61 @@ it("never clears thread storage that holds a workspace an environment still uses
     lifecycle: { phase: "active", retireAt: null, teardown: null },
     hostLifecycle: "active",
     managed: false,
+    heldBy: null,
+    statusMessage: null,
     workspaceProvisionType: null,
     createdAt: 0,
     updatedAt: 0,
   };
-  const environments: Environment[] = [
-    environment,
-    {
-      ...environment,
-      id: "env_orphaned",
-      path: `${path.join(root, "thr_gone", "worktrees", "issue")}/`,
-    },
-    {
-      ...environment,
-      id: "env_destroyed",
-      path: path.join(root, "thr_plain", "old"),
-      status: "destroyed",
-    },
-  ];
+  const environments = new Map<string, Environment>(
+    (
+      [
+        base,
+        {
+          ...base,
+          id: "env_done",
+          path: path.join(root, "thr_done", "checkout"),
+        },
+        {
+          ...base,
+          id: "env_kept",
+          path: path.join(root, "thr_kept", "scratch"),
+          heldBy: "user",
+        },
+        {
+          ...base,
+          id: "env_orphaned",
+          path: `${path.join(root, "thr_gone", "worktrees", "issue")}/`,
+        },
+      ] satisfies Environment[]
+    ).map((env) => [env.id, env]),
+  );
   const threads = new Map(
-    ["thr_owner", "thr_plain"].map((id) => [
-      id,
+    [
       makeThreadResponse({
-        id,
-        status: "idle",
+        id: "thr_owner",
         environmentId: "env_repair",
         archivedAt: 1,
       }),
-    ]),
+      makeThreadResponse({
+        id: "thr_live",
+        title: "Still working",
+        environmentId: "env_repair",
+      }),
+      makeThreadResponse({
+        id: "thr_done",
+        environmentId: "env_done",
+        archivedAt: 1,
+      }),
+      makeThreadResponse({
+        id: "thr_reader",
+        environmentId: "env_done",
+        archivedAt: 1,
+      }),
+      makeThreadResponse({ id: "thr_kept", archivedAt: 1 }),
+    ].map((thread) => [thread.id, thread]),
   );
+  const deleted: string[] = [];
   const worker = experimental_createHostEntryHarness(hostEntry);
   const host = createFakePluginHost({
     pluginId: "storage-retention",
@@ -2020,9 +2711,34 @@ it("never clears thread storage that holds a workspace an environment still uses
           threadStorageRootPath: root,
         }),
       },
-      environments: { list: async () => environments },
+      environments: {
+        list: async () =>
+          [...environments.values()].filter(
+            (env) => env.status !== "destroyed",
+          ),
+        get: async ({ environmentId }) => environments.get(environmentId)!,
+        delete: async ({ environmentId }) => {
+          const live = [...threads.values()].some(
+            (thread) =>
+              thread.environmentId === environmentId &&
+              thread.archivedAt === null,
+          );
+          if (live) throw new Error("Environment still has live threads");
+          deleted.push(environmentId);
+          environments.set(environmentId, {
+            ...environments.get(environmentId)!,
+            status: "destroyed",
+          });
+          return { ok: true };
+        },
+      },
       threads: {
-        list: async () => [...threads.values()],
+        list: async ({ environmentId }) =>
+          [...threads.values()].filter(
+            (thread) =>
+              environmentId === undefined ||
+              thread.environmentId === environmentId,
+          ),
         get: async ({ threadId }) => threads.get(threadId)!,
         storageLocation: async ({ threadId }) => ({
           hostId: "host_test",
@@ -2031,8 +2747,8 @@ it("never clears thread storage that holds a workspace an environment still uses
       },
     },
   });
-  const ownerFiles = async () =>
-    (await fs.readdir(path.join(root, "thr_owner"), { recursive: true }))
+  const files = async (name: string) =>
+    (await fs.readdir(path.join(root, name), { recursive: true }))
       .map(String)
       .sort();
   const expectedOwnerFiles = [
@@ -2049,20 +2765,24 @@ it("never clears thread storage that holds a workspace an environment still uses
       deleteDevDataOnCheckoutRemoval: false,
     });
     plugin(host.bb);
-    for (const thread of threads.values())
+    for (const id of ["thr_owner", "thr_done", "thr_reader"])
       await host.harness.behavior.emitThreadEvent("thread.archived", {
-        thread,
+        thread: threads.get(id)!,
       });
-    expect(await fs.readdir(path.join(root, "thr_plain"))).toEqual([]);
-    expect(await ownerFiles()).toEqual(expectedOwnerFiles);
+    await expect.poll(() => files("thr_done")).toEqual([]);
+    expect(deleted).toEqual(["env_done"]);
+    expect(await files("thr_owner")).toEqual(expectedOwnerFiles);
     await host.harness.behavior.runSchedule("archive-storage-cleanup");
-    expect(await ownerFiles()).toEqual(expectedOwnerFiles);
+    expect(await files("thr_owner")).toEqual(expectedOwnerFiles);
     await expect(
       host.harness.callRpc("clearThread", { threadId: "thr_owner" }),
     ).rejects.toThrow(
       `contains the workspace ${path.join(root, "thr_owner", "repair")}`,
     );
 
+    await expect
+      .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
+      .toBe(0);
     await host.harness.callRpc("scanAll", null);
     await expect
       .poll(
@@ -2075,26 +2795,111 @@ it("never clears thread storage that holds a workspace an environment still uses
     const report = hostStorageResponseSchema.parse(
       await host.harness.callRpc("host", { hostId: "host_test" }),
     ).report!;
-    expect(report.archivedFiles.threadCount).toBe(1);
-    expect(report.orphanCount).toBe(1);
+    expect(
+      Object.fromEntries(
+        report.largestThreads.map((thread) => [
+          thread.threadId,
+          thread.heldWorkspace,
+        ]),
+      ),
+    ).toEqual({
+      thr_owner: {
+        path: path.join(root, "thr_owner", "repair"),
+        threadTitles: ["Still working"],
+      },
+      thr_kept: {
+        path: path.join(root, "thr_kept", "scratch"),
+        threadTitles: [],
+      },
+    });
+    await expect(
+      host.harness.callRpc("clearThread", { threadId: "thr_kept" }),
+    ).rejects.toThrow(
+      `contains the workspace ${path.join(root, "thr_kept", "scratch")}`,
+    );
+    expect(report.archivedFiles.threadCount).toBe(0);
+    expect(report.orphanCount).toBe(2);
     expect(report.archivedLargeFiles.threadCount).toBe(0);
 
-    await host.harness.callRpc("clearArchivedFiles", { hostId: "host_test" });
+    await expect(
+      host.harness.callRpc("clearArchivedFiles", { hostId: "host_test" }),
+    ).resolves.toMatchObject({ clearedThreads: 0 });
     await host.harness.callRpc("clearLargeFiles", { hostId: "host_test" });
     await host.harness.callRpc("removeOrphans", { hostId: "host_test" });
-    expect(await ownerFiles()).toEqual(expectedOwnerFiles);
-    expect(
-      await fs.readdir(path.join(root, "thr_gone", "worktrees", "issue")),
-    ).toEqual(["src.ts"]);
-    await expect(fs.stat(path.join(root, "thr_lonely"))).rejects.toThrow(
-      "ENOENT",
+    expect(await files("thr_owner")).toEqual(expectedOwnerFiles);
+    expect(await files("thr_kept")).toEqual([
+      "scratch",
+      path.join("scratch", "src.ts"),
+    ]);
+    for (const name of ["thr_gone", "thr_lonely"])
+      await expect(fs.stat(path.join(root, name))).rejects.toThrow("ENOENT");
+    expect(deleted).toEqual(["env_done", "env_orphaned"]);
+
+    threads.set(
+      "thr_live",
+      makeThreadResponse({
+        id: "thr_live",
+        environmentId: "env_repair",
+        archivedAt: 1,
+      }),
     );
+    await host.harness.callRpc("clearThread", { threadId: "thr_owner" });
+    expect(await files("thr_owner")).toEqual([]);
+    expect(deleted).toEqual(["env_done", "env_orphaned", "env_repair"]);
   } finally {
     await host.harness.lifecycle.dispose();
     await expect
       .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
       .toBe(0);
     await worker.experimental_dispose();
+  }
+});
+
+it("refreshes the storage page only for host changes it shows", async () => {
+  const subscriptions = new Set<
+    Parameters<BbPluginApi["sdk"]["subscribe"]>[0]
+  >();
+  const host = createFakePluginHost({
+    pluginId: "storage-retention",
+    sdk: {
+      subscribe: (subscription) => {
+        subscriptions.add(subscription);
+        return () => subscriptions.delete(subscription);
+      },
+    },
+  });
+  try {
+    plugin(host.bb);
+    host.harness.behavior.runService("development-storage-recovery");
+    const emit = (
+      changes: Parameters<
+        Extract<
+          Parameters<BbPluginApi["sdk"]["subscribe"]>[0],
+          { event: "host:changed" }
+        >["callback"]
+      >[0]["changes"],
+    ) => {
+      for (const subscription of subscriptions)
+        if (subscription.event === "host:changed")
+          subscription.callback({
+            type: "changed",
+            entity: "host",
+            id: "host_test",
+            changes,
+          });
+    };
+    const refreshes = () =>
+      host.harness.inspection.realtimeSignals.filter(
+        (signal) => signal.channel === "changed",
+      ).length;
+    emit(["provider-model-catalog-changed", "provider-commands-changed"]);
+    expect(refreshes()).toBe(0);
+    emit(["host-connected"]);
+    expect(refreshes()).toBe(1);
+    emit(["host-disconnected"]);
+    expect(refreshes()).toBe(2);
+  } finally {
+    await host.harness.lifecycle.dispose();
   }
 });
 
@@ -2309,5 +3114,385 @@ it("automatically removes missing-checkout data only when enabled and online, re
   } finally {
     await host.harness.lifecycle.dispose();
     await worker.experimental_dispose();
+  }
+});
+
+it.each([
+  [["C:/Work/Repo"], "c:\\work\\repo\\"],
+  [["//SERVER/SHARE/Repo"], "\\\\server\\share\\repo"],
+  [["relative/repo", "C:/Work/Repo"], "c:\\work\\repo"],
+])(
+  "protects a checkout acquired after scanning: %s",
+  async (ownedPaths, scannedPath) => {
+    const remove = vi.fn(async () => {
+      throw new Error("Must not remove a live checkout");
+    });
+    const host = createFakePluginHost({
+      pluginId: "storage-retention",
+      experimental_hostEntry: true,
+      experimental_callHostRpc: remove,
+      sdk: {
+        hosts: {
+          get: async () =>
+            makeHostResponse({
+              id: "host_test",
+              type: "persistent",
+              status: "connected",
+            }),
+        },
+        environments: { list: async () => [] },
+        projects: {
+          list: async () => [
+            {
+              sources: ownedPaths.map((path) => ({
+                hostId: "host_test",
+                path,
+              })),
+            },
+          ],
+        },
+      },
+    });
+    plugin(host.bb);
+    try {
+      host.bb.storage
+        .database()
+        .prepare("INSERT INTO scans (host_id, result_json) VALUES (?, ?)")
+        .run(
+          "host_test",
+          JSON.stringify({
+            scannedAt: Date.now(),
+            entries: [],
+            worktrees: [],
+            externalWorktrees: [
+              {
+                projectId: "project",
+                repositoryPath: "C:\\repo",
+                path: scannedPath,
+                branch: "feature",
+                locked: false,
+                lastActivityAt: null,
+                sizeBytes: 1,
+              },
+            ],
+          }),
+        );
+      expect(
+        await host.harness.callRpc("startRemoveExternalWorktree", {
+          hostId: "host_test",
+          path: scannedPath,
+          force: true,
+        }),
+      ).toEqual({ state: "skipped", reasons: ["inUseByBb"] });
+      expect(remove).not.toHaveBeenCalled();
+    } finally {
+      await host.harness.lifecycle.dispose();
+    }
+  },
+);
+
+it("refuses to clear storage containing a live Windows workspace with different casing", async () => {
+  const worker = vi.fn(async () => {
+    throw new Error("Must not discard a live workspace");
+  });
+  const host = createFakePluginHost({
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    experimental_callHostRpc: worker,
+    sdk: {
+      hosts: {
+        get: async () => ({
+          ...makeHostResponse({
+            id: "host_test",
+            type: "persistent",
+            status: "connected",
+          }),
+          threadStorageRootPath: "C:\\Storage",
+        }),
+      },
+      threads: {
+        get: async () =>
+          makeThreadResponse({
+            id: "thr_owner",
+            status: "idle",
+            environmentId: "env_live",
+          }),
+        list: async () => [
+          makeThreadResponse({
+            id: "thr_owner",
+            status: "idle",
+            environmentId: "env_live",
+          }),
+        ],
+        storageLocation: async () => ({ hostId: "host_test" }),
+      },
+      environments: {
+        list: async () => [
+          {
+            id: "env_live",
+            heldBy: null,
+            path: "c:/storage/THR_OWNER/repo",
+            status: "ready",
+            lifecycle: { teardown: null },
+          },
+        ],
+      },
+    },
+  });
+  plugin(host.bb);
+  try {
+    await expect(
+      host.harness.callRpc("clearThread", { threadId: "thr_owner" }),
+    ).rejects.toThrow("contains the workspace");
+    expect(worker).not.toHaveBeenCalled();
+  } finally {
+    await host.harness.lifecycle.dispose();
+  }
+});
+
+it("recovers interrupted checkouts without uncommitted changes and explains the ones it keeps", async () => {
+  type Environment = Awaited<
+    ReturnType<BbPluginApi["sdk"]["environments"]["list"]>
+  >[number];
+  const interrupted = {
+    needsRecovery: true,
+    message:
+      "Needs recovery: Environment hook outcome is unknown after interruption.",
+  };
+  const leftover = (
+    id: string,
+    teardown: { needsRecovery: boolean; message: string },
+    additionalPaths: Environment["additionalPaths"] = [],
+  ): Environment => ({
+    id,
+    name: null,
+    projectId: "proj_work",
+    hostId: "host_test",
+    path: `/worktrees/${id}`,
+    additionalPaths,
+    isGitRepo: true,
+    isWorktree: false,
+    branchName: id,
+    baseBranch: "main",
+    defaultBranch: "main",
+    mergeBaseBranch: "main",
+    status: "error",
+    environmentProviderId: "bb--environment-git-worktree",
+    environmentProviderSelection: null,
+    environmentProviderInstanceKey: null,
+    lifecycle: {
+      phase: "teardown",
+      retireAt: 1,
+      teardown: {
+        status: "failed",
+        attempt: teardown.needsRecovery ? 5 : 1,
+        ...teardown,
+      },
+    },
+    hostLifecycle: "active",
+    managed: true,
+    heldBy: null,
+    statusMessage: null,
+    workspaceProvisionType: "managed-worktree",
+    createdAt: 0,
+    updatedAt: 0,
+  });
+  const cleaned: { environmentId: string; recover: boolean | undefined }[] = [];
+  const host = createFakePluginHost({
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    experimental_callHostRpc: async (call) => {
+      if (call.method !== "inspectCheckouts")
+        throw new Error("Unexpected host method");
+      const { paths } = hostStorageContract.inspectCheckouts.input.parse(
+        call.input,
+      );
+      return {
+        checkouts: paths.map((path) =>
+          path.endsWith("env_dirty")
+            ? { path, state: "changed", changedFileCount: 2 }
+            : path.endsWith("/api")
+              ? { path, state: "changed", changedFileCount: 3 }
+              : { path, state: "clean" },
+        ),
+      };
+    },
+    sdk: {
+      hosts: {
+        get: async () =>
+          makeHostResponse({ id: "host_test", status: "connected" }),
+      },
+      environments: {
+        list: async () => [
+          leftover("env_clean", interrupted),
+          leftover("env_dirty", interrupted),
+          leftover("env_dirty_folder", interrupted, [
+            { path: "/worktrees/env_dirty_folder/api", replaces: "/code/api" },
+          ]),
+          leftover("env_old_daemon", interrupted),
+          leftover("env_failed", {
+            needsRecovery: false,
+            message: "git worktree remove failed",
+          }),
+          leftover("env_raced", {
+            needsRecovery: false,
+            message: "git worktree remove failed",
+          }),
+        ],
+        experimental_cleanup: async ({ environmentId, recover }) => {
+          cleaned.push({ environmentId, recover });
+          if (environmentId === "env_old_daemon")
+            throw new Error(
+              "HTTP 409: Recovery refused: process inspection is unavailable on this host",
+            );
+          if (environmentId === "env_raced")
+            throw new experimental_BbHttpError({
+              status: 409,
+              code: "environment_needs_recovery",
+              message:
+                "Needs recovery. Inspect the workspace, then run bb environment cleanup env_raced --recover.",
+              body: null,
+            });
+          return null;
+        },
+      },
+      threads: { list: async () => [] },
+    },
+  });
+  try {
+    plugin(host.bb);
+    await expect(
+      host.harness.callRpc("retryWorktreeCleanup", {
+        hostId: "host_test",
+        includeUncommitted: false,
+      }),
+    ).resolves.toEqual({
+      retriedCount: 2,
+      failed: [],
+      kept: [
+        {
+          environmentId: "env_dirty",
+          message: "Kept because it has 2 uncommitted changes",
+        },
+        {
+          environmentId: "env_dirty_folder",
+          message: "Kept because it has 3 uncommitted changes",
+        },
+        {
+          environmentId: "env_old_daemon",
+          message:
+            "Kept because this machine’s BB can’t check for running programs yet; update BB on this machine",
+        },
+        {
+          environmentId: "env_raced",
+          message:
+            "Cleanup was interrupted. BB removes it once nothing is running in it and it has no uncommitted changes",
+        },
+      ],
+    });
+    expect(cleaned).toEqual([
+      { environmentId: "env_clean", recover: true },
+      { environmentId: "env_old_daemon", recover: true },
+      { environmentId: "env_failed", recover: false },
+      { environmentId: "env_raced", recover: false },
+    ]);
+    cleaned.length = 0;
+    await host.harness.callRpc("retryWorktreeCleanup", {
+      hostId: "host_test",
+      includeUncommitted: true,
+    });
+    expect(cleaned.map((call) => call.environmentId)).toContain("env_dirty");
+  } finally {
+    await host.harness.dispose();
+  }
+});
+
+it("clears already archived threads when deleting storage on archive is turned on", async () => {
+  const threads = [
+    makeThreadResponse({ id: "thr_archived", status: "idle", archivedAt: 1 }),
+    makeThreadResponse({
+      id: "thr_pinned",
+      status: "idle",
+      archivedAt: 1,
+      pinnedAt: 1,
+    }),
+    makeThreadResponse({ id: "thr_active", status: "idle" }),
+  ];
+  const discarded: string[] = [];
+  const host = createFakePluginHost({
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "homeDirectory") return "/missing-home";
+      if (call.method === "capacity")
+        return { totalBytes: 10000, freeBytes: 5000 };
+      if (call.method === "measure")
+        return {
+          targets: [
+            {
+              outcome: "measured",
+              path: "/storage",
+              sizeBytes: 3000,
+              children: threads.map((thread) => ({
+                name: thread.id,
+                sizeBytes: 1000,
+                empty: false,
+              })),
+            },
+          ],
+          largeFiles: [],
+        };
+      if (call.method === "discard") {
+        const { names } = hostStorageContract.discard.input.parse(call.input);
+        discarded.push(...names);
+        return { removed: names };
+      }
+      throw new Error(`Unexpected host method ${call.method}`);
+    },
+    sdk: {
+      projects: { list: async () => [] },
+      hosts: {
+        list: async () => [
+          makeHostResponse({ id: "host_test", status: "connected" }),
+        ],
+        get: async ({ hostId }) => ({
+          ...makeHostResponse({ id: hostId, status: "connected" }),
+          threadStorageRootPath: "/storage",
+        }),
+      },
+      threads: {
+        list: async (input) =>
+          threads.filter(
+            (thread) =>
+              input?.threadIds === undefined ||
+              input.threadIds.includes(thread.id),
+          ),
+        get: async ({ threadId }) =>
+          threads.find((thread) => thread.id === threadId)!,
+      },
+      environments: { list: async () => [] },
+    },
+  });
+  try {
+    plugin(host.bb);
+    await host.harness.callRpc("scanHost", { hostId: "host_test" });
+    await expect
+      .poll(
+        async () =>
+          hostStorageResponseSchema.parse(
+            await host.harness.callRpc("host", { hostId: "host_test" }),
+          ).report?.threadsWithStorageCount,
+      )
+      .toBe(3);
+    expect(discarded).toEqual([]);
+    await host.harness.callRpc("configure", {
+      archiveAfterDays: null,
+      deleteAfterDays: null,
+      deleteStorageOnArchive: true,
+      deleteDevDataOnCheckoutRemoval: false,
+    });
+    await expect.poll(() => discarded).toEqual(["thr_archived"]);
+  } finally {
+    await host.harness.dispose();
   }
 });

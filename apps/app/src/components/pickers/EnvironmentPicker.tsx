@@ -1,10 +1,13 @@
-import { PICKER_MOBILE_CLASS_NAME } from "./picker-layout";
+import { PICKER_MOBILE_CLASS_NAME } from "@bb/shared-ui/picker-layout";
 import { EnvironmentProviderIcon } from "@/components/plugin/EnvironmentProviderIcon";
 import { useMemo, useRef, useState } from "react";
-import type { Host, ProjectSource } from "@bb/domain";
+import {
+  type Host,
+  type ProjectSource,
+  findLocalPathProjectSourceForHost,
+} from "@bb/domain";
 import type { SystemEnvironmentProvider } from "@bb/server-contract";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
-import { findLocalPathProjectSourceForHost } from "@bb/domain";
 import { pluginIconName } from "@/components/plugin/PluginIcon";
 import { Button } from "@bb/shared-ui/button";
 import { Skeleton } from "@bb/shared-ui/skeleton";
@@ -42,10 +45,10 @@ import {
 import { selectHosts } from "@/hooks/queries/host-queries";
 import { providerInputsControlRequired } from "./environment-provider-inputs";
 import { MACHINE_BADGE_CLASS_NAME, orderLocalHostFirst } from "./MachinePicker";
-import { ListLoadingPlaceholder } from "@/components/ui/ListLoadingPlaceholder";
+import { ListLoadingPlaceholder } from "@bb/shared-ui/list-loading-placeholder";
 import { MachineIcon } from "@/components/machines/MachineLabel";
 import { searchMachineHosts } from "./machine-picker-search";
-import { useResetPickerScroll } from "./useResetPickerScroll";
+import { useResetPickerScroll } from "@bb/shared-ui/hooks/use-reset-picker-scroll";
 
 interface SelectedEnvironment {
   modeLabel: string;
@@ -342,8 +345,8 @@ export function EnvironmentPickerUI({
       };
     }
     return {
-      modeLabel: "Environment",
-      compactModeLabel: "Env",
+      modeLabel: "Choose environment",
+      compactModeLabel: "Choose environment",
       icon: "Laptop" as const,
     };
   }, [
@@ -354,6 +357,19 @@ export function EnvironmentPickerUI({
     selectedProvider,
   ]);
   const pickerOpen = open ?? uncontrolledOpen;
+  const availableHosts = availableMachines?.hosts ?? null;
+  const [hostClock, setHostClock] = useState(() => ({
+    open: pickerOpen,
+    hosts: availableHosts,
+    now: Date.now(),
+  }));
+  if (hostClock.open !== pickerOpen || hostClock.hosts !== availableHosts) {
+    setHostClock(() => ({
+      open: pickerOpen,
+      hosts: availableHosts,
+      now: Date.now(),
+    }));
+  }
   const handleOpenChange = (nextOpen: boolean) => {
     setUncontrolledOpen(nextOpen);
     onOpenChange?.(nextOpen);
@@ -492,6 +508,7 @@ export function EnvironmentPickerUI({
                   <MachineContextualEnvironmentOptions
                     machines={availableMachines}
                     sources={sources}
+                    now={hostClock.now}
                     selectedHostId={
                       parsed?.type === "provider"
                         ? selectedProviderHostId
@@ -519,6 +536,7 @@ export function EnvironmentPickerUI({
                     <MachineGroupedEnvironmentOptions
                       machines={availableMachines}
                       sources={sources}
+                      now={hostClock.now}
                       value={value}
                       onRequestMachineSetup={
                         onRequestMachineSetup ? requestMachineSetup : undefined
@@ -727,6 +745,7 @@ function EnvironmentOptionsSection({
 interface MachineGroupedEnvironmentOptionsProps {
   machines: EnvironmentPickerMachines;
   sources: readonly ProjectSource[];
+  now: number;
   value: string;
   onRequestMachineSetup: ((host: Host) => void) | undefined;
   environmentProviders: readonly SystemEnvironmentProvider[];
@@ -741,6 +760,7 @@ interface MachineGroupedEnvironmentOptionsProps {
 function MachineGroupedEnvironmentOptions({
   machines,
   sources,
+  now,
   value,
   onRequestMachineSetup,
   environmentProviders,
@@ -749,7 +769,6 @@ function MachineGroupedEnvironmentOptions({
   inputsControlProviderIds,
   onSelectProvider,
 }: MachineGroupedEnvironmentOptionsProps) {
-  const now = Date.now();
   const orderedHosts = useMemo(
     () => orderLocalHostFirst(machines.hosts, machines.localDaemonHostId),
     [machines.hosts, machines.localDaemonHostId],
@@ -794,6 +813,7 @@ interface MachineContextualEnvironmentOptionsProps extends MachineGroupedEnviron
 function MachineContextualEnvironmentOptions({
   machines,
   sources,
+  now,
   selectedHostId,
   previewHostId,
   value,
@@ -809,7 +829,6 @@ function MachineContextualEnvironmentOptions({
   onSelectProvider,
 }: MachineContextualEnvironmentOptionsProps) {
   const machineListRef = useResetPickerScroll<HTMLDivElement>(searchQuery);
-  const now = Date.now();
   const orderedHosts = useMemo(
     () =>
       [...machines.hosts].sort(

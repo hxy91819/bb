@@ -1,3 +1,4 @@
+import { outputJson } from "../../command-result.js";
 import { Command } from "commander";
 import {
   threadVisibilitySchema,
@@ -9,7 +10,7 @@ import { action } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
 import { resolveExplicitIdFlag } from "../../context-env.js";
 import { resolveTextInput, TEXT_FILE_HELP_SUFFIX } from "../../text-input.js";
-import { collectOption, outputJson, prependErrorContext } from "../helpers.js";
+import { collectOption, prependErrorContext } from "../helpers.js";
 import {
   buildPromptInputs,
   parsePermissionMode,
@@ -131,7 +132,7 @@ export function registerForkCommand(
     )
     .option(
       "--base-branch <branch>",
-      "Exact Git ref; omit for bb's project default (use origin/<branch> for a remote ref)",
+      "Base branch or ref; a named branch uses origin/<name> unless local has commits it lacks (use refs/heads/<name> to force local)",
     )
     .option("--permission-mode <mode>", PERMISSION_MODE_HELP)
     .option("--visibility <visibility>", "Thread visibility: visible or hidden")

@@ -7,13 +7,22 @@ import {
 import type { AvailableModel } from "@bb/domain";
 import type {
   SystemExecutionOptionsResponse,
+  SystemProviderCatalogEntry,
   SystemProviderStatesResponse,
 } from "@bb/server-contract";
 import type { ProviderInfo } from "@bb/domain";
 import { createMemoryStorage } from "@bb/test-helpers";
 import { makeProviderInfo } from "@bb/test-helpers/domain-fixtures";
 import type { ProviderCliStatusResponse } from "@bb/host-daemon-contract";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
@@ -23,7 +32,9 @@ import {
   systemProvidersQueryKey,
 } from "./query-keys";
 import {
+  findKnownProviderModelCatalogScope,
   hostProviderCliStatusQueryOptions,
+  providerDirectoryQueryOptions,
   liveSystemExecutionOptionsQueryOptions,
   prefetchSystemExecutionOptions,
   resolveSystemProviderInfo,
@@ -35,7 +46,7 @@ vi.mock("@/lib/sdk", () => ({
   BbHttpError: class BbHttpError extends Error {},
   sdk: {
     hosts: { providerCliStatus: vi.fn() },
-    providers: { list: vi.fn() },
+    providers: { catalog: vi.fn(), list: vi.fn() },
     system: {
       executionOptions: vi.fn(),
       providerStates: vi.fn(),
@@ -70,6 +81,8 @@ function providerStates(providerId: string): SystemProviderStatesResponse {
         canUpdate: false,
         loginCommand: null,
         localLoginCommand: null,
+        internal_DO_NOT_USE_guidedSignIn: false,
+        internal_DO_NOT_USE_setupGuidePlanLabel: null,
       },
     ],
   };
@@ -78,10 +91,16 @@ function providerStates(providerId: string): SystemProviderStatesResponse {
 let storage: Storage;
 const unsubscribes: Array<() => void> = [];
 
-function observe<TData, TQueryKey extends QueryKey>(
+function observe<TQueryFnData, TData, TQueryKey extends QueryKey>(
   queryClient: QueryClient,
-  options: QueryObserverOptions<TData, Error, TData, TData, TQueryKey>,
-): QueryObserver<TData, Error, TData, TData, TQueryKey> {
+  options: QueryObserverOptions<
+    TQueryFnData,
+    Error,
+    TData,
+    TQueryFnData,
+    TQueryKey
+  >,
+): QueryObserver<TQueryFnData, Error, TData, TQueryFnData, TQueryKey> {
   const observer = new QueryObserver(queryClient, options);
   const unsubscribe = observer.subscribe(() => {});
   unsubscribes.push(unsubscribe);
@@ -249,6 +268,61 @@ describe("useSystemProviders", () => {
   });
 });
 
+function catalogEntry(
+  info: ProviderInfo | null,
+  id = info?.id ?? "declared-only",
+): SystemProviderCatalogEntry {
+  return {
+    id,
+    displayName: id,
+    pluginId: "provider-plugin",
+    pluginName: "Provider plugin",
+    pluginEnabled: info !== null,
+    enabled: true,
+    available: info?.available ?? false,
+    logoUrl: null,
+    info,
+  };
+}
+
+describe("useProviderDirectory", () => {
+  it("lists every registered provider and replays the last-known directory on a cold load", async () => {
+    const remoteOnly = makeProviderInfo({
+      id: "remote-only",
+      displayName: "Remote only",
+      capabilities: { modelCatalogScope: "workspace" },
+    });
+    const local = makeProviderInfo({ id: "local", displayName: "Local" });
+    vi.mocked(sdk.providers.catalog).mockResolvedValueOnce([
+      catalogEntry(remoteOnly),
+      catalogEntry(null),
+      catalogEntry(local),
+    ]);
+    const warmClient = createQueryClientTestHarness().queryClient;
+    const warm = observe(warmClient, providerDirectoryQueryOptions());
+    await vi.waitFor(() => {
+      expect(warm.getCurrentResult().data).toEqual([remoteOnly, local]);
+    });
+    expect(findKnownProviderModelCatalogScope(warmClient, "remote-only")).toBe(
+      "workspace",
+    );
+    expect(
+      findKnownProviderModelCatalogScope(warmClient, "declared-only"),
+    ).toBeUndefined();
+    stopObserving();
+
+    vi.mocked(sdk.providers.catalog).mockImplementation(
+      () => new Promise(() => undefined),
+    );
+    const cold = observe(
+      createQueryClientTestHarness().queryClient,
+      providerDirectoryQueryOptions(),
+    ).getCurrentResult();
+    expect(cold.isPlaceholderData).toBe(true);
+    expect(cold.data).toEqual([remoteOnly, local]);
+  });
+});
+
 describe("useSystemExecutionOptions", () => {
   it("keeps dynamic providers visible while another provider's models load", async () => {
     const providers: ProviderInfo[] = [
@@ -388,6 +462,7 @@ describe("useSystemExecutionOptions", () => {
     model: "gpt-5.6-sol",
     displayName: "GPT-5.6 Sol",
     description: "",
+    reasoningDiscovery: "known" as const,
     supportedReasoningEfforts: [],
     defaultReasoningEffort: "medium",
     isDefault: true,
@@ -579,6 +654,8 @@ describe("useSystemExecutionOptions", () => {
   ] as const)(
     "handles reconnect refresh: %s (retain catalog: %s)",
     async (code, retainCatalog, hasCatalog, providerId, refreshProviderId) => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+      onTestFinished(() => now.mockRestore());
       const { queryClient } = createQueryClientTestHarness();
       const initialCatalog = {
         ...CODEX_CATALOG,
@@ -596,6 +673,7 @@ describe("useSystemExecutionOptions", () => {
         expect(observer.getCurrentResult().data).toEqual(initialCatalog),
       );
       const loadedAt = observer.getCurrentResult().dataUpdatedAt;
+      now.mockReturnValue(2_000);
       const modelLoadError = {
         providerId: refreshProviderId,
         code,
@@ -686,30 +764,25 @@ describe("useSystemExecutionOptions", () => {
     expect(otherHost.data).toBeUndefined();
   });
 
-  it("prefetches sibling catalogs without touching remembered localStorage catalogs", async () => {
-    vi.mocked(sdk.system.executionOptions).mockImplementation(async (args) => ({
-      ...CODEX_CATALOG,
-      models: [{ ...CODEX_MODEL, id: `${args?.providerId}-model` }],
-    }));
+  it("prefetches a provider catalog without touching remembered localStorage catalogs", async () => {
+    vi.mocked(sdk.system.executionOptions).mockResolvedValue(CODEX_CATALOG);
     const { queryClient } = createQueryClientTestHarness();
 
     prefetchSystemExecutionOptions(queryClient, {
       routing: { hostId: "host-a" },
-      providerIds: ["codex", "pi"],
+      providerId: "codex",
     });
 
     await vi.waitFor(() => {
-      for (const providerId of ["codex", "pi"]) {
-        expect(
-          queryClient.getQueryData<SystemExecutionOptionsResponse>(
-            systemExecutionOptionsQueryKey({
-              environmentId: null,
-              hostId: "host-a",
-              providerId,
-            }),
-          )?.models[0]?.id,
-        ).toBe(`${providerId}-model`);
-      }
+      expect(
+        queryClient.getQueryData<SystemExecutionOptionsResponse>(
+          systemExecutionOptionsQueryKey({
+            environmentId: null,
+            hostId: "host-a",
+            providerId: "codex",
+          }),
+        ),
+      ).toEqual(CODEX_CATALOG);
     });
     expect(storage.length).toBe(0);
   });
