@@ -395,7 +395,7 @@ describe("protocol self-update", () => {
     );
 
     expect(test.runProcess).toHaveBeenCalledWith(
-      process.execPath,
+      expect.stringMatching(/(?:^|[/\\])node(?:\.exe)?$/iu),
       [
         expect.stringMatching(/npm-cli\.js$/u),
         "install",
@@ -418,7 +418,7 @@ describe("protocol self-update", () => {
     );
 
     expect(test.runProcess).toHaveBeenCalledWith(
-      process.execPath,
+      expect.stringMatching(/(?:^|[/\\])node(?:\.exe)?$/iu),
       [
         expect.stringMatching(/npm-cli\.js$/u),
         "install",
