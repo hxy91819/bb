@@ -508,13 +508,7 @@ describe("Account Pool config schema", () => {
     expect(JSON.stringify(cli)).not.toContain("linked-refresh-secret");
     const store = new AccountStore(
       fixture.host.bb.storage.kv,
-      path.join(
-        fixture.dataDir,
-        "plugins",
-        "account-pool",
-        "secrets",
-        "accounts",
-      ),
+      path.join(fixture.host.bb.storage.experimental_directory(), "accounts"),
     );
     expect(await store.readSecret(added.id)).toMatchObject({
       refreshToken: "linked-refresh-secret",
