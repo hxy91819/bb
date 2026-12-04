@@ -590,6 +590,9 @@ export function createDeltaAssembler(
         ...(shape.outputFile === undefined
           ? {}
           : { outputFile: shape.outputFile }),
+        ...(shape.stoppable === undefined
+          ? {}
+          : { stoppable: shape.stoppable }),
       },
       parentToolCallId,
     );
@@ -2053,6 +2056,9 @@ export function createDeltaAssembler(
           category: delta.category ?? "general",
           ...(delta.summary === undefined ? {} : { summary: delta.summary }),
           ...(delta.details === undefined ? {} : { details: delta.details }),
+          ...(delta.mcpSignIn === undefined
+            ? {}
+            : { mcpSignIn: delta.mcpSignIn }),
         });
         return;
       }
