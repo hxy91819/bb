@@ -407,7 +407,7 @@ beforeEach(() => {
   vi.spyOn(
     sdk.threads.queuedMessages,
     "experimental_releaseEditHold",
-  ).mockResolvedValue({ ok: true } as const);
+  ).mockResolvedValue({ ok: true, progress: "complete" } as const);
   const draftListeners = new Set<() => void>();
   mocks.promptDraft.subscribe.mockImplementation((listener: () => void) => {
     draftListeners.add(listener);
