@@ -92,27 +92,24 @@ export function getChildThreadTurnAuthor(
 ): ChildThreadTurnAuthor | null {
   try {
     const requests = listStoredTurnRequestEventsForTurn(deps.db, args).map(
-      (row) => parseStoredTurnRequestEvent(row),
+      (row) => ({ request: parseStoredTurnRequestEvent(row), sequence: row.sequence }),
     );
-    const retriedRequestIds = [
-      ...new Set(
-        requests.flatMap((request) =>
-          request.retryOfRequestId === undefined
-            ? []
-            : [request.retryOfRequestId],
-        ),
-      ),
-    ];
+    const retryKeys = requests.flatMap(({ request, sequence }) =>
+      request.retryOfRequestId === undefined
+        ? []
+        : [{
+            requestId: request.retryOfRequestId,
+            threadId: args.threadId,
+            acceptedSequence: sequence,
+          }],
+    );
     const retriedOriginals = new Map<
       ClientTurnRequestId,
       TurnRequestEventData
     >();
-    if (retriedRequestIds.length > 0) {
+    if (retryKeys.length > 0) {
       for (const row of listStoredClientTurnRequestRowsByKeys(deps.db, {
-        keys: retriedRequestIds.map((requestId) => ({
-          requestId,
-          threadId: args.threadId,
-        })),
+        keys: retryKeys,
       })) {
         try {
           const original = parseStoredTurnRequestEvent(row);
@@ -124,7 +121,7 @@ export function getChildThreadTurnAuthor(
     }
     return summarizeChildThreadTurnAuthor(
       requests.map(
-        (request) =>
+        ({ request }) =>
           (request.retryOfRequestId === undefined
             ? undefined
             : retriedOriginals.get(request.retryOfRequestId)) ?? request,
