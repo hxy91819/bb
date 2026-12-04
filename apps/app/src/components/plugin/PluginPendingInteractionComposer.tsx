@@ -4,6 +4,7 @@ import {
 } from "@/components/thread/pending-interactions/PendingInteractionShell";
 import { usePendingInteractionCancel } from "@/components/thread/pending-interactions/usePendingInteractionCancel";
 import { useCallback, useContext, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@bb/shared-ui/button";
 import type { JsonValue, PendingInteraction } from "@bb/domain";
 import { PluginSlotMount } from "./PluginSlotMount";
@@ -15,6 +16,10 @@ import {
   usePluginSlotKind,
 } from "@/lib/plugin-slots";
 import { sdk } from "@/lib/sdk";
+import {
+  applyResolvedThreadPendingInteraction,
+  invalidateThreadPendingInteractionResolutionQueries,
+} from "@/hooks/cache-owners/mutation-cache-effects";
 
 export interface PluginPendingInteractionRequest {
   pluginId: string;
@@ -43,6 +48,7 @@ export function PluginPendingInteractionComposer({
   const pluginName = usePluginDisplayName(request.pluginId);
   const pluginSettled = usePluginFrontendSettled(request.pluginId);
   const inline = useContext(InlinePendingInteractionContext) !== null;
+  const queryClient = useQueryClient();
   const { cancel: cancelInteraction } = usePendingInteractionCancel({
     interactionId: interaction.id,
     threadId: interaction.threadId,
@@ -59,36 +65,51 @@ export function PluginPendingInteractionComposer({
       ),
     [request.pluginId, request.rendererId, pendingInteractions],
   );
+  const applyResolution = useCallback(
+    (resolved: PendingInteraction) => {
+      applyResolvedThreadPendingInteraction({
+        interaction: resolved,
+        queryClient,
+      });
+      invalidateThreadPendingInteractionResolutionQueries({
+        queryClient,
+        threadId: resolved.threadId,
+      });
+    },
+    [queryClient],
+  );
   const submit = useCallback(
     async (value: JsonValue) => {
       setSubmitting(true);
       setError(null);
       try {
-        await sdk.threads.interactions.respond({
+        const resolved = await sdk.threads.interactions.respond({
           interactionId: interaction.id,
           threadId: interaction.threadId,
           value,
         });
+        applyResolution(resolved);
       } catch (cause) {
         setSubmitting(false);
         setError(cause instanceof Error ? cause.message : String(cause));
         throw cause;
       }
     },
-    [interaction.id, interaction.threadId],
+    [interaction.id, interaction.threadId, applyResolution],
   );
 
   const cancel = useCallback(async () => {
     setSubmitting(true);
     setError(null);
     try {
-      await cancelInteraction();
+      const resolved = await cancelInteraction();
+      if (resolved !== undefined) applyResolution(resolved);
     } catch (cause) {
       setSubmitting(false);
       setError(cause instanceof Error ? cause.message : String(cause));
       throw cause;
     }
-  }, [cancelInteraction]);
+  }, [cancelInteraction, applyResolution]);
   const dismissLabel = origin === "plugin" ? "Cancel" : "Stop turn";
 
   return (
