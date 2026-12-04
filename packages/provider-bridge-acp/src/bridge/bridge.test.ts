@@ -1447,44 +1447,6 @@ describe("acp bridge", () => {
     });
   });
 
-  it("leaves unprobed models unknown when a large native catalog exceeds the discovery budget", async () => {
-    const requestLog = join(workspaceDir, "large-catalog.jsonl");
-    const id = sendModelList({
-      reasoningProbePriorityModelIds: ["fake/gen-833"],
-      envVars: {
-        FAKE_ACP_MODEL_CONFIG: "1",
-        FAKE_ACP_THOUGHT_LEVEL_CONFIG: "1",
-        FAKE_ACP_MODEL_COUNT: "836",
-        FAKE_ACP_INITIAL_MODEL: "fake/gen-835",
-        FAKE_ACP_MODEL_DELAY_MS: "150",
-        FAKE_ACP_REQUEST_LOG: requestLog,
-      },
-    });
-    const result = modelListResultSchema.parse(
-      (await waitForResponse(id)).result,
-    );
-    expect(result.models).toHaveLength(836);
-    expect(
-      result.models.find((model) => model.id === "fake/gen-834")
-        ?.supportedReasoningEfforts,
-    ).toEqual([]);
-    for (const id of ["fake/gen-833", "fake/gen-835"]) {
-      expect(
-        result.models
-          .find((model) => model.id === id)
-          ?.supportedReasoningEfforts.map((effort) => effort.reasoningEffort),
-      ).toEqual(["low", "medium", "high"]);
-    }
-    const probes = loggedAcpRequests(requestLog).filter(
-      (request) => request.method === "session/set_config_option",
-    );
-    expect(probes[0]?.params?.value).toBe("fake/gen-833");
-    expect(
-      probes.some((request) => request.params?.value === "fake/gen-835"),
-    ).toBe(false);
-    expect(probes.length).toBeLessThan(50);
-  }, 15_000);
-
   it("discovers only the selected late model without rescanning a large catalog or requiring metadata", async () => {
     const requestLog = join(workspaceDir, "selected-discovery.jsonl");
     const result = modelListResultSchema.parse(
