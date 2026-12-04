@@ -56,7 +56,7 @@ describe("bb thread experimental-activity", () => {
         },
       });
       expect(write.mock.calls.map((call) => call[0])).toContain(
-        JSON.stringify(response),
+        `${JSON.stringify(response)}\n`,
       );
     } finally {
       write.mockRestore();

@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { action } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
+import { printJsonLine } from "../../command-result.js";
 import type { ExperimentalThreadActivityArgs } from "@bb/sdk";
 
 interface ActivityOptions {
@@ -65,7 +66,7 @@ export function registerActivityCommand(
             : { mode: "details", ...fields, threadId: opts.thread };
         const result =
           await createCliBbSdk(getUrl()).threads.experimental_activity(request);
-        process.stdout.write(JSON.stringify(result));
+        printJsonLine(result);
       }),
     );
 }
