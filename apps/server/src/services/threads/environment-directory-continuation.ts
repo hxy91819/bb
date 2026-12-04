@@ -1,4 +1,5 @@
-import { getLatestStoredTurnSystemOperationData, getThread } from "@bb/db";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { events as storedEvents, getThread } from "@bb/db";
 import { renderTemplate } from "@bb/templates";
 import { z } from "zod";
 import type {
@@ -16,6 +17,7 @@ const environmentDirectoryUpdateDataSchema = z.object({
   metadata: z.object({
     nextEnvironmentId: z.string(),
     nextPath: z.string(),
+    continueCurrentTask: z.boolean().optional(),
   }),
 });
 
@@ -28,20 +30,45 @@ export function findEnvironmentDirectoryContinuation(
   deps: Pick<AppDeps, "db">,
   args: { threadId: string; turnId: string },
 ): EnvironmentDirectoryContinuation | null {
-  const data = getLatestStoredTurnSystemOperationData(deps.db, {
-    operation: ENVIRONMENT_DIRECTORY_UPDATE_OPERATION,
-    threadId: args.threadId,
-    turnId: args.turnId,
-  });
-  if (data === null) {
+  const row = deps.db
+    .select({ data: storedEvents.data, sequence: storedEvents.sequence })
+    .from(storedEvents)
+    .where(
+      and(
+        eq(storedEvents.threadId, args.threadId),
+        eq(storedEvents.turnId, args.turnId),
+        eq(storedEvents.scopeKind, "turn"),
+        eq(storedEvents.type, "system/operation"),
+        sql`json_extract(${storedEvents.data}, '$.operation') = ${ENVIRONMENT_DIRECTORY_UPDATE_OPERATION}`,
+      ),
+    )
+    .orderBy(desc(storedEvents.sequence))
+    .limit(1)
+    .get();
+  if (!row) {
     return null;
   }
   const parsed = environmentDirectoryUpdateDataSchema.safeParse(
-    JSON.parse(data),
+    JSON.parse(row.data),
   );
   if (!parsed.success) {
     return null;
   }
+  if (parsed.data.metadata.continueCurrentTask === false) return null;
+  const newerInput = deps.db
+    .select({ id: storedEvents.id })
+    .from(storedEvents)
+    .where(
+      and(
+        eq(storedEvents.threadId, args.threadId),
+        eq(storedEvents.type, "client/turn/requested"),
+        gt(storedEvents.sequence, row.sequence),
+        sql`json_extract(${storedEvents.data}, '$.initiator') != 'system'`,
+      ),
+    )
+    .limit(1)
+    .get();
+  if (newerInput) return null;
   return {
     environmentId: parsed.data.metadata.nextEnvironmentId,
     path: parsed.data.metadata.nextPath,
