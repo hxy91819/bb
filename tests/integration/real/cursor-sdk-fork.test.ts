@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { listEvents } from "@bb/db";
+import { listStoredEventRows } from "@bb/db";
 import { threadResponseSchema } from "@bb/server-contract";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -155,7 +155,7 @@ describe.skipIf(!adapterEntry || !extensionsPath)(
               `The current conversation token is ${inheritedToken}. Remember it. Reply only ACK. Do not use any tools.`,
             ),
           ).toBe("ACK");
-          const checkpointTurn = listEvents(harness.db, { threadId: parent.id })
+          const checkpointTurn = listStoredEventRows(harness.db, { threadId: parent.id })
             .reverse()
             .find((event) => event.type === "turn/completed");
           if (!checkpointTurn)
@@ -200,12 +200,12 @@ describe.skipIf(!adapterEntry || !extensionsPath)(
           if (fork === "checkpoint")
             expect(childHistory).not.toContain(laterToken);
           else expect(childHistory).toContain(laterToken);
-          const parentIdentity = listEvents(harness.db, {
+          const parentIdentity = listStoredEventRows(harness.db, {
             threadId: parent.id,
           })
             .reverse()
             .find((event) => event.providerThreadId !== null)?.providerThreadId;
-          const childIdentity = listEvents(harness.db, {
+          const childIdentity = listStoredEventRows(harness.db, {
             threadId: child.id,
           })
             .reverse()
