@@ -455,7 +455,7 @@ describe("hidden sidebar thread list", () => {
         <ThreadListContributions>
           <ThreadActionCollectors coreRegistrations={CORE_THREAD_ACTIONS} requestRename={() => {}} />
           <ThreadActionSurfaceVisibility visible={false}>
-            <PluginThreadList replacement={replacement} onNavigate={() => {}} />
+            <SidebarThreadListContent replacement={replacement} onNavigate={() => {}} />
           </ThreadActionSurfaceVisibility>
         </ThreadListContributions>
       </SidebarThreadListHarness>,

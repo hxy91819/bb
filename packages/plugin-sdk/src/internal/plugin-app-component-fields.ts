@@ -81,6 +81,8 @@ export const PLUGIN_APP_COMPONENT_FIELDS: {
   threadContextCardRows: ["component"],
   threadContextCardSections: ["component"],
   threadActions: [],
+  threadListGroupings: [],
+  threadRowDecorations: [],
   browserToolbarActions: ["component"],
   fileOpeners: ["component"],
   sourceCodeRenderers: ["component"],

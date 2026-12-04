@@ -12,7 +12,7 @@ import {
 } from "react";
 import type {
   PluginSidebarThread,
-  PluginThreadActionDataInput,
+  experimental_ThreadListDataInput,
   experimental_ThreadListContributions,
   experimental_ThreadListContributionsInput,
   experimental_ThreadListGroupingRegistration,
@@ -157,7 +157,7 @@ export function ContributionDataCollector({
   publish,
   clear,
 }: {
-  useData: ((input: PluginThreadActionDataInput) => unknown) | undefined;
+  useData: ((input: experimental_ThreadListDataInput) => unknown) | undefined;
   demand: ThreadDemand;
   publish: (data: unknown) => void;
   clear: () => void;
