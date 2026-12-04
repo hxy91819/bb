@@ -16,6 +16,7 @@ import type {
   experimental_ThreadListContributions,
   experimental_ThreadListContributionsInput,
   experimental_ThreadListGroupingRegistration,
+  experimental_ThreadListGroupProjection,
   experimental_ThreadRowDecorationEntry,
   experimental_ThreadRowDecorationOptions,
   experimental_ThreadRowDecorationRegistration,
@@ -341,6 +342,82 @@ function validAvatar(
   }
 }
 
+function projectThreadGroup(
+  record: ThreadGroupingRecord,
+  thread: PluginSidebarThread,
+  data: unknown,
+): experimental_ThreadListGroupProjection {
+  try {
+    const result = record.projection({
+      thread,
+      data,
+      groupingKey: registrationKey(record),
+    });
+    if (result.status === "loading" || result.status === "error")
+      return result;
+    if (
+      result.status !== "ready" ||
+      (result.group !== null &&
+        (!boundedText(result.group.key, 256) ||
+          !boundedText(result.group.label, 80) ||
+          !validAvatar(result.group.avatar)))
+    ) {
+      throw new Error(
+        `Invalid grouping from ${registrationKey(record)}`,
+      );
+    }
+    return result;
+  } catch (error) {
+    console.error(
+      `thread list contribution "${registrationKey(record)}" failed in projection`,
+      error,
+    );
+    return { status: "error" };
+  }
+}
+
+function projectThreadDecoration(
+  record: ThreadDecorationRecord,
+  thread: PluginSidebarThread,
+  data: unknown,
+  groupingKey: string | null,
+): readonly experimental_ThreadRowDecorationEntry[] {
+  try {
+    const decoration = record.item({
+      thread,
+      data,
+      groupingKey,
+    });
+    if (decoration === null) return [];
+    if (
+      (decoration.text != null && !boundedText(decoration.text, 80)) ||
+      (decoration.text == null && decoration.avatar == null) ||
+      (decoration.placement !== undefined &&
+        decoration.placement !== "leading" &&
+        decoration.placement !== "trailing") ||
+      !boundedText(decoration.accessibleLabel, 160) ||
+      !validAvatar(decoration.avatar)
+    )
+      throw new Error("Invalid row decoration");
+    return [
+      {
+        key: registrationKey(record),
+        decoration: {
+          ...decoration,
+          text: decoration.text ?? null,
+          placement: decoration.placement ?? "trailing",
+        },
+      },
+    ];
+  } catch (error) {
+    console.error(
+      `thread row contribution "${registrationKey(record)}" failed in item`,
+      error,
+    );
+    return [];
+  }
+}
+
 /** @internal Shared app host lifecycle; not a plugin metadata cache contract. */
 export function useThreadListContributions(
   input: experimental_ThreadListContributionsInput,
@@ -384,33 +461,7 @@ export function useThreadListContributions(
       record && !value?.failed
         ? (thread) => {
             if (!value) return { status: "loading" };
-            try {
-              const result = record.projection({
-                thread,
-                data: value.data,
-                groupingKey: registrationKey(record),
-              });
-              if (result.status === "loading" || result.status === "error")
-                return result;
-              if (
-                result.status !== "ready" ||
-                (result.group !== null &&
-                  (!boundedText(result.group.key, 256) ||
-                    !boundedText(result.group.label, 80) ||
-                    !validAvatar(result.group.avatar)))
-              ) {
-                throw new Error(
-                  `Invalid grouping from ${registrationKey(record)}`,
-                );
-              }
-              return result;
-            } catch (error) {
-              console.error(
-                `thread list contribution "${registrationKey(record)}" failed in projection`,
-                error,
-              );
-              return { status: "error" };
-            }
+            return projectThreadGroup(record, thread, value.data);
           }
         : null,
   };
@@ -435,39 +486,11 @@ export function useThreadRowDecorations(
     .flatMap((record) => {
       const value = collected.get(`row/${instanceKey(record)}`);
       if (!value || value.failed) return [];
-      try {
-        const decoration = record.item({
-          thread,
-          data: value.data,
-          groupingKey: options?.groupingKey ?? null,
-        });
-        if (decoration === null) return [];
-        if (
-          (decoration.text != null && !boundedText(decoration.text, 80)) ||
-          (decoration.text == null && decoration.avatar == null) ||
-          (decoration.placement !== undefined &&
-            decoration.placement !== "leading" &&
-            decoration.placement !== "trailing") ||
-          !boundedText(decoration.accessibleLabel, 160) ||
-          !validAvatar(decoration.avatar)
-        )
-          throw new Error("Invalid row decoration");
-        return [
-          {
-            key: registrationKey(record),
-            decoration: {
-              ...decoration,
-              text: decoration.text ?? null,
-              placement: decoration.placement ?? "trailing",
-            },
-          },
-        ];
-      } catch (error) {
-        console.error(
-          `thread row contribution "${registrationKey(record)}" failed in item`,
-          error,
-        );
-        return [];
-      }
+      return projectThreadDecoration(
+        record,
+        thread,
+        value.data,
+        options?.groupingKey ?? null,
+      );
     });
 }
