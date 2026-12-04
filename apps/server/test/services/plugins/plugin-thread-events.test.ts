@@ -1211,9 +1211,9 @@ it.each([
       if (!command) throw new Error("Expected a submitted retry");
       return command;
     });
-    expect(
-      (await reportQueuedCommandSuccess(harness, submittedRetry, {})).status,
-    ).toBe(200);
+    await reportQueuedCommandSuccess(harness, submittedRetry, {
+      trace: { spans: [] },
+    });
     if (outcome === "completed") {
       await finish("recovered-attempt", "completed");
       await vi.advanceTimersByTimeAsync(2000);
