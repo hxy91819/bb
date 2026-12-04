@@ -65,6 +65,11 @@ export type PromptMentionSuggestion =
       replacement: string;
     };
 
+export interface ProviderCommandPanelAction {
+  pluginId: string;
+  actionId: string;
+}
+
 export interface ProviderCommandSuggestion {
   kind: "command";
   name: string;
@@ -74,6 +79,7 @@ export interface ProviderCommandSuggestion {
   argumentHint: string | null;
   submitOnSelect: boolean;
   pluginId?: string;
+  panelAction?: ProviderCommandPanelAction;
 }
 
 export function toProviderCommandSuggestion(
