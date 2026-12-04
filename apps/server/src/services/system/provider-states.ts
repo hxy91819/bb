@@ -234,7 +234,7 @@ async function getConnectedProviderStates(
   args: { cwd?: string; hostId: string },
 ): Promise<SystemProviderState[]> {
   await deps.providerRegistry.whenRegistrationsSettled();
-  return await checkProviderStates(deps, args, listCheckedProviders(deps));
+  return await checkProviderStates(deps, args, listCheckedProviders(deps, args.hostId));
 }
 
 interface CheckedProvider {
@@ -242,7 +242,7 @@ interface CheckedProvider {
   installedOnlyBridgeLaunch: HostDaemonBridgeLaunch | null;
 }
 
-function listCheckedProviders(deps: LoggedWorkSessionDeps): CheckedProvider[] {
+function listCheckedProviders(deps: LoggedWorkSessionDeps, hostId: string): CheckedProvider[] {
   const configuredIds = new Set(
     listConfiguredSystemProviderInfos(deps).map((provider) => provider.id),
   );
@@ -251,6 +251,7 @@ function listCheckedProviders(deps: LoggedWorkSessionDeps): CheckedProvider[] {
     const bridgeLaunch = resolveBridgeLaunchForProviderId(
       deps,
       registration.info.id,
+      hostId,
     );
     if (bridgeLaunch !== null) {
       installedOnly.set(registration.info.id, bridgeLaunch);
@@ -330,7 +331,7 @@ async function startProviderStateChecks(
   byProviderId: Map<string, Promise<SystemProviderState | null>>;
 }> {
   await deps.providerRegistry.whenRegistrationsSettled();
-  const providers = listCheckedProviders(deps);
+  const providers = listCheckedProviders(deps, hostId);
   const settle = new Map<
     string,
     {
@@ -446,7 +447,7 @@ async function getOneProviderState(
   return await checkProviderStates(
     deps,
     args,
-    listCheckedProviders(deps).filter(
+    listCheckedProviders(deps, args.hostId).filter(
       ({ provider }) => provider.id === args.providerId,
     ),
   );

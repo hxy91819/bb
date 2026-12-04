@@ -910,14 +910,7 @@ export function createProviderModelCatalogStore(options: {
       if (options.now() - lastAttemptAt < PREWARM_MIN_AGE_MS) {
         return;
       }
-      await startRefresh(deps, entry, fingerprint, {
-        bridgeLaunch,
-        contributedEnv: await resolvePluginProviderEnv({
-          providerId: args.provider.id,
-          context: { threadId: null, projectId: null, hostId: args.hostId },
-        }),
-        fingerprint,
-      }, false);
+      await startRefresh(deps, entry, fingerprint, launch, false);
     },
 
     clearFailure(hostId, providerId) {

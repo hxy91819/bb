@@ -576,7 +576,7 @@ const codexProviderOptionsSchema = z
   .passthrough();
 
 interface DecodedCodexOptions {
-  sessionOptions: CodexSessionOptions;
+  sessionOptions: CodexSessionOptions & { codexExecution: CodexExecutionContext };
   additionalWorkspaceWriteRoots: string[];
   daybreak: boolean | null;
 }
@@ -1129,7 +1129,7 @@ function handleChildExit(
 
 function spawnChildConnection(callbacks: {
   envVars?: Readonly<Record<string, string>>;
-  execution?: CodexExecutionContext;
+  execution: CodexExecutionContext;
   recordThreadId: string | null;
   onNotification: (method: string, params: unknown) => void;
   onRequest: (
