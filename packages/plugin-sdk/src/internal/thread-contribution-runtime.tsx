@@ -12,7 +12,6 @@ import {
 } from "react";
 import type {
   PluginSidebarThread,
-  experimental_ThreadListDataInput,
   experimental_ThreadListContributions,
   experimental_ThreadListContributionsInput,
   experimental_ThreadListGroupingRegistration,
