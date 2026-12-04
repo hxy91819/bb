@@ -2527,10 +2527,10 @@ export async function loadPluginApp(
   loadingWithServers = options.hasServers ?? false;
   try {
     const collected = collectPluginAppRegistrations(definition);
-    return {
-      ...collected,
-      ...capturedCommands(collected.commandPaletteActions),
-    };
+    return Object.assign(
+      collected,
+      capturedCommands(collected.commandPaletteActions),
+    );
   } finally {
     loadingWithServers = false;
   }
