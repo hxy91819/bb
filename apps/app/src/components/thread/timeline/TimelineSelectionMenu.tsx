@@ -1,9 +1,7 @@
 import {
   useEffect,
   useMemo,
-  useRef,
   type MouseEvent,
-  type PointerEvent,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";

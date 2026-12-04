@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { appendQuoteAndAttachmentsToDraft } from "@bb/client-core";
 import { FollowUpPromptBox } from "@/components/promptbox/FollowUpPromptBox";
-import { usePromptDraftStorage } from "@/hooks/usePromptDraftStorage";
+import { useComposerDraftFixture } from "@/test/fixtures/composer-draft";
 import {
   makeAttachmentsConfig,
   makeExecutionControlsProps,
@@ -157,10 +157,7 @@ export function Interactive() {
 }
 
 export function ComposerHandoff() {
-  const draft = usePromptDraftStorage({
-    kind: "plugin-new-thread",
-    key: "selection-handoff",
-  });
+  const draft = useComposerDraftFixture();
   const [focusEndKey, setFocusEndKey] = useState(0);
   const [selection, setSelection] = useState<MessageProseSelection | null>(
     null,
@@ -192,13 +189,10 @@ export function ComposerHandoff() {
         contextWindowUsage={null}
         composer={{
           history: {
-            currentDraft: draft.getCurrent(),
             entries: [],
             onSelectEntry: () => {},
           },
-          message: draft.text,
-          mentionRanges: draft.mentions,
-          onChangeMessage: draft.setTextAndMentions,
+          draft,
           onSubmit: () => {},
           onModifierSubmit: () => {},
           isFollowUpSubmitting: false,

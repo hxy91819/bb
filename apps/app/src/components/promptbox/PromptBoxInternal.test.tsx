@@ -1789,10 +1789,10 @@ describe("ComposerBox controlled value sync", () => {
           autoFocus: false,
           focusEndKey: 0,
         });
-        const view = render(<ComposerBox {...baseProps} />);
+        const view = render(<ControlledComposerBox {...baseProps} />);
 
         view.rerender(
-          <ComposerBox
+          <ControlledComposerBox
             {...baseProps}
             value={
               appendQuoteToDraftText(emptyPromptDraftState(), "selected text")
