@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  getQueuedThreadMessage,
   getThread,
   markThreadDeleted,
   readThreadRunState,
@@ -26,10 +27,12 @@ import {
   seedEnvironment,
   seedHostSession,
   seedProjectWithSource,
+  seedQueuedMessage,
   seedStoredEvent,
   seedThread,
   seedTurnStarted,
 } from "../helpers/seed.js";
+import { textInput } from "../helpers/prompt-input.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import { runThreadPurges } from "../helpers/thread-purges.js";
 import { listEvents } from "@bb/db/testing";
@@ -91,6 +94,30 @@ async function waitForStopRpcIdle(args: WaitForStopRpcIdleArgs): Promise<void> {
 }
 
 describe("thread stop dispatch", () => {
+  it("cancels a pending environment continuation on manual stop", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedActiveThreadStopFixture({
+        harness,
+        value: 5,
+      });
+      const continuation = seedQueuedMessage(harness.deps, {
+        threadId: thread.id,
+        content: textInput("continue after switching"),
+        waitingOn: { kind: "thread-busy" },
+        systemNotice: { kind: "environment-directory-updated", subject: null },
+      });
+
+      requestThreadStopForCurrentState(harness.deps, thread);
+
+      expect(getQueuedThreadMessage(harness.db, continuation.id)).toBeNull();
+      await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "thread.stop" && command.threadId === thread.id,
+      );
+    });
+  });
+
   it("keeps a deleted thread tombstone until storage deletion succeeds", async () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedActiveThreadStopFixture({
