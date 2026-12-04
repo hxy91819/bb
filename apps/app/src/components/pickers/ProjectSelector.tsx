@@ -18,9 +18,9 @@ import {
   OPTION_TRIGGER_CONTENT_CLASS_NAME,
 } from "@bb/shared-ui/option-display";
 import { Popover, PopoverContent, PopoverTrigger } from "@bb/shared-ui/popover";
-import { useScrollOverflowState } from "../thread/timeline/useScrollOverflowState";
-import { searchPickerOptions } from "./picker-search";
-import { useResetPickerScroll } from "./useResetPickerScroll";
+import { useScrollOverflowState } from "@bb/shared-ui/use-scroll-overflow-state";
+import { searchPickerOptions } from "@bb/fuzzy-match";
+import { useResetPickerScroll } from "@bb/shared-ui/hooks/use-reset-picker-scroll";
 
 const PROJECT_SEARCH_MIN_OPTIONS = 5;
 const NO_HIGHLIGHT_VALUE = "__project-picker-idle__";
@@ -67,7 +67,7 @@ export function ProjectSelector({
   showChevronWhenDisabled = false,
   className,
   defaultOpen,
-  modal = true,
+  modal = false,
 }: ProjectSelectorProps) {
   const [open, setOpen] = useState(defaultOpen ?? false);
   const [searchQuery, setSearchQuery] = useState("");

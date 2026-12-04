@@ -13,15 +13,7 @@ import type { ExperimentalBadge } from "@get-bb/plugin-sdk";
 import { experimental_useSidebarNavigation } from "@get-bb/plugin-sdk/app";
 import { createStore, Provider } from "jotai";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { TooltipProvider } from "@bb/shared-ui/tooltip";
 import {
@@ -49,7 +41,7 @@ import {
   AUTOMATIONS_PLUGIN_ID,
   getPluginPanelRoutePath,
   getRootComposeRoutePath,
-  getThreadRoutePath,
+  getThreadLocationPath,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
 import {
@@ -78,9 +70,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandRunner: () => ({
     dispatch: mocks.dispatch,
-    isCommandAvailable: () => true,
   }),
   useAppCommandShortcut: () => null,
+  useIsAppCommandAvailable: () => true,
   useIsAppCommandModifierHeld: () => false,
 }));
 
@@ -128,20 +120,43 @@ vi.mock("@/hooks/useUpdateInventory", () => ({
     appUpdateAvailable: true,
     desktopUpdateReady: false,
     machines: [],
+    plugins: { trackedCount: 0, items: [] },
     isLoading: false,
   }),
 }));
 vi.mock("@/hooks/queries/system-queries", () => ({
   useSystemProviders: () => ({ data: [] }),
+  useSystemConfig: () => ({ data: undefined }),
+}));
+vi.mock("@/hooks/useStartPluginUpdates", () => ({
+  useStartPluginUpdates: () => vi.fn(),
+}));
+vi.mock("@/hooks/queries/app-update-queries", () => ({
+  useAppUpdateStatus: () => ({ data: undefined }),
+}));
+vi.mock("@/hooks/mutations/app-update-mutations", () => ({
+  useApplyAppUpdate: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock("@/hooks/queries/plugin-update-job-queries", () => ({
+  usePluginUpdateJobs: () => ({ data: [] }),
+  startPluginUpdate: vi.fn(),
 }));
 vi.mock("@/hooks/useMachineAttention", () => ({
   useMachineAttention: () => ({ label: null }),
 }));
-vi.mock("@/components/provider-cli/provider-cli-install", () => ({
-  useProviderCliInstallRunner: () => ({ runningJobKey: null }),
+vi.mock("@/components/provider-cli/provider-cli-install", async (original) => ({
+  ...(await original<
+    typeof import("@/components/provider-cli/provider-cli-install")
+  >()),
+  useProviderCliInstallRunner: () => ({
+    runningJobKey: null,
+    queuedJobKeys: new Set(),
+    failuresByJobKey: new Map(),
+    startInstall: vi.fn(),
+  }),
 }));
 
-const THREAD_PATH = getThreadRoutePath({
+const THREAD_PATH = getThreadLocationPath({
   projectId: "proj_one",
   threadId: "thr_one",
 });
@@ -318,9 +333,7 @@ function pathname(): string | null {
   return screen.getByTestId("pathname").textContent;
 }
 
-beforeAll(async () => {
-  await SidebarVisibilityCustomize.preload();
-});
+await SidebarVisibilityCustomize.preload();
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -439,6 +452,7 @@ describe("Rail", () => {
         path: "board",
         title: "Demo board",
         icon: "columns",
+        hideFromNavigation: false,
       },
     ]);
     renderRail(THREAD_PATH);
@@ -465,6 +479,29 @@ describe("Rail", () => {
     expect(railButton("Demo board")).toBe(remembered);
   });
 
+  it("opens a remembered plugin panel clicked before its bundle registers", async () => {
+    resetPluginSlotStoreForTest();
+    resetPluginFrontendBootStateForTest();
+    await registerNavigationPlugin();
+    writeLastKnownPluginNavPanelChrome([
+      {
+        pluginId: "demo",
+        id: "board",
+        path: "board",
+        title: "Demo board",
+        icon: "columns",
+        hideFromNavigation: false,
+      },
+    ]);
+    renderRail(THREAD_PATH);
+
+    fireEvent.click(railButton("Demo board"));
+
+    expect(pathname()).toBe(
+      getPluginPanelRoutePath({ pluginId: "demo", path: "board" }),
+    );
+  });
+
   it("drops a remembered plugin panel that never registers once frontends have settled", async () => {
     resetPluginSlotStoreForTest();
     resetPluginFrontendBootStateForTest();
@@ -476,6 +513,7 @@ describe("Rail", () => {
         path: "board",
         title: "Ghost board",
         icon: "columns",
+        hideFromNavigation: false,
       },
     ]);
     renderRail(THREAD_PATH);
@@ -494,6 +532,41 @@ describe("Rail", () => {
     fireEvent.click(railButton("Home"));
 
     expect(pathname()).toBe(THREAD_PATH);
+    expect(currentRailLabels()).toEqual(["Home"]);
+  });
+
+  it("sends Home to a new thread after a cold load onto a plugin panel that registers late", () => {
+    resetPluginFrontendBootStateForTest();
+    const automationsPath = getPluginPanelRoutePath({
+      pluginId: AUTOMATIONS_PLUGIN_ID,
+      path: AUTOMATIONS_PLUGIN_PANEL_PATH,
+    });
+    renderRail(automationsPath);
+    expect(currentRailLabels()).toEqual([]);
+
+    act(() => {
+      setPluginSlotRegistrations(
+        AUTOMATIONS_PLUGIN_ID,
+        registrationSet({
+          navPanels: [
+            {
+              id: AUTOMATIONS_PLUGIN_PANEL_PATH,
+              title: "Automations",
+              icon: "Calendar",
+              path: AUTOMATIONS_PLUGIN_PANEL_PATH,
+              component: () => null,
+            },
+          ],
+        }),
+      );
+      markPluginFrontendsSettled();
+    });
+    expect(currentRailLabels()).toEqual(["Automations"]);
+
+    fireEvent.click(railButton("Skills"));
+    fireEvent.click(railButton("Home"));
+
+    expect(pathname()).toBe(getRootComposeRoutePath());
     expect(currentRailLabels()).toEqual(["Home"]);
   });
 
@@ -539,14 +612,24 @@ describe("Rail", () => {
     vi.useFakeTimers();
     renderRail(THREAD_PATH, { isCompactViewport: true, useLayout: true });
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    act(() => vi.advanceTimersByTime(250));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
 
-    fireEvent.click(screen.getByRole("link", { name: "bb update available" }));
+    fireEvent.click(screen.getByRole("button", { name: "1 update available" }));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    fireEvent.click(screen.getByRole("link", { name: "Details" }));
     expect(pathname()).toBe(`${SETTINGS_ROUTE_PATH}/updates`);
-    act(() => vi.advanceTimersByTime(250));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    act(() => vi.advanceTimersByTime(250));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
     fireEvent.click(railButton("Home"));
 
     expect(pathname()).toBe(THREAD_PATH);
@@ -711,6 +794,50 @@ describe("Rail", () => {
     });
 
     expect(railLabels()).toEqual(["Home", "Plugins", "More", "Settings"]);
+  });
+
+  it("leaves a panel hidden from navigation out of the rail, More, and the remembered chrome", async () => {
+    resetPluginSlotStoreForTest();
+    resetPluginFrontendBootStateForTest();
+    await registerNavigationPlugin();
+    writeLastKnownPluginNavPanelChrome([
+      {
+        pluginId: "drafts",
+        id: "new-chat",
+        path: "new-chat",
+        title: "New chat here",
+        icon: "Chat",
+        hideFromNavigation: true,
+      },
+    ]);
+    renderRail(THREAD_PATH);
+    expect(railLabels()).not.toContain("New chat here");
+
+    act(() => {
+      setPluginSlotRegistrations(
+        "drafts",
+        registrationSet({
+          navPanels: [
+            {
+              id: "new-chat",
+              title: "New chat here",
+              icon: "Chat",
+              path: "new-chat",
+              component: () => null,
+              experimental_hideFromNavigation: true,
+            },
+          ],
+        }),
+      );
+      markPluginFrontendsSettled();
+    });
+
+    expect(railLabels()).not.toContain("New chat here");
+    fireEvent.keyDown(railButton("More"), { key: "Enter" });
+    await screen.findByRole("menuitem", { name: "Search threads" });
+    expect(
+      screen.queryByRole("menuitem", { name: "New chat here" }),
+    ).toBeNull();
   });
 
   it("keeps hidden destinations reachable from More", async () => {

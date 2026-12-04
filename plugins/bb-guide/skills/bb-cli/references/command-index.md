@@ -46,6 +46,11 @@ This index lists every command path that the core CLI registers, including alias
 - `bb project source add`
 - `bb project source update`
 - `bb project source delete`
+- `bb project folder`
+- `bb project folder list`
+- `bb project folder add`
+- `bb project folder update`
+- `bb project folder remove`
 - `bb project attachment`
 - `bb project attachment upload`
 - `bb project attachment download`
@@ -76,6 +81,8 @@ This index lists every command path that the core CLI registers, including alias
 - `bb provider disable`
 - `bb provider models`
 
+It lists primary and selected-only models. Use `--selected-model <model-id>` to discover a model's reasoning choices.
+
 ## machine
 
 - `bb machine`
@@ -103,6 +110,11 @@ This index lists every command path that the core CLI registers, including alias
 ## server
 
 - `bb server`
+- `bb server access`
+- `bb server access list`
+- `bb server access add`
+- `bb server access remove`
+- `bb server access order`
 - `bb server move`
 - `bb server move status`
 - `bb server move cancel`
@@ -111,6 +123,8 @@ This index lists every command path that the core CLI registers, including alias
 - `bb server unlock`
 - `bb server allow-connect`
 - `bb server delete-old-copy`
+- `bb server sweeps`
+- `bb server sweeps retry`
 - `bb server install-machine-service`
 
 ## updates
@@ -121,6 +135,8 @@ This index lists every command path that the core CLI registers, including alias
 - `bb updates app`
 - `bb updates app status`
 - `bb updates app apply`
+- `bb updates app cancel`
+- `bb updates app auto`
 - `bb updates app dismiss`
 
 ## terminal
@@ -129,6 +145,7 @@ This index lists every command path that the core CLI registers, including alias
 - `bb terminal list`
 - `bb terminal create`
 - `bb terminal start`
+- `bb terminal run`
 - `bb terminal show`
 - `bb terminal attach`
 - `bb terminal send`
@@ -186,8 +203,11 @@ This index lists every command path that the core CLI registers, including alias
 - `bb thread archive`
 - `bb thread unarchive`
 - `bb thread restore-environment`
+- `bb thread export`
+- `bb thread import`
 - `bb thread pin`
 - `bb thread unpin`
+- `bb thread regenerate-title`
 - `bb thread delete`
 - `bb thread edit-message`
 - `bb thread tell`
@@ -202,6 +222,9 @@ This index lists every command path that the core CLI registers, including alias
 - `bb thread clear`
 - `bb thread cancel-plan`
 - `bb thread clear-goal`
+- `bb thread background-tasks`
+- `bb thread background-tasks list`
+- `bb thread background-tasks stop`
 - `bb thread interactions`
 - `bb thread interactions list`
 - `bb thread interactions show`
@@ -215,26 +238,14 @@ This index lists every command path that the core CLI registers, including alias
 
 - `bb environment`
 - `bb environment providers`
+- `bb environment create`
 - `bb environment list`
 - `bb environment delete`
 - `bb environment cleanup`
 - `bb environment show`
+- `bb environment repos`
 - `bb environment get`
-- `bb environment status`
-- `bb environment branches`
 - `bb environment paths`
-- `bb environment diff`
-- `bb environment diff-files`
-- `bb environment diff-file`
-- `bb environment diff-patch`
-- `bb environment diff-viewed`
-- `bb environment diff-viewed list`
-
-  Repeat `--path` for a bounded lookup.
-
-- `bb environment diff-viewed mark`
-- `bb environment diff-viewed unmark`
-- `bb environment diff-viewed clear`
 - `bb environment update`
 - `bb environment commit`
 - `bb environment archive-threads`
@@ -278,6 +289,7 @@ This index lists every command path that the core CLI registers, including alias
 - `bb plugin types`
 - `bb plugin migrate`
 - `bb plugin build`
+- `bb plugin publish`
 - `bb plugin dev`
 - `bb plugin reload`
 - `bb plugin rpc`
@@ -299,6 +311,8 @@ This index lists every command path that the core CLI registers, including alias
 
 - `bb marketplace`
 - `bb marketplace add`
+- `bb marketplace disable`
+- `bb marketplace enable`
 - `bb marketplace list`
 - `bb marketplace refresh`
 - `bb marketplace remove`

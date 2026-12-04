@@ -7,9 +7,19 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { z } from "zod";
 import type {
   CanUseTool,
   SDKMessage,
@@ -18,13 +28,13 @@ import type {
 import {
   BRIDGE_INBOUND_REQUEST_METHODS,
   BRIDGE_JSON_RPC_ERRORS,
+  BRIDGE_NOTIFICATION_METHODS,
   type JsonValue,
   type RuntimePermissionPolicy,
   type RuntimePermissionScope,
 } from "@get-bb/plugin-sdk/provider-bridge";
 
-const { forkSessionMock, queryMock, contextQueryMock } = vi.hoisted(() => ({
-  forkSessionMock: vi.fn(),
+const { queryMock, contextQueryMock } = vi.hoisted(() => ({
   queryMock: vi.fn(),
   contextQueryMock: vi.fn(),
 }));
@@ -36,7 +46,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
     args.options?.persistSession === false && args.options.forkSession === true
       ? contextQueryMock(args)
       : queryMock(args),
-  forkSession: forkSessionMock,
   createSdkMcpServer: vi.fn(() => ({})),
   tool: vi.fn((_name, _desc, _schema, handler) => handler),
 }));
@@ -101,6 +110,7 @@ interface ControlledClaudeQuery {
   interrupt: ReturnType<typeof vi.fn>;
   setModel: ReturnType<typeof vi.fn>;
   setPermissionMode: ReturnType<typeof vi.fn>;
+  stopTask: ReturnType<typeof vi.fn>;
   supportedCommands: ReturnType<typeof vi.fn>;
   [Symbol.asyncIterator](): AsyncIterator<SDKMessage>;
 }
@@ -118,6 +128,7 @@ interface ClaudeQueryCallOptions {
   sandbox?: BridgeSessionOptions["sandbox"];
   settings?: BridgeSessionOptions["settings"];
   sessionId?: string;
+  disallowedTools?: string[];
   settingSources?: string[];
   stderr?: (data: string) => void;
 }
@@ -320,6 +331,7 @@ function createControlledClaudeQuery(): ControlledClaudeQuery {
     interrupt: vi.fn().mockResolvedValue(undefined),
     setModel: vi.fn().mockResolvedValue(undefined),
     setPermissionMode: vi.fn().mockResolvedValue(undefined),
+    stopTask: vi.fn().mockResolvedValue(undefined),
     supportedCommands: vi.fn().mockResolvedValue([]),
     [Symbol.asyncIterator]() {
       return iterator;
@@ -432,6 +444,26 @@ function createAuthenticationErrorMessage(sessionId: string): SDKMessage {
     },
     parent_tool_use_id: null,
     uuid: "00000000-0000-4000-8000-000000000002",
+    session_id: sessionId,
+  };
+}
+
+function createSystemInitMessage(sessionId: string): SDKMessage {
+  return {
+    type: "system",
+    subtype: "init",
+    apiKeySource: "none",
+    claude_code_version: "2.1.322",
+    cwd: "/tmp/worktree",
+    tools: [],
+    mcp_servers: [],
+    model: "claude-opus-5-5",
+    permissionMode: "default",
+    slash_commands: [],
+    output_style: "default",
+    skills: [],
+    plugins: [],
+    uuid: "00000000-0000-4000-8000-000000000003",
     session_id: sessionId,
   };
 }
@@ -678,11 +710,22 @@ async function forwardAskUserQuestion({
   };
 }
 
+const sharedWorktreeRoot = mkdtempSync(
+  join(tmpdir(), "bb-claude-shared-worktree-"),
+);
+const otherWorktreeRoot = mkdtempSync(
+  join(tmpdir(), "bb-claude-other-worktree-"),
+);
+
+afterAll(() => {
+  rmSync(sharedWorktreeRoot, { recursive: true, force: true });
+  rmSync(otherWorktreeRoot, { recursive: true, force: true });
+});
+
 describe("bridge", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     contextQueryMock.mockImplementation(() => createControlledClaudeQuery());
-    forkSessionMock.mockResolvedValue({ sessionId: "forked-session-1" });
     queryMock.mockReturnValue({
       initializationResult: vi.fn().mockResolvedValue({
         account: {},
@@ -935,6 +978,294 @@ describe("bridge", () => {
     },
   );
 
+  it("keeps context usage when a stale context read finishes after the next prompt is sent", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    const report = (rawMaxTokens: number) => ({
+      categories: [{ name: "Provider category", tokens: 450 }],
+      totalTokens: 450,
+      rawMaxTokens,
+      model: "claude-test",
+      isAutoCompactEnabled: false,
+    });
+    const contextReads = vi.fn().mockResolvedValue(report(200_000));
+    contextQueryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      query.getContextUsage = contextReads;
+      return query;
+    });
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+    let resolveReport!: (report: unknown) => void;
+    contextReads.mockReturnValueOnce(report(200_000)).mockReturnValueOnce(
+      new Promise<unknown>((resolve) => {
+        resolveReport = resolve;
+      }),
+    );
+    const threadId = "thread-stale-context-read";
+    const usageEvents = () =>
+      assembleCapturedThreadEvents(bridge.messages, "claude-code").flatMap(
+        (event) =>
+          event.type === "thread/contextWindowUsage/updated"
+            ? [event.contextWindowUsage]
+            : [],
+      );
+    const startTurn = async (id: number, text: string) => {
+      bridge.sendRequest(
+        id,
+        "turn/start",
+        canonicalTurnParams({
+          threadId,
+          providerThreadId: threadId,
+          input: [{ type: "text", text }],
+        }),
+      );
+      await readNextPrompt(getLatestQueryCall());
+      await bridge.waitForResponse(id);
+    };
+    try {
+      bridge.sendRequest(1, "thread/start", {
+        threadId,
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        options: canonicalOptions({}),
+      });
+      await bridge.waitForResponse(1);
+      await startTurn(2, "first");
+      queries[0].emit({
+        type: "system",
+        subtype: "init",
+        apiKeySource: "none",
+        claude_code_version: "2.1.285",
+        cwd: "/tmp/worktree",
+        tools: [],
+        mcp_servers: [],
+        model: "claude-opus-5-5",
+        permissionMode: "default",
+        slash_commands: [],
+        output_style: "default",
+        skills: [],
+        plugins: [],
+        uuid: "00000000-0000-4000-8000-000000000001",
+        session_id: threadId,
+      });
+      await vi.waitFor(() =>
+        expect(usageEvents().at(-1)?.snapshot?.usedTokens).toBe(450),
+      );
+      queries[0].emit(
+        createAssistantToolUseMessage({
+          parentToolUseId: null,
+          toolInput: { command: "pwd" },
+          toolName: "Bash",
+          toolUseId: "first-turn",
+        }),
+      );
+      queries[0].emit(createSuccessfulResultMessage(threadId));
+      await vi.waitFor(() => expect(contextReads).toHaveBeenCalledTimes(2));
+
+      await startTurn(3, "second");
+      queries[0].emit({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Working" },
+        },
+        parent_tool_use_id: null,
+        uuid: "00000000-0000-4000-8000-000000000005",
+        session_id: threadId,
+      });
+      resolveReport(report(1_000_000));
+      await new Promise((resolve) => setImmediate(resolve));
+      queries[0].emit(
+        createAssistantToolUseMessage({
+          parentToolUseId: null,
+          toolInput: { command: "pwd" },
+          toolName: "Bash",
+          toolUseId: "after-stale-read",
+        }),
+      );
+
+      await vi.waitFor(() =>
+        expect(usageEvents().at(-1)).toMatchObject({
+          usedTokens: 0,
+          modelContextWindow: 1_000_000,
+        }),
+      );
+      expect(
+        usageEvents()
+          .slice(1)
+          .map((usage) => usage.usedTokens),
+      ).not.toContain(null);
+    } finally {
+      await stopBridgeThread({ bridge, queries, threadId });
+      bridge.restore();
+    }
+  });
+
+  it("does not report the pre-compaction request size when a stale read finishes after compaction", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    const report = {
+      categories: [{ name: "Provider category", tokens: 450 }],
+      totalTokens: 450,
+      rawMaxTokens: 200_000,
+      model: "claude-test",
+      isAutoCompactEnabled: false,
+    };
+    let resolveReport!: (report: unknown) => void;
+    const contextReads = vi
+      .fn()
+      .mockResolvedValueOnce(report)
+      .mockReturnValueOnce(
+        new Promise<unknown>((resolve) => {
+          resolveReport = resolve;
+        }),
+      );
+    contextQueryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      query.getContextUsage = contextReads;
+      return query;
+    });
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+    const threadId = "thread-stale-read-after-compaction";
+    const usageEvents = () =>
+      assembleCapturedThreadEvents(bridge.messages, "claude-code").flatMap(
+        (event) =>
+          event.type === "thread/contextWindowUsage/updated"
+            ? [event.contextWindowUsage]
+            : [],
+      );
+    try {
+      await startBridgeThread({ bridge, threadId });
+      bridge.sendRequest(
+        2,
+        "turn/start",
+        canonicalTurnParams({
+          threadId,
+          providerThreadId: threadId,
+          input: [{ type: "text", text: "fill the context" }],
+        }),
+      );
+      await readNextPrompt(getLatestQueryCall());
+      await bridge.waitForResponse(2);
+      queries[0].emit({
+        type: "system",
+        subtype: "init",
+        apiKeySource: "none",
+        claude_code_version: "2.1.285",
+        cwd: "/tmp/worktree",
+        tools: [],
+        mcp_servers: [],
+        model: "claude-opus-5-5",
+        permissionMode: "default",
+        slash_commands: [],
+        output_style: "default",
+        skills: [],
+        plugins: [],
+        uuid: "00000000-0000-4000-8000-000000000001",
+        session_id: threadId,
+      });
+      await vi.waitFor(() =>
+        expect(usageEvents().at(-1)?.snapshot?.usedTokens).toBe(450),
+      );
+      queries[0].emit(
+        createAssistantToolUseMessage({
+          parentToolUseId: null,
+          toolInput: { command: "pwd" },
+          toolName: "Bash",
+          toolUseId: "before-compaction",
+        }),
+      );
+      await vi.waitFor(() => expect(usageEvents().at(-1)?.usedTokens).toBe(0));
+
+      queries[0].emit({
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "00000000-0000-4000-8000-000000000002",
+        session_id: threadId,
+        compact_metadata: {
+          trigger: "auto",
+          pre_tokens: 450,
+          post_tokens: 100,
+        },
+      });
+      await vi.waitFor(() => expect(contextReads).toHaveBeenCalledTimes(2));
+      queries[0].emit({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Continuing" },
+        },
+        parent_tool_use_id: null,
+        uuid: "00000000-0000-4000-8000-000000000003",
+        session_id: threadId,
+      });
+      resolveReport(report);
+      await new Promise((resolve) => setImmediate(resolve));
+      await bridge.flushWork();
+
+      expect(usageEvents().at(-1)).toEqual({
+        usedTokens: null,
+        modelContextWindow: null,
+        estimated: true,
+      });
+    } finally {
+      await stopBridgeThread({ bridge, queries, threadId });
+      bridge.restore();
+    }
+  });
+
+  it.each([
+    { request: "thread/start", reportsUnknownUsage: true },
+    { request: "thread/resume", reportsUnknownUsage: false },
+  ] as const)(
+    "$request reports context usage as unknown only for a new conversation",
+    async ({ request, reportsUnknownUsage }) => {
+      const bridge = createBridgeJsonRpcTestHarness(handleLine);
+      const queries: ControlledClaudeQuery[] = [];
+      queryMock.mockImplementation(() => {
+        const query = createControlledClaudeQuery();
+        queries.push(query);
+        return query;
+      });
+      const threadId = `thread-usage-after-${request}`;
+      try {
+        bridge.sendRequest(1, request, {
+          cwd: "/tmp/worktree",
+          instructionMode: "append",
+          options: canonicalOptions({}),
+          threadId,
+          ...(request === "thread/resume"
+            ? { providerThreadId: "provider-thread-usage" }
+            : {}),
+        });
+        await bridge.waitForResponse(1);
+
+        const unknownUsage = assembleCapturedThreadEvents(
+          bridge.messages,
+          "claude-code",
+        ).filter(
+          (event) =>
+            event.type === "thread/contextWindowUsage/updated" &&
+            event.contextWindowUsage.usedTokens === null,
+        );
+        expect(unknownUsage).toHaveLength(reportsUnknownUsage ? 1 : 0);
+      } finally {
+        await stopBridgeThread({ bridge, queries, threadId });
+        bridge.restore();
+      }
+    },
+  );
+
   it("keeps prompts on the live session while automatic context reporting is blocked", async () => {
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
     const live = createControlledClaudeQuery();
@@ -972,13 +1303,15 @@ describe("bridge", () => {
       );
       await readNextPrompt(getLatestQueryCall());
       await bridge.waitForResponse(2);
+      live.emit(createSystemInitMessage(threadId));
       live.emit(createSuccessfulResultMessage(threadId));
       await bridge.flushWork();
-      expect(reports).toHaveLength(1);
-      expect(reports[0].getContextUsage).toHaveBeenCalledOnce();
-      const reportOptions = contextQueryMock.mock.calls[0][0].options;
+      expect(reports).toHaveLength(2);
+      expect(reports[0].close).toHaveBeenCalledOnce();
+      expect(reports[1].getContextUsage).toHaveBeenCalledOnce();
+      const reportOptions = contextQueryMock.mock.calls[1][0].options;
       expect(reportOptions).toMatchObject({
-        resume: threadId,
+        resume: expect.any(String),
         forkSession: true,
         persistSession: false,
         settings: { disableAllHooks: true },
@@ -1006,8 +1339,8 @@ describe("bridge", () => {
 
       live.emit(createSuccessfulResultMessage(threadId));
       await bridge.flushWork();
-      expect(reports[0].close).toHaveBeenCalledOnce();
-      expect(reports).toHaveLength(2);
+      expect(reports[1].close).toHaveBeenCalledOnce();
+      expect(reports).toHaveLength(3);
       expect(
         assembleCapturedThreadEvents(bridge.messages, "claude-code").filter(
           (event) => event.type === "turn/completed",
@@ -1177,7 +1510,10 @@ describe("bridge", () => {
     });
 
     try {
-      bridge.sendRequest(1, "commands/list", { cwd: "/tmp/commands-project" });
+      bridge.sendRequest(1, "commands/list", {
+        envVars: {},
+        cwd: "/tmp/commands-project",
+      });
       const response = await bridge.waitForResponse(1);
 
       expect(response.result).toEqual({
@@ -1205,7 +1541,7 @@ describe("bridge", () => {
     });
 
     try {
-      bridge.sendRequest(1, "model/list", {});
+      bridge.sendRequest(1, "model/list", { envVars: {} });
       const missing = await bridge.waitForResponse(1);
 
       expect(missing.error?.code).toBe(
@@ -1221,7 +1557,7 @@ describe("bridge", () => {
           .mockRejectedValue(new Error("Claude SDK stream closed")),
         close: vi.fn(),
       });
-      bridge.sendRequest(2, "model/list", {});
+      bridge.sendRequest(2, "model/list", { envVars: {} });
       const other = await bridge.waitForResponse(2);
 
       expect(other.error?.code).toBe(BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR);
@@ -1231,7 +1567,83 @@ describe("bridge", () => {
     }
   });
 
-  it("forks a Claude session through the requested provider checkpoint", async () => {
+  it("lists models with each request's contributed environment", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    queryMock.mockImplementation(() => ({
+      initializationResult: vi.fn().mockResolvedValue({
+        models: [
+          {
+            value: "sonnet",
+            resolvedModel: "claude-sonnet-5",
+            displayName: "Sonnet",
+            description: "Sonnet 5",
+          },
+        ],
+      }),
+      close: vi.fn(),
+    }));
+    const pooled = {
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1/model-list-env-test",
+      ANTHROPIC_AUTH_TOKEN: "pool-token",
+    };
+
+    try {
+      bridge.sendRequest(1, "model/list", { envVars: pooled });
+      expect((await bridge.waitForResponse(1)).error).toBeUndefined();
+      bridge.sendRequest(2, "model/list", { envVars: pooled });
+      expect((await bridge.waitForResponse(2)).error).toBeUndefined();
+      bridge.sendRequest(3, "model/list", {
+        envVars: { ...pooled, ANTHROPIC_AUTH_TOKEN: "other-token" },
+      });
+      expect((await bridge.waitForResponse(3)).error).toBeUndefined();
+
+      const probeEnvs = queryMock.mock.calls.map(
+        (call) => call[0]?.options.env,
+      );
+      expect(probeEnvs).toEqual([
+        expect.objectContaining(pooled),
+        expect.objectContaining({
+          ...pooled,
+          ANTHROPIC_AUTH_TOKEN: "other-token",
+        }),
+      ]);
+    } finally {
+      bridge.restore();
+    }
+  });
+
+  it("forks a Claude session from the session config directory through the requested checkpoint", async () => {
+    const root = mkdtempSync(join(tmpdir(), "bb-claude-fork-"));
+    tempDirs.push(root);
+    const hostConfigDir = join(root, "host-config");
+    const projectConfigDir = join(root, "project-config");
+    const transcriptDir = join(projectConfigDir, "projects", "-tmp-worktree");
+    mkdirSync(join(hostConfigDir, "projects"), { recursive: true });
+    mkdirSync(transcriptDir, { recursive: true });
+    vi.stubEnv("CLAUDE_CONFIG_DIR", hostConfigDir);
+    const sourceSessionId = randomUUID();
+    const messageIds = [randomUUID(), randomUUID(), randomUUID()];
+    writeFileSync(
+      join(transcriptDir, `${sourceSessionId}.jsonl`),
+      [
+        { role: "user", text: "first question" },
+        { role: "assistant", text: "first answer" },
+        { role: "user", text: "discarded follow-up" },
+      ]
+        .map((message, index) =>
+          JSON.stringify({
+            type: message.role,
+            uuid: messageIds[index],
+            parentUuid: index === 0 ? null : messageIds[index - 1],
+            sessionId: sourceSessionId,
+            cwd: "/tmp/worktree",
+            isSidechain: false,
+            timestamp: `2026-10-26T00:00:0${index}.000Z`,
+            message: { role: message.role, content: message.text },
+          }),
+        )
+        .join("\n") + "\n",
+    );
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
     const queries: ControlledClaudeQuery[] = [];
     queryMock.mockImplementation(() => {
@@ -1245,35 +1657,155 @@ describe("bridge", () => {
         threadId: "forked-thread-1",
         cwd: "/tmp/worktree",
         instructionMode: "append",
-        sourceProviderThreadId: "source-session-1",
-        sourceProviderCheckpointId: "assistant-message-42",
+        sourceProviderThreadId: sourceSessionId,
+        sourceProviderCheckpointId: messageIds[1],
         options: {
           permissionMode: "accept-edits",
           permissionScope: "workspace",
           approvalReviewer: "user",
           permissionEscalation: "ask",
           instructions: "test",
+          envVars: { CLAUDE_CONFIG_DIR: projectConfigDir },
           providerOptions: {
             workflowsEnabled: false,
           },
         },
       });
 
-      await expect(bridge.waitForResponse(1)).resolves.toMatchObject({
-        result: {
-          providerThreadId: "forked-session-1",
-          sessionRestorable: true,
-        },
-      });
-      expect(forkSessionMock).toHaveBeenCalledWith("source-session-1", {
-        upToMessageId: "assistant-message-42",
-      });
+      const response = await bridge.waitForResponse(1);
+      expect(response.error).toBeUndefined();
+      const { providerThreadId } = z
+        .object({ providerThreadId: z.string() })
+        .parse(response.result);
+      expect(providerThreadId).not.toBe(sourceSessionId);
+      const forkedTranscript = readFileSync(
+        join(transcriptDir, `${providerThreadId}.jsonl`),
+        "utf8",
+      );
+      expect(forkedTranscript).toContain("first question");
+      expect(forkedTranscript).toContain("first answer");
+      expect(forkedTranscript).not.toContain("discarded follow-up");
+      expect(queryMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          options: expect.objectContaining({ resume: providerThreadId }),
+        }),
+      );
     } finally {
+      vi.unstubAllEnvs();
       await stopBridgeThread({
         bridge,
         queries,
         threadId: "forked-thread-1",
       });
+      bridge.restore();
+    }
+  });
+
+  it("resumes a forked Claude session with its fork time so it does not restore the source session's scheduled tasks", async () => {
+    const root = mkdtempSync(join(tmpdir(), "bb-claude-fork-"));
+    tempDirs.push(root);
+    const configDir = join(root, "config");
+    const transcriptDir = join(configDir, "projects", "-tmp-worktree");
+    mkdirSync(transcriptDir, { recursive: true });
+    const sourceSessionId = randomUUID();
+    const messageIds = [randomUUID(), randomUUID()];
+    writeFileSync(
+      join(transcriptDir, `${sourceSessionId}.jsonl`),
+      [
+        { role: "user", text: "schedule a job every minute" },
+        { role: "assistant", text: "scheduled" },
+      ]
+        .map((message, index) =>
+          JSON.stringify({
+            type: message.role,
+            uuid: messageIds[index],
+            parentUuid: index === 0 ? null : messageIds[index - 1],
+            sessionId: sourceSessionId,
+            cwd: "/tmp/worktree",
+            isSidechain: false,
+            timestamp: `2026-10-26T00:00:0${index}.000Z`,
+            message: { role: message.role, content: message.text },
+          }),
+        )
+        .join("\n") + "\n",
+    );
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+    const options = {
+      ...canonicalOptions({}),
+      envVars: { CLAUDE_CONFIG_DIR: configDir },
+    };
+    const resumedEnv = () =>
+      getLatestQueryOptions().env?.CLAUDE_CODE_RESUME_SOURCE_ALIVE;
+
+    try {
+      const beforeFork = new Date().toISOString();
+      bridge.sendRequest(1, "thread/fork", {
+        threadId: "side-chat",
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        sourceProviderThreadId: sourceSessionId,
+        options,
+      });
+      const { providerThreadId } = z
+        .object({ providerThreadId: z.string() })
+        .parse((await bridge.waitForResponse(1)).result);
+      const afterFork = new Date().toISOString();
+      const forkTime = resumedEnv();
+      expect(getLatestQueryOptions().resume).toBe(providerThreadId);
+      expect(forkTime).toBeDefined();
+      expect(forkTime! >= beforeFork && forkTime! <= afterFork).toBe(true);
+
+      bridge.sendRequest(2, "turn/start", {
+        threadId: "side-chat",
+        providerThreadId,
+        clientRequestId: "creq_23456789ab",
+        input: [{ type: "text", text: "continue", mentions: [] }],
+        options: {
+          ...options,
+          envVars: { ...options.envVars, PLUGIN_ACCESS_TOKEN: "rotated" },
+        },
+      });
+      await bridge.flushWork();
+      expect(queries).toHaveLength(2);
+      expect(getLatestQueryOptions()).toMatchObject({
+        env: { PLUGIN_ACCESS_TOKEN: "rotated" },
+        resume: providerThreadId,
+      });
+      expect(resumedEnv()).toBe(forkTime);
+      await expect(readNextPromptText(getLatestQueryCall())).resolves.toBe(
+        "continue",
+      );
+      await bridge.waitForResponse(2);
+
+      bridge.sendRequest(3, "thread/resume", {
+        threadId: "side-chat-after-restart",
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        providerThreadId,
+        options,
+      });
+      expect((await bridge.waitForResponse(3)).error).toBeUndefined();
+      expect(getLatestQueryOptions().resume).toBe(providerThreadId);
+      expect(resumedEnv()).toBe(forkTime);
+
+      bridge.sendRequest(4, "thread/resume", {
+        threadId: "source-thread",
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        providerThreadId: sourceSessionId,
+        options,
+      });
+      expect((await bridge.waitForResponse(4)).error).toBeUndefined();
+      expect(getLatestQueryOptions().resume).toBe(sourceSessionId);
+      expect(resumedEnv()).toBeUndefined();
+    } finally {
+      queries.forEach((query) => query.finish());
       bridge.restore();
     }
   });
@@ -1708,6 +2240,7 @@ describe("bridge", () => {
   });
 
   it("leaves the Claude sandbox off when the sandbox setting is disabled", () => {
+    const worktreeGitDir = mkdtempSync(join(tmpdir(), "bb-claude-roots-"));
     const options = buildSessionOptions(
       {
         chromeEnabled: false,
@@ -1716,7 +2249,7 @@ describe("bridge", () => {
         sandboxEnabled: false,
         serviceTier: "default",
         workflowsEnabled: false,
-        additionalWorkspaceWriteRoots: ["/repo/.git/worktrees/bb13"],
+        additionalWorkspaceWriteRoots: [worktreeGitDir],
         baseInstructions: "You are a coder.",
         cwd: "/tmp/worktree",
         instructionMode: "append",
@@ -1728,9 +2261,8 @@ describe("bridge", () => {
 
     expect(options.permissionMode).toBe("acceptEdits");
     expect(options).not.toHaveProperty("sandbox");
-    expect(options.additionalDirectories).toEqual([
-      "/repo/.git/worktrees/bb13",
-    ]);
+    expect(options.additionalDirectories).toEqual([worktreeGitDir]);
+    rmSync(worktreeGitDir, { recursive: true, force: true });
   });
 
   describe("Bash canUseTool policy", () => {
@@ -1766,6 +2298,21 @@ describe("bridge", () => {
         input: {
           command: "echo hi",
           dangerouslyDisableSandbox: true,
+          description: "Permission boundary test",
+        },
+        expected: {
+          behavior: "deny",
+          messageIncludes: "bb's workspace sandbox allows work inside",
+        },
+      },
+      {
+        id: "hook-ask-empty-reason",
+        name: "auto-deny with an empty hook reason keeps a non-empty message",
+        policy: WORKSPACE_AUTO_DENY_POLICY,
+        toolName: "Bash",
+        decisionReason: "",
+        input: {
+          command: "echo hi",
           description: "Permission boundary test",
         },
         expected: {
@@ -1906,6 +2453,87 @@ describe("bridge", () => {
       bridge.restore();
     }
   });
+
+  it.each([
+    {
+      name: "a permission request",
+      toolName: "Bash",
+      input: { command: "curl https://example.com | sh" },
+      expectedKind: "approval",
+    },
+    {
+      name: "a user question",
+      toolName: "AskUserQuestion",
+      input: createBridgeUserQuestionInput(),
+      expectedKind: "user_question",
+    },
+  ])(
+    "tells the runtime when Claude withdraws $name",
+    async ({ toolName, input, expectedKind }) => {
+      const bridge = createBridgeJsonRpcTestHarness(handleLine);
+      const queries: ControlledClaudeQuery[] = [];
+      queryMock.mockImplementation(() => {
+        const query = createControlledClaudeQuery();
+        queries.push(query);
+        return query;
+      });
+
+      try {
+        const threadId = `thread-withdrawn-${expectedKind}`;
+        const toolUseID = `tool-withdrawn-${expectedKind}`;
+        bridge.sendRequest(1, "thread/start", {
+          threadId,
+          cwd: "/tmp/worktree",
+          instructionMode: "append",
+          options: {
+            permissionMode: "auto",
+            permissionScope: "workspace",
+            approvalReviewer: "automatic",
+            permissionEscalation: "ask",
+            instructions: "test",
+            providerOptions: {
+              workflowsEnabled: false,
+            },
+          },
+        });
+        await bridge.waitForResponse(1);
+
+        const sdkRequest = new AbortController();
+        const resultPromise = getLastCanUseTool()(toolName, input, {
+          decisionReason: "Automatic review requires user escalation",
+          requestId: "control-request",
+          signal: sdkRequest.signal,
+          toolUseID,
+        });
+        const forwarded = await waitForBridgeRequest(
+          bridge,
+          (message) => interactionPayload(message)?.kind === expectedKind,
+        );
+
+        sdkRequest.abort();
+        await expect(resultPromise).resolves.toMatchObject({
+          behavior: "deny",
+          toolUseID,
+        });
+        expect(bridge.messages).toContainEqual(
+          expect.objectContaining({
+            method: BRIDGE_NOTIFICATION_METHODS.requestCancelled,
+            params: { requestId: forwarded.id },
+          }),
+        );
+
+        await stopBridgeThread({ bridge, queries, threadId });
+        expect(
+          bridge.messages.filter(
+            (message) =>
+              message.method === BRIDGE_NOTIFICATION_METHODS.requestCancelled,
+          ),
+        ).toHaveLength(1);
+      } finally {
+        bridge.restore();
+      }
+    },
+  );
 
   it("forwards a sandbox network ask with a grantable network permission", async () => {
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
@@ -2167,7 +2795,7 @@ describe("bridge", () => {
     }
   });
 
-  it("forwards a permissions.ask rule prompt in full access mode", async () => {
+  it("forwards a permissions.ask rule prompt in full access mode when Approvals in Full Access is on", async () => {
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
     const queries: ControlledClaudeQuery[] = [];
     queryMock.mockImplementation(() => {
@@ -2195,6 +2823,7 @@ describe("bridge", () => {
           instructions: "test",
           providerOptions: {
             workflowsEnabled: false,
+            fullAccessApprovalsEnabled: true,
           },
         },
       });
@@ -2236,6 +2865,109 @@ describe("bridge", () => {
       await expect(resultPromise).resolves.toMatchObject({
         behavior: "deny",
         toolUseID,
+      });
+
+      await stopBridgeThread({ bridge, queries, threadId });
+    } finally {
+      uidSpy?.mockRestore();
+      bridge.restore();
+    }
+  });
+
+  it("approves Claude Code's prompts in full access mode until a turn turns Approvals in Full Access on", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+
+    const uidSpy =
+      process.platform === "win32"
+        ? null
+        : vi.spyOn(process, "getuid").mockReturnValue(1000);
+    try {
+      const threadId = "thread-full-default-approvals";
+      const fullAccessOptions = {
+        permissionMode: "full",
+        permissionScope: "full",
+        approvalReviewer: null,
+        permissionEscalation: null,
+        instructions: "test",
+      };
+      bridge.sendRequest(1, "thread/start", {
+        threadId,
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        options: {
+          ...fullAccessOptions,
+          providerOptions: { workflowsEnabled: false },
+        },
+      });
+      await bridge.waitForResponse(1);
+      expect(getLatestQueryCall().options.permissionMode).toBe(
+        "bypassPermissions",
+      );
+
+      const safetyCheckOptions = {
+        decisionReason:
+          "Dangerous rm operation on possibly-empty variable path: $W/*.log",
+        requestId: "control-request",
+        signal: new AbortController().signal,
+      };
+      await expect(
+        getLastCanUseTool()(
+          "Bash",
+          { command: "rm -f $W/*.log" },
+          { ...safetyCheckOptions, toolUseID: "tool-before-opt-in" },
+        ),
+      ).resolves.toMatchObject({
+        behavior: "allow",
+        toolUseID: "tool-before-opt-in",
+      });
+      expect(
+        bridge.messages.filter((message) => isApprovalInteraction(message)),
+      ).toHaveLength(0);
+
+      bridge.sendRequest(2, "turn/start", {
+        threadId,
+        providerThreadId: threadId,
+        clientRequestId: "creq_abcdefghjk",
+        input: [{ type: "text", text: "keep going", mentions: [] }],
+        options: {
+          ...fullAccessOptions,
+          providerOptions: {
+            workflowsEnabled: false,
+            fullAccessApprovalsEnabled: true,
+          },
+        },
+      });
+      await readNextPrompt(getLatestQueryCall());
+      await bridge.waitForResponse(2);
+      expect(queries).toHaveLength(1);
+
+      const afterOptIn = getLastCanUseTool()(
+        "Bash",
+        { command: "rm -f $W/*.log" },
+        { ...safetyCheckOptions, toolUseID: "tool-after-opt-in" },
+      );
+      const permissionRequest = await waitForBridgeRequest(bridge, (message) =>
+        isApprovalInteraction(message),
+      );
+      if (permissionRequest?.id === undefined) {
+        throw new Error("Expected forwarded permission request");
+      }
+      handleLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: permissionRequest.id,
+          result: { decision: "deny", grantedPermissions: null },
+        }),
+      );
+      await expect(afterOptIn).resolves.toMatchObject({
+        behavior: "deny",
+        toolUseID: "tool-after-opt-in",
       });
 
       await stopBridgeThread({ bridge, queries, threadId });
@@ -2398,7 +3130,7 @@ describe("bridge", () => {
           threadId,
           input: [{ type: "text", text: "change permission roots" }],
           providerOptions: {
-            additionalWorkspaceWriteRoots: ["/tmp/shared-worktree"],
+            additionalWorkspaceWriteRoots: [sharedWorktreeRoot],
           },
         }),
       );
@@ -2642,7 +3374,7 @@ describe("bridge", () => {
               workflowsEnabled: false,
               claudeCodePermissionMode: "plan",
               sandboxEnabled: true,
-              additionalWorkspaceWriteRoots: ["/tmp/shared-worktree"],
+              additionalWorkspaceWriteRoots: [sharedWorktreeRoot],
             },
           },
         });
@@ -2661,7 +3393,7 @@ describe("bridge", () => {
           providerOptions: {
             workflowsEnabled: false,
             sandboxEnabled: true,
-            additionalWorkspaceWriteRoots: ["/tmp/shared-worktree"],
+            additionalWorkspaceWriteRoots: [sharedWorktreeRoot],
           },
         };
         bridge.sendRequest(10, "turn/start", {
@@ -2688,17 +3420,17 @@ describe("bridge", () => {
             expect(getLatestQueryOptions()).toMatchObject({
               sandbox: {
                 enabled: true,
-                filesystem: { allowWrite: ["/tmp/shared-worktree"] },
+                filesystem: { allowWrite: [sharedWorktreeRoot] },
               },
-              additionalDirectories: ["/tmp/shared-worktree"],
+              additionalDirectories: [sharedWorktreeRoot],
             });
           } else
             expect(queries[0]?.applyFlagSettings).toHaveBeenLastCalledWith({
               sandbox: expect.objectContaining({
                 enabled: true,
-                filesystem: { allowWrite: ["/tmp/shared-worktree"] },
+                filesystem: { allowWrite: [sharedWorktreeRoot] },
               }),
-              permissions: { additionalDirectories: ["/tmp/shared-worktree"] },
+              permissions: { additionalDirectories: [sharedWorktreeRoot] },
             });
           expect(queries[0]?.setPermissionMode).not.toHaveBeenCalled();
         }
@@ -2780,10 +3512,10 @@ describe("bridge", () => {
               sandbox: sandboxEnabled
                 ? expect.objectContaining({
                     enabled: true,
-                    filesystem: { allowWrite: ["/tmp/shared-worktree"] },
+                    filesystem: { allowWrite: [sharedWorktreeRoot] },
                   })
                 : { enabled: false },
-              permissions: { additionalDirectories: ["/tmp/shared-worktree"] },
+              permissions: { additionalDirectories: [sharedWorktreeRoot] },
             });
             expect(queries).toHaveLength(1);
             await readNextPrompt(getLatestQueryCall());
@@ -2803,57 +3535,122 @@ describe("bridge", () => {
     },
   );
 
-  it("translates tagged dollar skill mentions without changing plain dollar text", async () => {
-    const bridge = createBridgeJsonRpcTestHarness(handleLine);
-    const queries: ControlledClaudeQuery[] = [];
-    queryMock.mockImplementation(() => {
-      const query = createControlledClaudeQuery();
-      queries.push(query);
-      return query;
-    });
+  function skillMention(start: number, trigger: "$" | "/", name: string) {
+    return {
+      start,
+      end: start + 1 + name.length,
+      resource: {
+        kind: "command",
+        trigger,
+        name,
+        source: "skill",
+        origin: "user",
+        label: name,
+        argumentHint: null,
+      },
+    };
+  }
 
-    try {
-      const threadId = "thread-dollar-skill";
-      await startBridgeThread({ bridge, threadId });
-      const call = getLatestQueryCall();
-      bridge.sendRequest(
-        2,
-        "turn/start",
-        canonicalTurnParams({
-          threadId,
-          input: [
-            {
-              type: "text",
-              text: "Use $review but keep $PATH and $review",
-              mentions: [
-                {
-                  start: 4,
-                  end: 11,
-                  resource: {
-                    kind: "command",
-                    trigger: "$",
-                    name: "review",
-                    source: "skill",
-                    origin: "user",
-                    label: "review",
-                    argumentHint: null,
-                  },
-                },
-              ],
-            },
+  it.each([
+    {
+      name: "an embedded dollar skill",
+      input: [
+        {
+          type: "text",
+          text: "Use $review but keep $PATH and $review",
+          mentions: [skillMention(4, "$", "review")],
+        },
+      ],
+      expected: "/review Use review but keep $PATH and $review",
+    },
+    {
+      name: "an embedded slash skill",
+      input: [
+        {
+          type: "text",
+          text: "Please use /review on this",
+          mentions: [skillMention(11, "/", "review")],
+        },
+      ],
+      expected: "/review Please use review on this",
+    },
+    {
+      name: "a trailing dollar skill",
+      input: [
+        {
+          type: "text",
+          text: "use the $review",
+          mentions: [skillMention(8, "$", "review")],
+        },
+      ],
+      expected: "/review use the review",
+    },
+    {
+      name: "a leading dollar skill",
+      input: [
+        {
+          type: "text",
+          text: "$review the diff",
+          mentions: [skillMention(0, "$", "review")],
+        },
+      ],
+      expected: "/review the diff",
+    },
+    {
+      name: "a skill in a later input fragment",
+      input: [
+        { type: "text", text: "Inspect this fixture.", mentions: [] },
+        {
+          type: "text",
+          text: "$review",
+          mentions: [skillMention(0, "$", "review")],
+        },
+      ],
+      expected: "/review Inspect this fixture.\nreview",
+    },
+    {
+      name: "several selected skills",
+      input: [
+        {
+          type: "text",
+          text: "Run $lint then $review",
+          mentions: [
+            skillMention(4, "$", "lint"),
+            skillMention(15, "$", "review"),
           ],
-        }),
-      );
+        },
+      ],
+      expected: "Run /lint then /review",
+    },
+  ])(
+    "sends $name to Claude as a leading command only when it is the only selection",
+    async ({ input, expected }) => {
+      const bridge = createBridgeJsonRpcTestHarness(handleLine);
+      const queries: ControlledClaudeQuery[] = [];
+      queryMock.mockImplementation(() => {
+        const query = createControlledClaudeQuery();
+        queries.push(query);
+        return query;
+      });
 
-      expect(await readNextPromptText(call)).toBe(
-        "Use /review but keep $PATH and $review",
-      );
-      await bridge.waitForResponse(2);
-      await stopBridgeThread({ bridge, queries, threadId });
-    } finally {
-      bridge.restore();
-    }
-  });
+      try {
+        const threadId = "thread-selected-skill";
+        await startBridgeThread({ bridge, threadId });
+        const call = getLatestQueryCall();
+        bridge.sendRequest(
+          2,
+          "turn/start",
+          canonicalTurnParams({ threadId, input }),
+        );
+
+        expect(await readNextPromptText(call)).toBe(expected);
+        await bridge.waitForResponse(2);
+        await stopBridgeThread({ bridge, queries, threadId });
+      } finally {
+        bridge.restore();
+      }
+    },
+  );
 
   it("switches a live session into Plan mode when a later turn carries /plan", async () => {
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
@@ -3274,7 +4071,8 @@ describe("bridge", () => {
         ),
       ).resolves.toMatchObject({
         behavior: "deny",
-        message: "Invalid AskUserQuestion input",
+        message:
+          "The user did not answer: bb could not show the question (the AskUserQuestion input is invalid).",
       });
       expect(
         bridge.messages.some((message) => isUserQuestionInteraction(message)),
@@ -3317,7 +4115,8 @@ describe("bridge", () => {
 
       await expect(resultPromise).resolves.toMatchObject({
         behavior: "deny",
-        message: "No interactive request handler is configured",
+        message:
+          "The user did not answer: bb stopped waiting for the answer (No interactive request handler is configured).",
         toolUseID,
       });
 
@@ -3355,7 +4154,9 @@ describe("bridge", () => {
 
       await expect(resultPromise).resolves.toMatchObject({
         behavior: "deny",
-        message: "Invalid interactive response payload",
+        message: expect.stringContaining(
+          "The user did not answer: the answer did not fit the question (Missing answer",
+        ),
         toolUseID,
       });
 
@@ -3396,7 +4197,8 @@ describe("bridge", () => {
 
       await expect(resultPromise).resolves.toMatchObject({
         behavior: "deny",
-        message: "Invalid interactive response payload",
+        message:
+          "The user did not answer: bb could not read the answer it received.",
         toolUseID,
       });
 
@@ -3481,7 +4283,7 @@ describe("bridge", () => {
       close,
     });
 
-    await expect(listClaudeCodeBridgeModels()).rejects.toThrow(
+    await expect(listClaudeCodeBridgeModels(process.env)).rejects.toThrow(
       "Claude Code reported no models.",
     );
     expect(close).toHaveBeenCalledOnce();
@@ -3542,7 +4344,7 @@ describe("bridge", () => {
       close,
     });
 
-    await expect(listClaudeCodeBridgeModels()).rejects.toThrow(
+    await expect(listClaudeCodeBridgeModels(process.env)).rejects.toThrow(
       "temporary discovery failure",
     );
     expect(queryMock).toHaveBeenCalledOnce();
@@ -3713,7 +4515,7 @@ describe("bridge", () => {
     }
   });
 
-  it("passes thread/start additional workspace-write roots to Claude SDK options", async () => {
+  it("passes thread/start write roots to the Claude sandbox and only directories to --add-dir", async () => {
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
     const queries: ControlledClaudeQuery[] = [];
     queryMock.mockImplementation(() => {
@@ -3721,6 +4523,12 @@ describe("bridge", () => {
       queries.push(query);
       return query;
     });
+    const rootsDir = mkdtempSync(join(tmpdir(), "bb-claude-roots-"));
+    const worktreeGitDir = join(rootsDir, "worktrees", "bb13");
+    const objectsDir = join(rootsDir, "objects");
+    const packedRefsLock = join(rootsDir, "packed-refs.lock");
+    mkdirSync(worktreeGitDir, { recursive: true });
+    mkdirSync(objectsDir);
 
     try {
       bridge.sendRequest(1, "thread/start", {
@@ -3736,8 +4544,9 @@ describe("bridge", () => {
           providerOptions: {
             workflowsEnabled: false,
             additionalWorkspaceWriteRoots: [
-              "/repo/.git/worktrees/bb13",
-              "/repo/.git/objects",
+              worktreeGitDir,
+              objectsDir,
+              packedRefsLock,
             ],
           },
         },
@@ -3748,13 +4557,10 @@ describe("bridge", () => {
         expect.objectContaining({
           options: expect.objectContaining({
             permissionMode: "acceptEdits",
-            additionalDirectories: [
-              "/repo/.git/worktrees/bb13",
-              "/repo/.git/objects",
-            ],
+            additionalDirectories: [worktreeGitDir, objectsDir],
             sandbox: expect.objectContaining({
               filesystem: {
-                allowWrite: ["/repo/.git/worktrees/bb13", "/repo/.git/objects"],
+                allowWrite: [worktreeGitDir, objectsDir, packedRefsLock],
               },
             }),
           }),
@@ -3772,6 +4578,7 @@ describe("bridge", () => {
       await bridge.waitForResponse(2);
     } finally {
       bridge.restore();
+      rmSync(rootsDir, { recursive: true, force: true });
     }
   });
 
@@ -3783,6 +4590,11 @@ describe("bridge", () => {
       queries.push(query);
       return query;
     });
+    const rootsDir = mkdtempSync(join(tmpdir(), "bb-claude-roots-"));
+    const worktreeGitDir = join(rootsDir, "worktrees", "bb13");
+    const objectsDir = join(rootsDir, "objects");
+    mkdirSync(worktreeGitDir, { recursive: true });
+    mkdirSync(objectsDir);
 
     try {
       bridge.sendRequest(1, "thread/resume", {
@@ -3797,10 +4609,7 @@ describe("bridge", () => {
           permissionEscalation: "deny",
           providerOptions: {
             workflowsEnabled: false,
-            additionalWorkspaceWriteRoots: [
-              "/repo/.git/worktrees/bb13",
-              "/repo/.git/objects",
-            ],
+            additionalWorkspaceWriteRoots: [worktreeGitDir, objectsDir],
           },
         },
       });
@@ -3810,13 +4619,10 @@ describe("bridge", () => {
         expect.objectContaining({
           options: expect.objectContaining({
             permissionMode: "auto",
-            additionalDirectories: [
-              "/repo/.git/worktrees/bb13",
-              "/repo/.git/objects",
-            ],
+            additionalDirectories: [worktreeGitDir, objectsDir],
             sandbox: expect.objectContaining({
               filesystem: {
-                allowWrite: ["/repo/.git/worktrees/bb13", "/repo/.git/objects"],
+                allowWrite: [worktreeGitDir, objectsDir],
               },
             }),
           }),
@@ -3834,6 +4640,66 @@ describe("bridge", () => {
       await bridge.waitForResponse(2);
     } finally {
       bridge.restore();
+      rmSync(rootsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rebuilds the session before the next turn when a writable folder is removed", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+    const rootsDir = mkdtempSync(join(tmpdir(), "bb-claude-roots-"));
+    const extraFolder = join(rootsDir, "api");
+    const threadStorage = join(rootsDir, "storage");
+    mkdirSync(extraFolder);
+    mkdirSync(threadStorage);
+    const threadId = "thread-folder-removed";
+
+    try {
+      bridge.sendRequest(1, "thread/start", {
+        threadId,
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        options: canonicalOptions({
+          providerOptions: {
+            additionalWorkspaceWriteRoots: [extraFolder, threadStorage],
+          },
+        }),
+      });
+      await bridge.waitForResponse(1);
+      expect(queries).toHaveLength(1);
+
+      bridge.sendRequest(10, "turn/start", {
+        ...canonicalTurnParams({
+          threadId,
+          input: [{ type: "text", text: "Continue without the api folder" }],
+        }),
+        options: canonicalOptions({
+          providerOptions: { additionalWorkspaceWriteRoots: [threadStorage] },
+        }),
+      });
+      await bridge.flushWork();
+
+      expect(queries).toHaveLength(2);
+      expect(getLatestQueryOptions()).toMatchObject({
+        resume: expect.any(String),
+        additionalDirectories: [threadStorage],
+        sandbox: expect.objectContaining({
+          filesystem: { allowWrite: [threadStorage] },
+        }),
+      });
+      await readNextPrompt(getLatestQueryCall());
+      await bridge.waitForResponse(10);
+
+      await stopBridgeThread({ bridge, queries: queries.slice(-1), threadId });
+    } finally {
+      queries.forEach((query) => query.finish());
+      bridge.restore();
+      rmSync(rootsDir, { recursive: true, force: true });
     }
   });
 
@@ -4069,6 +4935,70 @@ describe("bridge", () => {
     }
   });
 
+  it("keeps the resumed session id when Claude fails before announcing a session", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+    const threadId = "thread-failed-startup";
+    const savedSessionId = "saved-session";
+    try {
+      sendResumeThread({
+        bridge,
+        requestId: 1,
+        threadId,
+        providerThreadId: savedSessionId,
+      });
+      await bridge.waitForResponse(1);
+      bridge.sendRequest(
+        2,
+        "turn/start",
+        canonicalTurnParams({
+          threadId,
+          providerThreadId: savedSessionId,
+          input: [{ type: "text", text: "first" }],
+        }),
+      );
+      await readNextPrompt(getLatestQueryCall());
+      await bridge.waitForResponse(2);
+      queries[0]?.emit({
+        type: "result",
+        subtype: "error_during_execution",
+        duration_ms: 0,
+        duration_api_ms: 0,
+        is_error: true,
+        num_turns: 0,
+        stop_reason: null,
+        total_cost_usd: 0,
+        usage: createResultUsage(),
+        modelUsage: {},
+        permission_denials: [],
+        errors: ["organization settings unavailable"],
+        uuid: "00000000-0000-4000-8000-000000000005",
+        session_id: "unsaved-session",
+      });
+      await bridge.flushWork();
+      expect(
+        bridge.messages.filter(
+          (message) => message.method === "thread/identity",
+        ),
+      ).not.toContainEqual(
+        expect.objectContaining({
+          params: expect.objectContaining({
+            providerThreadId: "unsaved-session",
+          }),
+        }),
+      );
+      expect(contextQueryMock).not.toHaveBeenCalled();
+    } finally {
+      queries.forEach((query) => query.finish());
+      bridge.restore();
+    }
+  });
+
   it.each(["chromeEnabled", "disable1MContext", "artifactsEnabled"])(
     "restarts the Claude process before the next turn when %s changes",
     async (setting) => {
@@ -4122,6 +5052,7 @@ describe("bridge", () => {
         await readNextPrompt(getLatestQueryCall());
         await bridge.waitForResponse(2);
         expect(queries).toHaveLength(1);
+        queries[0]?.emit(createSystemInitMessage(threadId));
         queries[0]?.emit(createSuccessfulResultMessage(threadId));
         await bridge.flushWork();
 
@@ -4201,7 +5132,7 @@ describe("bridge", () => {
         providerOptions: {
           workflowsEnabled: false,
           sandboxEnabled: true,
-          additionalWorkspaceWriteRoots: ["/tmp/shared-worktree"],
+          additionalWorkspaceWriteRoots: [sharedWorktreeRoot],
         },
       });
 
@@ -4228,6 +5159,7 @@ describe("bridge", () => {
         await readNextPrompt(getLatestQueryCall());
         await bridge.waitForResponse(2);
         if (method === "turn/start") {
+          queries[0]?.emit(createSystemInitMessage(providerThreadId));
           queries[0]?.emit(createSuccessfulResultMessage(providerThreadId));
           await bridge.flushWork();
         }
@@ -4244,7 +5176,10 @@ describe("bridge", () => {
             providerOptions: {
               workflowsEnabled: false,
               sandboxEnabled: true,
-              additionalWorkspaceWriteRoots: ["/tmp/other-worktree"],
+              additionalWorkspaceWriteRoots: [
+                sharedWorktreeRoot,
+                otherWorktreeRoot,
+              ],
             },
           },
         });
@@ -4293,10 +5228,10 @@ describe("bridge", () => {
                 ? { enabled: false }
                 : expect.objectContaining({
                     enabled: true,
-                    filesystem: { allowWrite: ["/tmp/shared-worktree"] },
+                    filesystem: { allowWrite: [sharedWorktreeRoot] },
                   }),
               permissions: {
-                additionalDirectories: full ? [] : ["/tmp/shared-worktree"],
+                additionalDirectories: full ? [] : [sharedWorktreeRoot],
               },
             });
           }
@@ -4435,7 +5370,7 @@ describe("bridge", () => {
     }
   });
 
-  it("applies turn model, reasoning, memory, workflow, and subagent settings live", async () => {
+  it("applies turn model, reasoning, memory, and workflow settings live", async () => {
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
     const queries: ControlledClaudeQuery[] = [];
     queryMock.mockImplementation(() => {
@@ -4490,7 +5425,7 @@ describe("bridge", () => {
           providerOptions: {
             workflowsEnabled: true,
             memoryEnabled: false,
-            providerSubagentsEnabled: false,
+            providerSubagentsEnabled: true,
           },
         },
       });
@@ -4508,29 +5443,6 @@ describe("bridge", () => {
         fastMode: true,
       });
 
-      for (const toolName of ["Agent", "Task"]) {
-        const toolUseId = `tool-disabled-${toolName.toLowerCase()}`;
-        const disabledSubagentOutputs = await invokeBridgeHooks(
-          hooks.PreToolUse,
-          {
-            hook_event_name: "PreToolUse",
-            tool_name: toolName,
-            tool_input: {},
-            tool_use_id: toolUseId,
-            session_id: "session-1",
-            transcript_path: "/tmp/transcript.jsonl",
-            cwd: "/tmp/worktree",
-          },
-          toolUseId,
-        );
-        expect(disabledSubagentOutputs).toContainEqual(
-          expect.objectContaining({
-            hookSpecificOutput: expect.objectContaining({
-              permissionDecision: "deny",
-            }),
-          }),
-        );
-      }
       const enabledWorkflowOutputs = await invokeBridgeHooks(
         hooks.PreToolUse,
         {
@@ -4583,26 +5495,6 @@ describe("bridge", () => {
         ultracode: false,
         fastMode: false,
       });
-      const enabledSubagentOutputs = await invokeBridgeHooks(
-        hooks.PreToolUse,
-        {
-          hook_event_name: "PreToolUse",
-          tool_name: "Agent",
-          tool_input: {},
-          tool_use_id: "tool-enabled-agent",
-          session_id: "session-1",
-          transcript_path: "/tmp/transcript.jsonl",
-          cwd: "/tmp/worktree",
-        },
-        "tool-enabled-agent",
-      );
-      expect(enabledSubagentOutputs).not.toContainEqual(
-        expect.objectContaining({
-          hookSpecificOutput: expect.objectContaining({
-            permissionDecision: "deny",
-          }),
-        }),
-      );
       const disabledWorkflowOutputs = await invokeBridgeHooks(
         hooks.PreToolUse,
         {
@@ -4638,6 +5530,124 @@ describe("bridge", () => {
       bridge.restore();
     }
   });
+
+  it.each([false, true])(
+    "updates subagent tools across turns while preserving the conversation (initially enabled: %s)",
+    async (initiallyEnabled) => {
+      const bridge = createBridgeJsonRpcTestHarness(handleLine);
+      const queries: ControlledClaudeQuery[] = [];
+      queryMock.mockImplementation(() => {
+        const query = createControlledClaudeQuery();
+        queries.push(query);
+        return query;
+      });
+      const options = (providerSubagentsEnabled: boolean) => ({
+        permissionMode: "accept-edits",
+        permissionScope: "workspace",
+        approvalReviewer: "user",
+        permissionEscalation: "ask",
+        instructions: "test",
+        providerOptions: { providerSubagentsEnabled },
+      });
+      const expectedTools = (enabled: boolean) =>
+        enabled ? undefined : ["Agent", "Task", "ListAgents"];
+
+      try {
+        const threadId = "thread-subagents-disabled";
+        const providerThreadId = "claude-subagent-conversation";
+        bridge.sendRequest(1, "thread/start", {
+          threadId,
+          cwd: "/tmp/worktree",
+          instructionMode: "append",
+          options: options(initiallyEnabled),
+        });
+        await bridge.waitForResponse(1);
+        expect(getLatestQueryCall().options.disallowedTools).toEqual(
+          expectedTools(initiallyEnabled),
+        );
+
+        for (const [index, enabled] of [
+          initiallyEnabled,
+          !initiallyEnabled,
+          initiallyEnabled,
+        ].entries()) {
+          const requestId = index + 2;
+          bridge.sendRequest(requestId, "turn/start", {
+            threadId,
+            providerThreadId,
+            input: [
+              {
+                type: "text",
+                text: "Continue with the current subagent setting",
+              },
+            ],
+            clientRequestId: "creq_abcdefghjk",
+            options: options(enabled),
+          });
+          await vi.waitFor(() => expect(queries).toHaveLength(index + 1));
+          await readNextPrompt(getLatestQueryCall());
+          await bridge.waitForResponse(requestId);
+          expect(getLatestQueryCall().options.disallowedTools).toEqual(
+            expectedTools(enabled),
+          );
+          if (index > 0) {
+            expect(queries[index - 1]?.close).toHaveBeenCalled();
+            expect(getLatestQueryCall().options.resume).toBe(providerThreadId);
+          } else {
+            expect(queries[0]?.close).not.toHaveBeenCalled();
+          }
+          const hookEnabled = index === 0 ? !enabled : enabled;
+          if (index === 0) {
+            bridge.sendRequest(10, "turn/steer", {
+              ...canonicalTurnParams({
+                threadId,
+                providerThreadId,
+                expectedTurnId: "active-turn",
+                input: [
+                  { type: "text", text: "Change subagents during this turn" },
+                ],
+              }),
+              options: options(hookEnabled),
+            });
+            await readNextPrompt(getLatestQueryCall());
+            await bridge.waitForResponse(10);
+            expect(queries).toHaveLength(1);
+            expect(queries[0]?.close).not.toHaveBeenCalled();
+          }
+          const hooks = getLatestQueryCall().options.hooks;
+          if (!hooks) throw new Error("Expected tracking hooks");
+          for (const toolName of ["Agent", "Task", "ListAgents"]) {
+            const outputs = await invokeBridgeHooks(
+              hooks.PreToolUse,
+              {
+                hook_event_name: "PreToolUse",
+                tool_name: toolName,
+                tool_input: {},
+                tool_use_id: "subagent-probe",
+                session_id: providerThreadId,
+                transcript_path: "/tmp/transcript.jsonl",
+                cwd: "/tmp/worktree",
+              },
+              "subagent-probe",
+            );
+            const denial = expect.objectContaining({
+              hookSpecificOutput: expect.objectContaining({
+                permissionDecision: "deny",
+              }),
+            });
+            if (hookEnabled) expect(outputs).not.toContainEqual(denial);
+            else expect(outputs).toContainEqual(denial);
+          }
+          queries[index]?.emit(createSystemInitMessage(providerThreadId));
+          queries[index]?.emit(createSuccessfulResultMessage(providerThreadId));
+          await bridge.flushWork();
+        }
+      } finally {
+        queries.forEach((query) => query.finish());
+        bridge.restore();
+      }
+    },
+  );
 
   it("keeps background subagents on their parent tool escalation when canUseTool omits agent metadata", async () => {
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
@@ -5119,6 +6129,176 @@ describe("bridge", () => {
       await bridge.flushWork();
       queries[1]?.finish();
       await bridge.waitForResponse(3);
+    } finally {
+      bridge.restore();
+    }
+  });
+
+  it("settles a background command when the Claude SDK stream ends under it", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+
+    try {
+      const threadId = "thread-sdk-ended-background-command";
+      bridge.sendRequest(1, "thread/start", {
+        threadId,
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        options: {
+          permissionMode: "accept-edits",
+          permissionScope: "workspace",
+          approvalReviewer: "user",
+          permissionEscalation: "ask",
+          instructions: "test",
+          providerOptions: {
+            workflowsEnabled: false,
+          },
+        },
+      });
+      const providerThreadId = getProviderThreadIdFromResult(
+        await bridge.waitForResponse(1),
+      );
+      bridge.sendRequest(
+        2,
+        "turn/start",
+        canonicalTurnParams({
+          threadId,
+          providerThreadId,
+          input: [{ type: "text", text: "Watch CI in the background" }],
+        }),
+      );
+      await readNextPrompt(getLatestQueryCall());
+      await bridge.waitForResponse(2);
+      queries[0]?.emit({
+        type: "system",
+        subtype: "task_started",
+        task_id: "b55rxfnlv",
+        description: "Watch CI, Build & Push and the deploy run in sequence",
+        task_type: "local_bash",
+        uuid: "00000000-0000-4000-8000-000000000002",
+        session_id: providerThreadId,
+      });
+      queries[0]?.emit(createSuccessfulResultMessage(providerThreadId));
+      await bridge.flushWork();
+
+      queries[0]?.fail(
+        new Error("Claude Code process terminated by signal SIGKILL"),
+      );
+      await bridge.flushWork();
+
+      expect(
+        assembleCapturedThreadEvents(bridge.messages, "claude-code").flatMap(
+          (event) => {
+            const item =
+              event.type === "item/started" ||
+              event.type === "item/backgroundTask/completed"
+                ? event.item
+                : null;
+            return item?.type === "backgroundTask"
+              ? [
+                  {
+                    type: event.type,
+                    familyId: item.familyId,
+                    status: item.status,
+                    taskStatus: item.taskStatus,
+                  },
+                ]
+              : [];
+          },
+        ),
+      ).toEqual([
+        {
+          type: "item/started",
+          familyId: "b55rxfnlv",
+          status: "pending",
+          taskStatus: "running",
+        },
+        {
+          type: "item/backgroundTask/completed",
+          familyId: "b55rxfnlv",
+          status: "interrupted",
+          taskStatus: "stopped",
+        },
+      ]);
+
+      bridge.sendRequest(3, "thread/stop", {
+        threadId,
+        providerThreadId,
+        intent: "interrupt",
+        activeTurnId: null,
+      });
+      await bridge.waitForResponse(3);
+    } finally {
+      bridge.restore();
+    }
+  });
+
+  it("stops one background command through the Claude SDK", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+
+    try {
+      const threadId = "thread-stop-one-background-command";
+      bridge.sendRequest(1, "thread/start", {
+        threadId,
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        options: canonicalOptions({}),
+      });
+      const providerThreadId = getProviderThreadIdFromResult(
+        await bridge.waitForResponse(1),
+      );
+      bridge.sendRequest(
+        2,
+        "turn/start",
+        canonicalTurnParams({
+          threadId,
+          providerThreadId,
+          input: [{ type: "text", text: "Serve the docs in the background" }],
+        }),
+      );
+      await readNextPrompt(getLatestQueryCall());
+      await bridge.waitForResponse(2);
+      queries[0]?.emit({
+        type: "system",
+        subtype: "task_started",
+        task_id: "b2z037fen",
+        description: "Serve the docs",
+        task_type: "local_bash",
+        uuid: "00000000-0000-4000-8000-000000000003",
+        session_id: providerThreadId,
+      });
+      queries[0]?.emit(createSuccessfulResultMessage(providerThreadId));
+      await bridge.flushWork();
+
+      bridge.sendRequest(3, "thread/backgroundTask/stop", {
+        threadId,
+        providerThreadId,
+        familyId: "b2z037fen",
+      });
+      expect(await bridge.waitForResponse(3)).toMatchObject({ result: {} });
+      expect(queries[0]?.stopTask).toHaveBeenCalledExactlyOnceWith("b2z037fen");
+      expect(queries[0]?.close).not.toHaveBeenCalled();
+
+      bridge.sendRequest(4, "thread/stop", {
+        threadId,
+        providerThreadId,
+        intent: "interrupt",
+        activeTurnId: null,
+      });
+      await bridge.flushWork();
+      queries[0]?.finish();
+      await bridge.waitForResponse(4);
     } finally {
       bridge.restore();
     }
@@ -5629,6 +6809,279 @@ describe("bridge", () => {
     },
   );
 
+  describe("a steer the SDK has not consumed when its SDK turn ends", () => {
+    function replayOf(prompt: SDKUserMessage): SDKMessage {
+      if (prompt.uuid === undefined) {
+        throw new Error("Expected the bridge to stamp prompt uuids");
+      }
+      return {
+        ...prompt,
+        uuid: prompt.uuid,
+        session_id: "session-1",
+        isReplay: true,
+      };
+    }
+
+    function assistantText(text: string): SDKMessage {
+      return {
+        type: "assistant",
+        message: {
+          id: `message-${text}`,
+          type: "message",
+          role: "assistant",
+          container: null,
+          content: [{ type: "text", text, citations: null }],
+          context_management: null,
+          model: "claude-sonnet-5",
+          stop_details: null,
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: createResultUsage(),
+        },
+        parent_tool_use_id: null,
+        uuid: randomUUID(),
+        session_id: "session-1",
+      };
+    }
+
+    function resultFor(prompts: SDKUserMessage[]): SDKMessage {
+      const result = createSuccessfulResultMessage("session-1");
+      if (result.type !== "result") {
+        throw new Error("Expected a result message");
+      }
+      return {
+        ...result,
+        user_message_uuids: prompts.flatMap((prompt) =>
+          prompt.uuid === undefined ? [] : [prompt.uuid],
+        ),
+      };
+    }
+
+    async function startTurnAndSteer(threadId: string) {
+      const bridge = createBridgeJsonRpcTestHarness(handleLine);
+      const query = createControlledClaudeQuery();
+      queryMock.mockImplementation(() => query);
+      await startBridgeThread({ bridge, threadId });
+      const call = getLatestQueryCall();
+
+      bridge.sendRequest(
+        2,
+        "turn/start",
+        canonicalTurnParams({
+          threadId,
+          input: [{ type: "text", text: "Reply one", mentions: [] }],
+        }),
+      );
+      const first = await readNextPrompt(call);
+      await bridge.waitForResponse(2);
+      query.emit(replayOf(first));
+      query.emit(assistantText("one"));
+
+      bridge.sendRequest(3, "turn/steer", {
+        ...canonicalTurnParams({
+          threadId,
+          expectedTurnId: "turn-1",
+          input: [{ type: "text", text: "Reply two", mentions: [] }],
+        }),
+        clientRequestId: "creq_abcdefghjm",
+      });
+      const steer = await readNextPrompt(call);
+      await bridge.waitForResponse(3);
+      return { bridge, first, query, steer };
+    }
+
+    function turnEvents(bridge: BridgeJsonRpcTestHarness) {
+      const events = assembleCapturedThreadEvents(
+        bridge.messages,
+        "claude-code",
+      );
+      return {
+        completed: events.filter((event) => event.type === "turn/completed"),
+        events,
+        started: events.filter((event) => event.type === "turn/started"),
+      };
+    }
+
+    it("keeps the turn open through the SDK turn that answers the steer", async () => {
+      const threadId = "thread-steer-runs-as-next-sdk-turn";
+      const { bridge, first, query, steer } = await startTurnAndSteer(threadId);
+      try {
+        query.emit(resultFor([first]));
+        await bridge.flushWork();
+        expect(turnEvents(bridge).completed).toEqual([]);
+
+        query.emit(replayOf(steer));
+        query.emit(assistantText("two"));
+        query.emit(resultFor([steer]));
+        await bridge.flushWork();
+
+        const { completed, events, started } = turnEvents(bridge);
+        expect(started).toHaveLength(1);
+        expect(completed).toEqual([
+          expect.objectContaining({
+            scope: started[0]?.scope,
+            status: "completed",
+          }),
+        ]);
+        expect(
+          events.flatMap((event) =>
+            event.type === "item/completed" &&
+            event.item.type === "agentMessage"
+              ? [{ scope: event.scope, text: event.item.text }]
+              : [],
+          ),
+        ).toEqual([
+          { scope: started[0]?.scope, text: "one" },
+          { scope: started[0]?.scope, text: "two" },
+        ]);
+
+        bridge.sendRequest(
+          4,
+          "turn/start",
+          canonicalTurnParams({
+            threadId,
+            input: [{ type: "text", text: "Reply three", mentions: [] }],
+          }),
+        );
+        const next = await readNextPrompt(getLatestQueryCall());
+        await bridge.waitForResponse(4);
+        query.emit(replayOf(next));
+        query.emit(assistantText("three"));
+        query.emit(resultFor([next]));
+        await bridge.flushWork();
+
+        const after = turnEvents(bridge);
+        expect(after.started).toHaveLength(2);
+        expect(after.completed.map((event) => event.scope)).toEqual(
+          after.started.map((event) => event.scope),
+        );
+        expect(after.events).toContainEqual(
+          expect.objectContaining({
+            type: "item/completed",
+            scope: after.started[1]?.scope,
+            item: expect.objectContaining({ text: "three" }),
+          }),
+        );
+      } finally {
+        await stopBridgeThread({ bridge, queries: [query], threadId });
+        bridge.restore();
+      }
+    });
+
+    it("completes the turn on the first result from a CLI that reports no consumed prompts", async () => {
+      const threadId = "thread-steer-without-consumption-reports";
+      const bridge = createBridgeJsonRpcTestHarness(handleLine);
+      const query = createControlledClaudeQuery();
+      queryMock.mockImplementation(() => query);
+      try {
+        await startBridgeThread({ bridge, threadId });
+        const call = getLatestQueryCall();
+        bridge.sendRequest(
+          2,
+          "turn/start",
+          canonicalTurnParams({
+            threadId,
+            input: [{ type: "text", text: "Reply one", mentions: [] }],
+          }),
+        );
+        await readNextPrompt(call);
+        await bridge.waitForResponse(2);
+        query.emit(assistantText("one"));
+        bridge.sendRequest(3, "turn/steer", {
+          ...canonicalTurnParams({
+            threadId,
+            expectedTurnId: "turn-1",
+            input: [{ type: "text", text: "Reply two", mentions: [] }],
+          }),
+          clientRequestId: "creq_abcdefghjm",
+        });
+        await readNextPrompt(call);
+        await bridge.waitForResponse(3);
+        query.emit(assistantText("two"));
+        query.emit(createSuccessfulResultMessage("session-1"));
+        await bridge.flushWork();
+
+        const { completed, started } = turnEvents(bridge);
+        expect(started).toHaveLength(1);
+        expect(completed).toEqual([
+          expect.objectContaining({
+            scope: started[0]?.scope,
+            status: "completed",
+          }),
+        ]);
+      } finally {
+        await stopBridgeThread({ bridge, queries: [query], threadId });
+        bridge.restore();
+      }
+    });
+
+    it("completes the turn on the one result when the SDK folds the steer into the running turn", async () => {
+      const threadId = "thread-steer-folded-into-sdk-turn";
+      const { bridge, first, query, steer } = await startTurnAndSteer(threadId);
+      try {
+        query.emit(replayOf(steer));
+        query.emit(assistantText("two"));
+        query.emit(resultFor([first, steer]));
+        await bridge.flushWork();
+
+        const { completed, started } = turnEvents(bridge);
+        expect(started).toHaveLength(1);
+        expect(completed).toEqual([
+          expect.objectContaining({
+            scope: started[0]?.scope,
+            status: "completed",
+          }),
+        ]);
+      } finally {
+        await stopBridgeThread({ bridge, queries: [query], threadId });
+        bridge.restore();
+      }
+    });
+
+    it("keeps the turn open through a task-notification result that lands before the steer runs", async () => {
+      const threadId = "thread-steer-behind-task-notification";
+      const { bridge, first, query, steer } = await startTurnAndSteer(threadId);
+      try {
+        query.emit(resultFor([first]));
+        const notificationResult = createSuccessfulResultMessage("session-1");
+        if (notificationResult.type !== "result") {
+          throw new Error("Expected a result message");
+        }
+        query.emit(assistantText("background task finished"));
+        query.emit({
+          ...notificationResult,
+          origin: { kind: "task-notification" },
+        });
+        await bridge.flushWork();
+        expect(turnEvents(bridge).completed).toEqual([]);
+
+        query.emit(replayOf(steer));
+        query.emit(assistantText("two"));
+        query.emit(resultFor([steer]));
+        await bridge.flushWork();
+
+        const { completed, events, started } = turnEvents(bridge);
+        expect(started).toHaveLength(1);
+        expect(completed).toEqual([
+          expect.objectContaining({
+            scope: started[0]?.scope,
+            status: "completed",
+          }),
+        ]);
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: "item/completed",
+            scope: started[0]?.scope,
+            item: expect.objectContaining({ text: "two" }),
+          }),
+        );
+      } finally {
+        await stopBridgeThread({ bridge, queries: [query], threadId });
+        bridge.restore();
+      }
+    });
+  });
+
   it.each([
     { method: "turn/start", name: "turn start" },
     { method: "turn/steer", name: "turn steer" },
@@ -5888,7 +7341,10 @@ describe("canonical skills/configure", () => {
     const rootB = join(stagedRoot, "b", "skills");
     for (const root of [rootA, rootB]) {
       mkdirSync(join(root, "demo"), { recursive: true });
-      writeFileSync(join(root, "demo", "SKILL.md"), "---\nname: demo\n---\n");
+      writeFileSync(
+        join(root, "demo", "SKILL.md"),
+        `---\nname: demo\n---\n${root}\n`,
+      );
     }
 
     try {

@@ -1,11 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThreadEvent } from "@bb/domain";
 import { promptTextInput } from "./test/prompt-input.js";
-import { UNSOLICITED_TURN_THREAD_ID_ENV } from "./test/bridges/unsolicited-turn-bridge.js";
 import {
   createScriptedEchoLaunch,
   createScriptedEchoRequestRecord,
@@ -22,7 +20,6 @@ import {
 } from "./test/runtime-test-harness.js";
 
 interface CreateContractRuntimeArgs {
-  additionalWorkspaceWriteRoots?: readonly string[];
   env?: Record<string, string>;
   launch?: CreateScriptedEchoLaunchOptions;
   onEvent?: (event: ThreadEvent) => void;
@@ -35,34 +32,14 @@ interface ContractRuntime {
   runtime: LaunchBoundAgentRuntime;
 }
 
-const missingProviderThreadId = "t-missing";
-const missingProviderThreadIdError =
-  /No provider thread id available for t-missing/;
 const acpLaunchSpec = {
   displayName: "Custom ACP",
   command: "custom-agent",
   args: ["serve"],
   env: { CUSTOM_AGENT_TOKEN: "token" },
 };
-const unsolicitedTurnBridgeModulePath = fileURLToPath(
-  new URL("./test/bridges/unsolicited-turn-bridge.ts", import.meta.url),
-);
 const codexEmptyRolloutRenameError =
   "failed to set thread name: rollout at /tmp/new-rollout.jsonl is empty";
-
-async function registerThreadWithoutProviderThreadId(
-  runtime: LaunchBoundAgentRuntime,
-): Promise<void> {
-  await expect(
-    runtime.resumeThread({
-      environmentId: "env-1",
-      threadId: missingProviderThreadId,
-      projectId: "p1",
-      providerId: "fake",
-      options: fullRuntimeOptions,
-    }),
-  ).rejects.toThrow(missingProviderThreadIdError);
-}
 
 describe("createAgentRuntime command contracts", () => {
   let tmpDir: string;
@@ -83,11 +60,6 @@ describe("createAgentRuntime command contracts", () => {
       runtime: {
         workspacePath: tmpDir,
         env: { ...record.env, ...args.env },
-        ...(args.additionalWorkspaceWriteRoots !== undefined
-          ? {
-              additionalWorkspaceWriteRoots: args.additionalWorkspaceWriteRoots,
-            }
-          : {}),
         onEvent: args.onEvent ?? (() => {}),
         ...(args.onStderr !== undefined ? { onStderr: args.onStderr } : {}),
         ...(args.shellEnv !== undefined ? { shellEnv: args.shellEnv } : {}),
@@ -101,32 +73,93 @@ describe("createAgentRuntime command contracts", () => {
     return { record, runtime };
   }
 
-  it("passes runtime workspace-write roots to the provider as provider options", async () => {
-    const additionalWorkspaceWriteRoots = [
-      "/repo/.git/worktrees/bb13",
-      "/repo/.git/objects",
-    ];
-    const { record, runtime } = createContractRuntime({
-      additionalWorkspaceWriteRoots,
-    });
+  it("sends each thread its own workspace-write roots on session start and turns", async () => {
+    const t1Roots = ["/repo/.git/worktrees/bb13", "/data/thread-storage/t1"];
+    const t2Roots = ["/repo/.git/worktrees/bb13", "/data/thread-storage/t2"];
+    const { record, runtime } = createContractRuntime();
 
     try {
-      await runtime.listModels({ providerId: "fake" });
+      await runtime.listModels({ providerId: "fake", contributedEnv: [] });
       await runtime.startThread({
         environmentId: "env-1",
         threadId: "t1",
         projectId: "p1",
         providerId: "fake",
         options: fullRuntimeOptions,
+        additionalWorkspaceWriteRoots: t1Roots,
       });
-      expect(record.last("model/list")?.params).toEqual({
-        providerOptions: { additionalWorkspaceWriteRoots },
-        envVars: {},
+      await runtime.startThread({
+        environmentId: "env-1",
+        threadId: "t2",
+        projectId: "p1",
+        providerId: "fake",
+        options: fullRuntimeOptions,
+        additionalWorkspaceWriteRoots: t2Roots,
       });
-      expect(record.last("thread/start")?.params).toMatchObject({
+      await runtime.runTurn({
+        additionalWorkspaceWriteRoots: t1Roots,
+        clientRequestId: "creq_222222225t",
         threadId: "t1",
-        cwd: tmpDir,
-        options: { providerOptions: { additionalWorkspaceWriteRoots } },
+        input: [promptTextInput({ text: "hello" })],
+        options: fullRuntimeOptions,
+      });
+
+      expect(record.last("model/list")?.params).toEqual({ envVars: {} });
+      const starts = record
+        .read()
+        .filter((request) => request.method === "thread/start");
+      expect(starts.map((request) => request.params)).toMatchObject([
+        {
+          threadId: "t1",
+          options: {
+            providerOptions: { additionalWorkspaceWriteRoots: t1Roots },
+          },
+        },
+        {
+          threadId: "t2",
+          options: {
+            providerOptions: { additionalWorkspaceWriteRoots: t2Roots },
+          },
+        },
+      ]);
+      expect(record.last("turn/start")?.params).toMatchObject({
+        threadId: "t1",
+        options: {
+          providerOptions: { additionalWorkspaceWriteRoots: t1Roots },
+        },
+      });
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it("sends a turn the write roots it was submitted with, so a removed folder loses access", async () => {
+    const withFolder = ["/work/api", "/data/thread-storage/t1"];
+    const withoutFolder = ["/data/thread-storage/t1"];
+    const { record, runtime } = createContractRuntime();
+
+    try {
+      await runtime.startThread({
+        environmentId: "env-1",
+        threadId: "t1",
+        projectId: "p1",
+        providerId: "fake",
+        options: fullRuntimeOptions,
+        additionalWorkspaceWriteRoots: withFolder,
+      });
+      await runtime.runTurn({
+        additionalWorkspaceWriteRoots: withoutFolder,
+        clientRequestId: "creq_222222226t",
+        threadId: "t1",
+        input: [promptTextInput({ text: "hello" })],
+        options: fullRuntimeOptions,
+      });
+
+      expect(record.last("turn/start")?.params).toMatchObject({
+        threadId: "t1",
+        options: {
+          providerOptions: { additionalWorkspaceWriteRoots: withoutFolder },
+        },
       });
     } finally {
       await runtime.shutdown();
@@ -175,7 +208,11 @@ describe("createAgentRuntime command contracts", () => {
     });
 
     try {
-      await runtime.listModels({ providerId: "acp-custom", bridgeLaunch });
+      await runtime.listModels({
+        providerId: "acp-custom",
+        bridgeLaunch,
+        contributedEnv: [],
+      });
       await runtime.startThread({
         bridgeLaunch,
         environmentId: "env-1",
@@ -254,60 +291,6 @@ describe("createAgentRuntime command contracts", () => {
       await runtime.shutdown();
     }
   });
-
-  it("uses a new provider process cache entry when the declared launch spec changes", async () => {
-    const { record, runtime } = createContractRuntime();
-
-    try {
-      await runtime.listModels({
-        providerId: "acp-custom",
-        bridgeLaunch: createScriptedEchoLaunch({
-          providerOptions: {
-            acpLaunchSpec: { ...acpLaunchSpec, env: { CACHE_MARKER: "first" } },
-          },
-        }),
-      });
-      await runtime.listModels({
-        providerId: "acp-custom",
-        bridgeLaunch: createScriptedEchoLaunch({
-          providerOptions: {
-            acpLaunchSpec: {
-              ...acpLaunchSpec,
-              env: { CACHE_MARKER: "second" },
-            },
-          },
-        }),
-      });
-
-      const requests = record.read();
-      expect(
-        requests.filter((entry) => entry.method === "initialize"),
-      ).toHaveLength(2);
-      expect(
-        requests
-          .filter((entry) => entry.method === "model/list")
-          .map((entry) => entry.params),
-      ).toEqual([
-        {
-          providerOptions: {
-            acpLaunchSpec: { ...acpLaunchSpec, env: { CACHE_MARKER: "first" } },
-          },
-          envVars: {},
-        },
-        {
-          providerOptions: {
-            acpLaunchSpec: {
-              ...acpLaunchSpec,
-              env: { CACHE_MARKER: "second" },
-            },
-          },
-          envVars: {},
-        },
-      ]);
-    } finally {
-      await runtime.shutdown();
-    }
-  }, 30000);
 
   it("prefixes provider rename titles and normalizes provider title events", async () => {
     const events: ThreadEvent[] = [];
@@ -468,43 +451,50 @@ describe("createAgentRuntime command contracts", () => {
     10_000,
   );
 
-  it("rejects thread resume when providerThreadId cannot be resolved", async () => {
-    const { record, runtime } = createContractRuntime();
-
-    await registerThreadWithoutProviderThreadId(runtime);
-    expect(record.last("thread/resume")).toBeUndefined();
-    await runtime.shutdown();
-  });
-
-  it("rejects turn start when providerThreadId cannot be resolved", async () => {
-    const { record, runtime } = createContractRuntime();
-
-    await registerThreadWithoutProviderThreadId(runtime);
-    await expect(
-      runtime.runTurn({
-        clientRequestId: "creq_222222224t",
-        threadId: missingProviderThreadId,
-        input: [promptTextInput({ text: "hello" })],
-        options: fullRuntimeOptions,
-      }),
-    ).rejects.toThrow(missingProviderThreadIdError);
-    expect(record.last("turn/start")).toBeUndefined();
-    await runtime.shutdown();
-  });
-
-  it("rejects thread rename when providerThreadId cannot be resolved", async () => {
-    const { record, runtime } = createContractRuntime();
-
-    await registerThreadWithoutProviderThreadId(runtime);
-    await expect(
-      runtime.renameThread({
-        threadId: missingProviderThreadId,
-        title: "New Title",
-      }),
-    ).rejects.toThrow(missingProviderThreadIdError);
-    expect(record.last("thread/name/set")).toBeUndefined();
-    await runtime.shutdown();
-  });
+  it.each([
+    {
+      method: "turn/start",
+      send: (runtime: LaunchBoundAgentRuntime) =>
+        runtime.runTurn({
+          additionalWorkspaceWriteRoots: [],
+          clientRequestId: "creq_222222224t",
+          threadId: "t1",
+          input: [promptTextInput({ text: "hello" })],
+          options: fullRuntimeOptions,
+        }),
+    },
+    {
+      method: "thread/name/set",
+      send: (runtime: LaunchBoundAgentRuntime) =>
+        runtime.renameThread({ threadId: "t1", title: "New Title" }),
+    },
+  ])(
+    "rejects $method while thread/start has not returned a providerThreadId",
+    async ({ method, send }) => {
+      const { record, runtime } = createContractRuntime({
+        launch: { scripted: { startDelayMs: 1_000 } },
+      });
+      try {
+        const start = runtime.startThread({
+          environmentId: "env-1",
+          threadId: "t1",
+          projectId: "p1",
+          providerId: "fake",
+          options: fullRuntimeOptions,
+        });
+        await vi.waitFor(() => {
+          expect(record.last("thread/start")).toBeDefined();
+        });
+        await expect(send(runtime)).rejects.toThrow(
+          /No provider thread id available for t1/,
+        );
+        expect(record.last(method)).toBeUndefined();
+        await start;
+      } finally {
+        await runtime.shutdown();
+      }
+    },
+  );
 
   it("propagates a bridge's archive and unarchive rejections verbatim", async () => {
     const { record, runtime } = createContractRuntime({
@@ -653,39 +643,6 @@ describe("createAgentRuntime command contracts", () => {
     }
   });
 
-  it("rejects turn steer when providerThreadId cannot be resolved", async () => {
-    const events: ThreadEvent[] = [];
-    const { runtime } = createContractRuntime({
-      onEvent: (event) => events.push(event),
-      env: { [UNSOLICITED_TURN_THREAD_ID_ENV]: missingProviderThreadId },
-      launch: {
-        modulePath: unsolicitedTurnBridgeModulePath,
-        pluginId: "provider-unsolicited-turn",
-      },
-    });
-
-    await registerThreadWithoutProviderThreadId(runtime);
-    const { turnId } = await waitForThreadTurnStarted({
-      events,
-      label: "synthetic active turn without provider identity",
-      providerId: "fake",
-      runtime,
-      threadId: missingProviderThreadId,
-      timeoutMs: 1000,
-    });
-    expect(runtime.getActiveTurnId(missingProviderThreadId)).toBe(turnId);
-    await expect(
-      runtime.steerTurn({
-        clientRequestId: "creq_222222224u",
-        threadId: missingProviderThreadId,
-        expectedTurnId: turnId,
-        input: [promptTextInput({ text: "steer" })],
-        options: fullRuntimeOptions,
-      }),
-    ).rejects.toThrow(missingProviderThreadIdError);
-    await runtime.shutdown();
-  });
-
   it("rejects unsupported execution options before they reach the provider", async () => {
     const { record, runtime } = createContractRuntime();
 
@@ -729,6 +686,8 @@ describe("createAgentRuntime command contracts", () => {
     });
 
     expect(runtime.hasThread("t1")).toBe(false);
+    expect(runtime.getProviderSession("t1")).toBeNull();
+    expect(runtime.listRunningProviders()).toEqual([]);
     await runtime.resumeThread({
       environmentId: "env-1",
       threadId: "t1",
@@ -738,6 +697,7 @@ describe("createAgentRuntime command contracts", () => {
       options: fullRuntimeOptions,
     });
     await runtime.runTurn({
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_222222224v",
       threadId: "t1",
       input: [promptTextInput({ text: "delay:500" })],

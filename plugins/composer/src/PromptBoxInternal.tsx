@@ -2,6 +2,7 @@ import {
   experimental_ComposerRoot as ComposerRoot,
   experimental_FailedVoiceRecordings as FailedVoiceRecordings,
   experimental_Icon as SdkIcon,
+  experimental_matchesShortcutKey as matchesShortcutKey,
   experimental_ShortcutHint as AppCommandShortcutHint,
   experimental_useComposerCommandSearch as useComposerCommandSearch,
   experimental_useComposerContributions as useComposerContributions,
@@ -81,6 +82,7 @@ import {
   REDUCED_MOTION_QUERY,
 } from "@/components/ui/hooks/use-media-query";
 import { blurActiveKeyboardInputWithin } from "@/components/ui/overlay-trigger";
+import { observeSharedResize } from "@/lib/shared-resize-observer";
 import { cn } from "@/lib/utils";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { areDraftsEqual, isDraftEmpty } from "./composer-draft";
@@ -132,9 +134,9 @@ import {
   ComposerEditorSlot,
 } from "./ComposerEditorSlot";
 import { isModifierSubmitKeyEvent } from "./modifier-submit-key";
-import { composerSubmittingBlockedReason } from "./composer-submit-gate";
 
 import { ComposerSendMenu } from "./ComposerSendMenu";
+import { isImeComposing, isNonImeKey } from "@/lib/ime-keyboard";
 
 const PROMPTBOX_MIN_HEIGHT = 68;
 const DEFAULT_MENTION_TRIGGER = "@";
@@ -441,7 +443,7 @@ function recordPastedTextHistory(
 const PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS = "w-6 px-0";
 
 type ComposerMenuState =
-  | { kind: "suggestions"; trigger: ActiveTrigger }
+  | { kind: "suggestions"; trigger: ActiveTrigger; revealOnMatch: boolean }
   | { kind: "plugin"; key: string; open: boolean }
   | null;
 
@@ -449,6 +451,7 @@ interface DismissedTriggerRange {
   start: number;
   end: number;
   hasLeftRange: boolean;
+  reopenBeforeOffset: number | null;
 }
 
 interface PromptEditorValueKey {
@@ -999,7 +1002,7 @@ function usePostCompositionKeyDownEvents(): WeakSet<KeyboardEvent> {
 
 function isIPadHardwareEnterCandidate(event: KeyboardEvent): boolean {
   return (
-    event.key === "Enter" &&
+    isNonImeKey(event, "Enter") &&
     (event.code === "Enter" || event.code === "NumpadEnter")
   );
 }
@@ -1080,12 +1083,12 @@ export function PromptBoxInternal({
   useEffect(() => {
     const formElement = formRef.current;
     if (!formElement || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      lastObservedHeightRef.current =
-        formElement.getBoundingClientRect().height;
+    return observeSharedResize(formElement, {
+      read: () => formElement.getBoundingClientRect().height,
+      write: (height) => {
+        lastObservedHeightRef.current = height;
+      },
     });
-    observer.observe(formElement);
-    return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
     const formElement = formRef.current;
@@ -1097,19 +1100,20 @@ export function PromptBoxInternal({
       );
       return;
     }
-    const capEditor = () => {
-      const chromeHeight =
-        formElement.offsetHeight - scrollElement.offsetHeight;
+    const readChromeHeight = () =>
+      formElement.offsetHeight - scrollElement.offsetHeight;
+    const capEditor = (chromeHeight: number) => {
       formElement.style.setProperty(
         COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY,
         `${maxHeight - chromeHeight}px`,
       );
     };
-    capEditor();
+    capEditor(readChromeHeight());
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(capEditor);
-    observer.observe(formElement);
-    return () => observer.disconnect();
+    return observeSharedResize(formElement, {
+      read: readChromeHeight,
+      write: capEditor,
+    });
   }, [maxHeight]);
   useLayoutEffect(() => {
     const formElement = formRef.current;
@@ -1349,11 +1353,10 @@ export function PromptBoxInternal({
   const effectivePlaceholder = showCompactLayout
     ? compact.placeholder
     : placeholder;
-  const composerKey = renderer.key;
+  const composerKey = composer.key;
   const composerInputLocked = renderer.inputLocked;
   const composerLayout = showCompactLayout ? "compact" : "expanded";
-  const composerView = renderer.view;
-  const composerScopeKey = JSON.stringify(composerView.scope);
+  const composerScopeKey = JSON.stringify(composer.scope);
   const decorationSources = renderer.decorationSources;
   const decorationSourcesRef = useRef(decorationSources);
   decorationSourcesRef.current = decorationSources;
@@ -1572,6 +1575,7 @@ export function PromptBoxInternal({
           start: current.trigger.from,
           end: current.trigger.to,
           hasLeftRange: false,
+          reopenBeforeOffset: null,
         };
       }
       setComposerMenu(
@@ -1589,6 +1593,19 @@ export function PromptBoxInternal({
     [setComposerMenu],
   );
 
+  const dismissUnmatchedMention = useCallback(() => {
+    const current = composerMenuRef.current;
+    if (current?.kind !== "suggestions") return;
+    triggerKeyRef.current = "";
+    dismissedTriggerRef.current = {
+      start: current.trigger.from,
+      end: current.trigger.to,
+      hasLeftRange: false,
+      reopenBeforeOffset: current.trigger.to - current.trigger.from,
+    };
+    setComposerMenu(null);
+  }, [setComposerMenu]);
+
   const syncTriggerState = useCallback(
     (editor: Editor) => {
       if (
@@ -1601,6 +1618,18 @@ export function PromptBoxInternal({
       const isRestoringAppliedMention =
         isRestoringAppliedMentionRef.current && dismissedTrigger !== null;
       const detectedTrigger = findActiveTrigger(editor, triggers);
+      const reopensUnmatchedTrigger =
+        dismissedTrigger !== null &&
+        !isRestoringAppliedMention &&
+        !dismissedTrigger.hasLeftRange &&
+        dismissedTrigger.reopenBeforeOffset !== null &&
+        detectedTrigger?.from === dismissedTrigger.start &&
+        caretPosition - dismissedTrigger.start <
+          dismissedTrigger.reopenBeforeOffset;
+      if (reopensUnmatchedTrigger) {
+        dismissedTrigger = null;
+        dismissedTriggerRef.current = null;
+      }
       if (dismissedTrigger && !isRestoringAppliedMention) {
         if (
           !dismissedTrigger.hasLeftRange &&
@@ -1642,11 +1671,20 @@ export function PromptBoxInternal({
         triggerKeyRef.current = nextKey;
         setSelectedSuggestionKey(null);
       }
+      const previousMenu = composerMenuRef.current;
       setComposerMenu(
         nextTrigger
-          ? { kind: "suggestions", trigger: nextTrigger }
-          : composerMenuRef.current?.kind === "plugin"
-            ? composerMenuRef.current
+          ? {
+              kind: "suggestions",
+              trigger: nextTrigger,
+              revealOnMatch:
+                reopensUnmatchedTrigger ||
+                (previousMenu?.kind === "suggestions" &&
+                  previousMenu.revealOnMatch &&
+                  previousMenu.trigger.from === nextTrigger.from),
+            }
+          : previousMenu?.kind === "plugin"
+            ? previousMenu
             : null,
       );
     },
@@ -1756,14 +1794,13 @@ export function PromptBoxInternal({
             pasteWithoutFormattingRef.current =
               (event.metaKey || event.ctrlKey) &&
               event.shiftKey &&
-              event.key.toLowerCase() === "v";
+              matchesShortcutKey(event, "v");
             if (
               !_view.editable ||
               !isIPadOSWebKitDevice ||
               !isIPadHardwareEnterCandidate(event) ||
               _view.composing ||
-              event.isComposing ||
-              event.keyCode === 229
+              isImeComposing(event)
             ) {
               return false;
             }
@@ -2325,10 +2362,27 @@ export function PromptBoxInternal({
     activeTrigger?.kind === "mention" &&
     activeTrigger.char !== DEFAULT_MENTION_TRIGGER &&
     activeMentionQuery.length === 0;
+  const isUnmatchedMultiwordMention =
+    activeTriggerKind === "mention" &&
+    activeMentionQuery.includes(" ") &&
+    mentionSearch.status === "ready" &&
+    !mentionRefreshing &&
+    activeSuggestions.length === 0;
+
+  useEffect(() => {
+    if (isUnmatchedMultiwordMention) dismissUnmatchedMention();
+  }, [dismissUnmatchedMention, isUnmatchedMultiwordMention]);
+  const isHiddenUntilMatch =
+    composerMenu?.kind === "suggestions" &&
+    composerMenu.revealOnMatch &&
+    activeSuggestions.length === 0;
+
   const showTypeaheadMenu =
     !showVoiceActionGroup &&
     activeTrigger !== null &&
     !isCommandTriggerLiteral &&
+    !isUnmatchedMultiwordMention &&
+    !isHiddenUntilMatch &&
     !isBareNonDefaultMentionTrigger;
 
   useTypeaheadMenuMaxHeight(
@@ -2387,15 +2441,13 @@ export function PromptBoxInternal({
     ({
       editor: targetEditor,
       range,
-      mention,
-      serializedText,
+      pills,
       trailingText,
       dismissedTrigger,
     }: {
       editor: Editor;
       range: { from: number; to: number };
-      mention: MentionTarget;
-      serializedText: string;
+      pills: readonly { mention: MentionTarget; serializedText: string }[];
       trailingText: string;
       dismissedTrigger: DismissedTriggerRange | null;
     }) => {
@@ -2412,13 +2464,16 @@ export function PromptBoxInternal({
           .focus()
           .deleteRange(range)
           .insertContent([
-            {
-              type: "mention",
-              attrs: {
-                mention,
-                serializedText,
-              } satisfies PromptEditorMentionAttrs,
-            },
+            ...pills.flatMap(({ mention, serializedText }, index) => [
+              ...(index > 0 ? [{ type: "text", text: " " }] : []),
+              {
+                type: "mention",
+                attrs: {
+                  mention,
+                  serializedText,
+                } satisfies PromptEditorMentionAttrs,
+              },
+            ]),
             ...(trailingText ? [{ type: "text", text: trailingText }] : []),
           ])
           .run();
@@ -2430,22 +2485,29 @@ export function PromptBoxInternal({
     [finishApply, setComposerMenu],
   );
 
-  const insertDroppedThread = useCallback(
-    (thread: ExperimentalDroppedThreadMention, x: number, y: number) => {
+  const insertDroppedThreads = useCallback(
+    (
+      threads: readonly ExperimentalDroppedThreadMention[],
+      x: number,
+      y: number,
+    ) => {
       const currentEditor = editorRef.current;
-      if (!currentEditor || currentEditor.isDestroyed) return;
+      if (!currentEditor || currentEditor.isDestroyed || threads.length === 0)
+        return;
       const position =
         currentEditor.view.posAtCoords({ left: x, top: y })?.pos ??
         currentEditor.state.selection.to;
       insertPromptMentionPill({
         editor: currentEditor,
         range: { from: position, to: position },
-        mention: {
-          kind: "thread",
-          threadId: thread.threadId,
-          label: thread.label,
-        },
-        serializedText: `@thread:${thread.threadId}`,
+        pills: threads.map((thread) => ({
+          mention: {
+            kind: "thread",
+            threadId: thread.threadId,
+            label: thread.label,
+          },
+          serializedText: `@thread:${thread.threadId}`,
+        })),
         trailingText: mentionPillTrailingText(
           currentEditor.state.doc,
           position,
@@ -2465,10 +2527,14 @@ export function PromptBoxInternal({
       insertPromptMentionPill({
         editor: currentEditor,
         range: { from: activeTrigger.from, to: activeTrigger.to },
-        mention: item.mention,
-        serializedText: replacement.startsWith(activeTrigger.char)
-          ? replacement
-          : `${activeTrigger.char}${replacement}`,
+        pills: [
+          {
+            mention: item.mention,
+            serializedText: replacement.startsWith(activeTrigger.char)
+              ? replacement
+              : `${activeTrigger.char}${replacement}`,
+          },
+        ],
         trailingText: mentionPillTrailingText(
           currentEditor.state.doc,
           activeTrigger.to,
@@ -2477,6 +2543,7 @@ export function PromptBoxInternal({
           start: activeTrigger.from,
           end: activeTrigger.from + 2,
           hasLeftRange: false,
+          reopenBeforeOffset: null,
         },
       });
     },
@@ -2496,8 +2563,12 @@ export function PromptBoxInternal({
       insertPromptMentionPill({
         editor: currentEditor,
         range: { from: activeTrigger.from, to: activeTrigger.to },
-        mention: commandMentionTarget(item, activeTrigger.char),
-        serializedText: `${activeTrigger.char}${item.name}`,
+        pills: [
+          {
+            mention: commandMentionTarget(item, activeTrigger.char),
+            serializedText: `${activeTrigger.char}${item.name}`,
+          },
+        ],
         trailingText,
         dismissedTrigger: {
           start: activeTrigger.from,
@@ -2506,6 +2577,7 @@ export function PromptBoxInternal({
             trailingText,
           }),
           hasLeftRange: false,
+          reopenBeforeOffset: null,
         },
       });
     },
@@ -2526,7 +2598,7 @@ export function PromptBoxInternal({
   const handleComposerMenuKeyDown = useCallback(
     (event: KeyboardEvent): boolean => {
       if (!composerMenuOpen || event.defaultPrevented) return false;
-      if (event.key === "Escape") {
+      if (isNonImeKey(event, "Escape")) {
         event.preventDefault();
         event.stopPropagation();
         dismissComposerMenu(true);
@@ -2534,7 +2606,7 @@ export function PromptBoxInternal({
       }
       if (
         popupOpen &&
-        event.key === "Enter" &&
+        isNonImeKey(event, "Enter") &&
         event.target instanceof HTMLInputElement
       ) {
         event.preventDefault();
@@ -2767,33 +2839,9 @@ export function PromptBoxInternal({
   const canPrimarySubmit = canSubmitAction(primarySubmitAction);
   const canSubmit = hasSubmittableInput && canPrimarySubmit;
   const canModifierSubmit = canSubmitAction(modifierSubmitAction);
-  const submittingBlockedReason = composerSubmittingBlockedReason({
-    canSubmit: canPrimarySubmit,
-    hasSubmittableInput,
-    isAttaching,
-    isSubmitting,
-    voiceActive: showVoiceActionGroup,
-    submitDisabledReason,
-  });
   const composerEditorState = useMemo<ExperimentalComposerEditorState>(
-    () => ({
-      layout: composerLayout,
-      isRunning,
-      isSubmitting,
-      isSubmittingBlocked: !canPrimarySubmit,
-      submittingBlockedReason,
-      isAttaching,
-      attachmentError,
-    }),
-    [
-      attachmentError,
-      canPrimarySubmit,
-      composerLayout,
-      isAttaching,
-      isRunning,
-      isSubmitting,
-      submittingBlockedReason,
-    ],
+    () => ({ layout: composerLayout }),
+    [composerLayout],
   );
   const insertAtCursorForPlugin = useCallback(
     (draft: ComposerDraft, block: boolean) => {
@@ -2833,7 +2881,7 @@ export function PromptBoxInternal({
           currentEditor.isEditable
         );
       },
-      insertDroppedThread,
+      insertDroppedThreads,
       focusEnd,
       voice: composerVoice,
       openPopup: openPopupForPlugin,
@@ -2850,7 +2898,7 @@ export function PromptBoxInternal({
     [
       composerEditorState,
       insertAtCursorForPlugin,
-      insertDroppedThread,
+      insertDroppedThreads,
       focusEnd,
       composerVoice,
       openPopupForPlugin,
@@ -2969,6 +3017,16 @@ export function PromptBoxInternal({
     submitPrompt();
   }, [pendingCommandSubmit, submitPrompt]);
 
+  const chooseSuggestion = useCallback(
+    (item: TypeaheadSuggestion) => {
+      applyTrigger(item);
+      if (item.kind === "command" && item.submitOnSelect) {
+        setPendingCommandSubmit(true);
+      }
+    },
+    [applyTrigger],
+  );
+
   const submitModifierPrompt = useCallback(() => {
     if (!canModifierSubmit || !onModifierSubmit) return;
     if (editorRef.current) cancelPromptThreadLinkPaste(editorRef.current);
@@ -3033,11 +3091,7 @@ export function PromptBoxInternal({
 
   const handleEditorKeyDown = useCallback(
     (event: KeyboardEvent, isOriginalIPadHardwareEnter = false): boolean => {
-      if (
-        event.isComposing ||
-        event.keyCode === 229 ||
-        postCompositionKeyDownEvents.has(event)
-      ) {
+      if (isImeComposing(event) || postCompositionKeyDownEvents.has(event)) {
         return false;
       }
       if (dispatchAppCommandKey(event) || handleComposerMenuKeyDown(event)) {
@@ -3104,27 +3158,24 @@ export function PromptBoxInternal({
           return true;
         }
         if (
-          (event.key === "Enter" || event.key === "Tab") &&
+          (isNonImeKey(event, "Enter") || event.key === "Tab") &&
           activeSuggestions.length > 0
         ) {
           event.preventDefault();
           const selected =
             activeSuggestions[selectedIndex] ?? activeSuggestions[0];
           if (selected) {
-            applyTrigger(selected);
-            if (
-              event.key === "Enter" &&
-              selected.kind === "command" &&
-              selected.origin === "builtin"
-            ) {
-              setPendingCommandSubmit(true);
+            if (isNonImeKey(event, "Enter")) {
+              chooseSuggestion(selected);
+            } else {
+              applyTrigger(selected);
             }
           }
           return true;
         }
       }
 
-      if (event.key === "Escape") {
+      if (isNonImeKey(event, "Escape")) {
         if (onEscape) {
           onEscape();
           return true;
@@ -3185,7 +3236,7 @@ export function PromptBoxInternal({
       }
 
       const isBlockquoteExitKey =
-        event.key === "Enter" &&
+        isNonImeKey(event, "Enter") &&
         event.shiftKey &&
         !event.metaKey &&
         !event.altKey &&
@@ -3201,7 +3252,7 @@ export function PromptBoxInternal({
       }
 
       const isPromptNewlineKey =
-        event.key === "Enter" &&
+        isNonImeKey(event, "Enter") &&
         !event.metaKey &&
         !event.altKey &&
         !event.ctrlKey &&
@@ -3216,7 +3267,7 @@ export function PromptBoxInternal({
       }
 
       if (!canSubmitWithEnterKey) return false;
-      const isSubmitKey = event.key === "Enter" && !event.shiftKey;
+      const isSubmitKey = isNonImeKey(event, "Enter") && !event.shiftKey;
 
       if (!isSubmitKey) return false;
       event.preventDefault();
@@ -3228,6 +3279,7 @@ export function PromptBoxInternal({
       activeSuggestions,
       applyHistoryDraft,
       applyTrigger,
+      chooseSuggestion,
       dispatchAppCommandKey,
       handleComposerMenuKeyDown,
       history,
@@ -3237,7 +3289,6 @@ export function PromptBoxInternal({
       postCompositionKeyDownEvents,
       resetHistorySession,
       selectedIndex,
-      setPendingCommandSubmit,
       showTypeaheadMenu,
       submitModifierPrompt,
       submitPrompt,
@@ -3252,7 +3303,7 @@ export function PromptBoxInternal({
   useEffect(() => {
     if (!showVoiceActionGroup || !voice) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (!isNonImeKey(event, "Escape")) return;
       event.preventDefault();
       event.stopPropagation();
       cancelVoiceInput();
@@ -3426,7 +3477,7 @@ export function PromptBoxInternal({
                 <MentionMenu
                   state={typeaheadMenuState}
                   selectedIndex={selectedIndex}
-                  onApply={applyTrigger}
+                  onApply={chooseSuggestion}
                   onDismiss={isPointerCoarse ? dismissComposerMenu : undefined}
                 />
               )}

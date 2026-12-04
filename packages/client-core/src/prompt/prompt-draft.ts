@@ -122,27 +122,65 @@ export function appendQuoteAndAttachmentsToDraft<
   attachments: readonly PromptDraftAttachment[],
 ): Draft {
   const quotedState = appendQuoteToDraftText(state, quotedText);
-  if (attachments.length === 0) {
-    return quotedState;
-  }
+  const merged = appendMissingAttachments(quotedState.attachments, attachments);
+  return merged.length === quotedState.attachments.length
+    ? quotedState
+    : { ...quotedState, attachments: merged };
+}
 
+function appendMissingAttachments(
+  existing: readonly PromptDraftAttachment[],
+  additions: readonly PromptDraftAttachment[],
+): PromptDraftAttachment[] {
   const existingAttachmentPaths = new Set(
-    quotedState.attachments.map((attachment) => attachment.path),
+    existing.map((attachment) => attachment.path),
   );
-  const mergedAttachments = [...quotedState.attachments];
-  for (const attachment of attachments) {
+  const mergedAttachments = [...existing];
+  for (const attachment of additions) {
     if (existingAttachmentPaths.has(attachment.path)) {
       continue;
     }
     existingAttachmentPaths.add(attachment.path);
     mergedAttachments.push(attachment);
   }
+  return mergedAttachments;
+}
 
-  if (mergedAttachments.length === quotedState.attachments.length) {
-    return quotedState;
+const UNSENT_DRAFT_SEPARATOR = "\n\n";
+
+export function mergeUnsentPromptDraft(
+  unsent: PromptDraftState,
+  current: PromptDraftState,
+): PromptDraftState {
+  if (
+    isPromptDraftEmpty(unsent) ||
+    arePromptDraftStatesEqual(unsent, current)
+  ) {
+    return current;
   }
-
-  return { ...quotedState, attachments: mergedAttachments };
+  if (isPromptDraftEmpty(current)) {
+    return unsent;
+  }
+  const separator =
+    unsent.text.length > 0 && current.text.length > 0
+      ? UNSENT_DRAFT_SEPARATOR
+      : "";
+  const offset = unsent.text.length + separator.length;
+  return {
+    text: `${unsent.text}${separator}${current.text}`,
+    mentions: [
+      ...unsent.mentions,
+      ...current.mentions.map((mention) => ({
+        ...mention,
+        start: mention.start + offset,
+        end: mention.end + offset,
+      })),
+    ],
+    attachments: appendMissingAttachments(
+      unsent.attachments,
+      current.attachments,
+    ),
+  };
 }
 
 export function isPromptDraftEmpty(draft: PromptDraftState): boolean {

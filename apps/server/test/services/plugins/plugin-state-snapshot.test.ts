@@ -48,7 +48,11 @@ describe("plugin activation snapshots and garbage collection", () => {
     const pluginDir = join(dataDir, "plugins", "snapshot-test");
     const databasePath = join(pluginDir, "data.db");
     const secretPath = join(pluginDir, "secrets", "token");
+    const ownFilePath = join(pluginDir, "files", "cursor.json");
+    const addedFilePath = join(pluginDir, "files", "added.json");
     await mkdir(join(pluginDir, "secrets"), { recursive: true });
+    await mkdir(join(pluginDir, "files"), { recursive: true });
+    await writeFile(ownFilePath, "original-file");
     const pluginDb = new Database(databasePath);
     pluginDb.exec("CREATE TABLE state (value TEXT NOT NULL)");
     pluginDb.prepare("INSERT INTO state VALUES (?)").run("original");
@@ -99,6 +103,8 @@ describe("plugin activation snapshots and garbage collection", () => {
         JSON.stringify("changed"),
       );
       await writeFile(secretPath, "changed-secret");
+      await writeFile(ownFilePath, "changed-file");
+      await writeFile(addedFilePath, "added-after-snapshot");
     };
     await mutate();
     await restorePluginStateSnapshot({
@@ -125,6 +131,11 @@ describe("plugin activation snapshots and garbage collection", () => {
       JSON.stringify("original"),
     );
     expect(await readFile(secretPath, "utf8")).toBe("opaque-secret");
+    if (process.platform !== "win32") {
+      expect((await stat(secretPath)).mode & 0o777).toBe(0o600);
+    }
+    expect(await readFile(ownFilePath, "utf8")).toBe("original-file");
+    await expect(stat(addedFilePath)).rejects.toThrow();
   });
 
   it("reads a registration snapshotted before enabled-default tracking as an explicit choice", async () => {
@@ -375,6 +386,7 @@ describe("plugin activation snapshots and garbage collection", () => {
       dataDir,
       now: Date.now() + 1_000,
       retentionMs: 0,
+      snapshotsCreatedBefore: 0,
       warn: (message) => warnings.push(message),
     });
 
@@ -443,6 +455,7 @@ describe("plugin activation snapshots and garbage collection", () => {
       dataDir,
       now: Date.now() + 1_000,
       retentionMs: 0,
+      snapshotsCreatedBefore: 0,
       warn: (message) => warnings.push(message),
     });
 
@@ -511,6 +524,7 @@ describe("plugin activation snapshots and garbage collection", () => {
       dataDir,
       now: Date.now() + 1_000,
       retentionMs: 0,
+      snapshotsCreatedBefore: 0,
       warn: (message) => warnings.push(message),
     });
 
@@ -553,6 +567,7 @@ describe("plugin activation snapshots and garbage collection", () => {
       dataDir,
       now: Date.now() + 1_000,
       retentionMs: 0,
+      snapshotsCreatedBefore: 0,
       warn: (message) => warnings.push(message),
     });
 
@@ -632,6 +647,7 @@ describe("plugin activation snapshots and garbage collection", () => {
       registrationPath: null,
       status: "rollback-pending",
       rollbackCandidateVersion: "candidate",
+      rollbackCandidateLabel: "candidate",
       rollbackSourceFingerprint: "source",
       rollbackBbVersion: "1.0.0",
       rollbackSdkVersion: "0.2.0",
@@ -646,6 +662,7 @@ describe("plugin activation snapshots and garbage collection", () => {
       dataDir,
       now: Date.now() + 1_000,
       retentionMs: 0,
+      snapshotsCreatedBefore: 0,
       warn: (message) => warnings.push(message),
     });
 
@@ -659,5 +676,66 @@ describe("plugin activation snapshots and garbage collection", () => {
     expect(warnings).toEqual([
       expect.stringContaining("refusing to garbage collect unmanaged"),
     ]);
+  });
+
+  it("discards snapshots an earlier server process left behind unless their rollback is unfinished", async () => {
+    const statuses = [
+      { id: "settled", status: "ready", createdAt: 100 },
+      { id: "rolled-back", status: "restored", createdAt: 100 },
+      { id: "unfinished", status: "rollback-pending", createdAt: 100 },
+      { id: "restoring", status: "restoring", createdAt: 100 },
+      { id: "current", status: "ready", createdAt: 300 },
+    ] as const;
+    for (const snapshot of statuses) {
+      const snapshotPath = join(
+        dataDir,
+        "plugins",
+        "snapshots",
+        "gc-test",
+        snapshot.id,
+      );
+      await mkdir(snapshotPath, { recursive: true });
+      await writeFile(join(snapshotPath, "data.db"), "copy");
+      createPluginStateSnapshot(db, {
+        id: snapshot.id,
+        pluginId: "gc-test",
+        fromArtifactId: null,
+        toArtifactId: "active",
+        snapshotPath,
+        databasePath: join(snapshotPath, "data.db"),
+        statePath: join(snapshotPath, "state.json"),
+        secretsPath: null,
+        registrationPath: null,
+        status: snapshot.status,
+        rollbackCandidateVersion: null,
+        rollbackCandidateLabel: null,
+        rollbackSourceFingerprint: null,
+        rollbackBbVersion: null,
+        rollbackSdkVersion: null,
+        rollbackDetail: null,
+        createdAt: snapshot.createdAt,
+        retainedUntil: 10_000,
+        updatedAt: snapshot.createdAt,
+      });
+    }
+
+    await garbageCollectPluginArtifacts({
+      db,
+      dataDir,
+      now: 400,
+      retentionMs: 10_000,
+      snapshotsCreatedBefore: 200,
+      warn: (message) => {
+        throw new Error(message);
+      },
+    });
+
+    expect(
+      listPluginStateSnapshots(db, "gc-test").map((snapshot) => snapshot.id),
+    ).toEqual(["restoring", "unfinished", "current"]);
+    await expect(
+      stat(join(dataDir, "plugins", "snapshots", "gc-test", "settled")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    await stat(join(dataDir, "plugins", "snapshots", "gc-test", "current"));
   });
 });

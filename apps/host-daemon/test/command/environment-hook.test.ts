@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeTempDir } from "@bb/test-helpers";
 import { expect, it } from "vitest";
+import { cancelEnvironmentHooks } from "../../src/command-handlers/environment-hook.js";
 import { dispatchOnlineRpcCommand } from "../../src/command-dispatch.js";
 import { createHarness } from "./dispatch-helpers.js";
 
@@ -180,6 +181,44 @@ it("reports unknown after daemon memory is lost without rerunning the script", a
   await expect(readFile(join(path, "completed"))).rejects.toThrow();
 });
 
+it("cancels running hooks when the daemon shuts down", async () => {
+  const path = await makeTempDir("bb-hook-shutdown-");
+  await writeFile(
+    join(path, ".bb-env-setup.sh"),
+    "echo started > started\nsleep 120\necho unsafe > completed\n",
+  );
+  const options = createHarness().dispatchOptions({ dataDir: path });
+  const running = dispatchOnlineRpcCommand(
+    {
+      type: "environment.hook.run",
+      contributedEnv: [],
+      resumeOnly: false,
+      operationId: "shutdown",
+      path,
+      kind: "setup",
+      timeoutMs: 600_000,
+    },
+    options,
+    new AbortController().signal,
+  );
+  const settled = Promise.allSettled([running]);
+  await expect
+    .poll(async () => readFile(join(path, "started"), "utf8").catch(() => ""))
+    .toBe("started\n");
+
+  await cancelEnvironmentHooks(options.runtimeManager);
+
+  expect(await settled).toEqual([
+    {
+      status: "rejected",
+      reason: expect.objectContaining({
+        message: expect.stringContaining("cancelled"),
+      }),
+    },
+  ]);
+  await expect(readFile(join(path, "completed"))).rejects.toThrow();
+});
+
 it.each(["setup", "teardown"] as const)(
   "injects %s contributions and forwards progress as-is",
   async (kind) => {
@@ -315,6 +354,80 @@ it("applies hook NODE_ENV and PATH contributions after sanitizing inherited stat
       expect.stringMatching(/^PATH=[^:]*:\/c\/review-toolchain:/u),
     );
   } else {
-    expect(output).toContain("PATH=/review-toolchain:/usr/bin:/bin");
+    expect(output).toContainEqual(
+      expect.stringMatching(
+        /^PATH=\/review-toolchain:\/usr\/bin:\/bin(?::|$)/u,
+      ),
+    );
   }
+});
+
+it("reports a failing setup as setup_script_failed with keyed transcript entries", async () => {
+  const path = await makeTempDir("bb-hook-setup-failure-");
+  await writeFile(
+    join(path, ".bb-env-setup.sh"),
+    "printf 'script diagnostic\\n'\nexit 7\n",
+  );
+  const options = createHarness().dispatchOptions({ dataDir: path });
+  const entries: Array<{ key: string; status: string | null }> = [];
+  options.emitEnvironmentHookProgress = (message) =>
+    entries.push({ key: message.entry.key, status: message.entry.status });
+
+  await expect(
+    dispatchOnlineRpcCommand(
+      {
+        type: "environment.hook.run",
+        contributedEnv: [],
+        resumeOnly: false,
+        operationId: "setup-failure",
+        path,
+        kind: "setup",
+        timeoutMs: 5000,
+      },
+      options,
+      new AbortController().signal,
+    ),
+  ).rejects.toMatchObject({
+    code: "setup_script_failed",
+    message: expect.stringContaining("failed with exit code 7"),
+  });
+  expect(entries).toEqual([
+    { key: "setup-started", status: "started" },
+    { key: "setup-output-1", status: null },
+    { key: "setup-failed", status: "failed" },
+  ]);
+});
+
+it("runs a finished hook again when the server asks for a fresh run", async () => {
+  const path = await makeTempDir("bb-hook-rerun-");
+  await writeFile(
+    join(path, ".bb-env-setup.sh"),
+    "echo run >> marker\ntest -f fixed\n",
+  );
+  const options = createHarness().dispatchOptions({ dataDir: path });
+  const command = {
+    type: "environment.hook.run" as const,
+    contributedEnv: [],
+    resumeOnly: false,
+    operationId: "rerun",
+    path,
+    kind: "setup" as const,
+    timeoutMs: 5000,
+  };
+  const run = (resumeOnly: boolean) =>
+    dispatchOnlineRpcCommand(
+      { ...command, resumeOnly },
+      options,
+      new AbortController().signal,
+    );
+
+  await expect(run(false)).rejects.toMatchObject({
+    code: "setup_script_failed",
+  });
+  await expect(run(true)).rejects.toMatchObject({
+    code: "setup_script_failed",
+  });
+  await writeFile(join(path, "fixed"), "");
+  await expect(run(false)).resolves.toEqual({});
+  expect(await readFile(join(path, "marker"), "utf8")).toBe("run\nrun\n");
 });

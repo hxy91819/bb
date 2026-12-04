@@ -19,13 +19,17 @@ import {
   useSyncExternalStore,
   type ComponentType,
   type ReactElement,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { act, render, type RenderResult } from "@testing-library/react";
 import {
+  type ExperimentalLazyComponent,
   type ExperimentalPageTitle,
+  type ExperimentalThreadRequests,
   type BbContext,
+  type ExperimentalPluginPanelPage,
   type BbNavigate,
   type BranchesState,
   type ComposerCustomization,
@@ -37,6 +41,7 @@ import {
   type ComposerView,
   type ExperimentalTabRegistration,
   type ExperimentalAppOverlayRegistration,
+  type InternalDoNotUseSetupGuideSectionRegistration,
   type ExperimentalSidebarNavigationActions,
   type ExperimentalSidebarNavigationTarget,
   type ExperimentalSidebarNavigationIconProps,
@@ -59,7 +64,10 @@ import {
   type PluginComposerThreadRowStatus,
   type PluginFileOpenerRegistration,
   type PluginHomepageSectionRegistration,
+  type PluginCommandRegistration,
+  type ExperimentalComposerCommandRegistration,
   type PluginMessageActionRegistration,
+  type ExperimentalMessageMetadataRegistration,
   type PluginMessageDirectiveRegistration,
   type ExperimentalCodeFenceRendererRegistration,
   type PluginDiffRendererRegistration,
@@ -75,6 +83,7 @@ import {
   type ExperimentalVoiceRecordingBarProps,
   type ExperimentalFailedVoiceRecordingsProps,
   type ExperimentalShortcutHintProps,
+  type ExperimentalShortcutPresentation,
   type ExperimentalImageLightboxProps,
   type ExperimentalPromptMentionIconProps,
   type ExperimentalPromptMentionClipboardPill,
@@ -101,13 +110,29 @@ import {
   type PluginSidebarThreadShortcut,
   type PluginSidebarThreadSplit,
   type PluginProvidersState,
+  type ExperimentalThreadState,
+  type ExperimentalEnvironmentState,
+  type ExperimentalThreadStorageFilesState,
   type PluginSidebarThreadsState,
   type PluginSourceCodeRendererRegistration,
-  type PluginThreadHeaderActionRegistration,
   type ExperimentalThreadContextSegmentRegistration,
+  type ExperimentalCollapsibleStackCardProps,
   type ExperimentalThreadInfoRowRegistration,
   type ExperimentalThreadInfoSectionRegistration,
+  type ExperimentalThreadHeaderRowRegistration,
+  type ExperimentalThreadRailRegistration,
+  type ExperimentalThreadRailOutlineRegistration,
+  type ExperimentalConversationOutline,
+  type ExperimentalConversationOutlineItem,
+  type ExperimentalTimelineViewport,
+  type ExperimentalThreadHeaderTitleRegistration,
+  type ExperimentalThreadContextCardRowRegistration,
+  type ExperimentalThreadContextCardRowProps,
+  type ExperimentalPanelTabIconProps,
+  type ExperimentalPanelTabs,
   type ExperimentalInfoSectionProps,
+  type ExperimentalThreadTabProps,
+  type ExperimentalSearchPickerOptionsArgs,
   type ExperimentalDetailRowProps,
   type ExperimentalInfoListProps,
   type ExperimentalInfoListRowProps,
@@ -117,8 +142,9 @@ import {
   type PluginThreadActionsContextMenuProps,
   type PluginThreadActionsMenuProps,
   type PluginThreadStatusGlyphProps,
+  type ExperimentalThreadRowMetadataLineProps,
+  type ExperimentalThreadRowMetadataRegistration,
   type PluginThreadActionsOptions,
-  type PluginThreadActionTarget,
   type ExperimentalPluginBrowserToolbarActionRegistration,
   type PluginThreadListRegistration,
   type PluginRpcContract,
@@ -129,9 +155,15 @@ import {
   type UrlLinkProps,
   type ExperimentalFileLinkProps,
   type ExperimentalFileOpenOptions,
-  type ExperimentalAppPanel,
+  type ExperimentalSettingsTarget,
+  type ExperimentalFilePreviewFile,
+  type ExperimentalFilePreviewOptions,
+  type ExperimentalFilePreviewProps,
+  type ExperimentalLiveFileTarget,
+  type ExperimentalServers,
   type ExperimentalFixedTabTargetState,
-  type ExperimentalOpenFixedTabOptions,
+  type ExperimentalOpenTabOptions,
+  type ExperimentalPanelController,
   type ExperimentalPluginFixedTabReference,
   type NewThreadComposerProps,
   type BranchPickerProps,
@@ -141,21 +173,40 @@ import {
   type ExperimentalVoiceInputTextareaProps,
   type PluginEnvironmentProviderInputsRegistration,
   type PluginMachineProviderInputsRegistration,
+  type ExperimentalThreadChatMessageAction,
   type ThreadChatProps,
   type DiffProps,
   type SourceCodeProps,
   type JsonValue,
 } from "@get-bb/plugin-sdk";
+import { matchesAppShortcutKey } from "@bb/domain";
+import {
+  assertTestMessageSeq,
+  assertTestSettingsTarget,
+  testSettingsHref,
+  testThreadHref,
+} from "./navigation-hrefs.js";
+import { sliceUtf16Head } from "@bb/text-utils";
 import { isComposerDraftEmpty } from "../internal/composer-view.js";
 import {
   appendComposerDraft,
+  appendQuoteToComposerDraft,
   createComposerHandleBinding,
   reconcileComposerMentions,
   type ComposerHandleTarget,
 } from "../internal/composer-handle.js";
+import { composerDraftFromInsertParts } from "../internal/composer-draft-transforms.js";
 import { normalizePluginThreadRowStatus } from "../internal/composer-customization-validation.js";
 import { normalizeExperimentalFileOpenOptions } from "../internal/file-navigation-validation.js";
 import { experimental_THREAD_ACTION_GROUPS } from "../thread-action-groups.js";
+import { experimental_MESSAGE_ACTION_GROUPS } from "../message-action-groups.js";
+import { experimental_resolveThreadStatus } from "../internal/thread-status.js";
+import { experimental_threadDisplayTitle } from "../thread-display-title.js";
+import {
+  parseMcpElicitation,
+  validateMcpFormContent,
+} from "../internal/mcp-elicitation.js";
+import { makeActionContext } from "./fixtures.js";
 import {
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
@@ -163,6 +214,7 @@ import {
 } from "../thread-info-groups.js";
 import {
   collectPluginAppRegistrations,
+  type CollectedPluginCommandRegistration,
   type CollectedPluginProviderIconRegistration,
   type CollectedExperimentalSidebarFooterItem,
 } from "../internal/plugin-app-collector.js";
@@ -234,14 +286,10 @@ export type NavigateCall =
       method: "toCompose";
       options?: Parameters<BbNavigate["toCompose"]>[0];
     }
-  | {
-      method: "openThreadPanel";
-      options: Parameters<BbNavigate["openThreadPanel"]>[0];
-    }
   | { method: "openUrl"; url: string }
   | {
       method: "experimental_openFilePreview";
-      options: ExperimentalFileOpenOptions;
+      options: ExperimentalFilePreviewOptions;
     }
   | {
       method: "experimental_openFileExternally";
@@ -250,14 +298,42 @@ export type NavigateCall =
   | {
       method: "experimental_openTerminal";
       options: Parameters<BbNavigate["experimental_openTerminal"]>[0];
+    }
+  | {
+      method: "experimental_toSettings";
+      target?: ExperimentalSettingsTarget;
     };
 
-export interface ExperimentalFixedTabOpenCall {
-  surface: ExperimentalOpenFixedTabOptions<JsonValue>["surface"];
+interface RetiredActionTabOpenOptions {
+  actionId: string;
+  title?: string;
+  params?: JsonValue;
+}
+
+interface RetiredFixedTabOpenCall {
+  surface: { kind: "current" };
   panelId?: string;
   tabId: string;
   target?: JsonValue;
 }
+
+type RetiredTabOpenOptions = {
+  surface: { kind: "current" };
+} & ExperimentalOpenTabOptions;
+
+interface RetiredRenderSlotOptions {
+  openThreadPanel?: (options: RetiredActionTabOpenOptions) => boolean;
+  experimental_openFixedTab?: (call: RetiredFixedTabOpenCall) => boolean;
+  experimental_openTab?: (call: RetiredTabOpenOptions) => boolean;
+}
+
+type ExperimentalPanelCall =
+  | {
+      method: "openTab" | "toggleTab";
+      options: ExperimentalOpenTabOptions;
+    }
+  | { method: "selectTab" | "closeTab"; key: string }
+  | { method: "close" };
 
 export interface ComposerLog {
   /** Latest plain text in this isolated composer scope. */
@@ -324,9 +400,9 @@ interface SlotEnv {
   questionFormHost: ExperimentalQuestionFormHost;
   navigate: BbNavigate;
   navigateCalls: NavigateCall[];
-  appPanel: ExperimentalAppPanel;
-  experimental_fixedTabOpenCalls: ExperimentalFixedTabOpenCall[];
-  experimental_tabOpenCalls: import("@get-bb/plugin-sdk").ExperimentalTabOpenOptions[];
+  appPanel: ExperimentalPanelController;
+  panelTabs: ExperimentalPanelTabs;
+  commandShortcuts: Readonly<Record<string, ExperimentalShortcutPresentation>>;
   fixedTabTarget: TestFixedTabTargetStore;
   composer: TestComposerStore;
   composerLog: ComposerLog;
@@ -336,9 +412,20 @@ interface SlotEnv {
   sidebarNavigation: ExperimentalSidebarNavigationState;
   sidebarNavigationCalls: SidebarNavigationCall[];
   environmentArchiveCalls: string[];
+  threadRequestCalls: ExperimentalThreadRequestCall[];
   threadActions: TestThreadActionsResolver;
+  threadBulkActions: TestThreadBulkActionsResolver;
   threadActionRegistrations: readonly PluginThreadActionRegistrationInfo[];
   sidebarDraftThreadIds: ReadonlySet<string>;
+  threadStates: ReadonlyMap<string, ExperimentalThreadState>;
+  conversationOutlines: Readonly<Record<string, TestConversationOutlines>>;
+  timelineViewport: ExperimentalTimelineViewport | null;
+  environmentStates: ReadonlyMap<string, ExperimentalEnvironmentState>;
+  threadStorageFiles: ReadonlyMap<string, ExperimentalThreadStorageFilesState>;
+  experiments: ReadonlySet<string>;
+  threadExtensionStates: Readonly<
+    Record<string, Readonly<Record<string, unknown>>>
+  >;
   sidebarRowStatuses: ReadonlyMap<string, PluginSidebarThreadRowStatus>;
   sidebarShortcuts: ReadonlyMap<string, PluginSidebarThreadShortcut>;
   sidebarSplitLayout: PluginSidebarSplitLayout | null;
@@ -348,6 +435,12 @@ interface SlotEnv {
   sdkCalls: SdkCall[];
   providers: PluginProvidersState;
   codeTheme: PluginCodeThemeState;
+  canOpenFileExternally: (target: ExperimentalLiveFileTarget) => boolean;
+  filePreview: (
+    target: ExperimentalLiveFileTarget,
+  ) => ExperimentalFilePreviewFile | null;
+  tabVisible: boolean;
+  servers: ExperimentalServers | null;
   branchesState: BranchesState;
   checkoutState: CheckoutState;
 }
@@ -355,7 +448,7 @@ interface SlotEnv {
 interface TestFixedTabTargetStore {
   clear(sequence: number): void;
   getSnapshot(): {
-    panelId: string;
+    panelId: string | null;
     sequence: number;
     tabId: string;
     target: JsonValue;
@@ -367,16 +460,35 @@ interface TestFixedTabTargetStore {
  * What `experimental_useThreadActions(thread)` returns in a test, in menu
  * order; the host's own actions are not emulated. `requestRename` is the
  * caller's rename editor (a no-op when it passed none), for entries whose
- * `run` renames. The fake applies `keys`. Omitted → an empty list. The fake
+ * `run` renames. `thread` is what the plugin passed, as the host reads only
+ * its `id`. The fake applies `keys`. Omitted → an empty list. The fake
  * `experimental_ThreadActionsMenu` opens on a trigger click and the fake
  * context menu on right-click; each lists these entries and its `inline`
  * items as `menuitem` buttons, and closes after one runs (calling
  * `onOpenChange(false)` and `onCloseAutoFocus`).
  */
 export type TestThreadActionsResolver = (
-  thread: PluginThreadActionTarget,
+  thread: { id: string },
   options: { requestRename(threadId: string): void },
 ) => readonly PluginThreadActionEntry[];
+
+/**
+ * What the fake `experimental_ThreadActionsContextMenu` lists when its
+ * `experimental_bulkThreads` has two or more threads, in menu order; the host's
+ * own actions are not emulated. That menu is labelled `Actions for N threads`,
+ * lists these entries and its `inline` items as `menuitem` buttons, closes
+ * after one runs, and calls `onEscapeKeyDown` and closes on Escape. Omitted →
+ * an empty list.
+ */
+export type TestThreadBulkActionsResolver = (
+  threads: readonly { id: string }[],
+) => readonly PluginThreadActionEntry[];
+
+/** One recorded `experimental_useThreadRequests()` call. */
+export interface ExperimentalThreadRequestCall {
+  method: keyof ExperimentalThreadRequests;
+  threadIds: string[];
+}
 
 /** @internal One recorded `experimental_useSidebarThreadActions()` call; kept for plugins built against older SDKs. */
 export interface SidebarActionCall {
@@ -521,6 +633,16 @@ function TestThreadStatusGlyph({
   );
 }
 
+/**
+ * `experimental_ThreadRowMetadata` marks where a row renders other plugins' row
+ * items; the test runtime knows no other plugins, so it renders a marker.
+ */
+function TestThreadRowMetadata({
+  thread,
+}: ExperimentalThreadRowMetadataLineProps) {
+  return <span data-thread-row-metadata={thread.id} />;
+}
+
 function SlotLifecycleGuard({
   children,
   onUnmount,
@@ -541,6 +663,7 @@ interface TestRealtimeConnectionStore {
 const SlotEnvContext = createContext<SlotEnv | null>(null);
 
 const NO_THREAD_ACTIONS: TestThreadActionsResolver = () => [];
+const NO_THREAD_BULK_ACTIONS: TestThreadBulkActionsResolver = () => [];
 const NO_THREAD_ACTION_REGISTRATIONS: readonly PluginThreadActionRegistrationInfo[] =
   [];
 
@@ -548,7 +671,7 @@ function noRenameEditor(): void {}
 
 function useTestThreadActions(
   hook: string,
-  thread: PluginThreadActionTarget,
+  thread: { id: string },
   options?: PluginThreadActionsOptions,
 ): readonly PluginThreadActionEntry[] {
   const entries = useSlotEnv(hook).threadActions(thread, {
@@ -570,13 +693,39 @@ function TestThreadActionsMenuItems({
   onClose,
 }: {
   hook: string;
-  thread: PluginThreadActionTarget;
+  thread: { id: string };
   inline?: PluginThreadActionsMenuProps["inline"];
   requestRename?: (threadId: string) => void;
   onClose: () => void;
 }) {
   const rename = requestRename ?? noRenameEditor;
   const entries = useTestThreadActions(hook, thread, { requestRename: rename });
+  return (
+    <TestThreadActionRows
+      label="Thread actions"
+      entries={entries}
+      inline={inline}
+      rename={rename}
+      onClose={onClose}
+    />
+  );
+}
+
+function TestThreadActionRows({
+  label,
+  entries,
+  inline,
+  rename,
+  onClose,
+  onKeyDown,
+}: {
+  label: string;
+  entries: readonly PluginThreadActionEntry[];
+  inline: NonNullable<PluginThreadActionsMenuProps["inline"]>;
+  rename: (threadId: string) => void;
+  onClose: () => void;
+  onKeyDown?: (event: ReactKeyboardEvent) => void;
+}) {
   const rows = [
     ...entries.map((entry) => ({
       key: entry.key,
@@ -590,7 +739,7 @@ function TestThreadActionsMenuItems({
     })),
   ];
   return (
-    <div role="menu" aria-label="Thread actions">
+    <div role="menu" aria-label={label} onKeyDown={onKeyDown}>
       {rows.map((row) => (
         <button
           key={row.key}
@@ -683,18 +832,38 @@ function TestThreadActionsMenu({
 function TestThreadActionsContextMenu({
   thread,
   children,
-  inline,
+  inline = [],
   requestRename,
   onOpenChange,
   onCloseAutoFocus,
+  onEscapeKeyDown,
   disabled,
   dragging,
+  experimental_bulkThreads,
 }: PluginThreadActionsContextMenuProps) {
   const menu = useTestMenuOpenState({ onOpenChange, onCloseAutoFocus });
+  const resolveSelection = useSlotEnv(
+    "experimental_ThreadActionsContextMenu",
+  ).threadBulkActions;
+  const selection =
+    experimental_bulkThreads !== undefined &&
+    experimental_bulkThreads.length > 1
+      ? experimental_bulkThreads
+      : null;
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    onEscapeKeyDown?.(event.nativeEvent);
+    menu.close();
+  };
   return (
     <div
       data-testid="bb-thread-actions-context-menu"
       data-thread-id={thread.id}
+      data-selection-thread-ids={
+        selection === null
+          ? undefined
+          : selection.map((target) => target.id).join(" ")
+      }
       data-disabled={disabled === true ? "true" : "false"}
       data-dragging={dragging === true ? "true" : "false"}
       className="contents"
@@ -705,7 +874,17 @@ function TestThreadActionsContextMenu({
       }}
     >
       {children}
-      {menu.open ? (
+      {menu.open && selection !== null ? (
+        <TestThreadActionRows
+          label={`Actions for ${selection.length} threads`}
+          entries={resolveSelection(selection)}
+          inline={inline}
+          rename={requestRename ?? noRenameEditor}
+          onClose={menu.close}
+          onKeyDown={onKeyDown}
+        />
+      ) : null}
+      {menu.open && selection === null ? (
         <TestThreadActionsMenuItems
           hook="experimental_ThreadActionsContextMenu"
           thread={thread}
@@ -717,6 +896,26 @@ function TestThreadActionsContextMenu({
     </div>
   );
 }
+
+/** A thread's outline items per role, for `conversationOutlines`. */
+export interface TestConversationOutlines {
+  user?: readonly ExperimentalConversationOutlineItem[];
+  assistant?: readonly ExperimentalConversationOutlineItem[];
+}
+
+const NO_OUTLINE_ITEMS: readonly ExperimentalConversationOutlineItem[] =
+  Object.freeze([]);
+
+const NOT_FOUND_THREAD: ExperimentalThreadState = Object.freeze({
+  status: "notFound",
+  thread: null,
+});
+const NOT_FOUND_ENVIRONMENT: ExperimentalEnvironmentState = Object.freeze({
+  status: "notFound",
+  environment: null,
+});
+const LOADING_THREAD_STORAGE_FILES: ExperimentalThreadStorageFilesState =
+  Object.freeze({ status: "loading", files: null });
 
 function useSlotEnv(hook: string): SlotEnv {
   const env = useContext(SlotEnvContext);
@@ -753,11 +952,55 @@ function isPluginAppDefinition(value: unknown): value is PluginAppDefinition {
  * Stand-in for the host-owned ThreadChat component: a recognizable stub that
  * records every public prop as a data attribute so plugin tests can assert
  * what their slot component passed without the real chat engine.
- * `leadingContent` renders inside the stub; each `messageActions` entry
- * renders as a button (`data-testid="bb-thread-chat-action-<id>"`) that
- * invokes its `run` with a synthetic assistant message reference, so plugin
- * tests can drive the action without the real timeline.
+ * `leadingContent` renders inside the stub. Every
+ * `experimental_messageActions` id is listed in `data-message-actions`, and
+ * each entry's `experimental_item` is evaluated for one synthetic assistant
+ * message in the chat's thread with a {@link makeActionContext} context, a
+ * null composer, no Edit request and undefined `data`. An action it returns
+ * renders as a button (`data-testid="bb-thread-chat-experimental-action-<id>"`)
+ * labelled with its `label` that runs it as an inline-button invocation, so
+ * plugin tests can drive the action without the real timeline.
  */
+function TestThreadChatMessageAction({
+  threadId,
+  action,
+}: {
+  threadId: string;
+  action: ExperimentalThreadChatMessageAction;
+}) {
+  const item =
+    action.experimental_item?.({
+      ...makeActionContext(),
+      composer: null,
+      message: {
+        id: "test-message",
+        threadId,
+        role: "assistant",
+        text: "test message text",
+        sourceSeqEnd: 1,
+        experimental_messageSeq: 1,
+        experimental_settled: true,
+        experimental_attachments: [],
+        experimental_imageUrls: [],
+      },
+      requestEdit: null,
+      data: undefined,
+    }) ?? null;
+  if (item === null) return null;
+  return (
+    <button
+      type="button"
+      disabled={item.disabled === true}
+      data-testid={`bb-thread-chat-experimental-action-${action.id}`}
+      onClick={() => {
+        void item.run({ invokedFrom: "button", confirm: () => {} });
+      }}
+    >
+      {item.label}
+    </button>
+  );
+}
+
 function TestThreadChat({
   threadId,
   variant = "full",
@@ -766,7 +1009,7 @@ function TestThreadChat({
   permissionPolicy = "inherit",
   className,
   leadingContent,
-  messageActions,
+  experimental_messageActions,
 }: ThreadChatProps) {
   return (
     <div
@@ -776,7 +1019,7 @@ function TestThreadChat({
       data-layout={layout}
       data-focus-request={focusRequest ?? 0}
       data-permission-policy={permissionPolicy}
-      data-message-actions={(messageActions ?? [])
+      data-message-actions={(experimental_messageActions ?? [])
         .map((action) => action.id)
         .join(" ")}
       className={className}
@@ -785,25 +1028,12 @@ function TestThreadChat({
         <div data-testid="bb-thread-chat-leading-content">{leadingContent}</div>
       )}
       ThreadChat stub ({threadId})
-      {(messageActions ?? []).map((action) => (
-        <button
+      {(experimental_messageActions ?? []).map((action) => (
+        <TestThreadChatMessageAction
           key={action.id}
-          type="button"
-          data-testid={`bb-thread-chat-action-${action.id}`}
-          data-roles={action.roles === undefined ? "" : action.roles.join(" ")}
-          onClick={() => {
-            void action.run({
-              id: "test-message",
-              threadId,
-              role: action.roles?.[0] ?? "assistant",
-              text: "test message text",
-              sourceSeqEnd: 1,
-              experimental_messageSeq: 1,
-            });
-          }}
-        >
-          {action.title}
-        </button>
+          threadId={threadId}
+          action={action}
+        />
       ))}
     </div>
   );
@@ -934,7 +1164,14 @@ function TestNewThreadComposer({
   draftKey,
   onSubmit,
 }: NewThreadComposerProps) {
-  const [text, setText] = useState(initialPrompt ?? "");
+  const [text, setText] = useState(() =>
+    typeof initialPrompt === "string" || initialPrompt === undefined
+      ? (initialPrompt ?? "")
+      : composerDraftFromInsertParts(initialPrompt, {
+          pluginId: "test-plugin",
+          mentionText: testComposerMentionText,
+        }).text,
+  );
   return (
     <div
       data-testid="bb-new-thread-composer"
@@ -1305,8 +1542,13 @@ function TestPluginIcon({ className }: ExperimentalPluginIconProps) {
 function TestThreadTitleText({
   title,
   className,
+  tooltip = false,
 }: ExperimentalThreadTitleTextProps) {
-  return <span className={className}>{title}</span>;
+  return (
+    <span className={className} title={tooltip ? title : undefined}>
+      {title}
+    </span>
+  );
 }
 
 /**
@@ -1324,6 +1566,23 @@ function TestVoiceInputTextarea({
       {...props}
       onChange={(event) => onValueChange(event.target.value)}
     />
+  );
+}
+
+/**
+ * Stand-in for the host-owned file preview: a recognizable wrapper carrying
+ * the target path, with the plugin's Preview body drawn from the file the
+ * `filePreview` option returns for the target (nothing when it returns null).
+ */
+function TestFilePreview({
+  target,
+  renderPreview,
+}: ExperimentalFilePreviewProps) {
+  const file = useSlotEnv("experimental_FilePreview").filePreview(target);
+  return (
+    <div data-testid="bb-file-preview" data-path={target.path}>
+      {file === null ? null : renderPreview(file)}
+    </div>
   );
 }
 
@@ -1407,6 +1666,57 @@ function TestInfoSection({
   );
 }
 
+/**
+ * Stand-in for bb's fuzzy picker search: keeps, in order, the options whose
+ * label or an alias contains the query, ignoring case.
+ */
+function testSearchPickerOptions<Option>({
+  options,
+  query,
+  getLabel,
+  getAliases,
+}: ExperimentalSearchPickerOptionsArgs<Option>): readonly Option[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return options;
+  return options.filter((option) =>
+    [getLabel(option), ...(getAliases?.(option) ?? [])].some((text) =>
+      text.toLowerCase().includes(needle),
+    ),
+  );
+}
+
+/** Stand-in for bb's thread Info body; bb renders the registered rows and sections. */
+function TestThreadInfo({ threadId }: ExperimentalThreadTabProps) {
+  return <section aria-label="Thread info" data-thread-id={threadId} />;
+}
+
+/** Stand-in for bb's collapsible stack card; always shows its body. */
+function TestCollapsibleStackCard({
+  label,
+  title,
+  icon,
+  isActive,
+  dismiss,
+  children,
+}: ExperimentalCollapsibleStackCardProps) {
+  return (
+    <section
+      aria-label={label}
+      data-testid="bb-collapsible-stack-card"
+      data-icon={icon}
+      data-active={isActive ? "true" : "false"}
+    >
+      <h3>{title}</h3>
+      {dismiss === undefined ? null : (
+        <button type="button" onClick={() => void dismiss.onDismiss()}>
+          {dismiss.label}
+        </button>
+      )}
+      {children}
+    </section>
+  );
+}
+
 /** Stand-in for the Info tab label and value row. */
 function TestDetailRow({ label, icon, children }: ExperimentalDetailRowProps) {
   return (
@@ -1414,6 +1724,56 @@ function TestDetailRow({ label, icon, children }: ExperimentalDetailRowProps) {
       <dt>{label}</dt>
       <dd>{children}</dd>
     </div>
+  );
+}
+
+const NO_PANEL_TABS: ExperimentalPanelTabs = {
+  open: false,
+  selectedKey: null,
+  tabs: [],
+};
+
+function TestPanelTabIcon({ tabKey }: ExperimentalPanelTabIconProps) {
+  return <span data-panel-tab-icon={tabKey} />;
+}
+
+function TestThreadContextCardRow(
+  props: ExperimentalThreadContextCardRowProps,
+) {
+  const { icon, leading, label, trailing, title, disabled, action } = props;
+  const content = (
+    <>
+      {leading}
+      {label}
+      {trailing}
+    </>
+  );
+  const main =
+    props.onClick !== undefined ? (
+      <button
+        type="button"
+        data-testid="bb-thread-context-card-row"
+        data-icon={icon}
+        title={title}
+        disabled={disabled}
+        onClick={() => props.onClick?.()}
+      >
+        {content}
+      </button>
+    ) : (
+      <div
+        data-testid="bb-thread-context-card-row"
+        data-icon={icon}
+        title={title}
+      >
+        {content}
+      </div>
+    );
+  return (
+    <>
+      {main}
+      {action}
+    </>
   );
 }
 
@@ -1462,7 +1822,13 @@ type TestClipboard = (
   content: ExperimentalClipboardContent,
 ) => Promise<boolean>;
 
+type TestErrorToast = Parameters<
+  PluginSdkApp["experimental_showErrorToast"]
+>[0];
+
 let activeClipboard: TestClipboard | null = null;
+let activeErrorToasts: TestErrorToast[] | null = null;
+let loadingWithServers = false;
 
 function captureClipboardWrites(
   result: TestClipboard | undefined,
@@ -1475,7 +1841,42 @@ function captureClipboardWrites(
   return writes;
 }
 
+function captureErrorToasts(): TestErrorToast[] {
+  const toasts: TestErrorToast[] = [];
+  activeErrorToasts = toasts;
+  return toasts;
+}
+
+const startedTestLazyLoads: Promise<unknown>[] = [];
+
+function testLazy<T extends React.ComponentType<any>>(
+  load: () => Promise<{ default: T }>,
+): ExperimentalLazyComponent<React.ComponentProps<T>> {
+  type P = React.ComponentProps<T>;
+  let loaded: React.ComponentType<P> | null = null;
+  const pending = load().then((module) => {
+    const component: React.ComponentType<P> = module.default;
+    loaded = component;
+    return { default: component };
+  });
+  pending.catch(() => {});
+  startedTestLazyLoads.push(pending);
+  const Suspending = React.lazy(() => pending);
+  function TestLazy(props: P) {
+    const [View] = React.useState<React.ComponentType<P>>(
+      () => loaded ?? Suspending,
+    );
+    return <View {...props} />;
+  }
+  return TestLazy;
+}
+
 const testPluginSdkApp = {
+  experimental_lazy: testLazy,
+  experimental_getApplicationLinkApprovals: async (): Promise<string[]> => [],
+  experimental_revokeApplicationLinkApproval: async (
+    _scheme: string | null,
+  ): Promise<string[]> => [],
   definePluginApp,
   ...createRpcQueryHooks(() => useSlotEnv("rpc query").rpcQueryHost),
   useRpc<
@@ -1516,6 +1917,16 @@ const testPluginSdkApp = {
   useSettings(): PluginSettingsState {
     return useSlotEnv("useSettings").settingsState;
   },
+  experimental_useExperiment(key): boolean {
+    return useSlotEnv("experimental_useExperiment").experiments.has(key);
+  },
+  experimental_useThreadExtensionState(threadId, kind): unknown {
+    return (
+      useSlotEnv("experimental_useThreadExtensionState").threadExtensionStates[
+        threadId
+      ]?.[kind] ?? null
+    );
+  },
   useBbContext(): BbContext {
     return useSlotEnv("useBbContext").bbContext;
   },
@@ -1528,8 +1939,11 @@ const testPluginSdkApp = {
   useBbNavigate(): BbNavigate {
     return useSlotEnv("useBbNavigate").navigate;
   },
-  experimental_useAppPanel(): ExperimentalAppPanel {
+  experimental_useAppPanel(): ExperimentalPanelController {
     return useSlotEnv("experimental_useAppPanel").appPanel;
+  },
+  experimental_usePanelTabs(): ExperimentalPanelTabs {
+    return useSlotEnv("experimental_usePanelTabs").panelTabs;
   },
   experimental_useFixedTabTarget<Target extends JsonValue>(
     tab:
@@ -1545,7 +1959,11 @@ const testPluginSdkApp = {
     if (
       state === null ||
       state.panelId !==
-        ("context" in tab ? tab.context.panelId : tab.panelId) ||
+        ("context" in tab
+          ? tab.context.kind === "nav-panel"
+            ? tab.context.panelId
+            : null
+          : tab.panelId) ||
       state.tabId !== tab.id ||
       tab.experimental_target === undefined
     ) {
@@ -1579,6 +1997,15 @@ const testPluginSdkApp = {
       composer.getVersionSnapshot,
     );
     return composer.apiList;
+  },
+  experimental_useActiveComposer(): PluginComposerApi | null {
+    const composer = useSlotEnv("experimental_useActiveComposer").composer;
+    useSyncExternalStore(
+      composer.subscribe,
+      composer.getVersionSnapshot,
+      composer.getVersionSnapshot,
+    );
+    return composer.api;
   },
   ThreadChat: TestThreadChat,
   Markdown: TestMarkdown,
@@ -1618,6 +2045,18 @@ const testPluginSdkApp = {
   experimental_VoiceRecordingBar: TestVoiceRecordingBar,
   experimental_FailedVoiceRecordings: TestFailedVoiceRecordings,
   experimental_ShortcutHint: TestShortcutHint,
+  experimental_useCommandShortcut(
+    commandId: string,
+  ): ExperimentalShortcutPresentation | null {
+    return (
+      useSlotEnv("experimental_useCommandShortcut").commandShortcuts[
+        commandId
+      ] ?? null
+    );
+  },
+  experimental_matchesShortcutKey: matchesAppShortcutKey,
+  experimental_sliceUtf16Head: sliceUtf16Head,
+  experimental_searchPickerOptions: testSearchPickerOptions,
   experimental_ImageLightbox: TestImageLightbox,
   experimental_PromptMentionIcon: TestPromptMentionIcon,
   experimental_describePromptMention(
@@ -1647,13 +2086,56 @@ const testPluginSdkApp = {
     return useSlotEnv("experimental_useCheckoutState").checkoutState;
   },
   experimental_SourceCode: TestSourceCode,
+  experimental_FilePreview: TestFilePreview,
   experimental_Diff: TestDiff,
   experimental_InfoSection: TestInfoSection,
+  experimental_ThreadInfo: TestThreadInfo,
+  experimental_CollapsibleStackCard: TestCollapsibleStackCard,
   experimental_DetailRow: TestDetailRow,
+  experimental_ThreadContextCardRow: TestThreadContextCardRow,
+  experimental_PanelTabIcon: TestPanelTabIcon,
   experimental_InfoList: TestInfoList,
   experimental_InfoListRow: TestInfoListRow,
   experimental_useSidebarThreads(): PluginSidebarThreadsState {
     return useSlotEnv("experimental_useSidebarThreads").sidebarThreads;
+  },
+  experimental_useThread(threadId): ExperimentalThreadState {
+    return (
+      useSlotEnv("experimental_useThread").threadStates.get(threadId) ??
+      NOT_FOUND_THREAD
+    );
+  },
+  experimental_useConversationOutline(
+    threadId,
+    role,
+    options,
+  ): ExperimentalConversationOutline {
+    const outlines = useSlotEnv("experimental_useConversationOutline")
+      .conversationOutlines[threadId];
+    const items = outlines?.[role] ?? NO_OUTLINE_ITEMS;
+    return options?.enabled === false
+      ? { status: "loading", items: NO_OUTLINE_ITEMS }
+      : { status: "ready", items };
+  },
+  experimental_useTimelineViewport(): ExperimentalTimelineViewport | null {
+    return useSlotEnv("experimental_useTimelineViewport").timelineViewport;
+  },
+  experimental_useThreadStorageFiles(
+    threadId,
+    options,
+  ): ExperimentalThreadStorageFilesState {
+    const states = useSlotEnv(
+      "experimental_useThreadStorageFiles",
+    ).threadStorageFiles;
+    if (options?.enabled === false) return LOADING_THREAD_STORAGE_FILES;
+    return states.get(threadId) ?? LOADING_THREAD_STORAGE_FILES;
+  },
+  experimental_useEnvironment(environmentId): ExperimentalEnvironmentState {
+    return (
+      useSlotEnv("experimental_useEnvironment").environmentStates.get(
+        environmentId,
+      ) ?? NOT_FOUND_ENVIRONMENT
+    );
   },
   experimental_useProviders(): PluginProvidersState {
     return useSlotEnv("experimental_useProviders").providers;
@@ -1661,10 +2143,30 @@ const testPluginSdkApp = {
   experimental_useCodeTheme(): PluginCodeThemeState {
     return useSlotEnv("experimental_useCodeTheme").codeTheme;
   },
+  experimental_useCanOpenFileExternally(
+    target: ExperimentalLiveFileTarget,
+  ): boolean {
+    return useSlotEnv(
+      "experimental_useCanOpenFileExternally",
+    ).canOpenFileExternally(target);
+  },
+  experimental_useTabVisible(): boolean {
+    return useSlotEnv("experimental_useTabVisible").tabVisible;
+  },
+  experimental_useServers(): ExperimentalServers | null {
+    return useSlotEnv("experimental_useServers").servers;
+  },
+  experimental_hasServers(): boolean {
+    return loadingWithServers;
+  },
   experimental_copyToClipboard(
     content: ExperimentalClipboardContent,
   ): Promise<boolean> {
     return activeClipboard?.(content) ?? Promise.resolve(true);
+  },
+  experimental_appendQuoteToDraft: appendQuoteToComposerDraft,
+  experimental_showErrorToast(options: TestErrorToast): void {
+    activeErrorToasts?.push({ ...options });
   },
   experimental_saveFile(): Promise<ExperimentalSaveFileOutcome> {
     return Promise.resolve("started");
@@ -1673,13 +2175,29 @@ const testPluginSdkApp = {
     return useSlotEnv("experimental_useSidebarThreadActions").sidebarActions;
   },
   experimental_useThreadActions(
-    thread: PluginThreadActionTarget,
+    thread: { id: string },
     options?: PluginThreadActionsOptions,
   ): readonly PluginThreadActionEntry[] {
     return useTestThreadActions(
       "experimental_useThreadActions",
       thread,
       options,
+    );
+  },
+  experimental_useThreadRequests(): ExperimentalThreadRequests {
+    const calls = useSlotEnv(
+      "experimental_useThreadRequests",
+    ).threadRequestCalls;
+    return useMemo(
+      () => ({
+        async requestArchive(threadIds) {
+          calls.push({ method: "requestArchive", threadIds: [...threadIds] });
+        },
+        async requestDelete(threadIds) {
+          calls.push({ method: "requestDelete", threadIds: [...threadIds] });
+        },
+      }),
+      [calls],
     );
   },
   experimental_useArchiveEnvironmentThreads(): (
@@ -1703,6 +2221,7 @@ const testPluginSdkApp = {
   experimental_ThreadActionsContextMenu: TestThreadActionsContextMenu,
   experimental_PluginRpcCallError,
   experimental_THREAD_ACTION_GROUPS,
+  experimental_MESSAGE_ACTION_GROUPS,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_THREAD_INFO_SECTION_GROUPS,
@@ -1738,18 +2257,24 @@ const testPluginSdkApp = {
   experimental_SidebarNavigationIcon: TestSidebarNavigationIcon,
   experimental_useSidebarThreadSplit(threadId): PluginSidebarThreadSplit {
     const env = useSlotEnv("experimental_useSidebarThreadSplit");
-    return useMemo(
-      () => ({
+    return useMemo(() => {
+      const panes =
+        env.sidebarSplitLayout?.panes.map((pane) => ({
+          paneId: pane.paneId,
+          rect: pane.rect,
+          isMe: pane.threadId === threadId,
+          isFocused: pane.isFocused,
+        })) ?? [];
+      return {
         splitProps: {
           onPointerDown: () => {
             env.sidebarActionCalls.push({ method: "open", threadId });
           },
         },
         isAvailable: true,
-        layout: null,
-      }),
-      [env, threadId],
-    );
+        layout: panes.some((pane) => pane.isMe) ? { panes } : null,
+      };
+    }, [env, threadId]);
   },
   useSidebarThreadDraft(threadId): PluginSidebarThreadDraftState {
     const env = useSlotEnv("useSidebarThreadDraft");
@@ -1780,6 +2305,11 @@ const testPluginSdkApp = {
   },
   ThreadTitle: TestThreadTitle,
   experimental_ThreadStatusGlyph: TestThreadStatusGlyph,
+  experimental_resolveThreadStatus,
+  experimental_parseMcpElicitation: parseMcpElicitation,
+  experimental_validateMcpFormContent: validateMcpFormContent,
+  experimental_threadDisplayTitle,
+  experimental_ThreadRowMetadata: TestThreadRowMetadata,
   useEnvironmentProviders(): PluginEnvironmentProvidersState {
     return useSlotEnv("useEnvironmentProviders").environmentProviders;
   },
@@ -1863,9 +2393,14 @@ export function installTestPluginRuntime(): void {
 // ---------------------------------------------------------------------------
 
 export interface CapturedPluginApp {
+  /** `app.commands.register` registrations, after the host's validation. */
+  commands: PluginCommandRegistration[];
+  /** `app.composer.experimental_registerCommand` registrations, after the host's validation. */
+  composerCommands: ExperimentalComposerCommandRegistration[];
   homepageSections: PluginHomepageSectionRegistration[];
   settingsSections: PluginSettingsSectionRegistration[];
   appOverlays: ExperimentalAppOverlayRegistration[];
+  setupGuideSections: InternalDoNotUseSetupGuideSectionRegistration[];
   navPanels: import("../internal/plugin-app-registration-collector.js").LegacyNavPanelRegistration[];
   tabs: ExperimentalTabRegistration[];
   threadPanelActions: import("../internal/plugin-app-registration-collector.js").LegacyThreadPanelActionRegistration[];
@@ -1876,10 +2411,19 @@ export interface CapturedPluginApp {
   experimentalSidebarFooterItems: CollectedExperimentalSidebarFooterItem[];
   threadLists: PluginThreadListRegistration[];
   experimentalSidebarNavigations: ExperimentalSidebarNavigationRegistration[];
-  threadHeaderActions: PluginThreadHeaderActionRegistration[];
+  threadHeaderActions: import("../internal/plugin-app-registration-collector.js").LegacyThreadHeaderActionRegistration[];
+  /** `app.slots.experimental_threadContextItem` registrations, after the host's validation: an absent part is null, and `card` carries its `kind`. */
+  threadContextItems: import("../internal/plugin-app-registration-collector.js").CollectedThreadContextItemRegistration[];
   threadContextSegments: ExperimentalThreadContextSegmentRegistration[];
   threadInfoRows: ExperimentalThreadInfoRowRegistration[];
+  threadRowMetadata: ExperimentalThreadRowMetadataRegistration<unknown>[];
   threadInfoSections: ExperimentalThreadInfoSectionRegistration[];
+  threadHeaderRows: ExperimentalThreadHeaderRowRegistration[];
+  threadHeaderTitles: ExperimentalThreadHeaderTitleRegistration[];
+  threadRails: ExperimentalThreadRailRegistration[];
+  threadRailOutlines: ExperimentalThreadRailOutlineRegistration[];
+  threadContextCardRows: ExperimentalThreadContextCardRowRegistration[];
+  threadContextCardSections: import("../internal/plugin-app-registration-collector.js").CollectedThreadContextCardSectionRegistration[];
   threadActions: PluginThreadActionRegistration<unknown>[];
   browserToolbarActions: ExperimentalPluginBrowserToolbarActionRegistration[];
   fileOpeners: PluginFileOpenerRegistration[];
@@ -1888,7 +2432,8 @@ export interface CapturedPluginApp {
   composers: ExperimentalComposerRegistration[];
   messageDirectives: PluginMessageDirectiveRegistration[];
   codeFenceRenderers: ExperimentalCodeFenceRendererRegistration[];
-  messageActions: PluginMessageActionRegistration[];
+  messageActions: PluginMessageActionRegistration<unknown>[];
+  messageMetadata: ExperimentalMessageMetadataRegistration[];
   providerIcons: CollectedPluginProviderIconRegistration[];
   icons: ExperimentalIconRegistration[];
   timelineRenderers: PluginTimelineRendererRegistration[];
@@ -1904,16 +2449,27 @@ export type PluginAppSource =
   | PluginAppModule
   | (() => Promise<PluginAppDefinition | PluginAppModule>);
 
+export interface LoadPluginAppOptions {
+  /**
+   * Answer for `experimental_hasServers()` while the app definition runs.
+   * Omitted → false, as in a web browser.
+   */
+  hasServers?: boolean;
+}
+
 /**
  * Install the test runtime, resolve the plugin app definition, and capture
  * its slot registrations. Pass the imported module, its default export, or a
- * thunk (`() => import("../app.tsx")`).
+ * thunk (`() => import("../app.tsx")`). Waits for the chunks its
+ * `experimental_lazy` components start loading, so slots render loaded.
  */
 export async function loadPluginApp(
   source: PluginAppSource,
+  options: LoadPluginAppOptions = {},
 ): Promise<CapturedPluginApp> {
   installTestPluginRuntime();
   const resolved = typeof source === "function" ? await source() : source;
+  await Promise.allSettled(startedTestLazyLoads.splice(0));
   const definition = isPluginAppDefinition(resolved)
     ? resolved
     : (resolved as PluginAppModule).default;
@@ -1922,7 +2478,37 @@ export async function loadPluginApp(
       "the bundle's default export is not definePluginApp(...) from @get-bb/plugin-sdk/app",
     );
   }
-  return collectPluginAppRegistrations(definition);
+  loadingWithServers = options.hasServers ?? false;
+  try {
+    const collected = collectPluginAppRegistrations(definition);
+    return {
+      ...collected,
+      ...capturedCommands(collected.commandPaletteActions),
+    };
+  } finally {
+    loadingWithServers = false;
+  }
+}
+
+function capturedCommands(
+  collected: readonly CollectedPluginCommandRegistration[],
+): Pick<CapturedPluginApp, "commands" | "composerCommands"> {
+  const commands: PluginCommandRegistration[] = [];
+  const composerCommands: ExperimentalComposerCommandRegistration[] = [];
+  for (const command of collected) {
+    const shortcut =
+      command.defaultShortcut === null
+        ? {}
+        : { defaultShortcut: command.defaultShortcut };
+    if (command.target === "app") {
+      const { target: _target, defaultShortcut: _shortcut, ...rest } = command;
+      commands.push({ ...rest, ...shortcut });
+    } else {
+      const { target: _target, defaultShortcut: _shortcut, ...rest } = command;
+      composerCommands.push({ ...rest, ...shortcut });
+    }
+  }
+  return { commands, composerCommands };
 }
 
 export interface ContentScriptTestMountOptions {
@@ -1957,6 +2543,8 @@ export interface MountedPluginContentScripts {
     getThreadRowStatus(threadId: string): PluginComposerThreadRowStatus | null;
     /** Every `experimental_copyToClipboard()` write, in order. */
     readonly experimental_clipboardWrites: readonly ExperimentalClipboardContent[];
+    /** Every `experimental_showErrorToast()` call, in order. */
+    readonly experimental_errorToasts: readonly TestErrorToast[];
   };
   lifecycle: {
     /** Abort, then run returned cleanup functions once in reverse order. */
@@ -1984,6 +2572,7 @@ export async function mountPluginContentScripts(
   const experimental_clipboardWrites = captureClipboardWrites(
     options.experimental_copyToClipboard,
   );
+  const experimental_errorToasts = captureErrorToasts();
   let disposed = false;
   const setThreadRowStatus = (threadId: unknown, status: unknown): void => {
     if (controller.signal.aborted) return;
@@ -2070,6 +2659,7 @@ export async function mountPluginContentScripts(
         return status === undefined ? null : { ...status };
       },
       experimental_clipboardWrites,
+      experimental_errorToasts,
     },
     lifecycle: { dispose },
   };
@@ -2100,8 +2690,12 @@ export interface RenderSlotOptions<
   experimental_rpcContract?: NoInfer<Contract>;
   /** `useSettings()` values; omitted → `{ values: undefined, isLoading: false }`. */
   settings?: Record<string, string | number | boolean>;
-  /** `useBbContext()` selection; both default to null. */
-  context?: { projectId?: string | null; threadId?: string | null };
+  /** `useBbContext()` selection; each defaults to null. */
+  context?: {
+    projectId?: string | null;
+    threadId?: string | null;
+    experimental_pluginPanel?: ExperimentalPluginPanelPage | null;
+  };
   /** `experimental_usePluginId()` value; defaults to `test-plugin`. */
   pluginId?: string;
   /** Initial `useRealtimeConnectionState()` value; defaults to `connected`. */
@@ -2111,6 +2705,11 @@ export interface RenderSlotOptions<
     text?: string;
     /** Mention pills already in `text`, with ranges into it. */
     mentions?: readonly ComposerMention[];
+    /**
+     * Omitted → a `thread` scope for `context.threadId` (project
+     * `context.projectId` or `project-test`, no environment), otherwise a
+     * `new-thread` scope for `context.projectId`.
+     */
     scope?: PluginComposerScope;
     attachmentCount?: number;
     attachments?: readonly ComposerAttachment[];
@@ -2157,6 +2756,41 @@ export interface RenderSlotOptions<
    */
   sidebarDraftThreadIds?: readonly string[];
   /**
+   * What `experimental_useThread(id)` reports per thread id. Omitted ids
+   * report `notFound`.
+   */
+  threads?: Readonly<Record<string, ExperimentalThreadState>>;
+  /**
+   * What `experimental_useConversationOutline(id, role)` reports per thread
+   * id and role, always `ready`; with `enabled: false` it reports `loading`
+   * and no items. Omitted → no items.
+   */
+  conversationOutlines?: Readonly<Record<string, TestConversationOutlines>>;
+  /** What `experimental_useTimelineViewport()` reports. Omitted → null. */
+  timelineViewport?: ExperimentalTimelineViewport;
+  /**
+   * What `experimental_useEnvironment(id)` reports per environment id.
+   * Omitted ids report `notFound`.
+   */
+  environments?: Readonly<Record<string, ExperimentalEnvironmentState>>;
+  /**
+   * What `experimental_useThreadStorageFiles(threadId)` reports per thread
+   * id. Omitted ids, and calls with `{ enabled: false }`, stay `loading`.
+   */
+  threadStorageFiles?: Readonly<
+    Record<string, ExperimentalThreadStorageFilesState>
+  >;
+  /** Experiment keys `experimental_useExperiment()` reports as on. Omitted → none. */
+  experiments?: readonly string[];
+  /**
+   * What `experimental_useThreadExtensionState(threadId, kind)` reports,
+   * keyed by thread id and then by the kind's local name. Omitted → null for
+   * every thread and kind.
+   */
+  threadExtensionStates?: Readonly<
+    Record<string, Readonly<Record<string, unknown>>>
+  >;
+  /**
    * Row statuses `useSidebarThreadRowStatus()` reports, keyed by thread id.
    * Omitted → every thread reports null.
    */
@@ -2192,6 +2826,11 @@ export interface RenderSlotOptions<
    */
   threadActions?: TestThreadActionsResolver;
   /**
+   * What `experimental_ThreadActionsContextMenu` lists for an
+   * `experimental_bulkThreads`, in menu order. Omitted → an empty list.
+   */
+  threadBulkActions?: TestThreadBulkActionsResolver;
+  /**
    * What `experimental_useThreadActionRegistrations()` reports. Omitted → an
    * empty list.
    */
@@ -2207,28 +2846,63 @@ export interface RenderSlotOptions<
    * in `inspection.sdkCalls`; a call to a method you did not provide throws.
    */
   sdk?: PluginSdkTestFakes;
-  /** Host acceptance for `useBbNavigate().openThreadPanel`. */
-  openThreadPanel?: (
-    options: Parameters<BbNavigate["openThreadPanel"]>[0],
-  ) => boolean;
   /** Host acceptance for URL intents from the hook or `UrlLink`. */
   openUrl?: (url: string) => boolean;
   /** Host acceptance for preview intents from the hook or file link. */
-  openFilePreview?: (options: ExperimentalFileOpenOptions) => boolean;
+  openFilePreview?: (options: ExperimentalFilePreviewOptions) => boolean;
   /** Host acceptance for preferred-external file intents. */
   openFileExternally?: (options: ExperimentalFileOpenOptions) => boolean;
+  /**
+   * Answer for `experimental_useCanOpenFileExternally(target)`. Omitted →
+   * false for every target.
+   */
+  canOpenFileExternally?: (target: ExperimentalLiveFileTarget) => boolean;
+  /**
+   * The loaded file `experimental_FilePreview` hands its `renderPreview` for a
+   * target. Omitted or null → the stand-in draws no Preview body.
+   */
+  filePreview?: (
+    target: ExperimentalLiveFileTarget,
+  ) => ExperimentalFilePreviewFile | null;
+  /**
+   * Answer for `experimental_useTabVisible()`. Omitted → true, as for a tab
+   * that is selected in an open panel.
+   */
+  tabVisible?: boolean;
+  /**
+   * Answer for `experimental_useServers()`. Omitted → null, as in a web
+   * browser. Pass `{ status, servers, switchTo, addServer, accountSignIn }` to
+   * act as bb Desktop or the mobile app.
+   */
+  servers?: ExperimentalServers | null;
   /** Host acceptance for `useBbNavigate().experimental_openTerminal`. */
   openTerminal?: (
     options: Parameters<BbNavigate["experimental_openTerminal"]>[0],
   ) => boolean;
-  /** Host acceptance for an owner-scoped fixed-tab selection. */
-  experimental_openFixedTab?: (call: ExperimentalFixedTabOpenCall) => boolean;
-  experimental_openTab?: (
-    call: import("@get-bb/plugin-sdk").ExperimentalTabOpenOptions,
-  ) => boolean;
-  /** Initial session target visible to `experimental_useFixedTabTarget`. */
+  /**
+   * Host acceptance for `experimental_useAppPanel()` calls, one handler per
+   * method; an omitted method declines. An accepted `openTab` of a fixed tab
+   * with a `target` makes that target visible to `experimental_useFixedTabTarget`.
+   */
+  experimental_panel?: Partial<ExperimentalPanelController>;
+  /**
+   * What `experimental_usePanelTabs()` reports. Omitted → a closed panel with
+   * no tabs.
+   */
+  experimental_panelTabs?: ExperimentalPanelTabs;
+  /**
+   * What `experimental_useCommandShortcut(id)` returns, by this plugin's
+   * command id. An omitted id → null, as for an unbound command.
+   */
+  experimental_commandShortcuts?: Readonly<
+    Record<string, ExperimentalShortcutPresentation>
+  >;
+  /**
+   * Initial session target visible to `experimental_useFixedTabTarget`.
+   * Omit `panelId` for a thread fixed tab.
+   */
   experimental_fixedTabTarget?: {
-    panelId: string;
+    panelId?: string;
     tabId: string;
     target: JsonValue;
   };
@@ -2237,13 +2911,19 @@ export interface RenderSlotOptions<
 /** Host-originated inputs a slot test can drive deterministically. */
 export interface RenderedSlotBehaviorDrivers {
   /**
-   * Push a realtime event to `useRealtime(channel, …)` subscribers, wrapped
-   * in act. The payload is JSON-round-tripped like `bb.realtime.publish`.
+   * Invalidate the plugin's cached `useRpc` reads carrying any of `tags`, as a
+   * backend `bb.rpc.experimental_invalidate` does, wrapped in act. `null`
+   * invalidates every read, like `experimental_invalidateAll`. `pluginId`
+   * defaults to the rendered plugin.
    */
   experimental_invalidateRpc(
     tags: readonly string[] | null,
     pluginId?: string,
   ): Promise<void>;
+  /**
+   * Push a realtime event to `useRealtime(channel, …)` subscribers, wrapped
+   * in act. The payload is JSON-round-tripped like `bb.realtime.publish`.
+   */
   emitRealtime(channel: string, payload: unknown): Promise<void>;
   /** Drive the lifecycle of the same connection used by realtime events. */
   setRealtimeConnectionState(
@@ -2263,9 +2943,8 @@ export interface RenderedSlotInspectionState {
   readonly rpcCalls: RpcCall[];
   /** Every `useBbNavigate()` call, in order. */
   readonly navigateCalls: NavigateCall[];
-  /** Every validated `experimental_useAppPanel().openFixedTab` call. */
-  readonly experimental_fixedTabOpenCalls: ExperimentalFixedTabOpenCall[];
-  readonly experimental_tabOpenCalls: import("@get-bb/plugin-sdk").ExperimentalTabOpenOptions[];
+  /** Every `experimental_useAppPanel()` call, in order. */
+  readonly experimental_panelCalls: ExperimentalPanelCall[];
   /** @internal Every `experimental_useSidebarThreadActions()` call, in order; kept for plugins built against older SDKs. */
   readonly sidebarActionCalls: SidebarActionCall[];
   /**
@@ -2278,10 +2957,14 @@ export interface RenderedSlotInspectionState {
    * call, in order.
    */
   readonly experimental_environmentArchiveCalls: string[];
+  /** Every `experimental_useThreadRequests()` call, in order. */
+  readonly experimental_threadRequestCalls: ExperimentalThreadRequestCall[];
   /** Every `useSdk()` call, in order, as `"<area>.<method>"`. */
   readonly sdkCalls: SdkCall[];
   /** Every `experimental_copyToClipboard()` write, in order. */
   readonly experimental_clipboardWrites: ExperimentalClipboardContent[];
+  /** Every `experimental_showErrorToast()` call, in order. */
+  readonly experimental_errorToasts: TestErrorToast[];
   /** Everything written through `useComposer()`. */
   readonly composer: ComposerLog;
 }
@@ -2435,14 +3118,16 @@ export function renderSlot<
   };
 
   const navigateCalls: NavigateCall[] = [];
-  const experimental_fixedTabOpenCalls: ExperimentalFixedTabOpenCall[] = [];
-  const experimental_tabOpenCalls: import("@get-bb/plugin-sdk").ExperimentalTabOpenOptions[] =
-    [];
+  const retired: RetiredRenderSlotOptions =
+    options as RenderSlotOptions<Contract> & RetiredRenderSlotOptions;
+  const experimental_panelCalls: ExperimentalPanelCall[] = [];
+  const experimental_fixedTabOpenCalls: RetiredFixedTabOpenCall[] = [];
+  const experimental_tabOpenCalls: RetiredTabOpenOptions[] = [];
   let fixedTabTargetSnapshot =
     options.experimental_fixedTabTarget === undefined
       ? null
       : {
-          panelId: options.experimental_fixedTabTarget.panelId,
+          panelId: options.experimental_fixedTabTarget.panelId ?? null,
           sequence: 1,
           tabId: options.experimental_fixedTabTarget.tabId,
           target: strictJsonRoundTrip(
@@ -2463,69 +3148,141 @@ export function renderSlot<
       for (const listener of fixedTabTargetListeners) listener();
     },
   };
-  function captureFixedTabOpen(
-    surface: ExperimentalFixedTabOpenCall["surface"],
-    panelId: string | undefined,
-    tabId: string,
-    target: JsonValue | undefined,
-  ): boolean {
-    const call: ExperimentalFixedTabOpenCall = {
-      surface: surface,
-      ...(panelId === undefined ? {} : { panelId: panelId }),
-      tabId: tabId,
-      ...(target === undefined ? {} : { target }),
+  function openTabWithRetiredHosts(tabOptions: ExperimentalOpenTabOptions) {
+    if (retired.experimental_openTab !== undefined)
+      return retired.experimental_openTab({
+        surface: { kind: "current" },
+        ...tabOptions,
+      });
+    if (tabOptions.tab.availability === "action") {
+      navigateCalls.push({
+        method: "openThreadPanel",
+        options: {
+          actionId: tabOptions.tab.id,
+          ...(tabOptions.title === undefined
+            ? {}
+            : { title: tabOptions.title }),
+          ...(tabOptions.params === undefined
+            ? {}
+            : { params: tabOptions.params }),
+        },
+      } as unknown as NavigateCall);
+      return (
+        retired.openThreadPanel?.({
+          actionId: tabOptions.tab.id,
+          ...(tabOptions.title === undefined
+            ? {}
+            : { title: tabOptions.title }),
+          ...(tabOptions.params === undefined
+            ? {}
+            : { params: tabOptions.params }),
+        }) ?? false
+      );
+    }
+    const call: RetiredFixedTabOpenCall = {
+      surface: { kind: "current" },
+      ...(tabOptions.tab.context.kind === "nav-panel"
+        ? { panelId: tabOptions.tab.context.panelId }
+        : {}),
+      tabId: tabOptions.tab.id,
+      ...(tabOptions.target === undefined ? {} : { target: tabOptions.target }),
     };
     experimental_fixedTabOpenCalls.push(call);
-    const accepted = options.experimental_openFixedTab?.(call) ?? false;
-    if (accepted && target !== undefined && panelId !== undefined) {
-      fixedTabTargetSnapshot = {
-        panelId: panelId,
-        sequence: (fixedTabTargetSnapshot?.sequence ?? 0) + 1,
-        tabId: tabId,
-        target,
-      };
-      for (const listener of fixedTabTargetListeners) listener();
-    }
-    return accepted;
+    return retired.experimental_openFixedTab?.(call) ?? false;
   }
-  const appPanel: ExperimentalAppPanel = {
+  function jsonTabOptions(
+    tabOptions: ExperimentalOpenTabOptions,
+  ): ExperimentalOpenTabOptions | null {
+    try {
+      if (tabOptions.tab.availability === "fixed")
+        return tabOptions.target === undefined
+          ? { tab: tabOptions.tab }
+          : {
+              tab: tabOptions.tab,
+              target: strictJsonRoundTrip(tabOptions.target, "tab target"),
+            };
+      return {
+        tab: tabOptions.tab,
+        ...(tabOptions.title === undefined ? {} : { title: tabOptions.title }),
+        ...(tabOptions.params === undefined
+          ? {}
+          : { params: strictJsonRoundTrip(tabOptions.params, "tab params") }),
+      };
+    } catch {
+      return null;
+    }
+  }
+  const panelController: ExperimentalPanelController = {
+    openTab(tabOptions) {
+      experimental_panelCalls.push({ method: "openTab", options: tabOptions });
+      const json = jsonTabOptions(tabOptions);
+      if (json === null) return false;
+      const accepted =
+        options.experimental_panel?.openTab?.(json) ??
+        openTabWithRetiredHosts(json);
+      if (
+        accepted &&
+        json.tab.availability === "fixed" &&
+        json.target !== undefined
+      ) {
+        fixedTabTargetSnapshot = {
+          panelId:
+            json.tab.context.kind === "nav-panel"
+              ? json.tab.context.panelId
+              : null,
+          sequence: (fixedTabTargetSnapshot?.sequence ?? 0) + 1,
+          tabId: json.tab.id,
+          target: json.target,
+        };
+        for (const listener of fixedTabTargetListeners) listener();
+      }
+      return accepted;
+    },
+    toggleTab(tabOptions) {
+      experimental_panelCalls.push({
+        method: "toggleTab",
+        options: tabOptions,
+      });
+      const json = jsonTabOptions(tabOptions);
+      if (json === null) return false;
+      return options.experimental_panel?.toggleTab?.(json) ?? false;
+    },
+    getTabs() {
+      return (
+        options.experimental_panel?.getTabs?.() ??
+        options.experimental_panelTabs ??
+        NO_PANEL_TABS
+      );
+    },
+    selectTab(key) {
+      experimental_panelCalls.push({ method: "selectTab", key });
+      return options.experimental_panel?.selectTab?.(key) ?? false;
+    },
+    closeTab(key) {
+      experimental_panelCalls.push({ method: "closeTab", key });
+      return options.experimental_panel?.closeTab?.(key) ?? false;
+    },
+    close() {
+      experimental_panelCalls.push({ method: "close" });
+      return options.experimental_panel?.close?.() ?? false;
+    },
+  };
+  const appPanel: ExperimentalPanelController & {
+    experimental_openTab(tabOptions: RetiredTabOpenOptions): boolean;
+    openFixedTab(panelOptions: {
+      surface: { kind: "current" };
+      tab: {
+        id: string;
+        panelId?: string;
+        experimental_target?: { validate(value: JsonValue): boolean };
+      };
+      target?: JsonValue;
+    }): boolean;
+  } = {
+    ...panelController,
     experimental_openTab(tabOptions) {
       experimental_tabOpenCalls.push(tabOptions);
-      if (options.experimental_openTab !== undefined)
-        return options.experimental_openTab(tabOptions);
-      if (tabOptions.tab.availability === "action") {
-        try {
-          const params =
-            tabOptions.params === undefined
-              ? undefined
-              : strictJsonRoundTrip(tabOptions.params, "tab params");
-          return navigate.openThreadPanel({
-            actionId: tabOptions.tab.id,
-            ...(tabOptions.title === undefined
-              ? {}
-              : { title: tabOptions.title }),
-            ...(params === undefined ? {} : { params }),
-          });
-        } catch {
-          return false;
-        }
-      }
-      try {
-        const target =
-          tabOptions.target === undefined
-            ? undefined
-            : strictJsonRoundTrip(tabOptions.target, "tab target");
-        return captureFixedTabOpen(
-          tabOptions.surface,
-          tabOptions.tab.context.kind === "nav-panel"
-            ? tabOptions.tab.context.panelId
-            : undefined,
-          tabOptions.tab.id,
-          target,
-        );
-      } catch {
-        return false;
-      }
+      return panelController.openTab(tabOptions);
     },
     openFixedTab(panelOptions) {
       let target: JsonValue | undefined;
@@ -2547,22 +3304,16 @@ export function renderSlot<
           return false;
         }
       }
-      if (panelOptions.tab.panelId === undefined) {
-        if (target !== undefined) return false;
-        return appPanel.experimental_openTab({
-          surface: panelOptions.surface,
-          tab: {
-            id: panelOptions.tab.id,
-            context: { kind: "thread" },
-            availability: "fixed",
-          },
-        });
-      }
+      if (panelOptions.tab.panelId === undefined && target !== undefined)
+        return false;
       return appPanel.experimental_openTab({
         surface: panelOptions.surface,
         tab: {
           id: panelOptions.tab.id,
-          context: { kind: "nav-panel", panelId: panelOptions.tab.panelId },
+          context:
+            panelOptions.tab.panelId === undefined
+              ? { kind: "thread" }
+              : { kind: "nav-panel", panelId: panelOptions.tab.panelId },
           availability: "fixed",
         },
         ...(target === undefined ? {} : { target }),
@@ -2616,9 +3367,19 @@ export function renderSlot<
     },
   };
   const environmentArchiveCalls: string[] = [];
+  const threadRequestCalls: ExperimentalThreadRequestCall[] = [];
   const sidebarDraftThreadIds: ReadonlySet<string> = new Set(
     options.sidebarDraftThreadIds ?? [],
   );
+  const threadStates: ReadonlyMap<string, ExperimentalThreadState> = new Map(
+    Object.entries(options.threads ?? {}),
+  );
+  const environmentStates: ReadonlyMap<string, ExperimentalEnvironmentState> =
+    new Map(Object.entries(options.environments ?? {}));
+  const threadStorageFiles: ReadonlyMap<
+    string,
+    ExperimentalThreadStorageFilesState
+  > = new Map(Object.entries(options.threadStorageFiles ?? {}));
   const sidebarRowStatuses = new Map(
     Object.entries(options.sidebarRowStatuses ?? {}),
   );
@@ -2652,6 +3413,7 @@ export function renderSlot<
   const experimental_clipboardWrites = captureClipboardWrites(
     options.experimental_copyToClipboard,
   );
+  const experimental_errorToasts = captureErrorToasts();
   const sidebarActions: PluginSidebarThreadActions = {
     open(threadId, openOptions) {
       sidebarActionCalls.push({
@@ -2688,8 +3450,11 @@ export function renderSlot<
       sidebarActionCalls.push({ method: "requestDelete", threadId });
     },
   };
-  const navigate: BbNavigate = {
+  const navigate: BbNavigate & {
+    openThreadPanel(options: RetiredActionTabOpenOptions): boolean;
+  } = {
     toThread(threadId, threadOptions) {
+      assertTestMessageSeq(threadOptions?.messageSeq);
       navigateCalls.push({
         method: "toThread",
         threadId,
@@ -2713,11 +3478,19 @@ export function renderSlot<
       });
     },
     openThreadPanel(panelOptions) {
-      navigateCalls.push({
-        method: "openThreadPanel",
-        options: panelOptions,
+      return panelController.openTab({
+        tab: {
+          id: panelOptions.actionId,
+          context: { kind: "thread" },
+          availability: "action",
+        },
+        ...(panelOptions.title === undefined
+          ? {}
+          : { title: panelOptions.title }),
+        ...(panelOptions.params === undefined
+          ? {}
+          : { params: panelOptions.params }),
       });
-      return options.openThreadPanel?.(panelOptions) ?? false;
     },
     openUrl(url) {
       navigateCalls.push({ method: "openUrl", url });
@@ -2744,6 +3517,19 @@ export function renderSlot<
       });
       return options.openTerminal?.(terminalOptions) ?? false;
     },
+    experimental_toSettings(target) {
+      assertTestSettingsTarget(target);
+      navigateCalls.push({
+        method: "experimental_toSettings",
+        ...(target !== undefined ? { target } : {}),
+      });
+    },
+    experimental_threadHref(threadId, hrefOptions) {
+      return testThreadHref(threadId, hrefOptions);
+    },
+    experimental_settingsHref(target) {
+      return testSettingsHref(target, options.pluginId ?? "test-plugin");
+    },
   };
 
   const projectId = options.context?.projectId ?? null;
@@ -2751,7 +3537,12 @@ export function renderSlot<
   let composerScope: PluginComposerScope =
     options.composer?.scope ??
     (threadId !== null
-      ? { kind: "thread", threadId }
+      ? {
+          kind: "thread",
+          threadId,
+          projectId: projectId ?? "project-test",
+          environmentId: null,
+        }
       : { kind: "new-thread", projectId });
   let composerSelection: ComposerSelection | null =
     composerScope.kind === "queued-message"
@@ -3022,17 +3813,26 @@ export function renderSlot<
     realtimeHandlers,
     realtimeConnection,
     settingsState: { values: options.settings, isLoading: false },
-    bbContext: { projectId, threadId },
+    bbContext: {
+      projectId,
+      threadId,
+      experimental_pluginPanel:
+        options.context?.experimental_pluginPanel ?? null,
+    },
     pluginId: options.pluginId ?? "test-plugin",
     questionFormHost: {
+      density: "default",
+      promptShownAbove: null,
       shortcuts: new Map(),
+      actionShortcuts: new Map(),
       registerChoiceHandler: () => () => {},
+      registerActionHandler: () => () => {},
     },
     navigate,
     navigateCalls,
     appPanel,
-    experimental_fixedTabOpenCalls,
-    experimental_tabOpenCalls,
+    panelTabs: options.experimental_panelTabs ?? NO_PANEL_TABS,
+    commandShortcuts: options.experimental_commandShortcuts ?? {},
     fixedTabTarget,
     composer,
     composerLog,
@@ -3042,10 +3842,19 @@ export function renderSlot<
     sidebarNavigation,
     sidebarNavigationCalls,
     environmentArchiveCalls,
+    threadRequestCalls,
     threadActions: options.threadActions ?? NO_THREAD_ACTIONS,
+    threadBulkActions: options.threadBulkActions ?? NO_THREAD_BULK_ACTIONS,
     threadActionRegistrations:
       options.threadActionRegistrations ?? NO_THREAD_ACTION_REGISTRATIONS,
     sidebarDraftThreadIds,
+    threadStates,
+    conversationOutlines: options.conversationOutlines ?? {},
+    timelineViewport: options.timelineViewport ?? null,
+    environmentStates,
+    threadStorageFiles,
+    experiments: new Set(options.experiments ?? []),
+    threadExtensionStates: options.threadExtensionStates ?? {},
     sidebarRowStatuses,
     sidebarShortcuts,
     sidebarSplitLayout: options.sidebarSplitLayout ?? null,
@@ -3055,6 +3864,10 @@ export function renderSlot<
     sdkCalls,
     providers,
     codeTheme,
+    canOpenFileExternally: options.canOpenFileExternally ?? (() => false),
+    filePreview: options.filePreview ?? (() => null),
+    tabVisible: options.tabVisible ?? true,
+    servers: options.servers ?? null,
     branchesState: {
       branches: options.branchesState?.branches ?? [],
       remoteBranches: options.branchesState?.remoteBranches ?? [],
@@ -3156,6 +3969,10 @@ export function renderSlot<
     result.unmount();
   };
 
+  const retiredLogs = {
+    experimental_fixedTabOpenCalls,
+    experimental_tabOpenCalls,
+  };
   return {
     ...result,
     rerender: rerenderSlot,
@@ -3167,13 +3984,15 @@ export function renderSlot<
     setComposerText,
     setComposerScope,
     navigateCalls,
-    experimental_fixedTabOpenCalls,
-    experimental_tabOpenCalls,
+    experimental_panelCalls,
+    ...retiredLogs,
     sidebarActionCalls,
     sidebarNavigationCalls,
     experimental_environmentArchiveCalls: environmentArchiveCalls,
+    experimental_threadRequestCalls: threadRequestCalls,
     sdkCalls,
     experimental_clipboardWrites,
+    experimental_errorToasts,
     composer: composerLog,
     behavior: {
       experimental_invalidateRpc,
@@ -3188,13 +4007,15 @@ export function renderSlot<
       },
       rpcCalls,
       navigateCalls,
-      experimental_fixedTabOpenCalls,
-      experimental_tabOpenCalls,
+      experimental_panelCalls,
+      ...retiredLogs,
       sidebarActionCalls,
       sidebarNavigationCalls,
       experimental_environmentArchiveCalls: environmentArchiveCalls,
+      experimental_threadRequestCalls: threadRequestCalls,
       sdkCalls,
       experimental_clipboardWrites,
+      experimental_errorToasts,
       composer: composerLog,
     },
     get experimental_pageTitle() {

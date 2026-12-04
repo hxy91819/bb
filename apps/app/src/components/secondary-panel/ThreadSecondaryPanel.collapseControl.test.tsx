@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
 
-import { ThreadDiffFixedTabContent } from "./git-diff/thread-diff-registration";
-
-import { ThreadInfoFixedTabContent } from "@/components/secondary-panel/thread-info-registration";
 import {
   cleanup,
   fireEvent,
@@ -25,6 +22,7 @@ import {
   createPluginPageFixedPanelTab,
   createThreadInfoFixedPanelTab,
   createWorkspaceFilePreviewFixedPanelTab,
+  getFixedPanelTabsStateStorageKey,
   type SecondaryFileFixedPanelTab,
 } from "@/lib/fixed-panel-tabs-state";
 import {
@@ -65,7 +63,7 @@ const infoFixedTabDescriptor = {
   ariaLabel: "Show thread info panel",
   label: "Info",
   contentFillsRegion: true,
-  renderContent: () => <ThreadInfoFixedTabContent />,
+  renderContent: () => <div>Thread metadata</div>,
   leadingVisual: null,
   onSelect: noop,
   tab: infoFixedTab,
@@ -75,7 +73,7 @@ const diffFixedTabDescriptor = {
   ariaLabel: "Show diff panel",
   label: "Diff",
   contentFillsRegion: true,
-  renderContent: () => <ThreadDiffFixedTabContent />,
+  renderContent: () => null,
   leadingVisual: null,
   onSelect: noop,
   tab: diffFixedTab,
@@ -117,11 +115,9 @@ function renderPanel(args: {
         <PanelGroup direction="horizontal">
           <ThreadSecondaryPanel
             activeTab={createThreadInfoFixedPanelTab()}
-            canUseGitUi={false}
             fixedTabs={infoFixedTabs}
             tabs={[]}
             isOpen
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onTabReorder={noop}
@@ -154,6 +150,10 @@ function renderFixedTabSplit(ready = true) {
     sidebarSplitStorageKey(panelStateId),
     serializeSidebarSplitState(split),
   );
+  window.localStorage.setItem(
+    getFixedPanelTabsStateStorageKey({ threadId: panelStateId }),
+    JSON.stringify({ lastUsedAt: Date.now() }),
+  );
 
   const content = (areFixedTabsReady: boolean) => (
     <Wrapper>
@@ -162,7 +162,6 @@ function renderFixedTabSplit(ready = true) {
           <PanelGroup direction="horizontal">
             <ThreadSecondaryPanel
               activeTab={diffFixedTab}
-              canUseGitUi
               areFixedTabsReady={areFixedTabsReady}
               fixedTabs={
                 areFixedTabsReady ? infoAndDiffFixedTabs : infoFixedTabs
@@ -170,7 +169,6 @@ function renderFixedTabSplit(ready = true) {
               tabs={[]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={<div>Thread metadata</div>}
               onClose={noop}
               onCollapse={noop}
               onTabReorder={noop}
@@ -203,12 +201,10 @@ describe("ThreadSecondaryPanel unavailable content", () => {
               </Panel>
               <ThreadSecondaryPanel
                 activeTab={null}
-                canUseGitUi={false}
                 fixedTabs={[]}
                 tabs={[]}
                 isConversationCollapsed={false}
                 isOpen={isOpen}
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onTabReorder={noop}
@@ -265,7 +261,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
         <TooltipProvider>
           <ThreadSecondaryPanel
             activeTab={null}
-            canUseGitUi={false}
             fixedTabs={[]}
             tabs={[
               createTestRenderableTab(fallbackTab, () => (
@@ -274,7 +269,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
             ]}
             isConversationCollapsed={false}
             isOpen
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onTabReorder={noop}
@@ -303,7 +297,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
         <TooltipProvider>
           <ThreadSecondaryPanel
             activeTab={fixedTab}
-            canUseGitUi={false}
             fixedTabs={[
               {
                 ariaLabel: "Show plugin docs",
@@ -321,7 +314,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
             tabs={[]}
             isConversationCollapsed={false}
             isOpen
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onTabReorder={noop}
@@ -378,7 +370,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
             <PanelGroup direction="horizontal">
               <ThreadSecondaryPanel
                 activeTab={activityTab}
-                canUseGitUi={false}
                 fixedTabs={[
                   {
                     ariaLabel: "Show plugin docs",
@@ -401,7 +392,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
                 ]}
                 isConversationCollapsed={false}
                 isOpen
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onTabReorder={noop}
@@ -471,11 +461,9 @@ describe("ThreadSecondaryPanel compact file content", () => {
             <PanelGroup direction="horizontal">
               <ThreadSecondaryPanel
                 activeTab={secondTab}
-                canUseGitUi={false}
                 fixedTabs={[]}
                 isConversationCollapsed={false}
                 isOpen
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onOpenNewTab={noop}
@@ -537,7 +525,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
         <TooltipProvider>
           <ThreadSecondaryPanel
             activeTab={activeTab}
-            canUseGitUi={false}
             fixedTabs={[]}
             tabs={[
               createTestRenderableTab(activeTab, () => (
@@ -546,7 +533,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
             ]}
             isConversationCollapsed={false}
             isOpen={isOpen}
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onTabReorder={noop}
@@ -605,12 +591,10 @@ describe("ThreadSecondaryPanel compact file content", () => {
           <PanelGroup direction="horizontal">
             <ThreadSecondaryPanel
               activeTab={activeTab}
-              canUseGitUi={false}
               fixedTabs={infoFixedTabs}
               tabs={[createTestRenderableTab(activeTab, renderContent)]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={null}
               onClose={noop}
               onCollapse={noop}
               onTabReorder={noop}
@@ -717,12 +701,10 @@ describe("ThreadSecondaryPanel Diff eligibility", () => {
           <PanelGroup direction="horizontal">
             <ThreadSecondaryPanel
               activeTab={createGitDiffFixedPanelTab()}
-              canUseGitUi={false}
               fixedTabs={infoFixedTabs}
               tabs={[]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={<div>Thread metadata</div>}
               onClose={noop}
               onCollapse={noop}
               onTabReorder={noop}
@@ -743,41 +725,6 @@ describe("ThreadSecondaryPanel Diff eligibility", () => {
     ).toBeNull();
     expect(screen.queryByText("This panel view is unavailable.")).toBeNull();
   });
-
-  it("keeps an active Diff tab visible while Git eligibility loads", () => {
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
-    render(
-      <Wrapper>
-        <TooltipProvider>
-          <PanelGroup direction="horizontal">
-            <ThreadSecondaryPanel
-              activeTab={createGitDiffFixedPanelTab()}
-              canUseGitUi={false}
-              fixedTabs={infoAndDiffFixedTabs}
-              tabs={[]}
-              gitDiffTabStatus="loading"
-              isConversationCollapsed={false}
-              isOpen
-              metadataContent={null}
-              onClose={noop}
-              onCollapse={noop}
-              onTabReorder={noop}
-              onOpenNewTab={noop}
-              onPanelFocus={noop}
-              onToggleConversationCollapse={noop}
-              renderAsDrawer={false}
-            />
-          </PanelGroup>
-        </TooltipProvider>
-      </Wrapper>,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Show diff panel" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("status", { name: "Loading diff" })).toBeTruthy();
-    expect(screen.queryByText("This panel view is unavailable.")).toBeNull();
-  });
 });
 
 describe("ThreadSecondaryPanel hide control glyph", () => {
@@ -795,6 +742,30 @@ describe("ThreadSecondaryPanel hide control glyph", () => {
         .getByTestId("thread-secondary-panel-top-chrome")
         .classList.contains("pl-12"),
     ).toBe(false);
+  });
+
+  it("matches the page-header toggle's size, colour and corner inset in the drawer", () => {
+    const desktop = renderPanel({
+      isConversationCollapsed: false,
+      onToggleConversationCollapse: noop,
+    });
+    const desktopClassName = desktop.getByRole("button", {
+      name: "Hide right panel",
+    }).className;
+    cleanup();
+
+    const drawer = renderPanel({
+      isConversationCollapsed: false,
+      onToggleConversationCollapse: noop,
+      renderAsDrawer: true,
+    });
+    const drawerControl = drawer.getByRole("button", {
+      name: "Hide right panel",
+    });
+    expect(drawerControl.className).toBe(desktopClassName);
+    expect(
+      drawer.getByTestId("thread-secondary-panel-top-chrome").classList,
+    ).toContain("pr-4");
   });
 });
 
@@ -887,12 +858,10 @@ describe("ThreadSecondaryPanel full-screen control", () => {
             <PanelGroup direction="horizontal">
               <ThreadSecondaryPanel
                 activeTab={fileTab}
-                canUseGitUi={false}
                 fixedTabs={infoFixedTabs}
                 tabs={[createTestRenderableTab(fileTab)]}
                 isConversationCollapsed={false}
                 isOpen
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onTabReorder={noop}
@@ -1033,12 +1002,10 @@ describe("ThreadSecondaryPanel full-screen control", () => {
             <PanelGroup direction="horizontal">
               <ThreadSecondaryPanel
                 activeTab={fileTab}
-                canUseGitUi={false}
                 fixedTabs={infoFixedTabs}
                 tabs={[createTestRenderableTab(fileTab)]}
                 isConversationCollapsed
                 isOpen
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onTabReorder={noop}
@@ -1163,13 +1130,18 @@ it("focuses New tab without opening it and resumes cycling from the button", asy
           <PanelGroup direction="horizontal">
             <ThreadSecondaryPanel
               activeTab={infoFixedTab}
-              canUseGitUi={false}
-              fixedTabs={infoFixedTabs}
+              fixedTabs={[
+                {
+                  ...infoFixedTabDescriptor,
+                  renderContent: () => (
+                    <input aria-label="Draft" defaultValue="keep" />
+                  ),
+                },
+              ]}
               tabs={[]}
               splitPanelStateId="new-tab-navigation"
               isOpen
               isConversationCollapsed={false}
-              metadataContent={<input aria-label="Draft" defaultValue="keep" />}
               onClose={noop}
               onCollapse={noop}
               onTabReorder={noop}
@@ -1226,13 +1198,11 @@ it("ignores tab navigation while chat maximize suppresses the panel and resumes 
               <PanelGroup direction="horizontal">
                 <ThreadSecondaryPanel
                   activeTab={infoFixedTab}
-                  canUseGitUi={false}
                   fixedTabs={infoFixedTabs}
                   tabs={[{ ...createTestRenderableTab(file), onSelect }]}
                   splitPanelStateId="suppressed-panel-navigation"
                   isOpen
                   isConversationCollapsed={false}
-                  metadataContent={null}
                   onClose={noop}
                   onCollapse={noop}
                   onTabReorder={noop}

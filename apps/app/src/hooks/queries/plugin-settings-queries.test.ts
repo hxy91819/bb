@@ -47,8 +47,14 @@ const ROW = {
   sourceDisplay: "npm · @bb-plugins/linear · pinned",
   updateState: {
     availableVersion: "1.7.0",
+    availableLabel: "1.7.0",
     lastCheckAt: 1752300000000,
-    lastFailure: { version: "1.7.0", at: 1752300000000, detail: "boom" },
+    lastFailure: {
+      version: "1.7.0",
+      label: "1.7.0",
+      at: 1752300000000,
+      detail: "boom",
+    },
   },
   description: "Linear integration",
   name: "Linear",
@@ -77,6 +83,10 @@ function pluginWithBundle(hash: string) {
         sdkMajor: 0,
         sdkVersion: "0.4.27",
         compatible: true,
+        runtimeSlots: [],
+        staticChunkUrls: [],
+        lazyChunkUrls: [],
+        lazyRuntimeSlots: [],
       },
     },
   };
@@ -97,9 +107,11 @@ describe("plugin list envelope", () => {
     const networkFetch = vi.fn(fetchReturning({ plugins: [plugin] }));
     vi.stubGlobal("fetch", networkFetch);
 
-    await expect(fetchFrontendCandidates(queryClient)).resolves.toEqual([
-      expect.objectContaining({ pluginId: "linear" }),
-    ]);
+    await expect(
+      fetchFrontendCandidates(queryClient, "await-refresh"),
+    ).resolves.toMatchObject({
+      candidates: [expect.objectContaining({ pluginId: "linear" })],
+    });
     expect(networkFetch).not.toHaveBeenCalled();
   });
 
@@ -121,7 +133,10 @@ describe("plugin list envelope", () => {
       );
     vi.stubGlobal("fetch", networkFetch);
 
-    const olderCandidates = fetchFrontendCandidates(queryClient);
+    const olderCandidates = fetchFrontendCandidates(
+      queryClient,
+      "await-refresh",
+    );
     await vi.waitFor(() => {
       expect(networkFetch).toHaveBeenCalledTimes(1);
     });
@@ -130,17 +145,23 @@ describe("plugin list envelope", () => {
       await fetchReturning({ plugins: [pluginWithBundle("old")] })(""),
     );
 
-    await expect(olderCandidates).resolves.toEqual([
-      expect.objectContaining({
-        bundle: expect.objectContaining({ hash: "old" }),
-      }),
-    ]);
+    await expect(olderCandidates).resolves.toMatchObject({
+      candidates: [
+        expect.objectContaining({
+          bundle: expect.objectContaining({ hash: "old" }),
+        }),
+      ],
+    });
     await refresh;
-    await expect(fetchFrontendCandidates(queryClient)).resolves.toEqual([
-      expect.objectContaining({
-        bundle: expect.objectContaining({ hash: "new" }),
-      }),
-    ]);
+    await expect(
+      fetchFrontendCandidates(queryClient, "await-refresh"),
+    ).resolves.toMatchObject({
+      candidates: [
+        expect.objectContaining({
+          bundle: expect.objectContaining({ hash: "new" }),
+        }),
+      ],
+    });
     expect(networkFetch).toHaveBeenCalledTimes(2);
   });
 
@@ -157,12 +178,15 @@ describe("plugin list envelope", () => {
     const plugin = result.plugins[0];
     expect(plugin?.provenance).toBe("direct");
     expect(plugin?.updateState.availableVersion).toBe("1.7.0");
+    expect(plugin?.updateState.availableLabel).toBe("1.7.0");
     expect(plugin?.updateState.lastFailure).toEqual({
       version: "1.7.0",
+      label: "1.7.0",
       at: 1752300000000,
       detail: "boom",
     });
     expect(plugin?.updateState.blockedVersion).toBeNull();
+    expect(plugin?.updateState.blockedLabel).toBeNull();
     expect(plugin?.updateState.blockedReasons).toEqual([]);
   });
 
@@ -232,10 +256,10 @@ describe("plugin list envelope", () => {
     ).rejects.toThrow();
   });
 
-  it("drops a row with a partial lastFailure rather than showing the quiet state", async () => {
+  it("rejects a list whose row has a partial lastFailure rather than showing the quiet state", async () => {
     const partialFailure = {
       ...ROW,
-      updateState: { lastFailure: { version: "1.7.0" } },
+      updateState: { lastFailure: { version: "1.7.0", label: "1.7.0" } },
     };
     await expect(
       listPlugins(fetchReturning({ plugins: [partialFailure] })),

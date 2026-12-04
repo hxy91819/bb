@@ -1,4 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { PLUGIN_INTERACTION_MAX_TITLE_LENGTH } from "@get-bb/plugin-sdk/provider-bridge";
 import {
   CODEX_ASYNC_QUESTION_EXTENSION_KIND,
   codexAsyncQuestionStateSchema,
@@ -9,6 +10,7 @@ import {
   asyncQuestionResponseSchema,
   formatAsyncQuestionAnswer,
 } from "./async-question-form.js";
+import { truncateCodePoints } from "./mcp-elicitation-permission.js";
 
 const CODEX_PROVIDER_ID = "codex";
 const QUESTION_TIMEOUT_MS = 60 * 60 * 1000;
@@ -42,7 +44,9 @@ export function registerAsyncQuestions(bb: BbPluginApi): void {
   async function readNewQuestions(
     threadId: string,
   ): Promise<CodexAsyncQuestionState[]> {
-    let cursor = (await bb.storage.kv.get<number>(cursorKey(threadId))) ?? 0;
+    const storedCursor =
+      (await bb.storage.kv.get<number>(cursorKey(threadId))) ?? 0;
+    let cursor = storedCursor;
     const questions: CodexAsyncQuestionState[] = [];
     for (;;) {
       const page = await bb.sdk.threads.events.list({
@@ -64,7 +68,9 @@ export function registerAsyncQuestions(bb: BbPluginApi): void {
       }
       if (page.length < EVENT_PAGE_SIZE) break;
     }
-    await bb.storage.kv.set(cursorKey(threadId), cursor);
+    if (cursor > storedCursor) {
+      await bb.storage.kv.set(cursorKey(threadId), cursor);
+    }
     return questions;
   }
 
@@ -75,10 +81,12 @@ export function registerAsyncQuestions(bb: BbPluginApi): void {
     const result = await bb.ui.requestInput({
       threadId,
       rendererId: CODEX_ASYNC_QUESTION_RENDERER_ID,
-      title:
+      title: truncateCodePoints(
         state.questions.length === 1
           ? state.questions[0].title
           : `${state.questions.length} questions`,
+        PLUGIN_INTERACTION_MAX_TITLE_LENGTH,
+      ),
       payload: { questions: state.questions },
       timeoutMs: QUESTION_TIMEOUT_MS,
       presentation: {

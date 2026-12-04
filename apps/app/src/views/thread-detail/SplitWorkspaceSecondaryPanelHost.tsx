@@ -2,6 +2,7 @@ import { preloadThreadSecondaryPanel } from "@/components/secondary-panel/lazySe
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -9,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
+import { RESET } from "jotai/utils";
 import {
   Panel,
   PanelGroup,
@@ -19,7 +21,6 @@ import { Button } from "@bb/shared-ui/button";
 import { EmptyStatePanel } from "@bb/shared-ui/empty-state";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
-import { HEADER_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import {
   useAppCommandHandler,
@@ -35,6 +36,7 @@ import {
   type SecondaryPanelHostLayout,
 } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
 import {
+  RIGHT_PANEL_TOGGLE_BUTTON_CLASS,
   RIGHT_PANEL_TOGGLE_ICON_NAME,
   RIGHT_PANEL_TOGGLE_SHORTCUT_HINT_CLASS,
 } from "@/components/secondary-panel/panelToggleControlState";
@@ -78,44 +80,53 @@ export function SplitWorkspaceSecondaryPanelHost({
   const { ref: sizingRef, minimum: minimumSize } = useSecondaryPanelSizing(1);
   const model = usePaneSecondaryPanelModel(registry, focusedPaneId);
   const panelGroupRef = useRef<ImperativePanelGroupHandle | null>(null);
-  const panelWidthPercent = useAtomValue(secondaryPanelWidthPercentAtom);
+  const widthPercentAtom =
+    model?.widthPercentAtom ?? secondaryPanelWidthPercentAtom;
+  const panelWidthPercent = useAtomValue(widthPercentAtom);
   const shortcut = useAppCommandShortcut("panel.toggle");
 
   const [isPanelVisible, setIsPanelVisible] = useState<boolean | null>(null);
   const isOpen = isPanelVisible ?? model?.isOpen ?? false;
-  const lastTargetRef = useRef<{
+  const [lastTarget, setLastTarget] = useState<{
     paneId: string;
     contentKey: string;
     isOpen: boolean;
   } | null>(null);
-
-  useLayoutEffect(() => {
-    if (model === null) {
-      lastTargetRef.current = null;
-      return;
-    }
-    const previousTarget = lastTargetRef.current;
-    lastTargetRef.current = {
+  const [visibilityPush, setVisibilityPush] = useState<{
+    open: boolean;
+  } | null>(null);
+  if (model === null) {
+    if (lastTarget !== null) setLastTarget(null);
+  } else if (
+    lastTarget === null ||
+    lastTarget.paneId !== focusedPaneId ||
+    lastTarget.contentKey !== model.contentKey ||
+    lastTarget.isOpen !== model.isOpen
+  ) {
+    setLastTarget({
       paneId: focusedPaneId,
       contentKey: model.contentKey,
       isOpen: model.isOpen,
-    };
+    });
     if (isPanelVisible === null) {
       setIsPanelVisible(model.isOpen);
-      return;
-    }
-    if (
-      previousTarget !== null &&
-      previousTarget.paneId === focusedPaneId &&
-      previousTarget.contentKey === model.contentKey
+    } else if (
+      lastTarget !== null &&
+      lastTarget.paneId === focusedPaneId &&
+      lastTarget.contentKey === model.contentKey
     ) {
-      if (model.isOpen !== previousTarget.isOpen) {
-        setIsPanelVisible(model.isOpen);
-      }
-      return;
+      setIsPanelVisible(model.isOpen);
+    } else if (model.isOpen !== isPanelVisible) {
+      setVisibilityPush({ open: isPanelVisible });
     }
-    if (model.isOpen !== isPanelVisible) model.onToggle();
-  }, [focusedPaneId, isPanelVisible, model]);
+  }
+  const pushPanelVisibility = useEffectEvent((open: boolean) => {
+    if (model !== null && model.isOpen !== open) model.onToggle();
+  });
+  useLayoutEffect(() => {
+    if (visibilityPush === null) return;
+    pushPanelVisibility(visibilityPush.open);
+  }, [visibilityPush]);
 
   useEffect(() => {
     const group = panelGroupRef.current;
@@ -161,7 +172,7 @@ export function SplitWorkspaceSecondaryPanelHost({
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
   const isSidebarFramed = useIsSidebarFramed();
 
-  const setPanelWidthPercent = useSetAtom(secondaryPanelWidthPercentAtom);
+  const setPanelWidthPercent = useSetAtom(widthPercentAtom);
   const lastEmptyPanelSizeRef = useRef(0);
   const handleEmptyPanelPointerResize = useCallback(
     (leadingFraction: number) => {
@@ -183,6 +194,7 @@ export function SplitWorkspaceSecondaryPanelHost({
   const emptyPanelHitTargetRef = usePanelResizeSnap({
     onResize: handleEmptyPanelPointerResize,
     onDragging: handleEmptyPanelDragging,
+    onReset: () => setPanelWidthPercent(RESET),
   });
   const handleEmptyPanelCollapse = () => {
     if (lastEmptyPanelSizeRef.current <= 0) return;
@@ -227,7 +239,7 @@ export function SplitWorkspaceSecondaryPanelHost({
             type="button"
             variant="ghost"
             size="icon"
-            className={HEADER_ICON_BUTTON_CLASS}
+            className={RIGHT_PANEL_TOGGLE_BUTTON_CLASS}
             aria-label={
               shortcut ? `${toggleLabel} (${shortcut.label})` : toggleLabel
             }
@@ -263,8 +275,9 @@ export function SplitWorkspaceSecondaryPanelHost({
             }
             minSize={minimumSize.min * 100}
             order={1}
+            style={{ overflow: "clip" }}
             className={cn(
-              "min-w-0 overflow-clip transition-[flex-grow,flex-basis]",
+              "min-w-0 transition-[flex-grow,flex-basis]",
               PANEL_COLLAPSE_TRANSITION_CLASS,
             )}
           >
@@ -309,8 +322,9 @@ export function SplitWorkspaceSecondaryPanelHost({
                   onCollapse={handleEmptyPanelCollapse}
                   onResize={handleEmptyPanelResize}
                   order={2}
+                  style={{ overflow: "clip" }}
                   className={cn(
-                    "min-w-0 overflow-clip transition-[flex-grow,flex-basis]",
+                    "min-w-0 transition-[flex-grow,flex-basis]",
                     PANEL_COLLAPSE_TRANSITION_CLASS,
                   )}
                 >

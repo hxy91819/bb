@@ -2,13 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runGit } from "@bb/host-workspace";
 import { initRepo } from "@bb/test-helpers";
 import { listWorkspacePaths } from "./file-list.js";
 import { listHostPaths } from "./host-files.js";
+import { runGit } from "bb-environment-provider-host/workspace-git";
 
 const roots: string[] = [];
-const largeTreeTimeoutMs = process.platform === "win32" ? 240_000 : 60_000;
 
 async function createRoot() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "bb-workspace-paths-"));
@@ -44,7 +43,7 @@ afterEach(async () => {
       .splice(0)
       .map((root) => fs.rm(root, { recursive: true, force: true })),
   );
-}, largeTreeTimeoutMs);
+});
 
 describe("workspace path discovery", () => {
   it("includes tracked and non-ignored untracked files while pruning Git-ignored trees", async () => {
@@ -231,7 +230,8 @@ describe("workspace path discovery", () => {
     await write(root, "beta.md");
     const command = {
       type: "host.list_paths" as const,
-      path: root,
+      rootPaths: [root],
+      followRootSymlink: false,
       includeFiles: true,
       includeDirectories: false,
       includeHidden: true,
@@ -246,6 +246,147 @@ describe("workspace path discovery", () => {
     ]);
     expect(alpha.paths.map((entry) => entry.path)).toEqual(["alpha.md"]);
     expect(beta.paths.map((entry) => entry.path)).toEqual(["beta.md"]);
+  });
+
+  it("ranks every root together under one limit and names each result's root", async () => {
+    const main = await createRoot();
+    const extra = await createRoot();
+    await write(main, "docs/readme-notes.md");
+    await write(main, "src/index.ts");
+    await write(extra, "readme.md");
+    await write(extra, "lib/readme.txt");
+    const missing = path.join(extra, "does-not-exist");
+    const result = await listHostPaths(
+      {
+        type: "host.list_paths",
+        rootPaths: [main, missing, extra],
+        followRootSymlink: false,
+        query: "readme",
+        includeFiles: true,
+        includeDirectories: false,
+        includeHidden: true,
+        respectGitIgnore: false,
+        excludeNames: [],
+        limit: 2,
+      },
+      new AbortController().signal,
+    );
+    expect(result.truncated).toBe(true);
+    expect(
+      result.paths.map(({ path: entryPath, rootPath }) => ({
+        path: entryPath,
+        rootPath,
+      })),
+    ).toEqual([
+      { path: "readme.md", rootPath: extra },
+      { path: "lib/readme.txt", rootPath: extra },
+    ]);
+  });
+
+  it("returns a file from every root that has it at the same relative path", async () => {
+    const roots = [await createRoot(), await createRoot(), await createRoot()];
+    for (const root of roots) await write(root, "README.md");
+    const command = {
+      type: "host.list_paths" as const,
+      rootPaths: roots,
+      followRootSymlink: false,
+      includeFiles: true,
+      includeDirectories: false,
+      includeHidden: true,
+      respectGitIgnore: false,
+      excludeNames: [],
+      limit: 10,
+    };
+    for (const query of ["readme", undefined]) {
+      const result = await listHostPaths(
+        { ...command, ...(query ? { query } : {}) },
+        new AbortController().signal,
+      );
+      expect(
+        result.paths.map(({ path: entryPath, rootPath }) => ({
+          path: entryPath,
+          rootPath,
+        })),
+      ).toEqual(roots.map((rootPath) => ({ path: "README.md", rootPath })));
+    }
+  });
+
+  it("searches a symlinked root only when asked to follow it", async () => {
+    const main = await createRoot();
+    const target = await createRoot();
+    await write(main, "notes.md");
+    await write(target, "linked-notes.md");
+    const link = path.join(await createRoot(), "linked");
+    await fs.symlink(target, link);
+    const command = {
+      type: "host.list_paths" as const,
+      rootPaths: [main, link],
+      query: "notes",
+      includeFiles: true,
+      includeDirectories: false,
+      includeHidden: true,
+      respectGitIgnore: false,
+      excludeNames: [],
+      limit: 10,
+    };
+
+    const followed = await listHostPaths(
+      { ...command, followRootSymlink: true },
+      new AbortController().signal,
+    );
+    expect(
+      followed.paths
+        .map(({ path: entryPath, rootPath }) => ({ path: entryPath, rootPath }))
+        .sort((left, right) => left.path.localeCompare(right.path)),
+    ).toEqual([
+      { path: "linked-notes.md", rootPath: link },
+      { path: "notes.md", rootPath: main },
+    ]);
+    await expect(
+      listHostPaths(
+        { ...command, followRootSymlink: false },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: "invalid_path" });
+  });
+
+  it("stops an unqueried listing after the limit with the same entries as a full walk", async () => {
+    const root = await createRoot();
+    for (const dir of ["a", "b", "c", "d"]) {
+      await write(root, `${dir}/one.txt`);
+      await write(root, `${dir}/nested/two.txt`);
+    }
+    const command = {
+      type: "host.list_paths" as const,
+      rootPaths: [root],
+      followRootSymlink: false,
+      includeFiles: true,
+      includeDirectories: true,
+      includeHidden: true,
+      respectGitIgnore: false,
+      excludeNames: [],
+      limit: 5,
+    };
+    const signal = new AbortController().signal;
+    const fullWalk = await listWorkspacePaths(listingArgs(root));
+    const readdir = vi.spyOn(fs, "readdir");
+    try {
+      const result = await listHostPaths(command, signal);
+      expect(result.truncated).toBe(true);
+      expect(
+        result.paths.map(({ kind, name, path }) => ({ kind, name, path })),
+      ).toEqual(fullWalk.slice(0, 5));
+      expect(readdir.mock.calls.length).toBeLessThan(5);
+    } finally {
+      readdir.mockRestore();
+    }
+
+    const exact = await listHostPaths(
+      { ...command, limit: fullWalk.length },
+      signal,
+    );
+    expect(exact.truncated).toBe(false);
+    expect(exact.paths).toHaveLength(fullWalk.length);
   });
 
   it("skips excluded names at any depth and never lists .git", async () => {
@@ -284,23 +425,30 @@ describe("workspace path discovery", () => {
     ]);
   });
 
-  it(
-    "does not overflow the call stack merging a large subdirectory",
-    async () => {
-      const root = await createRoot();
-      const nested = path.join(root, "many");
-      await fs.mkdir(nested, { recursive: true });
-      const fileCount = 150_000;
-      const batchSize = 500;
-      for (let start = 0; start < fileCount; start += batchSize) {
-        const end = Math.min(start + batchSize, fileCount);
-        await Promise.all(
-          Array.from({ length: end - start }, (_, offset) =>
-            fs.writeFile(path.join(nested, `f${start + offset}.txt`), ""),
-          ),
+  it("does not overflow the call stack merging a large subdirectory", async () => {
+    const root = await createRoot();
+    const nested = path.join(root, "many");
+    await write(root, "many/seed.txt", "");
+    const fileCount = 150_000;
+    const readDirectory = fs.readdir;
+    const readdir = vi
+      .spyOn(fs, "readdir")
+      .mockImplementation(async (...args) => {
+        const entries = await readDirectory(...args);
+        if (args[0] !== nested) return entries;
+        const [seed] = entries;
+        return Array.from(
+          { length: fileCount },
+          (_, index) =>
+            new Proxy(seed, {
+              get(target, property, receiver) {
+                if (property === "name") return `f${index}.txt`;
+                return Reflect.get(target, property, receiver);
+              },
+            }),
         );
-      }
-
+      });
+    try {
       const result = await listWorkspacePaths({
         ...listingArgs(root),
         includeDirectories: false,
@@ -309,7 +457,19 @@ describe("workspace path discovery", () => {
       });
 
       expect(result).toHaveLength(fileCount);
-    },
-    largeTreeTimeoutMs,
-  );
+      expect(new Set(result.map((entry) => entry.path)).size).toBe(fileCount);
+      expect(result[0]).toEqual({
+        kind: "file",
+        name: "f0.txt",
+        path: "many/f0.txt",
+      });
+      expect(result.at(-1)).toEqual({
+        kind: "file",
+        name: "f149999.txt",
+        path: "many/f149999.txt",
+      });
+    } finally {
+      readdir.mockRestore();
+    }
+  });
 });

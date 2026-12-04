@@ -152,7 +152,10 @@ describe("TimelineSelectionMenu", () => {
       function ClippedTimeline() {
         const [layer, setLayer] = useState<HTMLDivElement | null>(null);
         return (
-          <div data-testid="timeline" style={{ overflow: "hidden" }}>
+          <div
+            data-testid="timeline"
+            style={{ overflowX: "hidden", overflowY: "hidden" }}
+          >
             <div ref={setLayer} />
             <TimelineSelectionMenu
               selection={makeSelection({ anchorPoint: release })}
@@ -191,6 +194,44 @@ describe("TimelineSelectionMenu", () => {
     },
   );
 
+  it("moves to the new end when a selection handle extends the selection", async () => {
+    const menuTop = () => {
+      const wrapper = document.querySelector<HTMLElement>(
+        "[data-radix-popper-content-wrapper]",
+      );
+      const match = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/u.exec(
+        wrapper?.style.transform ?? "",
+      );
+      return match === null ? null : Number(match[2]);
+    };
+    const { rerender } = render(
+      <TimelineSelectionMenu
+        selection={makeSelection({
+          anchorPoint: { x: 60, y: 100 },
+          anchorSide: "bottom",
+        })}
+        onAddToChat={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(menuTop()).not.toBeNull());
+    const firstTop = menuTop() ?? 0;
+
+    rerender(
+      <TimelineSelectionMenu
+        selection={makeSelection({
+          rect: new DOMRect(10, 10, 100, 80),
+          anchorPoint: { x: 60, y: 160 },
+          anchorSide: "bottom",
+        })}
+        onAddToChat={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(menuTop()).toBe(firstTop + 60));
+  });
+
   it("uses the selected anchor side when positioning from a pointer release", () => {
     render(
       <TimelineSelectionMenu
@@ -220,18 +261,21 @@ describe("TimelineSelectionMenu", () => {
     expect(document.body.querySelector('[data-side="top"]')).toBeTruthy();
   });
 
-  it("uses a compact menu that prefers above coarse-pointer selections", () => {
+  it("opens a compact menu below touch selections, away from the native selection toolbar", () => {
     mockPointerCoarse();
     render(
       <TimelineSelectionMenu
-        selection={makeSelection()}
+        selection={makeSelection({
+          anchorPoint: { x: 60, y: 54 },
+          anchorSide: "bottom",
+        })}
         onAddToChat={vi.fn()}
         onDismiss={vi.fn()}
       />,
     );
 
     expect(screen.getByRole("button", { name: "Add to chat" })).toBeTruthy();
-    expect(document.body.querySelector('[data-side="top"]')).toBeTruthy();
+    expect(document.body.querySelector('[data-side="bottom"]')).toBeTruthy();
   });
 
   it("keeps the touch action mounted until click to avoid a retargeted Safari tap", () => {

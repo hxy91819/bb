@@ -7,8 +7,10 @@ It is exclusive. bb's own Rail (`navigation/rail`, the default) and Top list
 (`navigation/top-list`) come from the bundled Navigation plugin
 (`plugins/navigation` in the bb repository), which uses only this slot and the
 hooks below, so it is a working example and a forkable starting point. Users
-pick a provider under Settings → Appearance → Navigation; Automatic uses the
-first provider from another plugin, or Rail when there is none.
+pick a provider under Settings → Appearance → Navigation
+(`sidebar.navigationProvider`); Automatic uses the first provider from another
+plugin, or Rail when there is none (see frontend-registration.md, Exclusive
+slots).
 
 Declare where you draw with `placement`, because bb lays out the sidebar
 before your bundle loads:
@@ -46,6 +48,12 @@ overflow menu so they stay reachable, and icons with
 `isShortcutModifierHeld` is true.
 
 ```tsx
+import {
+  experimental_SidebarNavigationIcon as SidebarNavigationIcon,
+  experimental_useSidebarNavigation,
+  type ExperimentalSidebarNavigationItem,
+} from "@get-bb/plugin-sdk/app";
+
 function NavButton({ item }: { item: ExperimentalSidebarNavigationItem }) {
   const { activeItemId, actions } = experimental_useSidebarNavigation();
   const split = experimental_useSidebarNavigationSplit(item.id);
@@ -64,7 +72,7 @@ function NavButton({ item }: { item: ExperimentalSidebarNavigationItem }) {
         })
       }
     >
-      <experimental_SidebarNavigationIcon icon={item.icon} />
+      <SidebarNavigationIcon icon={item.icon} />
     </button>
   );
 }
@@ -91,6 +99,33 @@ Actions called after your component unmounts do nothing.
 any "Open in split" affordance on `isAvailable`, and draw `layout` as a
 mini-map if you want one. For a row inside a menu or popover, pass
 `{ activation: "distance", onDragStart: closeMenu }`.
+
+`experimental_useSidebarThreadSplit(threadId, options?)` accepts
+`PluginSidebarThreadSplitOptions` with `dragThreadIds` in selection order,
+including the current row. Multiple threads drop into a composer as separate
+mentions and do not offer split or replace targets. Omit the option for a
+single-thread drag.
+
+### Bulk actions for a multi-row selection
+
+A thread action acts on several threads at once when its registration adds
+`experimental_bulkItem` next to `item`. It is pure like `item`, receives
+`{ threads, data, sdk, navigate }` with two or more selected threads in list
+order, and returns one action whose `run` applies to all of them, or null to
+stay out of the bulk menu. `useData` receives every selected thread in
+`threadIds` while that menu is open. bb's own Mark read, Pin, Archive and
+Delete have bulk items; Archive and Delete confirm once for the whole
+selection, count the threads that go with it but are not selected, and act
+only on the topmost selected threads.
+
+A thread list with multi-selection passes a selected row's
+`experimental_ThreadActionsContextMenu` the selection as
+`experimental_bulkThreads` (two or more selected threads in list order; bb
+reads only their ids), its own
+`inline` entries such as Clear selection, and `onEscapeKeyDown` to clear the
+selection when Escape closes the menu; with fewer than two the row gets its
+own thread menu. In tests, `renderSlot(..., { threadBulkActions })` sets what
+that menu lists.
 
 While plugins load, bb reserves the placement your provider last had. If the
 picked provider is disabled or removed, bb falls back like Automatic; if it
@@ -126,7 +161,7 @@ app.slots.experimental_sidebarNavigation({
 
 To turn your navigation on when your plugin is installed, set
 `sidebar.navigationProvider` to `<plugin-id>/<slot-id>` from `bb.onInstall`
-(see backend-ui-lifecycle.md); later choices in Settings → Appearance stick.
+(see backend-ui-lifecycle.md); later choices in Settings stick.
 Users do the same with `bb settings ui set`.
 
 Existing plugin bundles using `activate(id, { openInSplit })` map `true`

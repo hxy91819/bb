@@ -7,18 +7,13 @@ import {
   type AgentRuntimeSkillRoot,
   type AgentRuntimeProcessExitInfo,
   type ReapedIdleProviderSession,
+  type RuntimeOpenBackgroundWork,
 } from "@bb/agent-runtime";
 import type { Logger } from "@bb/logger";
 import { sliceUtf16Tail } from "@bb/text-utils";
-import type {
-  PendingInteractionCreate,
-  PendingInteractionResolution,
-  ThreadEvent,
-} from "@bb/domain";
-import { threadScope, turnScope } from "@bb/domain";
+import { type ThreadEvent, threadScope, turnScope } from "@bb/domain";
 import type {
   HostDaemonActiveThread,
-  HostDaemonContributedEnvEntry,
   HostDaemonLoadedEnvironment,
   HostDaemonInjectedSkillSource,
 } from "@bb/host-daemon-contract";
@@ -29,7 +24,6 @@ import type {
 } from "@bb/host-watcher";
 import {
   provisionWorkspace,
-  WorkspaceError,
   type HostWorkspace,
   type ProvisionWorkspaceArgs,
 } from "@bb/host-workspace";
@@ -44,10 +38,10 @@ import {
   PROVIDER_INSTALLATION_GATE_TTL_MS,
   type ProviderInstallationGate,
 } from "./provider-installation-gate.js";
-import type { FetchSkillTree } from "./skill-trees.js";
+import type { SkillTreeTransport } from "./skill-trees.js";
 import { userExecutableProcessOptions } from "./user-executable-env.js";
-import { runSetupScript } from "./environment-lifecycle-script.js";
 import { runInSerialLane } from "./serial-lane.js";
+import { WorkspaceError } from "bb-environment-provider-host/workspace-git";
 
 type StopWatching = () => void | Promise<void>;
 
@@ -131,8 +125,15 @@ export interface RuntimeEntry {
   skillRoots: readonly AgentRuntimeSkillRoot[];
   retainedSkillCatalogHashes: Set<string>;
   workspace: HostWorkspace;
+  workspaceWriteRoots: readonly string[];
   path: string;
   terminals: Set<string>;
+}
+
+export interface ResolveThreadWorkspaceWriteRootsArgs {
+  additionalWorkspaceFolders: readonly string[];
+  entry: RuntimeEntry;
+  threadId: string;
 }
 
 interface InjectedSkillsChangedNotification {
@@ -143,8 +144,6 @@ interface InjectedSkillsChangedNotification {
 export interface EnsureEnvironmentArgs {
   environmentId: string;
   injectedSkillSources?: readonly HostDaemonInjectedSkillSource[];
-  setupScriptTimeoutMs?: number | null;
-  setupContributedEnv?: readonly HostDaemonContributedEnvEntry[];
   targetThreadId?: string;
   workspacePath?: string;
   provision?: ProvisionWorkspaceArgs;
@@ -169,7 +168,7 @@ export interface RuntimeManagerOptions {
   createRuntime?: (options: AgentRuntimeOptions) => AgentRuntime;
   dataDir?: string;
   dataDirSkillsRootPath?: string | null;
-  fetchSkillTree?: FetchSkillTree;
+  skillTreeTransport?: SkillTreeTransport;
   hostWatcher?: HostWatcher;
   logger?: Pick<Logger, "debug" | "warn">;
   provisionWorkspace?: (
@@ -186,9 +185,7 @@ export interface RuntimeManagerOptions {
   onDataDirSkillsWatchError?: (args: {
     error: DataDirSkillsWatchError;
   }) => void;
-  onInteractiveRequest?: (
-    request: PendingInteractionCreate,
-  ) => Promise<PendingInteractionResolution>;
+  onInteractiveRequest?: AgentRuntimeOptions["onInteractiveRequest"];
   onToolCall?: AgentRuntimeOptions["onToolCall"];
   onStderr?: AgentRuntimeOptions["onStderr"];
   onProcessExit?: AgentRuntimeOptions["onProcessExit"];
@@ -215,19 +212,24 @@ interface ReleaseThreadFromOtherEnvironmentsResult {
   releasedEnvironmentIds: string[];
 }
 
-interface RuntimeWorkspaceWriteRootsArgs {
-  threadStorageRootPath: string | null | undefined;
-  workspaceRoots: readonly string[];
-}
-
 interface PendingEnvironmentProvision {
   abortController: AbortController;
   done: Promise<unknown>;
 }
 
-interface PendingProviderMaintenanceRuntime {
-  generation: number;
-  promise: Promise<AgentRuntime>;
+interface ProviderMaintenanceRuntimeSlot {
+  runtime: Promise<AgentRuntime>;
+  activeRequests: number;
+}
+
+const FNM_MULTISHELL_PATH_ENTRY = /([\\/]fnm_multishells[\\/])[^\\/]+/;
+
+function comparableShellEnvValue(key: string, value: string): string {
+  if (key !== "PATH") return value;
+  return value
+    .split(path.delimiter)
+    .map((entry) => entry.replace(FNM_MULTISHELL_PATH_ENTRY, "$1*"))
+    .join(path.delimiter);
 }
 
 function shellEnvEquals(
@@ -239,7 +241,14 @@ function shellEnvEquals(
   if (leftEntries.length !== rightEntries.length) {
     return false;
   }
-  return leftEntries.every(([key, value]) => right[key] === value);
+  return leftEntries.every(([key, value]) => {
+    const rightValue = right[key];
+    return (
+      rightValue !== undefined &&
+      comparableShellEnvValue(key, value) ===
+        comparableShellEnvValue(key, rightValue)
+    );
+  });
 }
 
 function providerProcessEnvFromShellEnv(
@@ -286,11 +295,10 @@ export class RuntimeManager {
     Map<string, Set<Promise<void>>>
   >();
   private readonly threadControlTails = new Map<string, Promise<void>>();
-  private providerMaintenanceRuntime: AgentRuntime | null = null;
-  private pendingProviderMaintenanceRuntime: PendingProviderMaintenanceRuntime | null =
-    null;
-  private providerMaintenanceRuntimeGeneration = 0;
-  private providerMaintenanceActiveRequests = 0;
+  private providerMaintenanceSlot: ProviderMaintenanceRuntimeSlot | null = null;
+  private readonly pendingMaintenanceShutdowns = new Set<Promise<void>>();
+  private readonly retiredProviderMaintenanceSlots =
+    new Set<ProviderMaintenanceRuntimeSlot>();
   private providerMaintenanceIdleTimer: ReturnType<typeof setTimeout> | null =
     null;
   readonly providerInstallationGate: ProviderInstallationGate;
@@ -307,14 +315,49 @@ export class RuntimeManager {
     this.ensureDataDirSkillsWatcher();
   }
 
-  private runtimeWorkspaceWriteRoots(
-    args: RuntimeWorkspaceWriteRootsArgs,
-  ): string[] {
-    const roots = [...args.workspaceRoots];
-    if (args.threadStorageRootPath) {
-      roots.push(args.threadStorageRootPath);
+  async resolveThreadWorkspaceWriteRoots(
+    args: ResolveThreadWorkspaceWriteRootsArgs,
+  ): Promise<string[]> {
+    for (const folderPath of args.additionalWorkspaceFolders) {
+      if (!path.isAbsolute(folderPath)) {
+        throw new WorkspaceError(
+          "invalid_path",
+          `Additional workspace folder must be an absolute path: ${folderPath}`,
+        );
+      }
     }
-    return [...new Set(roots)];
+    const folderGitRoots = await Promise.all(
+      args.additionalWorkspaceFolders.map((folderPath) =>
+        this.folderGitWriteRoots(folderPath),
+      ),
+    );
+    const threadStorageRootPath = this.options.threadStorageRootPath;
+    const threadStoragePath = threadStorageRootPath
+      ? path.join(threadStorageRootPath, args.threadId)
+      : null;
+    if (threadStoragePath) {
+      await mkdir(threadStoragePath, { recursive: true });
+    }
+    return [
+      ...new Set([
+        ...args.entry.workspaceWriteRoots,
+        ...args.additionalWorkspaceFolders,
+        ...folderGitRoots.flat(),
+        ...(threadStoragePath ? [threadStoragePath] : []),
+      ]),
+    ];
+  }
+
+  private async folderGitWriteRoots(folderPath: string): Promise<string[]> {
+    try {
+      const folder = await this.provisionHostWorkspace({ path: folderPath });
+      return await folder.getAdditionalWorkspaceWriteRoots();
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.code === "path_not_found") {
+        return [];
+      }
+      throw error;
+    }
   }
 
   get(environmentId: string): RuntimeEntry | undefined {
@@ -520,6 +563,12 @@ export class RuntimeManager {
     return activeThreads;
   }
 
+  listOpenBackgroundWork(): RuntimeOpenBackgroundWork[] {
+    return [...this.entries.values()].flatMap((entry) =>
+      entry.runtime.listOpenBackgroundWork(),
+    );
+  }
+
   listLoadedEnvironments(): HostDaemonLoadedEnvironment[] {
     return [...this.entries.keys()].map((environmentId) => ({
       environmentId,
@@ -569,7 +618,7 @@ export class RuntimeManager {
     this.baseShellEnv = { ...shellEnv };
     this.shellEnvGeneration += 1;
     this.providerInstallationGate.clear();
-    await this.shutdownProviderMaintenanceRuntime();
+    await this.retireProviderMaintenanceRuntime();
     await this.evictIdleRuntimeEntries();
   }
 
@@ -593,10 +642,14 @@ export class RuntimeManager {
       throw new Error("Runtime skill staging requires a host dataDir");
     }
     return stageInjectedSkillSources({
+      workspacePath:
+        args.workspacePath ??
+        this.entries.get(args.environmentId)?.path ??
+        null,
       dataDir: this.options.dataDir,
       injectedSkillSources: args.injectedSkillSources,
-      ...(this.options.fetchSkillTree !== undefined
-        ? { fetchSkillTree: this.options.fetchSkillTree }
+      ...(this.options.skillTreeTransport !== undefined
+        ? { skillTreeTransport: this.options.skillTreeTransport }
         : {}),
       logger: this.getInjectedSkillsLogger(),
     });
@@ -695,6 +748,28 @@ export class RuntimeManager {
     ]);
   }
 
+  private async applySkillCatalogInPlace(
+    entry: RuntimeEntry,
+    skillConfig: RuntimeSkillConfig,
+  ): Promise<boolean> {
+    const result = await entry.runtime.reconfigureSkillRoots({
+      skillRoots: skillConfig.skillRoots,
+    });
+    if (!result.appliedToEveryProvider) {
+      return false;
+    }
+    const previousCatalogHash = entry.skillCatalogHash;
+    entry.retainedSkillCatalogHashes.clear();
+    if (previousCatalogHash !== null) {
+      entry.retainedSkillCatalogHashes.add(previousCatalogHash);
+    }
+    entry.retainedSkillCatalogHashes.add(skillConfig.catalogHash);
+    entry.skillCatalogHash = skillConfig.catalogHash;
+    entry.skillRoots = skillConfig.skillRoots;
+    await this.cleanupUnusedInjectedSkillStagingDirs([skillConfig.catalogHash]);
+    return true;
+  }
+
   private async ensureCompatibleEntry(
     args: EnsureCompatibleEntryArgs,
   ): Promise<RuntimeEntry | null> {
@@ -717,6 +792,10 @@ export class RuntimeManager {
       (args.entry.skillCatalogHash === null &&
         args.skillConfig.skillRoots.length === 0)
     ) {
+      return args.entry;
+    }
+
+    if (await this.applySkillCatalogInPlace(args.entry, args.skillConfig)) {
       return args.entry;
     }
 
@@ -746,7 +825,7 @@ export class RuntimeManager {
   async invalidateProviderMaintenanceRuntime(): Promise<void> {
     this.providerInstallationGate.clear();
     try {
-      await this.shutdownProviderMaintenanceRuntime();
+      await this.retireProviderMaintenanceRuntime();
     } catch (error) {
       this.options.logger?.warn(
         { err: error },
@@ -755,30 +834,44 @@ export class RuntimeManager {
     }
   }
 
-  private async shutdownProviderMaintenanceRuntime(): Promise<void> {
+  private async retireProviderMaintenanceRuntime(): Promise<void> {
     this.clearProviderMaintenanceIdleTimer();
-    const existingRuntime = this.providerMaintenanceRuntime;
-    const pendingRuntime = this.pendingProviderMaintenanceRuntime;
-    this.providerMaintenanceRuntimeGeneration += 1;
-    this.providerMaintenanceRuntime = null;
-    if (this.pendingProviderMaintenanceRuntime === pendingRuntime) {
-      this.pendingProviderMaintenanceRuntime = null;
+    const slot = this.providerMaintenanceSlot;
+    this.providerMaintenanceSlot = null;
+    if (!slot) return;
+    if (slot.activeRequests > 0) {
+      this.retiredProviderMaintenanceSlots.add(slot);
+      return;
     }
+    await this.shutdownProviderMaintenanceSlot(slot);
+  }
 
-    const resolvedPendingRuntime = pendingRuntime
-      ? await pendingRuntime.promise.catch(() => null)
-      : null;
-    if (
-      resolvedPendingRuntime &&
-      this.providerMaintenanceRuntime === resolvedPendingRuntime
-    ) {
-      this.providerMaintenanceRuntime = null;
+  private async shutdownProviderMaintenanceSlot(
+    slot: ProviderMaintenanceRuntimeSlot,
+  ): Promise<void> {
+    const stopped = slot.runtime
+      .catch(() => null)
+      .then((runtime) => runtime?.shutdown());
+    this.pendingMaintenanceShutdowns.add(stopped);
+    try {
+      await stopped;
+    } finally {
+      this.pendingMaintenanceShutdowns.delete(stopped);
     }
+  }
 
-    const runtimes = [...new Set([existingRuntime, resolvedPendingRuntime])];
-    await Promise.all(
-      runtimes.map((runtime) => runtime?.shutdown() ?? Promise.resolve()),
-    );
+  private async shutdownAllProviderMaintenanceRuntimes(): Promise<void> {
+    this.clearProviderMaintenanceIdleTimer();
+    const slots = [
+      this.providerMaintenanceSlot,
+      ...this.retiredProviderMaintenanceSlots,
+    ].filter((slot) => slot !== null);
+    this.providerMaintenanceSlot = null;
+    this.retiredProviderMaintenanceSlots.clear();
+    await Promise.all([
+      ...this.pendingMaintenanceShutdowns,
+      ...slots.map((slot) => this.shutdownProviderMaintenanceSlot(slot)),
+    ]);
   }
 
   private clearProviderMaintenanceIdleTimer(): void {
@@ -787,23 +880,30 @@ export class RuntimeManager {
     this.providerMaintenanceIdleTimer = null;
   }
 
-  private scheduleProviderMaintenanceIdleShutdown(): void {
-    this.clearProviderMaintenanceIdleTimer();
-    if (
-      this.providerMaintenanceActiveRequests > 0 ||
-      (this.providerMaintenanceRuntime === null &&
-        this.pendingProviderMaintenanceRuntime === null)
-    ) {
+  private releaseIdleProviderMaintenanceSlot(
+    slot: ProviderMaintenanceRuntimeSlot,
+  ): void {
+    if (this.retiredProviderMaintenanceSlots.delete(slot)) {
+      void this.shutdownProviderMaintenanceSlot(slot).catch((error) => {
+        this.options.logger?.warn(
+          { err: error },
+          "Failed to shut down retired provider maintenance runtime",
+        );
+      });
       return;
     }
+    if (this.providerMaintenanceSlot !== slot) return;
 
+    this.clearProviderMaintenanceIdleTimer();
     const timeoutMs =
       this.options.providerMaintenanceIdleTimeoutMs ??
       PROVIDER_MAINTENANCE_IDLE_TIMEOUT_MS;
     this.providerMaintenanceIdleTimer = setTimeout(() => {
       this.providerMaintenanceIdleTimer = null;
-      if (this.providerMaintenanceActiveRequests > 0) return;
-      void this.shutdownProviderMaintenanceRuntime().catch((error) => {
+      if (this.providerMaintenanceSlot !== slot || slot.activeRequests > 0) {
+        return;
+      }
+      void this.retireProviderMaintenanceRuntime().catch((error) => {
         this.options.logger?.warn(
           { err: error },
           "Failed to shut down idle provider maintenance runtime",
@@ -826,40 +926,31 @@ export class RuntimeManager {
     await this.cleanupUnusedInjectedSkillStagingDirs([]);
   }
 
+  private currentProviderMaintenanceSlot(args: {
+    dataDir: string;
+  }): ProviderMaintenanceRuntimeSlot {
+    if (this.providerMaintenanceSlot) {
+      return this.providerMaintenanceSlot;
+    }
+    const slot: ProviderMaintenanceRuntimeSlot = {
+      runtime: Promise.resolve().then(() =>
+        this.createProviderMaintenanceRuntime(args, slot),
+      ),
+      activeRequests: 0,
+    };
+    slot.runtime.catch(() => {
+      if (this.providerMaintenanceSlot === slot) {
+        this.providerMaintenanceSlot = null;
+      }
+    });
+    this.providerMaintenanceSlot = slot;
+    return slot;
+  }
+
   async ensureProviderMaintenanceRuntime(args: {
     dataDir: string;
   }): Promise<AgentRuntime> {
-    if (this.providerMaintenanceRuntime) {
-      return this.providerMaintenanceRuntime;
-    }
-    if (this.pendingProviderMaintenanceRuntime) {
-      return this.pendingProviderMaintenanceRuntime.promise;
-    }
-
-    const generation = this.providerMaintenanceRuntimeGeneration;
-    let pendingRuntime!: PendingProviderMaintenanceRuntime;
-    const promise = Promise.resolve()
-      .then(() => this.createProviderMaintenanceRuntime(args))
-      .then((runtime) => {
-        if (
-          this.pendingProviderMaintenanceRuntime === pendingRuntime &&
-          this.providerMaintenanceRuntimeGeneration === generation
-        ) {
-          this.providerMaintenanceRuntime = runtime;
-        }
-        return runtime;
-      })
-      .finally(() => {
-        if (this.pendingProviderMaintenanceRuntime === pendingRuntime) {
-          this.pendingProviderMaintenanceRuntime = null;
-        }
-      });
-    pendingRuntime = {
-      generation,
-      promise,
-    };
-    this.pendingProviderMaintenanceRuntime = pendingRuntime;
-    return promise;
+    return this.currentProviderMaintenanceSlot(args).runtime;
   }
 
   async withProviderMaintenanceRuntime<TResult>(
@@ -867,14 +958,14 @@ export class RuntimeManager {
     request: (runtime: AgentRuntime) => Promise<TResult>,
   ): Promise<TResult> {
     this.clearProviderMaintenanceIdleTimer();
-    this.providerMaintenanceActiveRequests += 1;
+    const slot = this.currentProviderMaintenanceSlot(args);
+    slot.activeRequests += 1;
     try {
-      const runtime = await this.ensureProviderMaintenanceRuntime(args);
-      return await request(runtime);
+      return await request(await slot.runtime);
     } finally {
-      this.providerMaintenanceActiveRequests -= 1;
-      if (this.providerMaintenanceActiveRequests === 0) {
-        this.scheduleProviderMaintenanceIdleShutdown();
+      slot.activeRequests -= 1;
+      if (slot.activeRequests === 0) {
+        this.releaseIdleProviderMaintenanceSlot(slot);
       }
     }
   }
@@ -1071,6 +1162,14 @@ export class RuntimeManager {
   }
 
   async shutdownAll(): Promise<void> {
+    for (const pending of this.pendingEnvironmentProvisions.values()) {
+      pending.abortController.abort(
+        new WorkspaceError(
+          "provision_cancelled",
+          "Environment provisioning was cancelled because the host daemon is shutting down",
+        ),
+      );
+    }
     const entries = [...this.entries.values()];
     for (const pending of this.pendingEntries.values()) {
       try {
@@ -1083,7 +1182,7 @@ export class RuntimeManager {
     for (const entry of entries) {
       await entry.runtime.shutdown();
     }
-    await this.shutdownProviderMaintenanceRuntime();
+    await this.shutdownAllProviderMaintenanceRuntimes();
     await this.stopWatchingDataDirSkillsRoot();
     this.stopWatchingDataDirSkillsRoot = STOP_WATCHING;
     await this.cleanupUnusedInjectedSkillStagingDirs([]);
@@ -1136,9 +1235,10 @@ export class RuntimeManager {
     return events;
   }
 
-  private async createProviderMaintenanceRuntime(args: {
-    dataDir: string;
-  }): Promise<AgentRuntime> {
+  private async createProviderMaintenanceRuntime(
+    args: { dataDir: string },
+    slot: ProviderMaintenanceRuntimeSlot,
+  ): Promise<AgentRuntime> {
     const workspacePath = path.join(
       args.dataDir,
       PROVIDER_MAINTENANCE_WORKSPACE_DIR,
@@ -1150,7 +1250,6 @@ export class RuntimeManager {
     const providerProcessEnv = providerProcessEnvFromShellEnv(shellEnv);
     runtime = this.createRuntime({
       workspacePath,
-      additionalWorkspaceWriteRoots: [],
       ...(providerProcessEnv ? { env: providerProcessEnv } : {}),
       shellEnv,
       threadStorageRootPath: this.options.threadStorageRootPath ?? undefined,
@@ -1172,10 +1271,10 @@ export class RuntimeManager {
       onProcessExit: (info) => {
         if (
           runtime &&
-          this.providerMaintenanceRuntime === runtime &&
+          this.providerMaintenanceSlot === slot &&
           runtime.listRunningProviders().length === 0
         ) {
-          this.providerMaintenanceRuntime = null;
+          this.providerMaintenanceSlot = null;
         }
         this.options.onProcessExit?.(info);
       },
@@ -1194,34 +1293,18 @@ export class RuntimeManager {
       );
     }
 
-    if (args.setupScriptTimeoutMs != null) {
-      await runSetupScript({
-        workspacePath: provision.path,
-        timeoutMs: args.setupScriptTimeoutMs,
-        contributedEnv: args.setupContributedEnv,
-        shellPath: this.getShellEnv().PATH,
-        signal: args.provisionSignal,
-        onProgress: provision.onProgress,
-      });
-    }
-
     const workspace = await this.provisionHostWorkspace({
       ...provision,
       signal: args.provisionSignal,
     });
     const workspaceWriteRoots =
       await workspace.getAdditionalWorkspaceWriteRoots();
-    const additionalWorkspaceWriteRoots = this.runtimeWorkspaceWriteRoots({
-      threadStorageRootPath: this.options.threadStorageRootPath,
-      workspaceRoots: workspaceWriteRoots,
-    });
     let runtime: AgentRuntime | null = null;
     const shellEnv = this.getShellEnv();
     const shellEnvGeneration = this.shellEnvGeneration;
     const providerProcessEnv = providerProcessEnvFromShellEnv(shellEnv);
     runtime = this.createRuntime({
       workspacePath: workspace.path,
-      additionalWorkspaceWriteRoots,
       ...(args.skillConfig ? { skillRoots: args.skillConfig.skillRoots } : {}),
       ...(providerProcessEnv ? { env: providerProcessEnv } : {}),
       shellEnv,
@@ -1286,6 +1369,7 @@ export class RuntimeManager {
       ),
       terminals: new Set<string>(),
       workspace,
+      workspaceWriteRoots,
       path: workspace.path,
     };
   }

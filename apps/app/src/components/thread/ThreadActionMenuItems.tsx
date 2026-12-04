@@ -1,7 +1,6 @@
 import type {
   PluginBoundThreadAction,
   PluginThreadActionsInlineItem,
-  PluginThreadActionTarget,
 } from "@get-bb/plugin-sdk";
 import { Fragment } from "react";
 import {
@@ -27,6 +26,7 @@ import {
   bindThreadAction,
   useDefaultRequestRename,
   useThreadActionEntries,
+  useThreadBulkActionEntries,
 } from "@/lib/thread-actions/thread-action-registry";
 
 export type ThreadActionMenuSurface = "context" | "dropdown";
@@ -60,13 +60,32 @@ export function useThreadActionMenuGroups({
   inline = [],
   requestRename,
 }: {
-  thread: PluginThreadActionTarget;
+  thread: { id: string };
   inline?: readonly PluginThreadActionsInlineItem[];
   requestRename?: (threadId: string) => void;
 }): ThreadActionMenuEntry[][] {
   const defaultRequestRename = useDefaultRequestRename();
   const rename = requestRename ?? defaultRequestRename;
   const entries = useThreadActionEntries(thread, { requestRename: rename });
+  return groupThreadActionMenuEntries(
+    entries,
+    inline.map((item) => ({
+      key: item.key,
+      group: item.group,
+      action: bindThreadAction(item.key, item.action, rename),
+    })),
+  );
+}
+
+export function useThreadBulkActionMenuGroups({
+  threads,
+  inline = [],
+}: {
+  threads: readonly { id: string }[];
+  inline?: readonly PluginThreadActionsInlineItem[];
+}): ThreadActionMenuEntry[][] {
+  const rename = useDefaultRequestRename();
+  const entries = useThreadBulkActionEntries(threads);
   return groupThreadActionMenuEntries(
     entries,
     inline.map((item) => ({
@@ -127,7 +146,11 @@ function ThreadActionChoicesHint({
   );
 }
 
-function ThreadActionLabel({ action }: { action: PluginBoundThreadAction }) {
+export function ThreadActionLabel({
+  action,
+}: {
+  action: PluginBoundThreadAction;
+}) {
   if (action.detail === undefined) return action.label;
   return (
     <span className="flex min-w-0 flex-1 flex-col">
