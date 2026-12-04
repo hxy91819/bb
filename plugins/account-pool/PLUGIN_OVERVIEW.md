@@ -1,4 +1,4 @@
-Account Pooler keeps Claude Code and Codex threads running across account limits. Codex pool accounts also generate titles and commit messages through the `codex-pool` AI service without a local Codex login.
+Account Pooler keeps Claude Code and Codex threads running across limits. The `codex-pool` AI service generates titles and commit messages without a local Codex login.
 
 ## What you get
 
