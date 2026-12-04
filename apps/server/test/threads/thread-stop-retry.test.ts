@@ -96,7 +96,7 @@ async function waitForStopRpcIdle(args: WaitForStopRpcIdleArgs): Promise<void> {
 describe("thread stop dispatch", () => {
   it("cancels a pending environment continuation on manual stop", async () => {
     await withTestHarness(async (harness) => {
-      const { environment, thread } = seedActiveThreadStopFixture({
+      const { thread } = seedActiveThreadStopFixture({
         harness,
         value: 5,
       });
@@ -107,7 +107,7 @@ describe("thread stop dispatch", () => {
         systemNotice: { kind: "environment-directory-updated", subject: null },
       });
 
-      requestThreadStopForCurrentState(harness.deps, thread, environment);
+      requestThreadStopForCurrentState(harness.deps, thread);
 
       expect(getQueuedThreadMessage(harness.db, continuation.id)).toBeNull();
       await waitForQueuedCommand(
