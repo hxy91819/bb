@@ -1612,7 +1612,7 @@ describe("pinned plugin thread panels", () => {
     (isOpen) => {
       const threadId = `pinned-${isOpen}`;
       const info = createPluginFixedPanelTab({
-        pluginId: "core",
+        pluginId: "bb--core",
         tabId: "info",
       });
       window.localStorage.setItem(
