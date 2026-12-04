@@ -71,7 +71,7 @@ it("requires revalidation for a healthy marketplace page", async () => {
   );
 });
 
-it("preserves an unrelated response", async () => {
+it("preserves the status, body and cache policy of an unrelated response", async () => {
   state.unavailable = true;
   state.response = new Response("missing", { status: 404 });
   const response = await server.fetch(
@@ -79,7 +79,8 @@ it("preserves an unrelated response", async () => {
     undefined,
     { waitUntil: vi.fn() },
   );
-  expect(response).toBe(state.response);
+  expect(await response.text()).toBe("missing");
   expect(response.status).toBe(404);
   expect(response.headers.get("cache-control")).toBeNull();
+  expect(response.headers.get("x-frame-options")).toBe("DENY");
 });
