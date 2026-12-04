@@ -150,9 +150,13 @@ interface ContributionRuntime {
 }
 const RuntimeContext = createContext<ContributionRuntime | null>(null);
 
+function useNoContributionData(): undefined {
+  return undefined;
+}
+
 /** @internal Shared app host lifecycle; not a plugin metadata cache contract. */
 export function ContributionDataCollector({
-  useData,
+  useData = useNoContributionData,
   demand,
   publish,
   clear,
@@ -163,7 +167,7 @@ export function ContributionDataCollector({
   clear: () => void;
 }) {
   const threadIds = useSyncExternalStore(demand.subscribe, demand.getSnapshot);
-  const data = useData?.({ threadIds });
+  const data = useData({ threadIds });
   useLayoutEffect(() => {
     publish(data);
   }, [data, publish]);
