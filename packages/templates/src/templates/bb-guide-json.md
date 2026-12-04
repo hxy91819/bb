@@ -76,8 +76,8 @@ the most-parsed commands ends with the same shape.
   bb thread count --json
     {total}
 
-  bb thread search <query> --json
-    {active: {total, totalCapped, results}, archived: {total, totalCapped, results}}    (total counts matching threads up to 100; totalCapped is true when more match)
+  bb thread search <query> [--thread <id>] --json
+    {active: {total, totalCapped, results}, archived: {total, totalCapped, results}}; with --thread: {total, matches: [{sourceKind, sourceSeq, text, timestamp, highlightRanges: [{start, end}]}]}
 
   bb prompt-history list --json
     {entries: [{id, createdAt, input, projectId, threadId, scope}], nextCursor: string | null}
