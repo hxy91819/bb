@@ -1898,8 +1898,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Use a private JSON record on each thread. With this, a plugin can:",
         bullets: [
           "Keep private plugin data with a thread, hidden from the model",
-          "Capture client-local choices when native or plugin controls submit a new thread or fork",
-          "Validate and prepare each plugin's data before saving all namespaces atomically with the thread",
+          "Capture and validate plugin context on thread creation or fork and save it atomically",
           "Read metadata for agent configuration or for many threads and their ancestors",
         ],
         apiSymbols: [
