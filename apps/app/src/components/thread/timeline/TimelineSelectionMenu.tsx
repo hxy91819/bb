@@ -161,7 +161,8 @@ function ActionButton({
   const activate = () => {
     flushSync(() => {
       action.activate();
-      window.getSelection()?.removeAllRanges();
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed) selection.removeAllRanges();
       onDismiss();
     });
   };
