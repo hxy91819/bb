@@ -13,7 +13,11 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { threadScope, turnScope, turnRequestEventDataSchema } from "@bb/domain";
 import { groupHostDaemonEvents } from "@bb/host-daemon-contract";
-import { internalAuthHeaders } from "../../helpers/commands.js";
+import {
+  internalAuthHeaders,
+  listPendingQueuedCommandsForHost,
+  reportQueuedCommandSuccess,
+} from "../../helpers/commands.js";
 import { queueChildThreadTurnNotificationBestEffort } from "../../../src/services/threads/child-thread-notifications.js";
 import { runQueuedMessageDispatch } from "../../../src/services/threads/queued-message-dispatch.js";
 import { moveThreadStatus } from "../../helpers/thread-status.js";
@@ -1199,6 +1203,17 @@ it.each([
       now: Date.now(),
     });
     expect(listQueuedThreadMessages(harness.db, child.id)).toHaveLength(0);
+    const submittedRetry = await vi.waitFor(() => {
+      const command = listPendingQueuedCommandsForHost(environment.hostId).find(
+        ({ command }) =>
+          command.type === "turn.submit" && command.threadId === child.id,
+      );
+      if (!command) throw new Error("Expected a submitted retry");
+      return command;
+    });
+    expect(
+      (await reportQueuedCommandSuccess(harness, submittedRetry, {})).status,
+    ).toBe(200);
     if (outcome === "completed") {
       await finish("recovered-attempt", "completed");
       await vi.advanceTimersByTimeAsync(2000);
