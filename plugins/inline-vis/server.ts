@@ -1,5 +1,10 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import {
+  experimental_BbHttpError,
+  experimental_normalizeHostPath as normalizeHostPath,
+  experimental_resolveHostPath as resolveHostPath,
+  experimental_isHostPathWithin as isHostPathWithin,
   defineRpcContract,
   type BbPluginApi,
   type MarkdownProps,
@@ -24,10 +29,6 @@ function requireNonEmptyString(value: unknown, field: string): string {
   return value.trim();
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function previewKind(file: string): PreviewKind {
   const extension = path.posix.extname(file).toLowerCase();
   const kind = PREVIEW_KIND_BY_EXTENSION.get(extension);
@@ -41,10 +42,10 @@ function previewKind(file: string): PreviewKind {
 
 export function requireRelativePreviewFile(value: unknown): string {
   const file = requireNonEmptyString(value, "file");
-  if (path.isAbsolute(file)) {
-    throw new Error(`"file" must be source-relative, not absolute: ${file}`);
-  }
-  if (/^[a-zA-Z]:[\\/]/.test(file) || file.startsWith("\\\\")) {
+  if (
+    normalizeHostPath(file) !== null ||
+    resolveHostPath({ rootPath: "/", path: file }) === null
+  ) {
     throw new Error(`"file" must be source-relative, not absolute: ${file}`);
   }
   const slashNormalized = file.replace(/\\/g, "/");
@@ -69,25 +70,14 @@ export function resolveContainedPreviewPath(
   rootPath: string,
   relativeFile: string,
 ): string {
-  const root = path.resolve(rootPath);
-  const absolute = path.resolve(root, relativeFile);
-  const relative = path.relative(root, absolute);
+  const absolute = resolveHostPath({ rootPath, path: relativeFile });
   if (
-    relative === ".." ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
+    absolute === null ||
+    !isHostPathWithin({ rootPath, candidatePath: absolute })
   ) {
     throw new Error(`"file" must not escape its source: ${relativeFile}`);
   }
   return absolute;
-}
-
-function httpStatus(error: unknown): number | null {
-  if (!isRecord(error)) {
-    return null;
-  }
-  const status = error.status;
-  return typeof status === "number" ? status : null;
 }
 
 const previewTargetSchema = z.discriminatedUnion("kind", [
@@ -123,6 +113,7 @@ export const inlineVisRpcContract = defineRpcContract({
       })
       .strict(),
     output: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("not-found"), file: z.string() }).strict(),
       z
         .object({
           kind: z.literal("html"),
@@ -130,6 +121,8 @@ export const inlineVisRpcContract = defineRpcContract({
           source: z.enum(["workspace", "thread-storage"]),
           target: previewTargetSchema,
           url: z.string(),
+          content: z.string(),
+          sha256: z.string(),
         })
         .strict(),
       z
@@ -200,8 +193,8 @@ export default async function plugin(bb: BbPluginApi) {
           hostId,
         });
       } catch (error) {
-        if (httpStatus(error) === 404) {
-          throw new Error(`Preview file not found: ${file}`);
+        if (error instanceof experimental_BbHttpError && error.status === 404) {
+          return { kind: "not-found" as const, file };
         }
         throw error;
       }
@@ -234,7 +227,18 @@ export default async function plugin(bb: BbPluginApi) {
         target.kind === "thread-storage"
           ? `/api/v1/threads/${encodeURIComponent(threadId)}/thread-storage/files/${encodedFile}`
           : `/api/v1/environments/${encodeURIComponent(target.environmentId)}/files/${encodedFile}`;
-      return { kind, file, source, target, url };
+      const sha256 = createHash("sha256")
+        .update(result.content, "utf8")
+        .digest("hex");
+      return {
+        kind,
+        file,
+        source,
+        target,
+        url,
+        content: result.content,
+        sha256,
+      };
     },
   });
 }

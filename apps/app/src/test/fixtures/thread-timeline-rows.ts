@@ -227,6 +227,7 @@ interface WorkflowRowArgs extends RowBaseOverrideArgs {
   sourceSeqEnd?: number;
   sourceSeqStart?: number;
   status?: TimelineRowStatus;
+  stoppable?: boolean;
   summary?: string | null;
   taskStatus?: TimelineWorkflowWorkRow["taskStatus"];
   taskType?: string;
@@ -305,7 +306,7 @@ interface SystemRowBase extends TimelineRowBase {
 
 interface DelegationRowArgs extends RowBaseOverrideArgs {
   callId?: string;
-  childRows?: TimelineRow[];
+  childRows?: TimelineRow[] | null;
   description?: string | null;
   durationMs?: number | null;
   id?: string;
@@ -477,6 +478,7 @@ export function conversationRow({
     return {
       ...rowBase,
       kind: "conversation",
+      messageSeq: rowBase.sourceSeqEnd,
       role,
       text,
       mentions: [],
@@ -500,6 +502,7 @@ export function conversationRow({
   return {
     ...rowBase,
     kind: "conversation",
+    messageSeq: rowBase.sourceSeqEnd,
     role,
     text,
     attachments,
@@ -545,6 +548,7 @@ export function commandRow({
     status,
     callId: callId ?? id,
     command,
+    description: null,
     cwd,
     source,
     output,
@@ -946,6 +950,7 @@ export function workflowRow({
   sourceSeqStart,
   startedAt,
   status = "completed",
+  stoppable = false,
   summary = null,
   taskStatus = "completed",
   taskType = "local_workflow",
@@ -976,6 +981,7 @@ export function workflowRow({
     description,
     model,
     taskStatus,
+    stoppable,
     workflow,
     usage,
     summary,
@@ -1094,6 +1100,7 @@ export function questionRow({
         { value: "complete", label: "Complete" },
       ],
       allowFreeText: true,
+      required: true,
     },
   ],
   seq,

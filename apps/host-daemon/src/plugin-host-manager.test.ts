@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import * as fs from "node:fs/promises";
 import {
   mkdtemp,
   readFile,
@@ -14,25 +15,39 @@ import type { WatchPathRootArgs } from "@bb/host-watcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PluginHostManager } from "./plugin-host-manager.js";
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, rm: vi.fn(actual.rm) };
+});
+
+async function* artifactBody(bytes: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield bytes;
+}
+
 type PluginCall = Extract<
   HostDaemonOnlineRpcCommand,
   { type: "plugin.host.call" }
 >;
 
 const artifactSource = Buffer.from(`
+import { randomUUID } from "node:crypto";
+const bootId = randomUUID();
 const anySchema = { "~standard": { validate(value) { return { value }; } } };
 const stringSchema = { "~standard": { validate(value) { return typeof value === "string" ? { value } : { issues: [{ message: "expected string" }] }; } } };
 let lastPaths;
 let retainedLease;
 let hangOnDispose = false;
+const heldEnvironments = new Map();
 export default {
   experimental_apiVersion: 1,
   contract: {
     environment: { input: anySchema, output: anySchema },
+    releaseEnvironment: { input: anySchema, output: anySchema },
     secretProbe: { input: anySchema, output: anySchema },
     echo: { input: anySchema, output: anySchema },
     wait: { input: anySchema, output: anySchema },
     crash: { input: anySchema, output: anySchema },
+    speak: { input: anySchema, output: anySchema },
     stringEcho: { input: stringSchema, output: stringSchema },
     invalidOutput: { input: anySchema, output: stringSchema },
     large: { input: anySchema, output: anySchema },
@@ -63,22 +78,35 @@ export default {
         if (input.hang) return;
         const finish = () => {
           clearTimeout(timer);
+          heldEnvironments.delete(input.id);
           context.signal.removeEventListener("abort", finish);
           resolve();
         };
-        const timer = setTimeout(finish, input.delay ?? 0);
+        const timer = input.hold ? undefined : setTimeout(finish, input.delay ?? 0);
+        if (input.hold) heldEnvironments.set(input.id, finish);
         context.signal.addEventListener("abort", finish, { once: true });
         if (context.signal.aborted) finish();
       });
       return { before: before ?? null, after: process.env.GATE_VALUE ?? null, token: process.env.GH_TOKEN ?? null };
     },
-    echo(input) { return { input, pid: process.pid }; },
+    releaseEnvironment(input) {
+      const finish = heldEnvironments.get(input.id);
+      if (finish === undefined) throw new Error("No held environment for " + input.id);
+      finish();
+      return { released: true };
+    },
+    echo(input) { return { input, pid: process.pid, bootId }; },
     wait(_input, context) {
       return new Promise((resolve) => {
         context.signal.addEventListener("abort", () => resolve({ aborted: true }), { once: true });
       });
     },
     crash() { process.exit(17); },
+    async speak() {
+      await new Promise((resolve) => process.stdout.write("console line\\n", resolve));
+      await new Promise((resolve) => process.stderr.write("warning line\\n", resolve));
+      return null;
+    },
     stringEcho(input) { return input; },
     invalidOutput() { return { nope: true }; },
     large() { return "x".repeat(8 * 1024 * 1024); },
@@ -111,7 +139,7 @@ export default {
         await retainedLease?.dispose();
         retainedLease = undefined;
       }
-      return { retained: retainedLease !== undefined, pid: process.pid };
+      return { retained: retainedLease !== undefined, pid: process.pid, bootId };
     },
     hangDispose() {
       hangOnDispose = true;
@@ -155,9 +183,14 @@ describe("PluginHostManager", () => {
   afterEach(async () => {
     await Promise.all(managers.splice(0).map((manager) => manager.shutdown()));
     await Promise.all(
-      tempDirs
-        .splice(0)
-        .map((dir) => rm(dir, { recursive: true, force: true })),
+      tempDirs.splice(0).map((dir) =>
+        rm(dir, {
+          recursive: true,
+          force: true,
+          maxRetries: 20,
+          retryDelay: 100,
+        }),
+      ),
     );
   });
 
@@ -175,7 +208,7 @@ describe("PluginHostManager", () => {
     const manager = new PluginHostManager({
       dataDir,
       logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
-      fetchArtifact: vi.fn(async () => artifactSource),
+      fetchArtifact: vi.fn(async () => artifactBody(artifactSource)),
       ...overrides,
     });
     managers.push(manager);
@@ -183,7 +216,7 @@ describe("PluginHostManager", () => {
   }
 
   it("verifies, caches, and reuses one worker for an artifact generation", async () => {
-    const fetchArtifact = vi.fn(async () => artifactSource);
+    const fetchArtifact = vi.fn(async () => artifactBody(artifactSource));
     const manager = await createManager({ fetchArtifact });
 
     const [first, second] = await Promise.all([
@@ -262,17 +295,31 @@ describe("PluginHostManager", () => {
   });
 
   describe("environment reuse across active calls", () => {
-    async function fixture() {
+    async function fixture(startupDelayMs = 0) {
+      const source =
+        startupDelayMs === 0
+          ? artifactSource
+          : Buffer.concat([
+              Buffer.from(
+                `await new Promise((resolve) => setTimeout(resolve, ${startupDelayMs}));\n`,
+              ),
+              artifactSource,
+            ]);
       const onSignal = vi.fn();
       const onWorkerExit = vi.fn();
       const manager = await createManager({
         shellEnv: () => ({ GATE_VALUE: "base" }),
         onSignal,
         onWorkerExit,
+        fetchArtifact: vi.fn(async () => artifactBody(source)),
       });
       const command = (id: string, value: string, delay = 0) =>
         callCommand({
           callId: id,
+          artifact: {
+            digest: createHash("sha256").update(source).digest("hex"),
+            byteLength: source.byteLength,
+          },
           method: "environment",
           input: { id, delay },
           timeoutMs: 15_000,
@@ -297,7 +344,9 @@ describe("PluginHostManager", () => {
           payload: expect.objectContaining({ id }),
         });
       const waitForStart = (id: string) =>
-        vi.waitFor(() => expect(onSignal).toHaveBeenCalledWith(started(id)));
+        expect
+          .poll(() => onSignal, { timeout: 10_000 })
+          .toHaveBeenCalledWith(started(id));
       return {
         manager,
         command,
@@ -312,89 +361,109 @@ describe("PluginHostManager", () => {
     it.each(["cancel", "deadline", "same-value"])(
       "preserves a long running call and its PID after %s",
       async (mode) => {
-        const {
-          manager,
-          command,
-          cancel,
-          started,
-          waitForStart,
-          onSignal,
-          onWorkerExit,
-        } = await fixture();
-        const initial = await manager.call(callCommand());
-        const running = Promise.allSettled([
-          manager.call(command("a", "first", 6500)),
-        ]);
-        await waitForStart("a");
-        const b = command(
-          "b",
-          mode === "same-value" ? "first" : "second",
-          10_000,
-        );
-        const cancelled = manager
-          .call({
-            ...b,
-            timeoutMs: mode === "deadline" ? 200 : b.timeoutMs,
-          })
-          .catch((error: unknown) => error);
-        await waitForStart("b");
-        if (mode !== "deadline") {
-          expect(cancel("b")).toEqual({ cancelled: true });
-          cancel("b");
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          const {
+            manager,
+            command,
+            cancel,
+            started,
+            waitForStart,
+            onSignal,
+            onWorkerExit,
+          } = await fixture();
+          const initial = await manager.call(callCommand());
+          const running = Promise.allSettled([
+            manager.call({
+              ...command("a", "first"),
+              input: { id: "a", hold: true },
+            }),
+          ]);
+          await waitForStart("a");
+          const b = command(
+            "b",
+            mode === "same-value" ? "first" : "second",
+            10_000,
+          );
+          const cancelled = manager
+            .call({
+              ...b,
+              timeoutMs: mode === "deadline" ? 200 : b.timeoutMs,
+            })
+            .catch((error: unknown) => error);
+          await waitForStart("b");
+          if (mode === "deadline") await vi.advanceTimersByTimeAsync(200);
+          if (mode !== "deadline") {
+            expect(cancel("b")).toEqual({ cancelled: true });
+            cancel("b");
+          }
+          const error = await cancelled;
+          if (mode === "deadline")
+            expect(error).toMatchObject({
+              message: expect.stringMatching(/deadline/u),
+            });
+          else expect(error).toMatchObject({ name: "AbortError" });
+          await vi.advanceTimersByTimeAsync(5_000);
+          expect(onWorkerExit).not.toHaveBeenCalled();
+          await manager.call(
+            callCommand({ method: "releaseEnvironment", input: { id: "a" } }),
+          );
+          expect(await running).toMatchObject([
+            {
+              status: "fulfilled",
+              value: { output: { before: "first", after: "first" } },
+            },
+          ]);
+          expect(onSignal).toHaveBeenCalledWith(started("b"));
+          expect(
+            (await manager.call(command("c", "third"))).output,
+          ).toMatchObject({ before: "third", after: "third" });
+          expect(
+            (
+              await manager.call(
+                callCommand({ method: "environment", input: {} }),
+              )
+            ).output,
+          ).toMatchObject({ before: "base", after: "base" });
+          expect((await manager.call(callCommand())).output).toEqual(
+            initial.output,
+          );
+          expect(onWorkerExit).not.toHaveBeenCalled();
+        } finally {
+          vi.useRealTimers();
         }
-        const error = await cancelled;
-        if (mode === "deadline")
-          expect(error).toMatchObject({
-            message: expect.stringMatching(/deadline/u),
-          });
-        else expect(error).toMatchObject({ name: "AbortError" });
-        expect(await running).toMatchObject([
-          {
-            status: "fulfilled",
-            value: { output: { before: "first", after: "first" } },
-          },
-        ]);
-        expect(onSignal).toHaveBeenCalledWith(started("b"));
-        expect(
-          (await manager.call(command("c", "third"))).output,
-        ).toMatchObject({ before: "third", after: "third" });
-        expect(
-          (
-            await manager.call(
-              callCommand({ method: "environment", input: {} }),
-            )
-          ).output,
-        ).toMatchObject({ before: "base", after: "base" });
-        expect((await manager.call(callCommand())).output).toEqual(
-          initial.output,
-        );
-        expect(onWorkerExit).not.toHaveBeenCalled();
       },
     );
 
-    it("keeps the first values until every overlapping call finishes", async () => {
-      const { manager, command, cancel, waitForStart } = await fixture();
-      const a = manager
-        .call(command("a", "first", 10_000))
-        .catch((error: unknown) => error);
-      await waitForStart("a");
-      const b = manager
-        .call(command("b", "second", 10_000))
-        .catch((error: unknown) => error);
-      await waitForStart("b");
-      cancel("a");
-      await expect(a).resolves.toMatchObject({ name: "AbortError" });
-      await expect(manager.call(command("c", "third"))).resolves.toMatchObject({
-        output: { before: "first", after: "first" },
-      });
-      cancel("b");
-      await expect(b).resolves.toMatchObject({ name: "AbortError" });
-      await expect(manager.call(command("d", "fourth"))).resolves.toMatchObject(
-        {
+    it.each([0, 1_500])(
+      "keeps the first values until every overlapping call finishes with %ims startup",
+      async (startupDelayMs) => {
+        const { manager, command, cancel, waitForStart } =
+          await fixture(startupDelayMs);
+        const a = manager
+          .call(command("a", "first", 10_000))
+          .catch((error: unknown) => error);
+        await waitForStart("a");
+        const b = manager
+          .call(command("b", "second", 10_000))
+          .catch((error: unknown) => error);
+        await waitForStart("b");
+        cancel("a");
+        await expect(a).resolves.toMatchObject({ name: "AbortError" });
+        await expect(
+          manager.call(command("c", "third")),
+        ).resolves.toMatchObject({
+          output: { before: "first", after: "first" },
+        });
+        cancel("b");
+        await expect(b).resolves.toMatchObject({ name: "AbortError" });
+        await expect(
+          manager.call(command("d", "fourth")),
+        ).resolves.toMatchObject({
           output: { before: "fourth", after: "fourth" },
-        },
-      );
-    });
+        });
+      },
+    );
 
     it("disposes with overlapping calls and starts a fresh generation", async () => {
       const { manager, command, waitForStart } = await fixture();
@@ -419,22 +488,69 @@ describe("PluginHostManager", () => {
     });
 
     it("still force-kills a started handler that ignores cancellation", async () => {
-      const { manager, command, cancel, waitForStart, onWorkerExit } =
-        await fixture();
-      const initial = await manager.call(callCommand());
-      const hung = manager
-        .call({
-          ...command("hung", "first"),
-          input: { id: "hung", hang: true },
-        })
-        .catch((error: unknown) => error);
-      await waitForStart("hung");
-      cancel("hung");
-      await expect(hung).resolves.toMatchObject({ name: "AbortError" });
-      expect(onWorkerExit).toHaveBeenCalledOnce();
-      expect((await manager.call(callCommand())).output).not.toEqual(
-        initial.output,
-      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const { manager, command, cancel, waitForStart, onWorkerExit } =
+          await fixture();
+        const initial = await manager.call(callCommand());
+        const hung = manager
+          .call({
+            ...command("hung", "first"),
+            input: { id: "hung", hang: true },
+          })
+          .catch((error: unknown) => error);
+        await waitForStart("hung");
+        cancel("hung");
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(hung).resolves.toMatchObject({ name: "AbortError" });
+        expect(onWorkerExit).toHaveBeenCalledOnce();
+        expect((await manager.call(callCommand())).output).not.toEqual(
+          initial.output,
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("abandons a handler that ignores cancellation without killing other calls or pinning its environment", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const { manager, command, cancel, waitForStart, onWorkerExit } =
+          await fixture();
+        const initial = await manager.call(callCommand());
+        const running = manager.call({
+          ...command("a", "first"),
+          input: { id: "a", hold: true },
+        });
+        await waitForStart("a");
+        const hung = manager
+          .call({
+            ...command("hung", "first"),
+            input: { id: "hung", hang: true },
+          })
+          .catch((error: unknown) => error);
+        await waitForStart("hung");
+        cancel("hung");
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(hung).resolves.toMatchObject({ name: "AbortError" });
+        await manager.call(
+          callCommand({ method: "releaseEnvironment", input: { id: "a" } }),
+        );
+        await expect(running).resolves.toMatchObject({
+          output: { before: "first", after: "first" },
+        });
+        await expect(
+          manager.call(command("rotated", "rotated")),
+        ).resolves.toMatchObject({
+          output: { before: "rotated", after: "rotated" },
+        });
+        expect(onWorkerExit).not.toHaveBeenCalled();
+        expect((await manager.call(callCommand())).output).toEqual(
+          initial.output,
+        );
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -531,6 +647,29 @@ describe("PluginHostManager", () => {
     ]);
   });
 
+  it("forwards worker stdout and stderr lines with their generation", async () => {
+    const onWorkerOutput = vi.fn();
+    const manager = await createManager({ onWorkerOutput });
+    await manager.call(callCommand({ method: "speak", input: null }));
+    await vi.waitFor(() => expect(onWorkerOutput).toHaveBeenCalledTimes(2));
+    expect(onWorkerOutput.mock.calls.map(([event]) => event)).toEqual(
+      expect.arrayContaining([
+        {
+          pluginId: "fixture",
+          generation: "generation-1",
+          stream: "stdout",
+          line: "console line",
+        },
+        {
+          pluginId: "fixture",
+          generation: "generation-1",
+          stream: "stderr",
+          line: "warning line",
+        },
+      ]),
+    );
+  });
+
   it("logs artifact and worker lifecycle transitions", async () => {
     const logger = {
       debug: vi.fn(),
@@ -577,10 +716,10 @@ describe("PluginHostManager", () => {
   });
 
   it("bounds call count and input bytes while worker startup is pending", async () => {
-    let resolveCountFetch!: (bytes: Uint8Array) => void;
+    let resolveCountFetch!: (body: AsyncIterable<Uint8Array>) => void;
     const countFetch = vi.fn(
       () =>
-        new Promise<Uint8Array>((resolve) => {
+        new Promise<AsyncIterable<Uint8Array>>((resolve) => {
           resolveCountFetch = resolve;
         }),
     );
@@ -597,14 +736,14 @@ describe("PluginHostManager", () => {
     await expect(countManager.call(callCommand())).rejects.toThrow(
       /too many active calls/u,
     );
-    resolveCountFetch(artifactSource);
+    resolveCountFetch(artifactBody(artifactSource));
 
     const input = { value: "1234567890" };
     const inputByteLength = Buffer.byteLength(JSON.stringify(input));
-    let resolveByteFetch!: (bytes: Uint8Array) => void;
+    let resolveByteFetch!: (body: AsyncIterable<Uint8Array>) => void;
     const byteFetch = vi.fn(
       () =>
-        new Promise<Uint8Array>((resolve) => {
+        new Promise<AsyncIterable<Uint8Array>>((resolve) => {
           resolveByteFetch = resolve;
         }),
     );
@@ -618,7 +757,7 @@ describe("PluginHostManager", () => {
     await expect(byteManager.call(callCommand({ input }))).rejects.toThrow(
       /active call inputs exceed/u,
     );
-    resolveByteFetch(artifactSource);
+    resolveByteFetch(artifactBody(artifactSource));
     await firstByteCall;
   });
 
@@ -640,7 +779,7 @@ describe("PluginHostManager", () => {
       fetchArtifact: vi.fn(async ({ digest }) => {
         const source = sourceByDigest.get(digest);
         if (source === undefined) throw new Error("unexpected artifact digest");
-        return source;
+        return artifactBody(source);
       }),
     });
 
@@ -675,7 +814,7 @@ describe("PluginHostManager", () => {
       workerIdleTimeoutMs: 20,
     });
     const first = await manager.call(callCommand());
-    const firstPid = Reflect.get(Object(first.output), "pid");
+    const firstBootId = Reflect.get(Object(first.output), "bootId");
 
     await vi.waitFor(
       () =>
@@ -691,7 +830,9 @@ describe("PluginHostManager", () => {
     );
     const restarted = await manager.call(callCommand());
 
-    expect(Reflect.get(Object(restarted.output), "pid")).not.toBe(firstPid);
+    expect(Reflect.get(Object(restarted.output), "bootId")).not.toBe(
+      firstBootId,
+    );
     expect(onWorkerExit).not.toHaveBeenCalled();
     expect(logger.debug).toHaveBeenCalledWith(
       expect.objectContaining({ digest: expect.any(String) }),
@@ -709,11 +850,13 @@ describe("PluginHostManager", () => {
     const retained = await manager.call(
       callCommand({ method: "retain", input: { enabled: true } }),
     );
-    const retainedPid = Reflect.get(Object(retained.output), "pid");
+    const retainedBootId = Reflect.get(Object(retained.output), "bootId");
 
     await new Promise((resolve) => setTimeout(resolve, 100));
     const whileRetained = await manager.call(callCommand());
-    expect(Reflect.get(Object(whileRetained.output), "pid")).toBe(retainedPid);
+    expect(Reflect.get(Object(whileRetained.output), "bootId")).toBe(
+      retainedBootId,
+    );
 
     await manager.call(
       callCommand({ method: "retain", input: { enabled: false } }),
@@ -731,12 +874,14 @@ describe("PluginHostManager", () => {
       { timeout: 5_000 },
     );
     const restarted = await manager.call(callCommand());
-    expect(Reflect.get(Object(restarted.output), "pid")).not.toBe(retainedPid);
+    expect(Reflect.get(Object(restarted.output), "bootId")).not.toBe(
+      retainedBootId,
+    );
   });
 
   it("rejects unverified or invalid artifacts", async () => {
     const tampered = await createManager({
-      fetchArtifact: async () => Buffer.from("tampered"),
+      fetchArtifact: async () => artifactBody(Buffer.from("tampered")),
     });
     await expect(tampered.call(callCommand())).rejects.toThrow(
       /failed verification after retry/u,
@@ -744,7 +889,7 @@ describe("PluginHostManager", () => {
 
     const invalidArtifact = Buffer.from("export default {};\n");
     const invalid = await createManager({
-      fetchArtifact: async () => invalidArtifact,
+      fetchArtifact: async () => artifactBody(invalidArtifact),
     });
     await expect(
       invalid.call(
@@ -802,6 +947,65 @@ describe("PluginHostManager", () => {
       }),
     ).resolves.toEqual({ disposed: true });
     expect(onWorkerExit).not.toHaveBeenCalled();
+  });
+
+  it("waits for temporary directory cleanup without racing another removal", async () => {
+    const manager = await createManager();
+    const command = callCommand({ method: "pathsAndSignal" });
+    const result = await manager.call(command);
+    const tempDir = Reflect.get(Object(result.output), "tempDir");
+    const { rm: remove } =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    let removalStarted = false;
+    let releaseRemoval!: () => void;
+    const removalGate = new Promise<void>((resolve) => {
+      releaseRemoval = resolve;
+    });
+    let notifyRemoval!: () => void;
+    const started = new Promise<void>((resolve) => {
+      notifyRemoval = resolve;
+    });
+    const rmSpy = vi
+      .spyOn(fs, "rm")
+      .mockImplementation(async (path, options) => {
+        if (path === tempDir) {
+          if (removalStarted) {
+            throw Object.assign(
+              new Error("EPERM: concurrent directory removal"),
+              {
+                code: "EPERM",
+                syscall: "scandir",
+              },
+            );
+          }
+          removalStarted = true;
+          notifyRemoval();
+          await removalGate;
+        }
+        await remove(path, options);
+      });
+    const disposed = Promise.allSettled([
+      manager.dispose({
+        type: "plugin.host.dispose",
+        pluginId: command.pluginId,
+        generation: command.generation,
+      }),
+    ]);
+    try {
+      await started;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      releaseRemoval();
+      expect(await disposed).toEqual([
+        { status: "fulfilled", value: { disposed: true } },
+      ]);
+      await expect(stat(tempDir)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      releaseRemoval();
+      await disposed;
+      rmSpy.mockRestore();
+    }
   });
 
   it("logs when graceful disposal requires a forced kill", async () => {
@@ -922,7 +1126,7 @@ describe("PluginHostManager", () => {
     };
     const manager = await createManager({ logger, onWorkerExit });
     const first = await manager.call(callCommand());
-    const firstPid = Reflect.get(Object(first.output), "pid");
+    const firstBootId = Reflect.get(Object(first.output), "bootId");
 
     await expect(
       manager.call(callCommand({ method: "crash" })),
@@ -930,6 +1134,7 @@ describe("PluginHostManager", () => {
     expect(onWorkerExit).toHaveBeenCalledWith({
       pluginId: "fixture",
       generation: "generation-1",
+      reason: "host plugin worker exited (17)",
     });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -942,7 +1147,9 @@ describe("PluginHostManager", () => {
       "Host plugin worker exited unexpectedly",
     );
     const restarted = await manager.call(callCommand());
-    expect(Reflect.get(Object(restarted.output), "pid")).not.toBe(firstPid);
+    expect(Reflect.get(Object(restarted.output), "bootId")).not.toBe(
+      firstBootId,
+    );
 
     await manager.reconcileGenerations([]);
     await expect(manager.call(callCommand())).rejects.toThrow(/is retired/u);

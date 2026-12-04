@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,14 +20,14 @@ import {
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
 import { PluginDetail } from "./PluginDetail";
-import { SkillDetailView, splitMarkdownIntoChunks } from "./SkillDetailView";
+import { SkillDetailView } from "./SkillDetailView";
 import { projectSkillsQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
 import {
   makePluginListItem,
   makePluginRegistrationSet,
 } from "@/test/fixtures/plugins";
-import { buildMarkdownFileImageRouting } from "@/components/ui/markdown-file-image-routing";
+import { buildMarkdownFileRouting } from "@/components/ui/markdown-file-routing";
 
 afterEach(() => {
   cleanup();
@@ -67,7 +68,7 @@ function renderPlugin(
       skills: options?.skills ?? [],
     });
   }
-  return render(
+  const rendered = render(
     <MemoryRouter>
       <QueryClientWrapper>
         <PluginDetail
@@ -85,6 +86,7 @@ function renderPlugin(
       </QueryClientWrapper>
     </MemoryRouter>,
   );
+  return { ...rendered, queryClient };
 }
 
 describe("Resource detail header", () => {
@@ -169,57 +171,6 @@ describe("Plugin detail recipe", () => {
     expect(
       screen.getByText("This plugin does not describe itself."),
     ).toBeTruthy();
-  });
-
-  it("lists declared capabilities without category chrome", () => {
-    const { container } = renderPlugin({
-      ...PLUGIN,
-      cliCommand: { name: "gh", summary: "Work with GitHub" },
-      capabilities: [
-        {
-          kind: "skill",
-          id: "review",
-          label: "review",
-          detail: "Skill this plugin adds to your agents",
-        },
-        {
-          kind: "theme",
-          id: "github.dark",
-          label: "GitHub Dark",
-          detail: null,
-        },
-        {
-          kind: "agent-tool",
-          id: "gh_search",
-          label: "gh_search",
-          detail: "Search GitHub",
-        },
-        {
-          kind: "thread-integration",
-          id: "mention:pr",
-          label: "Pull requests",
-          detail: "Mentions with #",
-        },
-      ],
-    });
-
-    const capabilities = container.querySelector(
-      '[data-resource-detail-section="includes"]',
-    );
-    expect(capabilities?.querySelector("table")).not.toBeNull();
-    expect(
-      capabilities?.querySelector("[data-plugin-capability-group]"),
-    ).toBeNull();
-
-    for (const item of [
-      "bb gh",
-      "review",
-      "gh_search",
-      "Pull requests",
-      "GitHub Dark",
-    ] as const) {
-      expect(screen.getByText(item)).toBeTruthy();
-    }
   });
 
   it("collapses long capability descriptions until requested", () => {
@@ -363,7 +314,7 @@ describe("Plugin detail recipe", () => {
             id: `skill_${"a".repeat(64)}`,
             name: "review",
             description: "Reviews pull requests.",
-            provider: null,
+            providers: [],
             scope: "plugin",
             pluginId: "github",
             filePath: "/plugins/github/skills/review/SKILL.md",
@@ -423,6 +374,54 @@ describe("Plugin detail recipe", () => {
     expect(
       screen.getByRole("link", { name: "review" }).getAttribute("href"),
     ).toBe("/skills?view=library");
+    expect(listSkills).not.toHaveBeenCalled();
+  });
+
+  it("links a plugin skill to its detail page once skills load after the page renders", async () => {
+    const listSkills = vi
+      .spyOn(sdk.skills, "list")
+      .mockResolvedValue({ skills: [] });
+    const { queryClient } = renderPlugin(
+      {
+        ...PLUGIN,
+        capabilities: [
+          {
+            kind: "skill",
+            id: "review",
+            label: "review",
+            detail: "Reviews pull requests.",
+          },
+        ],
+      },
+      { seedSkillsCache: false },
+    );
+    expect(
+      screen.getByRole("link", { name: "review" }).getAttribute("href"),
+    ).toBe("/skills?view=library");
+
+    act(() => {
+      queryClient.setQueryData(projectSkillsQueryKey(PERSONAL_PROJECT_ID), {
+        skills: [
+          {
+            id: `skill_${"b".repeat(64)}`,
+            name: "review",
+            description: "Reviews pull requests.",
+            providers: [],
+            scope: "plugin",
+            pluginId: PLUGIN.id,
+            filePath: `/plugins/${PLUGIN.id}/skills/review/SKILL.md`,
+            manageable: false,
+            registrySkillId: null,
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: "review" }).getAttribute("href"),
+      ).toBe(`/skills/library/skill_${"b".repeat(64)}`);
+    });
     expect(listSkills).not.toHaveBeenCalled();
   });
 
@@ -518,33 +517,6 @@ describe("Plugin detail recipe", () => {
   });
 });
 
-describe("Detail page header slots", () => {
-  it("renders actions, provenance badge, and overflow menu together", () => {
-    const { container } = render(
-      <SkillDetailView
-        title="writing-voice"
-        path="/skills/writing-voice/SKILL.md"
-        files={["/skills/writing-voice/SKILL.md"]}
-        selectedPath="/skills/writing-voice/SKILL.md"
-        onSelectFile={() => {}}
-        contentState={{ kind: "ready", content: "# writing-voice" }}
-        headerActions={<button type="button">Fork</button>}
-        titleBadge={{
-          label: "Imported",
-          tooltip: "Discovered in Claude Code",
-        }}
-        overflowMenu={<button type="button">More</button>}
-      />,
-    );
-
-    const header = container.querySelector("h1")?.closest("div")?.parentElement;
-    expect(header).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Fork" })).toBeTruthy();
-    expect(screen.getByText("Imported")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
-  });
-});
-
 function renderSkill(files: readonly string[]) {
   return render(
     <SkillDetailView
@@ -560,7 +532,8 @@ function renderSkill(files: readonly string[]) {
 
 describe("Skill detail recipe", () => {
   it("routes relative images from Markdown skill files", () => {
-    const markdownLinkRouting = buildMarkdownFileImageRouting({
+    const markdownLinkRouting = buildMarkdownFileRouting({
+      hostId: null,
       path: "/skills/writing-voice/SKILL.md",
       rootPath: "/skills/writing-voice",
       threadId: null,
@@ -673,25 +646,5 @@ describe("Skill detail recipe", () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-
-  it("never splits a chunk inside a code fence", () => {
-    const fenced = [
-      "intro",
-      "",
-      "```bash",
-      ...Array.from({ length: 200 }, (_, i) => `command ${i}`),
-      "```",
-      "",
-      "outro",
-    ].join("\n");
-    const chunks = splitMarkdownIntoChunks(fenced);
-    for (const chunk of chunks) {
-      const fenceCount = chunk
-        .split("\n")
-        .filter((line) => line.startsWith("```")).length;
-      expect(fenceCount % 2).toBe(0);
-    }
-    expect(chunks.join("\n")).toBe(fenced);
   });
 });

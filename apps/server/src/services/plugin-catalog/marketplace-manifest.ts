@@ -13,6 +13,7 @@ import {
   ROOT_PLUGIN_SOURCE_SELECTION,
   type PluginSourceSelection,
 } from "@bb/server-contract";
+import type { InstalledPluginRow } from "@bb/db";
 import semver from "semver";
 import { z } from "zod";
 import {
@@ -475,6 +476,12 @@ export function marketplaceEntryCollections(
   ];
 }
 
+export function marketplaceCategories(
+  manifest: MarketplaceManifest,
+): PluginMarketplaceCategory[] {
+  return [...marketplaceManifestIndex(manifest).categories.values()];
+}
+
 export function marketplaceCollections(
   manifest: MarketplaceManifest,
 ): PluginMarketplaceCollection[] {
@@ -574,7 +581,6 @@ export function catalogEntryMetadata(args: {
   manifest: MarketplaceManifest;
   entry: MarketplaceEntry;
   base: MarketplaceIconBase;
-  warn?: (message: string) => void;
 }): {
   categoryId?: string;
   category?: string;
@@ -590,7 +596,7 @@ export function catalogEntryMetadata(args: {
       : category === undefined
         ? {}
         : { categoryId: category.id, category: category.displayName }),
-    screenshots: entryScreenshotUrls(entry, args.base, args.warn),
+    screenshots: entryScreenshotUrls(entry, args.base),
     ...("publishedAt" in entry && typeof entry.publishedAt === "string"
       ? { publishedAt: entry.publishedAt }
       : {}),
@@ -726,4 +732,33 @@ export function resolvedEntrySource(
         ? ROOT_PLUGIN_SOURCE_SELECTION
         : { kind: "subdirectory", path: git.subdir },
   };
+}
+
+export function catalogRangeForInstalledSource(
+  entry: MarketplaceEntry,
+  row: Pick<
+    InstalledPluginRow,
+    | "sourceKind"
+    | "sourceNpmPackage"
+    | "sourceGitUrl"
+    | "sourceGitSubdirectory"
+    | "sourceGitTagPrefix"
+  >,
+): string | null {
+  if ("npm" in entry.source) {
+    return row.sourceKind === "npm" &&
+      entry.source.npm.package === row.sourceNpmPackage
+      ? (entry.source.npm.range ?? null)
+      : null;
+  }
+  if (!("git" in entry.source) || row.sourceKind !== "git") return null;
+  const git = entry.source.git;
+  if (!("range" in git)) return null;
+  const subdirectory =
+    git.subdir === undefined ? null : normalizePluginSubdirectory(git.subdir);
+  return git.url === row.sourceGitUrl &&
+    subdirectory === row.sourceGitSubdirectory &&
+    (git.tagPrefix ?? "") === row.sourceGitTagPrefix
+    ? git.range
+    : null;
 }

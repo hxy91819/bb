@@ -8,11 +8,10 @@ import {
   type PromptInput,
   serviceTierSchema,
   type ServiceTier,
+  threadParentNotificationsSchema,
+  type ThreadParentNotifications,
 } from "@bb/domain";
-import {
-  DEFAULT_THREAD_WAIT_POLL_INTERVAL_MS,
-  DEFAULT_THREAD_WAIT_TIMEOUT_MS,
-} from "@bb/sdk";
+import { DEFAULT_THREAD_WAIT_TIMEOUT_MS } from "@bb/sdk";
 import type { BbSdk } from "@bb/sdk/node";
 import { parseDurationMs } from "../../duration.js";
 
@@ -26,8 +25,18 @@ export const SERVICE_TIER_HELP =
   "Service tier id the provider lists for the model, such as default or fast (see `bb provider models`)";
 export const PERMISSION_MODE_HELP =
   "Permission mode: accept-edits, auto, or full";
+export const PARENT_NOTIFICATIONS_HELP =
+  "Which turn outcomes wake the parent thread: auto (every outcome), stuck (failed, interrupted, or blocked on an approval or question), or off";
 export const PLAN_HELP =
   "Send the message as the provider's /plan action so the agent proposes a plan for approval before executing";
+
+export function parseParentNotifications(
+  value: string | undefined,
+): ThreadParentNotifications | undefined {
+  return value === undefined
+    ? undefined
+    : threadParentNotificationsSchema.parse(value);
+}
 
 export function buildPromptInputs(args: {
   message: string;
@@ -150,18 +159,6 @@ export function parseThreadWaitTimeoutMs(value: string | undefined): number {
     allowZero: true,
     defaultUnit: "s",
     label: "--timeout",
-    value,
-  });
-}
-
-export function parseThreadWaitPollIntervalMs(
-  value: string | undefined,
-): number {
-  if (value === undefined) return DEFAULT_THREAD_WAIT_POLL_INTERVAL_MS;
-  return parseDurationMs({
-    allowZero: false,
-    defaultUnit: "ms",
-    label: "--poll-interval",
     value,
   });
 }

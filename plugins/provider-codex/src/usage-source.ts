@@ -1,4 +1,4 @@
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { experimental_BbHttpError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
   usageSourceRpcContract,
@@ -32,7 +32,7 @@ export function registerUsageSource(bb: BbPluginApi) {
   ): Promise<UsageMeasurement> => {
     const [hostId, providerId] = locatorSchema.parse(JSON.parse(resourceId));
     const host = await bb.sdk.hosts.get({ hostId }).catch((error: unknown) => {
-      if (error instanceof Error && "status" in error && error.status === 404)
+      if (error instanceof experimental_BbHttpError && error.status === 404)
         throw new Error("Usage resource no longer exists.");
       throw error;
     });
@@ -72,7 +72,11 @@ export function registerUsageSource(bb: BbPluginApi) {
       return previous;
     const promise = (async () => {
       try {
-        const result = await bb.sdk.system.usageLimits({ hostId, providerId });
+        const result = await bb.sdk.system.usageLimits({
+          hostId,
+          providerId,
+          refresh,
+        });
         const usage = result[providerId];
         if (!usage) throw new Error("Provider returned no usage information.");
         const metadata = metadataSchema.parse(usage);

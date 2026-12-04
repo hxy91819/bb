@@ -1,12 +1,15 @@
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import {
+  experimental_BbHttpError,
+  type BbPluginApi,
+  type PluginThreadSettledEvent,
+} from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
   closeAutomationRun,
-  disableAutomationsForDeletedThread,
+  disableAutomationsForTargetThread,
   getAutomation,
   listRunningAutomationRuns,
   listRunningAutomationRunsByThread,
-  markAutomationThread,
   setAutomationEnabled,
   setAutomationRunThread,
   type AutomationRow,
@@ -14,7 +17,11 @@ import {
   type Db,
 } from "./data.js";
 import { publishAutomationChange } from "./realtime.js";
-import { executeStoredScript, mapScriptResultToRun } from "./script-runner.js";
+import {
+  executeStoredScript,
+  mapScriptResultToRun,
+  type ScriptRunScope,
+} from "./script-runner.js";
 import type { AutomationExecution } from "./rpc-types.js";
 import type {
   ProjectsSdk,
@@ -36,8 +43,20 @@ type AgentThreadsSdk = {
 export type AgentRunApi = Pick<BbPluginApi, "realtime" | "log"> & {
   sdk: { threads: AgentThreadsSdk };
 };
+export type ReconcileApi = Pick<BbPluginApi, "realtime" | "log"> & {
+  sdk: {
+    threads: AgentThreadsSdk & {
+      queue: {
+        list(
+          args: Parameters<BbPluginApi["sdk"]["threads"]["queue"]["list"]>[0],
+        ): Promise<unknown[]>;
+      };
+    };
+  };
+};
 export type ScriptRunApi = Pick<BbPluginApi, "realtime" | "log"> & {
   sdk: { projects: ProjectsSdk };
+  server: Pick<BbPluginApi["server"], "loopbackBaseUrl">;
 };
 
 const sdkThreadSchema = z
@@ -57,20 +76,8 @@ const sdkThreadSchema = z
   .passthrough();
 type SdkThread = z.infer<typeof sdkThreadSchema>;
 
-const projectGoneErrorSchema = z
-  .object({
-    status: z.literal(404),
-    code: z.enum(["project_not_found", "project_unavailable"]),
-  })
-  .passthrough();
-
-const threadGoneErrorSchema = z
-  .object({ status: z.literal(404) })
-  .passthrough();
-
 function isThreadGoneError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return threadGoneErrorSchema.safeParse(error).success;
+  return error instanceof experimental_BbHttpError && error.status === 404;
 }
 
 export function errorMessage(error: unknown): string {
@@ -78,8 +85,11 @@ export function errorMessage(error: unknown): string {
 }
 
 function isProjectGoneError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return projectGoneErrorSchema.safeParse(error).success;
+  return (
+    error instanceof experimental_BbHttpError &&
+    error.status === 404 &&
+    (error.code === "project_not_found" || error.code === "project_unavailable")
+  );
 }
 
 function renderAutomationDueMessage(args: {
@@ -89,12 +99,19 @@ function renderAutomationDueMessage(args: {
   return `[bb automation due:${args.automationId}]\n\n${args.prompt}`;
 }
 
-function isThreadReusable(thread: SdkThread): boolean {
-  return (
-    thread.deletedAt === null &&
-    thread.archivedAt === null &&
-    (thread.status === "idle" || thread.status === "active")
-  );
+function unusableThreadReason(thread: SdkThread): string | null {
+  if (thread.deletedAt !== null) return "was deleted";
+  if (thread.archivedAt !== null) return "was archived";
+  switch (thread.status) {
+    case "idle":
+    case "active":
+    case "error":
+      return null;
+    case "pending":
+    case "starting":
+    case "stopping":
+      return `is ${thread.status}`;
+  }
 }
 
 interface AgentRunArgs {
@@ -121,7 +138,10 @@ export async function executeAgentRun(
       await bb.sdk.threads.spawn({
         projectId: args.automation.projectId,
         environment: args.execution.environment,
-        prompt: args.execution.prompt,
+        prompt: renderAutomationDueMessage({
+          automationId: args.automation.id,
+          prompt: args.execution.prompt,
+        }),
         title: args.automation.name,
         providerId: args.execution.providerId,
         model: args.execution.model,
@@ -133,12 +153,6 @@ export async function executeAgentRun(
       }),
     );
     setAutomationRunThread(db, { runId: args.run.id, threadId: thread.id });
-    markAutomationThread(db, {
-      automationId: args.automation.id,
-      runId: args.run.id,
-      threadId: thread.id,
-      now: Date.now(),
-    });
   } catch (error) {
     settleDispatchFailure(bb, db, args, error);
   } finally {
@@ -192,15 +206,16 @@ async function reuseTargetThreadForRun(
     if (!isThreadGoneError(error)) throw error;
     closeRunForUnusableTargetThread(bb, db, {
       ...args,
-      detail: errorMessage(error),
+      reason: "no longer exists",
     });
     return;
   }
 
-  if (!isThreadReusable(thread)) {
+  const unusableReason = unusableThreadReason(thread);
+  if (unusableReason !== null) {
     closeRunForUnusableTargetThread(bb, db, {
       ...args,
-      detail: "missing, deleted, archived, or not runnable",
+      reason: unusableReason,
     });
     return;
   }
@@ -208,12 +223,6 @@ async function reuseTargetThreadForRun(
   setAutomationRunThread(db, {
     runId: args.run.id,
     threadId: args.targetThreadId,
-  });
-  markAutomationThread(db, {
-    automationId: args.automation.id,
-    runId: args.run.id,
-    threadId: args.targetThreadId,
-    now: Date.now(),
   });
   await bb.sdk.threads.send({
     threadId: args.targetThreadId,
@@ -235,36 +244,46 @@ async function reuseTargetThreadForRun(
 function closeRunForUnusableTargetThread(
   bb: Pick<BbPluginApi, "log">,
   db: Db,
-  args: AgentRunArgs & { targetThreadId: string; detail: string },
+  args: AgentRunArgs & { targetThreadId: string; reason: string },
 ): void {
   const now = Date.now();
-  disableAutomationsForDeletedThread(db, {
+  const error = `Target thread ${args.targetThreadId} ${args.reason}`;
+  disableAutomationsForTargetThread(db, {
     threadId: args.targetThreadId,
+    error,
     now,
   });
   closeAutomationRun(db, {
     runId: args.run.id,
     status: "failed",
-    error: `Target thread ${args.targetThreadId} is unavailable: ${args.detail}`,
+    error,
     now,
   });
-  bb.log.error(
-    `Automation ${args.automation.id} target thread ${args.targetThreadId} is unavailable: ${args.detail}`,
-  );
+  bb.log.error(`Automation ${args.automation.id} paused: ${error}`);
 }
 
-export async function executeScriptRun(
+interface ScriptRunArgs {
+  pluginDataDir: string;
+  automation: AutomationRow;
+  run: AutomationRunRow;
+  execution: Extract<AutomationExecution, { mode: "script" }>;
+  onFailure: RunFailureHandler;
+  resolveWorkingDirectory: ScriptWorkingDirectoryResolver;
+  scriptRuns: ScriptRunScope;
+}
+
+export function executeScriptRun(
   bb: ScriptRunApi,
   db: Db,
-  args: {
-    pluginDataDir: string;
-    automation: AutomationRow;
-    run: AutomationRunRow;
-    execution: Extract<AutomationExecution, { mode: "script" }>;
-    onFailure: RunFailureHandler;
-    serverUrl: string;
-    resolveWorkingDirectory: ScriptWorkingDirectoryResolver;
-  },
+  args: ScriptRunArgs,
+): Promise<void> {
+  return args.scriptRuns.track(runScript(bb, db, args));
+}
+
+async function runScript(
+  bb: ScriptRunApi,
+  db: Db,
+  args: ScriptRunArgs,
 ): Promise<void> {
   try {
     const scriptFile = args.execution.scriptFile;
@@ -295,8 +314,9 @@ export async function executeScriptRun(
       interpreter: args.execution.interpreter,
       timeoutMs: args.execution.timeoutMs,
       env: args.execution.env,
-      serverUrl: args.serverUrl,
+      serverUrl: bb.server.loopbackBaseUrl,
       workingDir,
+      signal: args.scriptRuns.signal,
     });
     const mapped = mapScriptResultToRun(result);
     closeAutomationRun(db, {
@@ -321,20 +341,55 @@ export async function executeScriptRun(
   }
 }
 
-export function closeAutomationRunForSettledThread(
-  bb: Pick<BbPluginApi, "realtime">,
+function settledRunOutcome(
+  pluginId: string,
+  event: PluginThreadSettledEvent,
+): ReconcileOutcome | null {
+  const threadId = event.thread.id;
+  switch (event.outcome) {
+    case "completed":
+      return { status: "succeeded" };
+    case "failed":
+      return { status: "failed", error: event.error ?? "Turn failed" };
+    case "cancelled":
+      return event.entry.originPluginId === pluginId
+        ? {
+            status: "skipped",
+            skipReason: "cancelled: its message was deleted before it ran",
+          }
+        : null;
+    case "archived":
+      return {
+        status: "skipped",
+        skipReason: `interrupted: thread ${threadId} was archived`,
+      };
+    case "deleted":
+      return {
+        status: "skipped",
+        skipReason: `interrupted: thread ${threadId} was deleted`,
+      };
+  }
+}
+
+export function settleAutomationRunsForThread(
+  bb: Pick<BbPluginApi, "realtime" | "pluginId">,
   db: Db,
-  args: { threadId: string; status: "idle" | "failed"; error?: string | null },
+  event: PluginThreadSettledEvent,
 ): void {
-  const runs = listRunningAutomationRunsByThread(db, args.threadId);
+  if (event.outcome === "deleted") {
+    disableAutomationsForDeletedThreadEvent(bb, db, event.thread.id);
+  }
+  const outcome = settledRunOutcome(bb.pluginId, event);
+  if (outcome === null) return;
+  const threadId = event.thread.id;
+  const runs = listRunningAutomationRunsByThread(db, threadId);
   const now = Date.now();
   const changedProjects = new Set<string>();
   for (const run of runs) {
     const closed = closeAutomationRun(db, {
       runId: run.id,
-      status: args.status === "idle" ? "succeeded" : "failed",
-      error: args.status === "idle" ? null : (args.error ?? "Turn failed"),
-      threadId: args.threadId,
+      ...outcome,
+      threadId,
       now,
     });
     if (!closed) continue;
@@ -355,12 +410,19 @@ type ReconcileOutcome =
   | { status: "skipped"; skipReason: string };
 
 export async function reconcileRunningAutomationRuns(
-  bb: AgentRunApi,
+  bb: ReconcileApi,
   db: Db,
-): Promise<void> {
+  runIds: ReadonlySet<string>,
+): Promise<Set<string>> {
   const changedProjects = new Set<string>();
+  const unchecked = new Set<string>();
   for (const run of listRunningAutomationRuns(db)) {
+    if (!runIds.has(run.id)) continue;
     const outcome = await reconcileOutcome(bb, run);
+    if (outcome === "unchecked") {
+      unchecked.add(run.id);
+      continue;
+    }
     if (outcome === null) continue;
     const closed = closeAutomationRun(db, {
       runId: run.id,
@@ -386,12 +448,13 @@ export async function reconcileRunningAutomationRuns(
       "automation-runs-changed",
     ]);
   }
+  return unchecked;
 }
 
 async function reconcileOutcome(
-  bb: AgentRunApi,
+  bb: ReconcileApi,
   run: AutomationRunRow,
-): Promise<ReconcileOutcome | null> {
+): Promise<ReconcileOutcome | "unchecked" | null> {
   if (run.runMode === "script") {
     return {
       status: "skipped",
@@ -419,9 +482,9 @@ async function reconcileOutcome(
       };
     }
     bb.log.warn(
-      `Could not check thread ${run.threadId} for running automation run ${run.id}; leaving it running: ${errorMessage(error)}`,
+      `Could not check thread ${run.threadId} for running automation run ${run.id}; checking again on the next sweep: ${errorMessage(error)}`,
     );
-    return null;
+    return "unchecked";
   }
   if (thread.deletedAt !== null || thread.archivedAt !== null) {
     return {
@@ -440,6 +503,7 @@ async function reconcileOutcome(
         error: "Turn failed while the automations plugin was not running",
       };
     case "pending":
+      return pendingThreadOutcome(bb, run, run.threadId);
     case "starting":
     case "active":
     case "stopping":
@@ -447,13 +511,35 @@ async function reconcileOutcome(
   }
 }
 
+async function pendingThreadOutcome(
+  bb: ReconcileApi,
+  run: AutomationRunRow,
+  threadId: string,
+): Promise<ReconcileOutcome | "unchecked" | null> {
+  let queued: unknown[];
+  try {
+    queued = await bb.sdk.threads.queue.list({ threadId });
+  } catch (error) {
+    bb.log.warn(
+      `Could not list queued messages of thread ${threadId} for running automation run ${run.id}; checking again on the next sweep: ${errorMessage(error)}`,
+    );
+    return "unchecked";
+  }
+  if (queued.length > 0) return null;
+  return {
+    status: "skipped",
+    skipReason: `cancelled: thread ${threadId} has no message left to run`,
+  };
+}
+
 export function disableAutomationsForDeletedThreadEvent(
   bb: Pick<BbPluginApi, "realtime">,
   db: Db,
   threadId: string,
 ): void {
-  const disabled = disableAutomationsForDeletedThread(db, {
+  const disabled = disableAutomationsForTargetThread(db, {
     threadId,
+    error: `Target thread ${threadId} was deleted`,
     now: Date.now(),
   });
   for (const automation of disabled) {

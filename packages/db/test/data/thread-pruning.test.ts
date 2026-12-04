@@ -1,31 +1,48 @@
+import { markThreadPruningWork } from "../../src/data/thread-pruning-work.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { performance } from "node:perf_hooks";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createConnection } from "../../src/connection.js";
-import { events, threadPruningCursors, threads } from "../../src/schema.js";
+import { events, threadPruningCursors, threadPruningWork, threads } from "../../src/schema.js";
 import { noopNotifier } from "../../src/notifier.js";
 import { upsertHost } from "../../src/data/hosts.js";
 import { createProject } from "../../src/data/projects.js";
-import { createThread } from "../../src/data/threads.js";
+import { archiveThread, createThread, unarchiveThread } from "../../src/data/threads.js";
 import {
   advanceThreadPruning,
+  findUnprunableThreadEventSequence,
   getNextThreadPruningPolicy,
+  PRUNABLE_THREAD_EVENT_TYPES,
+  THREAD_PRUNING_POLICIES,
 } from "../../src/data/thread-pruning.js";
 import type { ThreadPruningPolicy } from "../../src/data/thread-pruning.js";
 import {
   appendDaemonEventsInTransaction,
   getHighWaterMarks,
   deleteThreadEventSuffixInTransaction,
+  getActiveStoredTurnId,
   getLastStoredProviderThreadId,
   getLatestStoredRateLimitsEvent,
-  listThreadTurnInterruptionEventStates,
 } from "../../src/data/events.js";
 import { advanceLiveEventPruning } from "../../src/data/resolved-item-pruning.js";
 import { getThreadEventRewriteGeneration } from "../../src/data/event-rewrite-generation.js";
 import { THREAD_CONTEXT_CLEAR_OPERATION, turnScope } from "@bb/domain";
-import { createMigratedConnection } from "../helpers/migrated-connection.js";
+import { createMigratedConnection } from "../../src/testing.js";
+
+function turnInterruptionState(
+  db: Parameters<typeof getActiveStoredTurnId>[0],
+  threadId: string,
+) {
+  return {
+    activeTurnId: getActiveStoredTurnId(db, threadId),
+    latestProviderThreadId: getLastStoredProviderThreadId(db, threadId),
+    threadId,
+  };
+}
+
 
 function setup() {
   const db = createMigratedConnection();
@@ -35,6 +52,7 @@ function setup() {
     source: { type: "local_path", hostId: host.id, path: "/tmp/pruning" },
   });
   const thread = createThread(db, noopNotifier, {
+    status: "idle",
     projectId: project.id,
     providerId: "codex",
   });
@@ -61,6 +79,7 @@ function seed(
       ...values,
     })
     .run();
+  markThreadPruningWork(f.db, [f.thread.id]);
 }
 function cycle(f: Fixture, policy: ThreadPruningPolicy) {
   const results = [];
@@ -84,6 +103,76 @@ function sequences(f: Fixture) {
 }
 
 describe("thread pruning", () => {
+  beforeEach(() => {
+    vi.spyOn(performance, "now").mockReturnValue(0);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("queues archive changes for every owned thread and rolls them back together", () => {
+    const f = setup();
+    try {
+      const child = createThread(f.db, noopNotifier, {
+        status: "idle",
+        projectId: f.project.id,
+        providerId: "codex",
+        lifecycleOwnerThreadId: f.thread.id,
+      });
+      const work = () => f.db.select().from(threadPruningWork).all();
+      expect(() => f.db.transaction((tx) => {
+        archiveThread(tx, noopNotifier, f.thread.id);
+        throw new Error("rollback archive");
+      })).toThrow("rollback archive");
+      expect(work()).toEqual([]);
+      expect(f.db.select().from(threads).all().every((thread) => thread.archivedAt === null)).toBe(true);
+      archiveThread(f.db, noopNotifier, f.thread.id);
+      expect(work()).toHaveLength(2);
+      expect(work()).toEqual(expect.arrayContaining([
+        { policy: "rate-limits", threadId: f.thread.id, revision: 1 },
+        { policy: "rate-limits", threadId: child.id, revision: 1 },
+      ]));
+      archiveThread(f.db, noopNotifier, f.thread.id);
+      expect(work().every((row) => row.revision === 1)).toBe(true);
+      unarchiveThread(f.db, noopNotifier, f.thread.id);
+      expect(() => f.db.transaction(() => {
+        unarchiveThread(f.db, noopNotifier, child.id);
+        throw new Error("rollback unarchive");
+      })).toThrow("rollback unarchive");
+      expect(work().find((row) => row.threadId === child.id)?.revision).toBe(1);
+      expect(f.db.select().from(threads).where(eq(threads.id, child.id)).get()?.archivedAt).not.toBeNull();
+      unarchiveThread(f.db, noopNotifier, child.id);
+      expect(work().every((row) => row.revision === 2)).toBe(true);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("advances past a thread that becomes dirty again before its next cycle", () => {
+    const f = setup();
+    try {
+      const other = createThread(f.db, noopNotifier, {
+        status: "idle",
+        projectId: f.project.id,
+        providerId: "codex",
+      });
+      const [first, second] = [f.thread, other].sort((a, b) =>
+        a.id.localeCompare(b.id),
+      );
+      if (!first || !second) throw new Error("Missing pruning fixtures");
+      seed({ ...f, thread: first }, 1);
+      seed({ ...f, thread: second }, 1);
+      expect(advanceThreadPruning(f.db, "rate-limits").threadId).toBe(first.id);
+      seed({ ...f, thread: first }, 2);
+      expect(advanceThreadPruning(f.db, "rate-limits").threadId).toBe(
+        second.id,
+      );
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
   it("requires output presence only when pruning command output deltas", () => {
     const f = setup();
     try {
@@ -118,6 +207,176 @@ describe("thread pruning", () => {
       }
       cycle(f, "resolved-items");
       expect(sequences(f)).toEqual(retained);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("deletes a command's first output delta only when its started row precedes it", () => {
+    const f = setup();
+    try {
+      let sequence = 0;
+      const retained: number[] = [];
+      for (const { started, output, parentToolCallId } of [
+        { started: true, output: true, parentToolCallId: null },
+        { started: false, output: true, parentToolCallId: null },
+        { started: true, output: false, parentToolCallId: null },
+        { started: true, output: true, parentToolCallId: "other" },
+      ]) {
+        const itemId = `cmd-${sequence}`;
+        if (started) {
+          seed(f, ++sequence, {
+            type: "item/started",
+            itemId,
+            itemKind: "commandExecution",
+            parentToolCallId,
+            data: "{}",
+          });
+          retained.push(sequence);
+        }
+        seed(f, ++sequence, {
+          type: "item/commandExecution/outputDelta",
+          itemId,
+          data: '{"delta":"whole output"}',
+        });
+        if (!started || !output || parentToolCallId !== null)
+          retained.push(sequence);
+        seed(f, ++sequence, {
+          type: "item/completed",
+          itemId,
+          itemKind: "commandExecution",
+          data: output
+            ? '{"item":{"aggregatedOutput":"whole output"}}'
+            : '{"item":{}}',
+        });
+        retained.push(sequence);
+      }
+      seed(f, ++sequence, { type: "turn/completed" });
+      retained.push(sequence);
+      cycle(f, "resolved-items");
+      expect(sequences(f)).toEqual(retained);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("strips diffs from started file changes once a completion exists, including late completions", () => {
+    const f = setup();
+    try {
+      archiveThread(f.db, noopNotifier, f.thread.id);
+      const changes = [
+        { path: "a.ts", kind: "update", diff: "@@ -1 +1 @@\n-a\n+b" },
+        { path: "b.ts", kind: "add", movePath: "c.ts", diff: "+new" },
+      ];
+      const fileChange = (itemId: string, status: string) =>
+        JSON.stringify({
+          item: { type: "fileChange", id: itemId, changes, status, approvalStatus: null },
+        });
+      const started = (sequence: number, itemId: string, parentToolCallId: string | null = null) =>
+        seed(f, sequence, {
+          type: "item/started",
+          itemId,
+          itemKind: "fileChange",
+          parentToolCallId,
+          data: fileChange(itemId, "pending"),
+        });
+      const completed = (sequence: number, itemId: string) =>
+        seed(f, sequence, {
+          type: "item/completed",
+          itemId,
+          itemKind: "fileChange",
+          data: fileChange(itemId, "completed"),
+        });
+      started(1, "done");
+      completed(2, "done");
+      started(3, "open");
+      started(4, "nested", "parent");
+      completed(5, "nested");
+      seed(f, 6, { type: "turn/completed" });
+      const dataAt = (sequence: number) =>
+        JSON.parse(
+          f.db
+            .select({ data: events.data })
+            .from(events)
+            .where(eq(events.id, `${f.thread.id}-${sequence}`))
+            .get()?.data ?? "null",
+        );
+      const stripped = {
+        item: {
+          type: "fileChange",
+          id: "done",
+          changes: [
+            { path: "a.ts", kind: "update" },
+            { path: "b.ts", kind: "add", movePath: "c.ts" },
+          ],
+          status: "pending",
+          approvalStatus: null,
+        },
+      };
+
+      cycle(f, "resolved-items");
+      expect(sequences(f)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(dataAt(1)).toEqual(stripped);
+      expect(dataAt(2)).toEqual(JSON.parse(fileChange("done", "completed")));
+      expect(dataAt(3)).toEqual(JSON.parse(fileChange("open", "pending")));
+      expect(dataAt(4)).toEqual(JSON.parse(fileChange("nested", "pending")));
+
+      completed(7, "open");
+      seed(f, 8, { type: "turn/completed" });
+      cycle(f, "resolved-items");
+      expect(dataAt(3)).toEqual({
+        item: { ...stripped.item, id: "open" },
+      });
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("revisits threads proven under the previous resolved-item rules", () => {
+    const f = setup();
+    try {
+      seed(f, 1, {
+        type: "item/started",
+        itemId: "cmd",
+        itemKind: "commandExecution",
+        data: "{}",
+      });
+      seed(f, 2, {
+        type: "item/commandExecution/outputDelta",
+        itemId: "cmd",
+        data: '{"delta":"whole output"}',
+      });
+      seed(f, 3, {
+        type: "item/completed",
+        itemId: "cmd",
+        itemKind: "commandExecution",
+        data: '{"item":{"aggregatedOutput":"whole output"}}',
+      });
+      seed(f, 4, { type: "turn/completed" });
+      f.db.delete(threadPruningWork).run();
+      f.db
+        .insert(threadPruningCursors)
+        .values([
+          { policy: "resolved-items", scope: "", version: 1, updatedAt: 1 },
+          ...(["deltas", "background"] as const).map((policy) => ({
+            policy,
+            scope: f.thread.id,
+            threadId: f.thread.id,
+            version: 2,
+            sequence: 3,
+            upperSequence: 3,
+            updatedAt: 1,
+          })),
+        ])
+        .run();
+      expect(
+        getNextThreadPruningPolicy(
+          f.db,
+          new Set(["rate-limits", "usage", "turn-diffs"]),
+        ),
+      ).toBe("resolved-items");
+      cycle(f, "resolved-items");
+      expect(sequences(f)).toEqual([1, 3, 4]);
     } finally {
       f.db.$client.close();
     }
@@ -240,6 +499,7 @@ describe("thread pruning", () => {
       const other = {
         ...f,
         thread: createThread(f.db, noopNotifier, {
+          status: "idle",
           projectId: f.project.id,
           providerId: "codex",
         }),
@@ -260,15 +520,20 @@ describe("thread pruning", () => {
           .map((row) => row.scope)
           .sort(),
       ).toEqual([f.thread.id, other.thread.id].sort());
-      const hasLiveDeltaCursor = () =>
+      const hasUnfinishedLiveDeltaPass = () =>
         f.db
           .select()
           .from(threadPruningCursors)
           .all()
-          .some((row) => row.policy === "deltas" && row.scope === f.thread.id);
-      for (let i = 0; i < 1000 && hasLiveDeltaCursor(); i++)
+          .some(
+            (row) =>
+              row.policy === "deltas" &&
+              row.scope === f.thread.id &&
+              row.sequence < row.upperSequence,
+          );
+      for (let i = 0; i < 1000 && hasUnfinishedLiveDeltaPass(); i++)
         advanceThreadPruning(f.db, { threadId: f.thread.id });
-      expect(hasLiveDeltaCursor()).toBe(false);
+      expect(hasUnfinishedLiveDeltaPass()).toBe(false);
       const remaining = f.db.select().from(threadPruningCursors).all();
       expect(remaining.filter((row) => row.scope !== f.thread.id)).toEqual(
         before.filter((row) => row.scope !== f.thread.id),
@@ -470,6 +735,77 @@ describe("thread pruning", () => {
     }
   }, 15_000);
 
+  it("deletes exactly the event types listed as prunable and never the rows a timeline window can start at", () => {
+    const f = setup();
+    try {
+      const seeded: { sequence: number; type: string }[] = [];
+      const add = (values: Partial<typeof events.$inferInsert>) => {
+        const sequence = seeded.length + 1;
+        seed(f, sequence, values);
+        seeded.push({ sequence, type: values.type ?? "provider/rateLimits/updated" });
+      };
+      f.db.transaction(() => {
+        for (let i = 0; i < 3; i++) add({ type: "provider/rateLimits/updated" });
+        for (const modelContextWindow of [200000, null, null])
+          add({
+            type: "thread/contextWindowUsage/updated",
+            data: JSON.stringify({ contextWindowUsage: { modelContextWindow } }),
+          });
+        for (let i = 0; i < 3; i++)
+          add({ type: "thread/tokenUsage/updated", data: "{}" });
+        for (let i = 0; i < 3; i++)
+          add({ type: "turn/diff/updated", data: '{"diff":"x"}' });
+        for (const [type, itemKind, output] of [
+          ["item/agentMessage/delta", "agentMessage", "{}"],
+          ["item/reasoning/textDelta", "reasoning", "{}"],
+          ["item/reasoning/summaryTextDelta", "reasoning", "{}"],
+          [
+            "item/commandExecution/outputDelta",
+            "commandExecution",
+            '{"aggregatedOutput":"x"}',
+          ],
+        ] as const) {
+          const itemId = `${type}-item`;
+          add({ type: "item/started", itemId, itemKind, data: "{}" });
+          for (let i = 0; i < 3; i++)
+            add({ type, itemId, data: '{"delta":"x"}' });
+          add({
+            type: "item/completed",
+            itemId,
+            itemKind,
+            data: `{"item":${output}}`,
+          });
+        }
+        for (let i = 0; i < 2; i++)
+          add({ type: "item/backgroundTask/progress", itemId: "task" });
+        add({ type: "turn/completed", data: "{}" });
+      });
+      for (const policy of THREAD_PRUNING_POLICIES) cycle(f, policy);
+
+      const remaining = new Set(sequences(f));
+      const deletedTypes = new Set(
+        seeded
+          .filter((row) => !remaining.has(row.sequence))
+          .map((row) => row.type),
+      );
+      expect([...deletedTypes].sort()).toEqual(
+        [...PRUNABLE_THREAD_EVENT_TYPES].sort(),
+      );
+      const firstDelta = seeded.find(
+        (row) => row.type === "item/agentMessage/delta",
+      )!;
+      expect(
+        findUnprunableThreadEventSequence(f.db, {
+          beforeSequence: seeded.length + 1,
+          sequenceStart: 1,
+          threadId: f.thread.id,
+        }),
+      ).toBe(firstDelta.sequence - 1);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
   it("prunes oversized snapshots without parsing their payloads", () => {
     const f = setup();
     try {
@@ -545,6 +881,7 @@ describe("thread pruning", () => {
       const nextSurvivor = 599;
       expect(batch.removed).toBeLessThanOrEqual(64);
       writer.delete(events).where(eq(events.sequence, 600)).run();
+      markThreadPruningWork(writer, [f.thread.id]);
       cycle(f, "rate-limits");
       expect(sequences(f)).toEqual([nextSurvivor]);
       expect(
@@ -566,6 +903,7 @@ describe("thread pruning", () => {
       seed(f, 2);
       cycle(f, "rate-limits");
       const added = createThread(f.db, noopNotifier, {
+        status: "idle",
         projectId: f.project.id,
         providerId: "claude",
       });
@@ -604,9 +942,7 @@ describe("thread pruning", () => {
       expect(getHighWaterMarks(f.db, [f.thread.id])[f.thread.id]).toBe(3);
       expect(getLastStoredProviderThreadId(f.db, f.thread.id)).toBeNull();
       expect(
-        listThreadTurnInterruptionEventStates(f.db, {
-          threadIds: [f.thread.id],
-        })[0]?.latestProviderThreadId,
+        [turnInterruptionState(f.db, f.thread.id)][0]?.latestProviderThreadId,
       ).toBeNull();
       const result = f.db.transaction((tx) =>
         appendDaemonEventsInTransaction(tx, [
@@ -704,9 +1040,7 @@ describe("thread pruning", () => {
       expect(sequences(f)).toEqual([1, 2, 4, 6, 7]);
       expect(getLastStoredProviderThreadId(f.db, f.thread.id)).toBe("new");
       expect(
-        listThreadTurnInterruptionEventStates(f.db, {
-          threadIds: [f.thread.id],
-        })[0]?.latestProviderThreadId,
+        [turnInterruptionState(f.db, f.thread.id)][0]?.latestProviderThreadId,
       ).toBe("new");
       seed(f, 8, {
         type: "system/operation",
@@ -732,11 +1066,7 @@ describe("thread pruning", () => {
   it("drains more than 500 resolved deltas and preserves scope, first-delta and output guards", () => {
     const f = setup();
     try {
-      f.db
-        .update(threads)
-        .set({ archivedAt: 1 })
-        .where(eq(threads.id, f.thread.id))
-        .run();
+      archiveThread(f.db, noopNotifier, f.thread.id);
       f.db.transaction(() => {
         for (let i = 1; i <= 1200; i++)
           seed(f, i, {
@@ -821,6 +1151,7 @@ describe("thread pruning", () => {
             threadId: f.thread.id,
             kind: "deltas",
             limit: 5,
+            deadline: Number.POSITIVE_INFINITY,
           }),
         );
         expect(batch.scanned).toBeLessThanOrEqual(5);
@@ -843,25 +1174,14 @@ describe("thread pruning", () => {
     try {
       for (let i = 1; i <= 130; i++) seed(f, i);
       seed(f, 131, { type: "turn/completed" });
-      f.db
-        .update(threads)
-        .set({ archivedAt: 1 })
-        .where(eq(threads.id, f.thread.id))
-        .run();
+      archiveThread(f.db, noopNotifier, f.thread.id);
       expect(advanceThreadPruning(f.db, "rate-limits").removed).toBe(64);
-      f.db
-        .update(threads)
-        .set({ archivedAt: null })
-        .where(eq(threads.id, f.thread.id))
-        .run();
+      unarchiveThread(f.db, noopNotifier, f.thread.id);
       cycle(f, "rate-limits");
       expect(sequences(f)).toEqual([130, 131]);
-      f.db
-        .update(threads)
-        .set({ archivedAt: 2 })
-        .where(eq(threads.id, f.thread.id))
-        .run();
+      archiveThread(f.db, noopNotifier, f.thread.id);
       f.db.delete(events).where(eq(events.sequence, 131)).run();
+      markThreadPruningWork(f.db, [f.thread.id]);
       cycle(f, "rate-limits");
       expect(sequences(f)).toEqual([130]);
       seed(f, 131, { type: "turn/completed" });
@@ -877,11 +1197,7 @@ describe("thread pruning", () => {
     (archivedAt) => {
       const f = setup();
       try {
-        f.db
-          .update(threads)
-          .set({ archivedAt })
-          .where(eq(threads.id, f.thread.id))
-          .run();
+        if (archivedAt !== null) archiveThread(f.db, noopNotifier, f.thread.id);
         for (let sequence = 1; sequence <= 6; sequence++) {
           seed(f, sequence, {
             type: "thread/contextWindowUsage/updated",
@@ -1013,11 +1329,7 @@ describe("thread pruning", () => {
   it("restarts usage keeper discovery after a keeper disappears during a visit", () => {
     const f = setup();
     try {
-      f.db
-        .update(threads)
-        .set({ archivedAt: 1 })
-        .where(eq(threads.id, f.thread.id))
-        .run();
+      archiveThread(f.db, noopNotifier, f.thread.id);
       f.db.transaction(() => {
         for (let i = 1; i <= 600; i++)
           seed(f, i, {
@@ -1038,6 +1350,7 @@ describe("thread pruning", () => {
       advanceThreadPruning(f.db, "usage");
       advanceThreadPruning(f.db, "usage");
       f.db.delete(events).where(eq(events.sequence, 600)).run();
+      markThreadPruningWork(f.db, [f.thread.id]);
       expect(advanceThreadPruning(f.db, "usage").removed).toBe(0);
       cycle(f, "usage");
       cycle(f, "usage");
@@ -1050,11 +1363,7 @@ describe("thread pruning", () => {
   it("revisits deltas whose completion arrives after their candidate window", () => {
     const f = setup();
     try {
-      f.db
-        .update(threads)
-        .set({ archivedAt: 1 })
-        .where(eq(threads.id, f.thread.id))
-        .run();
+      archiveThread(f.db, noopNotifier, f.thread.id);
       f.db.transaction(() => {
         for (let i = 1; i <= 800; i++)
           seed(f, i, {
@@ -1085,11 +1394,7 @@ describe("thread pruning", () => {
   it("resumes bounded support probes through adversarial reused-item scopes", () => {
     let f = setup();
     try {
-      f.db
-        .update(threads)
-        .set({ archivedAt: 1 })
-        .where(eq(threads.id, f.thread.id))
-        .run();
+      archiveThread(f.db, noopNotifier, f.thread.id);
       seed(f, 1, {
         type: "item/agentMessage/delta",
         itemId: "reused",
@@ -1140,6 +1445,59 @@ describe("thread pruning", () => {
       expect(results.reduce((sum, r) => sum + r.removed, 0)).toBe(1);
       expect(sequences(f)).toContain(1);
       expect(sequences(f)).not.toContain(2);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("enqueues every thread when a policy is new or its version changes", () => {
+    const f = setup();
+    try {
+      const other = createThread(f.db, noopNotifier, {
+        status: "idle",
+        projectId: f.project.id,
+        providerId: "codex",
+      });
+      const fixtures = [f, { ...f, thread: other }];
+      const insertUnqueuedDiffs = (from: number, through: number) => {
+        for (const fixture of fixtures)
+          for (let sequence = from; sequence <= through; sequence++)
+            fixture.db
+              .insert(events)
+              .values({
+                id: `${fixture.thread.id}-${sequence}`,
+                threadId: fixture.thread.id,
+                sequence,
+                scopeKind: "turn",
+                turnId: "turn",
+                type: "turn/diff/updated",
+                data: "{}",
+                createdAt: 1,
+              })
+              .run();
+      };
+      const others = new Set<string>([
+        "rate-limits",
+        "usage",
+        "resolved-items",
+      ]);
+      insertUnqueuedDiffs(1, 3);
+      expect(f.db.select().from(threadPruningWork).all()).toEqual([]);
+      expect(getNextThreadPruningPolicy(f.db, others)).toBe("turn-diffs");
+      cycle(f, "turn-diffs");
+      expect(fixtures.map(sequences)).toEqual([[3], [3]]);
+
+      insertUnqueuedDiffs(4, 6);
+      expect(getNextThreadPruningPolicy(f.db, others)).toBeNull();
+      f.db
+        .update(threadPruningCursors)
+        .set({ version: 0 })
+        .where(eq(threadPruningCursors.policy, "turn-diffs"))
+        .run();
+      expect(getNextThreadPruningPolicy(f.db, others)).toBe("turn-diffs");
+      cycle(f, "turn-diffs");
+      expect(fixtures.map(sequences)).toEqual([[6], [6]]);
+      expect(getNextThreadPruningPolicy(f.db, others)).toBeNull();
     } finally {
       f.db.$client.close();
     }

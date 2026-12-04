@@ -464,12 +464,13 @@ export class ShareRegistry {
     try {
       host ??= await this.resolveHost(share);
       if (host.isServer) this.serverHostId = host.id;
+      const url = await this.urlFor(host, share.port);
       return {
         hostId: host.id,
         hostName: host.name,
         port: share.port,
         createdAt: share.createdAt,
-        url: await this.urlFor(host, share.port),
+        url,
       };
     } catch (error) {
       return this.unavailableListing(share, error, host);

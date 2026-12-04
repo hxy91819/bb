@@ -9,18 +9,13 @@ import {
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { MarketplacesSettingsSection } from "./MarketplacesSettingsSection";
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
 const OFFICIAL = {
   name: "bb-community",
   displayName: "BB Community",
   description: null,
   official: true,
+  enabled: true,
+  canDisable: true,
   sourceKind: "https",
   source: "https://getbb.app/marketplace/v1/marketplace.json",
   resolvedCommit: null,
@@ -46,7 +41,7 @@ interface RecordedRequest {
 
 function stubFetch(
   marketplaces: unknown[],
-  addResponse = jsonResponse({ ok: true, marketplace: ACME }),
+  addResponse = Response.json({ ok: true, marketplace: ACME }),
 ): RecordedRequest[] {
   const requests: RecordedRequest[] = [];
   vi.stubGlobal(
@@ -54,7 +49,7 @@ function stubFetch(
     vi.fn(async (url: string, init?: RequestInit) => {
       requests.push({ url, init });
       if (url === "/api/v1/marketplaces" && init?.method !== "POST") {
-        return jsonResponse({ marketplaces });
+        return Response.json({ marketplaces });
       }
       if (url === "/api/v1/marketplaces") {
         return addResponse;
@@ -63,9 +58,15 @@ function stubFetch(
         url.startsWith("/api/v1/marketplaces/") &&
         init?.method === "DELETE"
       ) {
-        return jsonResponse({ ok: true, convertedPluginIds: ["notes"] });
+        return Response.json({ ok: true, convertedPluginIds: ["notes"] });
       }
-      return jsonResponse({ error: "not found" }, 404);
+      if (url.startsWith("/api/v1/marketplaces/") && init?.method === "PATCH") {
+        return Response.json({
+          ok: true,
+          marketplace: { ...OFFICIAL, enabled: false },
+        });
+      }
+      return Response.json({ error: "not found" }, { status: 404 });
     }),
   );
   return requests;
@@ -101,10 +102,89 @@ describe("MarketplacesSettingsSection", () => {
     });
   });
 
+  it("offers a subdirectory for a git source and sends it with the source", async () => {
+    const requests = stubFetch([OFFICIAL]);
+    const { wrapper } = createQueryClientTestHarness();
+    render(<MarketplacesSettingsSection />, { wrapper });
+
+    expect(screen.queryByLabelText("Marketplace subdirectory")).toBe(null);
+    fireEvent.change(screen.getByLabelText("Marketplace source"), {
+      target: { value: "git:https://github.com/acme/agent-plugins.git@main" },
+    });
+    fireEvent.change(screen.getByLabelText("Marketplace subdirectory"), {
+      target: { value: " bb " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await vi.waitFor(() => {
+      const post = requests.find(
+        (request) =>
+          request.url === "/api/v1/marketplaces" &&
+          request.init?.method === "POST",
+      );
+      expect(JSON.parse(String(post?.init?.body))).toEqual({
+        source: "git:https://github.com/acme/agent-plugins.git@main",
+        subdirectory: "bb",
+      });
+    });
+  });
+
+  it("drops a typed subdirectory when the source is no longer a git source", async () => {
+    const requests = stubFetch([OFFICIAL]);
+    const { wrapper } = createQueryClientTestHarness();
+    render(<MarketplacesSettingsSection />, { wrapper });
+
+    fireEvent.change(screen.getByLabelText("Marketplace source"), {
+      target: { value: "git:https://github.com/acme/agent-plugins.git" },
+    });
+    fireEvent.change(screen.getByLabelText("Marketplace subdirectory"), {
+      target: { value: "bb" },
+    });
+    fireEvent.change(screen.getByLabelText("Marketplace source"), {
+      target: { value: "https://acme.test/marketplace.json" },
+    });
+    expect(screen.queryByLabelText("Marketplace subdirectory")).toBe(null);
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await vi.waitFor(() => {
+      const post = requests.find(
+        (request) =>
+          request.url === "/api/v1/marketplaces" &&
+          request.init?.method === "POST",
+      );
+      expect(JSON.parse(String(post?.init?.body))).toEqual({
+        source: "https://acme.test/marketplace.json",
+      });
+    });
+  });
+
+  it("shows the subdirectory a git marketplace is read from", async () => {
+    stubFetch([
+      OFFICIAL,
+      {
+        ...ACME,
+        sourceKind: "git",
+        source: "git:https://acme.test/repo.git@main",
+        subdirectory: "bb",
+      },
+    ]);
+    const { wrapper } = createQueryClientTestHarness();
+    render(<MarketplacesSettingsSection />, { wrapper });
+
+    expect(
+      await screen.findByText(
+        "git:https://acme.test/repo.git@main · subdirectory bb",
+      ),
+    ).toBeTruthy();
+  });
+
   it("retains one alert when adding a marketplace fails", async () => {
     stubFetch(
       [OFFICIAL],
-      jsonResponse({ error: "marketplace directory does not exist" }, 400),
+      Response.json(
+        { error: "marketplace directory does not exist" },
+        { status: 400 },
+      ),
     );
     const { wrapper } = createQueryClientTestHarness();
     render(<MarketplacesSettingsSection />, { wrapper });
@@ -130,7 +210,7 @@ describe("MarketplacesSettingsSection", () => {
     render(<MarketplacesSettingsSection />, { wrapper });
 
     await screen.findByText("Acme Plugins");
-    expect(screen.queryByRole("button", { name: "Remove BB Official" })).toBe(
+    expect(screen.queryByRole("button", { name: "Remove BB Community" })).toBe(
       null,
     );
     expect(
@@ -158,5 +238,55 @@ describe("MarketplacesSettingsSection", () => {
         ),
       ).toBe(true);
     });
+  });
+
+  it("disables bb-community from its switch and shows a disabled row", async () => {
+    const requests = stubFetch([OFFICIAL]);
+    const { wrapper } = createQueryClientTestHarness();
+    const { unmount } = render(<MarketplacesSettingsSection />, { wrapper });
+
+    fireEvent.click(
+      await screen.findByRole("switch", { name: "Enable BB Community" }),
+    );
+    await vi.waitFor(() => {
+      const patch = requests.find(
+        (request) =>
+          request.url === "/api/v1/marketplaces/bb-community" &&
+          request.init?.method === "PATCH",
+      );
+      expect(JSON.parse(String(patch?.init?.body))).toEqual({
+        enabled: false,
+      });
+    });
+    unmount();
+
+    stubFetch([{ ...OFFICIAL, enabled: false }]);
+    render(<MarketplacesSettingsSection />, {
+      wrapper: createQueryClientTestHarness().wrapper,
+    });
+    expect(await screen.findByText(/Disabled. Not refreshed/)).toBeTruthy();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Refresh BB Community",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  });
+
+  it("has no switch for a marketplace that cannot be disabled", async () => {
+    stubFetch([
+      {
+        ...OFFICIAL,
+        name: "bb-official",
+        displayName: "BB Official",
+        canDisable: false,
+      },
+    ]);
+    const { wrapper } = createQueryClientTestHarness();
+    render(<MarketplacesSettingsSection />, { wrapper });
+
+    await screen.findByText("BB Official");
+    expect(screen.queryByRole("switch")).toBe(null);
   });
 });

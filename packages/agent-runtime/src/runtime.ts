@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
 import {
@@ -9,17 +8,19 @@ import type { DynamicTool, InstructionMode, ThreadEvent } from "@bb/domain";
 import type { AdapterCommand } from "./provider-adapter.js";
 import {
   BRIDGE_JSON_RPC_ERRORS,
+  BRIDGE_NOTIFICATION_METHODS,
+  commandListResultSchema,
   providerHealthResultSchema,
   providerInstallationRunResultSchema,
   providerInstallationStatusSchema,
   providerUsageResultSchema,
+  requestCancelledNotificationSchema,
   ThreadEventGrammar,
   threadIdentityResultSchema,
 } from "@bb/provider-bridge-protocol";
 import {
+  JsonRpcRequestTimeoutError,
   JsonRpcResponseError,
-  PROVIDER_TOOL_CALL_CANCELLED_METHOD,
-  providerToolCallCancellationSchema,
   getJsonRpcStringParam,
   ignoredJsonRpcResultSchema,
   parseJsonRpcLine,
@@ -35,11 +36,12 @@ import type {
 } from "@bb/provider-bridge-protocol/bridge-kit";
 import {
   assertProviderSupportsExecutionOptions,
+  keepRunningTurnApprovals,
   toProviderExecutionContext,
 } from "./execution-options.js";
 import {
   handleRuntimeProviderRequest,
-  RuntimeToolCalls,
+  RuntimeProviderRequests,
   type ResolveRuntimeProviderRequestThreadIdArgs,
   type RuntimeProviderRequestKind,
 } from "./runtime-provider-requests.js";
@@ -64,13 +66,18 @@ import type {
   AgentRuntimeOptions,
   AgentRuntimeSkillRoot,
   ReapedIdleProviderSession,
+  RunTurnResult,
 } from "./types.js";
 import {
+  resolveContributedEnvironment,
   resolveThreadEnvironment,
   type DroppedThreadEnvironmentContribution,
   type ResolvedThreadEnvironmentEntry,
 } from "./thread-shell-environment.js";
-import { bridgeLaunchProcessKey } from "./bridge-launch-process-key.js";
+import {
+  bridgeLaunchProcessKey,
+  providerProcessKey,
+} from "./bridge-launch-process-key.js";
 
 interface RecordThreadExecutionOptionsArgs {
   options: AgentRuntimeExecutionOptions;
@@ -199,6 +206,7 @@ const PREPARED_THREAD_REWIND_TTL_MS = 5 * 60_000;
 const PREPARED_THREAD_REWIND_RETRY_MS = 30_000;
 
 interface ThreadRuntimeConfig {
+  additionalWorkspaceWriteRoots: readonly string[];
   bridgeLaunch: AgentRuntimeBridgeLaunch;
   skillRoots: readonly AgentRuntimeSkillRoot[];
   contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
@@ -250,17 +258,21 @@ function resolveThreadStoragePath(
   return path.join(rootPath, args.threadId);
 }
 
-export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
-  const additionalWorkspaceWriteRoots =
-    options.additionalWorkspaceWriteRoots ?? [];
-  const skillRoots = options.skillRoots ?? [];
-  for (const skillRoot of skillRoots) {
-    if (!path.isAbsolute(skillRoot.path)) {
+function assertAbsoluteSkillRoots(
+  roots: readonly AgentRuntimeSkillRoot[],
+): void {
+  for (const root of roots) {
+    if (!path.isAbsolute(root.path)) {
       throw new Error(
-        `Agent runtime skill root "${skillRoot.id}" must use an absolute path: ${skillRoot.path}`,
+        `Agent runtime skill root "${root.id}" must use an absolute path: ${root.path}`,
       );
     }
   }
+}
+
+export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
+  let skillRoots = options.skillRoots ?? [];
+  assertAbsoluteSkillRoots(skillRoots);
   let nextRequestId = 1;
   const threadIdentityRegistry = new RuntimeThreadIdentityRegistry();
   const threadRuntimeConfigs = new Map<string, ThreadRuntimeConfig>();
@@ -277,7 +289,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   const idleProviderSessionSinceMsByThreadId = new Map<string, number>();
   const pendingTurnStarts = new Map<
     string,
-    { sinceMs: number; watchdogFired: boolean }
+    { clientRequestId: string; sinceMs: number; watchdogFired: boolean }
   >();
   const turnStartWatchdogThresholdMs =
     options.turnStartWatchdog?.thresholdMs ?? 120_000;
@@ -306,13 +318,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   const suppressedThreadEventIds = new Set<string>();
   const threadGoalState = new RuntimeThreadGoalState();
   const turnState = new RuntimeTurnState();
-  const toolCalls = new RuntimeToolCalls();
+  const toolCalls = new RuntimeProviderRequests();
+  const interactiveRequests = new RuntimeProviderRequests();
   const backgroundWorkState = new RuntimeBackgroundWorkState();
   const threadEventGrammar = new ThreadEventGrammar();
   const bridgeNodeEnv = defaultBridgeNodeEnv();
 
   const providerProcesses = new RuntimeProviderProcessManager({
-    additionalWorkspaceWriteRoots,
     bridgeBundleDir: options.bridgeBundleDir,
     ...(bridgeNodeEnv !== undefined ? { bridgeNodeEnv } : {}),
     bridgeNodeExecutablePath: process.execPath,
@@ -327,6 +339,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       threadIdentityRegistry.createProviderState({ providerId }),
     env: options.env,
     getNextRequestId: () => nextRequestId++,
+    handleDeferredEvents: (args) => {
+      if (suppressedThreadEventIds.has(args.sourceThreadId)) {
+        return;
+      }
+      emitTranslatedEvents({
+        events: args.events,
+        proc: args.providerProcess,
+        sourceThreadId: args.sourceThreadId,
+      });
+    },
     handleStdoutLine: (args) =>
       handleStdoutLine(args.line, args.providerProcess),
     onProcessExit: options.onProcessExit,
@@ -335,7 +357,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       threadIdentityRegistry.clearThread(threadId);
       clearThreadRuntimeConfig(threadId);
       turnState.clearThread(threadId);
-      backgroundWorkState.clearThread(threadId);
+      const settlements = backgroundWorkState.settleThread(threadId);
+      if (!suppressedThreadEventIds.has(threadId)) {
+        for (const event of settlements) {
+          options.onEvent(event);
+        }
+      }
       threadEventGrammar.clearThread(threadId);
     },
     onStderr: options.onStderr,
@@ -347,18 +374,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     args: ResolveProviderProcessKeyArgs,
   ): string {
     const roots = args.skillRoots ?? skillRoots;
-    for (const root of roots) {
-      if (!path.isAbsolute(root.path)) {
-        throw new Error(
-          `Agent runtime skill root "${root.id}" must use an absolute path: ${root.path}`,
-        );
-      }
-    }
-    const catalogKey =
-      roots.length === 0
-        ? ""
-        : `#skills:${createHash("sha256").update(JSON.stringify(roots)).digest("hex")}`;
-    return `${args.providerId}#bridge:${bridgeLaunchProcessKey(args.bridgeLaunch)}${catalogKey}`;
+    assertAbsoluteSkillRoots(roots);
+    return providerProcessKey({
+      bridgeLaunchKey: bridgeLaunchProcessKey(args.bridgeLaunch),
+      providerId: args.providerId,
+      skillRoots: roots,
+    });
   }
 
   function requireProviderProcessForThread(threadId: string): ProviderProcess {
@@ -442,6 +463,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     message: SendJsonRpcRequestArgs<TResult>["message"];
     resultSchema: SendJsonRpcRequestArgs<TResult>["resultSchema"];
     timeoutMs?: number;
+    afterTimeout?: SendJsonRpcRequestArgs<TResult>["afterTimeout"];
     recovery?: RequestRecoveryArgs;
   }): Promise<TResult> {
     return sendRequestWithRecovery({
@@ -455,6 +477,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         pending: args.proc.pending,
         resultSchema: args.resultSchema,
         ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+        ...(args.afterTimeout !== undefined
+          ? { afterTimeout: args.afterTimeout }
+          : {}),
       },
     });
   }
@@ -742,6 +767,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     const current = threadOperationCounts.get(threadId);
     if (current === undefined || current <= 1) {
       threadOperationCounts.delete(threadId);
+      resolveTurnWaitersIfSettled(threadId);
       retryBridgeRestartOnIdle(threadId);
       return;
     }
@@ -771,6 +797,20 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
   function threadHasInFlightOperation(threadId: string): boolean {
     return threadOperationCounts.has(threadId);
+  }
+
+  function threadMayStartTurn(threadId: string): boolean {
+    return (
+      turnState.getActiveTurnId(threadId) !== null ||
+      pendingTurnStarts.has(threadId) ||
+      threadHasInFlightOperation(threadId)
+    );
+  }
+
+  function resolveTurnWaitersIfSettled(threadId: string): void {
+    if (!threadMayStartTurn(threadId)) {
+      turnState.resolveWaitersWithoutTurn(threadId);
+    }
   }
 
   async function runThreadOperation<TResult>(
@@ -838,6 +878,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
   function observeProviderSessionIdleState(event: ThreadEvent): void {
     if (event.type === "turn/started") {
+      const pendingTurnStart = pendingTurnStarts.get(event.threadId);
+      if (pendingTurnStart !== undefined) {
+        turnState.noteActiveTurnRequest(
+          event.threadId,
+          pendingTurnStart.clientRequestId,
+        );
+      }
       pendingTurnStarts.delete(event.threadId);
       markProviderSessionNotIdle(event.threadId);
       return;
@@ -846,12 +893,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     if (event.type === "turn/completed") {
       pendingTurnStarts.delete(event.threadId);
       markHostedProviderSessionIdle(event.threadId);
+      resolveTurnWaitersIfSettled(event.threadId);
       return;
     }
 
     if (event.type === "provider/error" && event.willRetry !== true) {
       pendingTurnStarts.delete(event.threadId);
       markHostedProviderSessionIdle(event.threadId);
+      resolveTurnWaitersIfSettled(event.threadId);
     }
   }
 
@@ -1058,6 +1107,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     const { currentConfig } = args;
     const resumeInstructions = args.instructions ?? currentConfig.instructions;
     await runtime.resumeThread({
+      additionalWorkspaceWriteRoots:
+        currentConfig.additionalWorkspaceWriteRoots,
       bridgeLaunch: currentConfig.bridgeLaunch,
       skillRoots: currentConfig.skillRoots,
       environmentId: currentConfig.environmentId,
@@ -1266,15 +1317,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
   function handleProviderNotification(args: RuntimeParsedMessageArgs): void {
-    if (args.parsed.method === PROVIDER_TOOL_CALL_CANCELLED_METHOD) {
-      const cancellation = providerToolCallCancellationSchema.safeParse(
+    if (args.parsed.method === BRIDGE_NOTIFICATION_METHODS.requestCancelled) {
+      const cancellation = requestCancelledNotificationSchema.safeParse(
         args.parsed.params,
       );
       if (cancellation.success) {
-        toolCalls.cancel(
-          args.proc.interactiveRequestScope,
-          cancellation.data.requestId,
-        );
+        const scope = args.proc.interactiveRequestScope;
+        const { requestId } = cancellation.data;
+        if (!toolCalls.cancel(scope, requestId)) {
+          interactiveRequests.cancel(scope, requestId);
+        }
       }
       return;
     }
@@ -1335,7 +1387,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         getThreadExecutionOptions: (threadId) =>
           threadRuntimeConfigs.get(threadId)?.options,
         onInteractiveRequest: options.onInteractiveRequest,
+        onStderr: options.onStderr,
         onToolCall: options.onToolCall,
+        interactiveRequests,
         toolCalls,
         parsedId: parsedLine.parsedId,
         parsedMethod: parsedLine.parsedMethod,
@@ -1500,6 +1554,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
 
     async startThread({
+      additionalWorkspaceWriteRoots,
       environmentId,
       threadId,
       projectId,
@@ -1550,6 +1605,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             threadId,
           });
           setThreadRuntimeConfig(threadId, {
+            additionalWorkspaceWriteRoots,
             bridgeLaunch,
             skillRoots: sessionSkillRoots,
             contributedEnv,
@@ -1566,6 +1622,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           });
 
           const providerExecutionContext = toProviderExecutionContext({
+            additionalWorkspaceWriteRoots,
             envVars: resolvedEnvironment.envVars,
             execOpts,
             instructions,
@@ -1641,6 +1698,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               );
             }
             await runtime.runTurn({
+              additionalWorkspaceWriteRoots,
               threadId,
               input,
               clientRequestId,
@@ -1657,6 +1715,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
 
     async prepareThreadRewind({
+      additionalWorkspaceWriteRoots,
       environmentId,
       threadId,
       leaseId,
@@ -1730,6 +1789,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               sourceProviderThreadId,
               sourceProviderCheckpointId: retainThroughProviderCheckpoint,
               options: toProviderExecutionContext({
+                additionalWorkspaceWriteRoots,
                 envVars: resolvedEnvironment.envVars,
                 execOpts,
                 instructions,
@@ -1829,6 +1889,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
 
     async resumeThread({
+      additionalWorkspaceWriteRoots,
       environmentId,
       threadId,
       projectId,
@@ -1865,17 +1926,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             options: execOpts,
             providerId,
           });
-          if (providerThreadId !== undefined) {
-            const ownerThreadId =
-              threadIdentityRegistry.resolveBbThreadIdForProviderThread({
-                providerState: proc.identity,
-                providerThreadId,
-              });
-            if (ownerThreadId !== undefined && ownerThreadId !== threadId) {
-              throw new Error(
-                `Cannot resume thread "${threadId}" on "${providerId}": provider thread "${providerThreadId}" is already hosted by thread "${ownerThreadId}"`,
-              );
-            }
+          const ownerThreadId =
+            threadIdentityRegistry.resolveBbThreadIdForProviderThread({
+              providerState: proc.identity,
+              providerThreadId,
+            });
+          if (ownerThreadId !== undefined && ownerThreadId !== threadId) {
+            throw new Error(
+              `Cannot resume thread "${threadId}" on "${providerId}": provider thread "${providerThreadId}" is already hosted by thread "${ownerThreadId}"`,
+            );
           }
           const resolvedEnvironment = resolveRuntimeThreadEnvironment({
             contributedEnv,
@@ -1889,6 +1948,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             threadId,
           });
           setThreadRuntimeConfig(threadId, {
+            additionalWorkspaceWriteRoots,
             bridgeLaunch,
             skillRoots: sessionSkillRoots,
             contributedEnv,
@@ -1904,17 +1964,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             sessionRestorable: false,
           });
 
-          if (providerThreadId) {
-            recordProviderThreadIdentity(proc, threadId, providerThreadId);
-          }
+          recordProviderThreadIdentity(proc, threadId, providerThreadId);
 
           const adapterCommand: AdapterCommand = {
             type: "thread/resume",
             threadId,
             cwd: options.workspacePath,
-            providerThreadId:
-              providerThreadId ?? requireProviderThreadId(threadId),
+            providerThreadId,
             options: toProviderExecutionContext({
+              additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
               execOpts,
               instructions,
@@ -1939,6 +1997,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               proc,
               message: plan,
               resultSchema: threadIdentityResultSchema,
+              timeoutMs: threadCreationRequestTimeoutMs,
               recovery: {
                 providerId,
                 providerThreadId: adapterCommand.providerThreadId,
@@ -1969,6 +2028,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
 
     async runTurn({
+      additionalWorkspaceWriteRoots,
       threadId,
       input,
       clientRequestId,
@@ -2022,6 +2082,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             input,
             clientRequestId,
             options: toProviderExecutionContext({
+              additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
               execOpts,
               instructions,
@@ -2033,51 +2094,81 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             providerId: pid,
           });
           assertThreadCanStartTurn(threadId);
-          pendingTurnStarts.set(threadId, {
+          const pendingTurnStart = {
+            clientRequestId,
             sinceMs: Date.now(),
             watchdogFired: false,
-          });
+          };
+          pendingTurnStarts.set(threadId, pendingTurnStart);
           markProviderSessionNotIdle(threadId);
+          let status: RunTurnResult["status"] = "started";
           try {
             await sendCommand({
               proc,
               message: cmd,
               resultSchema: ignoredJsonRpcResultSchema,
+              afterTimeout: {
+                resolve: () => {},
+                reject: (error) => {
+                  if (pendingTurnStarts.get(threadId) !== pendingTurnStart) {
+                    return;
+                  }
+                  pendingTurnStarts.delete(threadId);
+                  markHostedProviderSessionIdle(threadId);
+                  options.onEvent({
+                    type: "system/error",
+                    threadId,
+                    scope: { kind: "thread" },
+                    code: "provider_turn_start_failed",
+                    message: `The provider failed to start the turn after its request timed out: ${error.message}`,
+                  });
+                },
+              },
               recovery: {
                 providerId: pid,
                 providerThreadId: adapterCommand.providerThreadId,
                 threadId,
               },
             });
-            setThreadRuntimeConfig(threadId, {
-              ...currentConfig,
-              contributedEnv: resolvedContributedEnv,
-              envVars: resolvedEnvironment.envVars,
-              options: execOpts,
-            });
-            if (environmentChanged) {
-              emitResolvedProviderEnvironment({
-                droppedContributions: resolvedEnvironment.droppedContributions,
-                entries: resolvedEnvironment.entries,
-                providerThreadId,
-                threadId,
-              });
-            }
           } catch (error) {
-            pendingTurnStarts.delete(threadId);
-            markHostedProviderSessionIdle(threadId);
-            throw error;
+            if (!(error instanceof JsonRpcRequestTimeoutError)) {
+              pendingTurnStarts.delete(threadId);
+              markHostedProviderSessionIdle(threadId);
+              throw error;
+            }
+            options.onStderr?.(
+              `Turn start for thread "${threadId}" timed out; whether the provider starts it is unconfirmed.`,
+              threadId,
+            );
+            status = "unconfirmed";
           }
+          setThreadRuntimeConfig(threadId, {
+            ...currentConfig,
+            additionalWorkspaceWriteRoots,
+            contributedEnv: resolvedContributedEnv,
+            envVars: resolvedEnvironment.envVars,
+            options: execOpts,
+          });
+          if (environmentChanged) {
+            emitResolvedProviderEnvironment({
+              droppedContributions: resolvedEnvironment.droppedContributions,
+              entries: resolvedEnvironment.entries,
+              providerThreadId,
+              threadId,
+            });
+          }
+          return { status };
         },
       });
     },
 
     async steerTurn({
+      additionalWorkspaceWriteRoots,
       threadId,
       expectedTurnId,
       input,
       clientRequestId,
-      options: execOpts,
+      options: requestedOptions,
       contributedEnv,
       instructions,
     }) {
@@ -2088,7 +2179,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           const currentProc = requireProviderProcessForThread(threadId);
           assertProviderSupportsExecutionOptions({
             adapter: currentProc.adapter,
-            options: execOpts,
+            options: requestedOptions,
             providerId: pid,
           });
 
@@ -2105,13 +2196,23 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
           await restartThreadBridgeIfRecommended({
             threadId,
-            options: execOpts,
+            options: requestedOptions,
             instructions,
           });
           const proc = requireProviderProcessForThread(threadId);
           const currentConfig = threadRuntimeConfigs.get(threadId);
           if (!currentConfig) {
             throw new Error(`No runtime configuration for thread ${threadId}`);
+          }
+          const execOpts = keepRunningTurnApprovals({
+            requested: requestedOptions,
+            running: currentConfig.options,
+          });
+          if (execOpts !== requestedOptions) {
+            options.onStderr?.(
+              `Steer for thread "${threadId}" on turn "${expectedTurnId}" asked for permission escalation "deny"; keeping the running turn's "ask" so the steer cannot revoke that turn's approvals.`,
+              threadId,
+            );
           }
           const resolvedContributedEnv =
             contributedEnv ?? currentConfig.contributedEnv;
@@ -2139,6 +2240,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             input,
             clientRequestId,
             options: toProviderExecutionContext({
+              additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
               execOpts,
               instructions,
@@ -2160,8 +2262,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 threadId,
               },
             });
+            if (turnState.getActiveTurnId(threadId) === expectedTurnId) {
+              turnState.noteActiveTurnRequest(threadId, clientRequestId);
+            }
             setThreadRuntimeConfig(threadId, {
               ...currentConfig,
+              additionalWorkspaceWriteRoots,
               contributedEnv: resolvedContributedEnv,
               envVars: resolvedEnvironment.envVars,
               options: execOpts,
@@ -2183,15 +2289,28 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 `Dropping stale steer for thread "${threadId}": ${error.recovery.message}`,
                 threadId,
               );
-              turnState.clearThread(threadId);
-              return { status: "stale", activeTurnId: null };
+              turnState.clearStaleTurn(threadId, expectedTurnId);
+              return {
+                status: "stale",
+                activeTurnId: turnState.getActiveTurnId(threadId),
+              };
             }
             if (
               error instanceof JsonRpcResponseError &&
               error.code === BRIDGE_JSON_RPC_ERRORS.NO_ACTIVE_TURN
             ) {
-              turnState.clearThread(threadId);
-              return { status: "stale", activeTurnId: null };
+              turnState.clearStaleTurn(threadId, expectedTurnId);
+              return {
+                status: "stale",
+                activeTurnId: turnState.getActiveTurnId(threadId),
+              };
+            }
+            if (error instanceof JsonRpcRequestTimeoutError) {
+              options.onStderr?.(
+                `Steer for thread "${threadId}" on turn "${expectedTurnId}" timed out; its delivery is unconfirmed.`,
+                threadId,
+              );
+              return { status: "unconfirmed" };
             }
             throw error;
           }
@@ -2280,6 +2399,45 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       });
     },
 
+    async stopBackgroundTask({ threadId, itemId }) {
+      return runThreadOperation({
+        threadId,
+        work: async () => {
+          const task = backgroundWorkState.getOpenBackgroundTask(
+            threadId,
+            itemId,
+          );
+          if (task === null) {
+            return { stopped: false };
+          }
+          const pid = threadIdentityRegistry.resolveProviderForThread(threadId);
+          if (task.stoppable !== true || task.familyId === undefined) {
+            throw new Error(
+              `Provider "${pid}" cannot stop background task ${itemId}.`,
+            );
+          }
+          const proc = requireProviderProcessForThread(threadId);
+          const adapterCommand: AdapterCommand = {
+            type: "thread/backgroundTask/stop",
+            threadId,
+            providerThreadId: requireProviderThreadId(threadId),
+            familyId: task.familyId,
+          };
+          const cmd = requireProviderRequestPlan({
+            commandType: adapterCommand.type,
+            plan: proc.adapter.buildCommandPlan(adapterCommand),
+            providerId: pid,
+          });
+          await sendCommand({
+            proc,
+            message: cmd,
+            resultSchema: ignoredJsonRpcResultSchema,
+          });
+          return { stopped: true };
+        },
+      });
+    },
+
     async renameThread({ threadId, title }) {
       return runThreadOperation({
         threadId,
@@ -2357,7 +2515,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       });
     },
 
-    async listModels({ providerId, bridgeLaunch, cwd }) {
+    async listModels({
+      providerId,
+      bridgeLaunch,
+      cwd,
+      selectedModel,
+      contributedEnv,
+    }) {
       await runtime.ensureProvider({ providerId, bridgeLaunch });
       const proc = providerProcesses.requireProviderProcess({
         processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
@@ -2367,7 +2531,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         commandType: "model/list",
         plan: proc.adapter.buildCommandPlan({
           type: "model/list",
+          ...(selectedModel === undefined ? {} : { selectedModel }),
           ...(cwd !== undefined ? { cwd } : {}),
+          envVars: resolveContributedEnvironment(
+            contributedEnv,
+            options.shellEnv,
+          ),
         }),
         providerId,
       });
@@ -2379,7 +2548,31 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return proc.adapter.parseModelListResult(result);
     },
 
-    async providerHealth({ providerId, bridgeLaunch, cwd }) {
+    async listCommands({ providerId, bridgeLaunch, cwd, contributedEnv }) {
+      await runtime.ensureProvider({ providerId, bridgeLaunch });
+      const proc = providerProcesses.requireProviderProcess({
+        processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
+        providerId,
+      });
+      const plan = proc.adapter.buildCommandPlan({
+        type: "commands/list",
+        cwd,
+        envVars: resolveContributedEnvironment(
+          contributedEnv,
+          options.shellEnv,
+        ),
+      });
+      if (plan.kind === "noop") {
+        return { commands: [] };
+      }
+      return await sendCommand({
+        proc,
+        message: plan,
+        resultSchema: commandListResultSchema,
+      });
+    },
+
+    async providerHealth({ providerId, bridgeLaunch, cwd, contributedEnv }) {
       await runtime.ensureProvider({ providerId, bridgeLaunch });
       const proc = providerProcesses.requireProviderProcess({
         processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
@@ -2388,6 +2581,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       const plan = proc.adapter.buildCommandPlan({
         type: "provider/health",
         ...(cwd !== undefined ? { cwd } : {}),
+        envVars: resolveContributedEnvironment(
+          contributedEnv,
+          options.shellEnv,
+        ),
       });
       if (plan.kind === "noop") {
         return { supported: false };
@@ -2425,6 +2622,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       cwd,
       requirement,
       checkUpdates = true,
+      contributedEnv,
     }) {
       await runtime.ensureProvider({ providerId, bridgeLaunch });
       const proc = providerProcesses.requireProviderProcess({
@@ -2438,6 +2636,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           checkUpdates,
           ...(cwd !== undefined ? { cwd } : {}),
           ...(requirement !== undefined ? { requirement } : {}),
+          envVars: resolveContributedEnvironment(
+            contributedEnv,
+            options.shellEnv,
+          ),
         }),
         providerId,
       });
@@ -2448,7 +2650,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       });
     },
 
-    async providerInstallationRun({ providerId, bridgeLaunch, cwd, action }) {
+    async providerInstallationRun({
+      providerId,
+      bridgeLaunch,
+      cwd,
+      action,
+      contributedEnv,
+    }) {
       await runtime.ensureProvider({ providerId, bridgeLaunch });
       const proc = providerProcesses.requireProviderProcess({
         processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
@@ -2460,6 +2668,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           type: "provider/installation/run",
           action,
           ...(cwd !== undefined ? { cwd } : {}),
+          envVars: resolveContributedEnvironment(
+            contributedEnv,
+            options.shellEnv,
+          ),
         }),
         providerId,
       });
@@ -2478,7 +2690,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return turnState.getActiveTurnId(threadId);
     },
 
+    getActiveTurnRequestIds(threadId) {
+      return turnState.getActiveTurnRequestIds(threadId);
+    },
+
     waitForActiveTurn(threadId, args) {
+      if (!threadMayStartTurn(threadId)) {
+        return Promise.resolve(null);
+      }
       return turnState.waitForActiveTurn({
         threadId,
         timeoutMs: args.timeoutMs,
@@ -2559,6 +2778,43 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return backgroundWorkState.hasOpenWork();
     },
 
+    listOpenBackgroundWork() {
+      return backgroundWorkState.listOpenWork();
+    },
+
+    async reconfigureSkillRoots(args) {
+      assertAbsoluteSkillRoots(args.skillRoots);
+      skillRoots = args.skillRoots;
+      const result = await providerProcesses.reconfigureSkillRoots(
+        args.skillRoots,
+      );
+      const nextProcessKeys = new Map(
+        result.rekeyedProcesses.map((rekeyed) => [
+          rekeyed.fromProcessKey,
+          rekeyed.toProcessKey,
+        ]),
+      );
+      for (const config of threadRuntimeConfigs.values()) {
+        const nextProcessKey = nextProcessKeys.get(config.processKey);
+        if (nextProcessKey !== undefined) {
+          config.processKey = nextProcessKey;
+          config.skillRoots = args.skillRoots;
+        }
+      }
+      for (const rewind of stagedThreadRewinds.values()) {
+        if (rewind.state !== "prepared") {
+          continue;
+        }
+        const nextProcessKey = nextProcessKeys.get(rewind.processKey);
+        if (nextProcessKey !== undefined) {
+          rewind.processKey = nextProcessKey;
+        }
+      }
+      return {
+        appliedToEveryProvider: result.unappliedProcessCount === 0,
+      };
+    },
+
     async shutdown() {
       clearInterval(turnStartWatchdogTimer);
       await Promise.all(
@@ -2571,9 +2827,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       threadOperationCounts.clear();
       threadGoalState.clear();
       turnState.clear();
-      backgroundWorkState.clear();
       threadEventGrammar.clear();
       await providerProcesses.shutdown();
+      for (const event of backgroundWorkState.settleAll()) {
+        options.onEvent(event);
+      }
     },
   };
 

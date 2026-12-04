@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, renderHook } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  renderHook as renderHookBase,
+} from "@testing-library/react";
 import { getDefaultStore } from "jotai";
 import { PERSONAL_PROJECT_ID, type ThreadListEntry } from "@bb/domain";
 import { getThreadConversationCollapsedAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
@@ -14,7 +18,6 @@ import {
   useSidebarThreadRowStatuses,
   useSidebarThreadShortcut,
   useSidebarThreads,
-  useSidebarThreadEntry,
 } from "./plugin-sidebar-hooks";
 import {
   clearPluginThreadRowStatuses,
@@ -22,11 +25,31 @@ import {
 } from "./plugin-thread-row-status";
 import { useEnvironmentProviders } from "./plugin-sdk-hooks";
 import { SidebarThreadShortcutKeysContext } from "@/components/sidebar/sidebarThreadShortcuts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
+import { useRootComposeProjectId } from "./root-compose-selection";
+
+const renderHook: typeof renderHookBase = (callback, options) => {
+  const queryClient = new QueryClient();
+  if (state.data !== undefined) {
+    queryClient.setQueryData(sidebarNavigationQueryKey(), state.data);
+  }
+  return renderHookBase(callback, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+    ...options,
+  });
+};
 
 const actions = vi.hoisted(() => ({
   navigate: vi.fn(),
-  setRootComposeProjectId: vi.fn(),
 }));
+
+function composeProjectId(): string {
+  return renderHook(() => useRootComposeProjectId()).result.current[0];
+}
 
 const mutations = vi.hoisted(() => ({
   pinThreadAsync: vi.fn(),
@@ -101,10 +124,6 @@ vi.mock("@/components/ui/app-route-anchor", () => ({
 
 vi.mock("@bb/shared-ui/hooks/use-compact-viewport", () => ({
   useIsCompactViewport: () => false,
-}));
-
-vi.mock("./root-compose-selection", () => ({
-  useSetRootComposeProjectId: () => actions.setRootComposeProjectId,
 }));
 
 const environmentProviders = vi.hoisted(() => ({
@@ -264,17 +283,6 @@ describe("sidebar lifecycle selection", () => {
     expect(result.current.threads).toHaveLength(1);
     expect(result.current.experimental_archived?.status).toBe("error");
   });
-
-  it("resolves archived entries for host-owned row actions and status", () => {
-    const archived = makeThreadListEntry({
-      id: "thr_archived",
-      archivedAt: 42,
-    });
-    state.data = payload([]);
-    archiveQuery.data = { pages: [[archived]] };
-    const { result } = renderHook(() => useSidebarThreadEntry(archived.id));
-    expect(result.current).toBe(archived);
-  });
 });
 
 describe("useSidebarThreads sections", () => {
@@ -361,7 +369,7 @@ describe("useSidebarThreadActions", () => {
       });
     });
 
-    expect(actions.setRootComposeProjectId).toHaveBeenCalledWith("proj_target");
+    expect(composeProjectId()).toBe("proj_target");
     expect(actions.navigate).toHaveBeenCalledWith("/", {
       state: {
         focusPrompt: true,
@@ -373,6 +381,7 @@ describe("useSidebarThreadActions", () => {
   it("opens a section without changing the selected project", () => {
     state.data = payload([]);
     const { result } = renderHook(() => useSidebarThreadActions());
+    const before = composeProjectId();
 
     act(() => {
       result.current.openNewThread({
@@ -381,11 +390,10 @@ describe("useSidebarThreadActions", () => {
       });
     });
 
-    expect(actions.setRootComposeProjectId).not.toHaveBeenCalled();
+    expect(composeProjectId()).toBe(before);
     expect(actions.navigate).toHaveBeenCalledWith("/", {
       state: {
         focusPrompt: true,
-        sectionId: "sec_later",
         placement: { sectionId: "sec_later", pinned: false },
       },
     });
@@ -442,7 +450,6 @@ describe("useSidebarThreadActions", () => {
     );
     expect(actions.navigate).toHaveBeenCalledWith("/", {
       state: {
-        sectionId: "sec_old",
         placement: { sectionId: "sec_managers", pinned: true },
       },
     });

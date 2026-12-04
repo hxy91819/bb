@@ -4,6 +4,7 @@ import {
   type NativeShellHandshake,
 } from "@bb/mobile-bridge";
 import Constants from "expo-constants";
+import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
 import CookieManager from "@react-native-cookies/cookies";
 import {
   Redirect,
@@ -14,6 +15,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -26,12 +28,18 @@ import { WebView, type WebViewProps } from "react-native-webview";
 import { revealApp, useProfiles } from "@/app-shell";
 import { nativeSessionCache } from "@/lib/native";
 import {
+  allowsSubframeLoad,
+  bridgeServersForProfiles,
   buildShellUrl,
+  canSwitchToProfile,
   isExternallyOpenable,
   isShellNavigation,
+  resolveOpenWindowAction,
   resolveShellLoadPath,
+  resolveShellOpen,
   resolveShellScreenState,
   revealsShellFailure,
+  SHELL_ORIGIN_WHITELIST,
   shellPathFromUrl,
   shouldReloadForSession,
   subscribeToShellCommands,
@@ -39,11 +47,18 @@ import {
 } from "@/lib/shell";
 import { firstParam, settingsSectionHref } from "@/screens/shell/hrefs";
 import { useTheme } from "@/theme";
-import { Button, EmptyStatePanel, Spinner, Text } from "@/ui";
+import { Button, EmptyStatePanel, Spinner, Text, toast } from "@/ui";
+import { describeError } from "@/lib/describe-error";
 import { Linking } from "react-native";
 import { useShellBridge } from "./useShellBridge";
+import {
+  SHELL_NATIVE_DOWNLOADS_SUPPORTED,
+  useShellFileSaver,
+} from "./useShellFileSaver";
 
-const APP_VERSION = String(Constants.expoConfig?.version ?? "0.0.0");
+const APP_VERSION =
+  nativeApplicationVersion ?? String(Constants.expoConfig?.version ?? "0.0.0");
+const ANDROID_VERSION_CODE = Number(nativeBuildVersion);
 
 const IDLE_SESSION = { status: "idle" } as const;
 
@@ -58,31 +73,25 @@ export function ProfileWebViewScreen() {
   const requestedProfileId = firstParam(params.profileId);
   const requestedPath = firstParam(params.path);
 
-  useEffect(() => {
-    if (requestedProfileId === undefined) return;
-    if (activeProfile?.id === requestedProfileId) return;
-    if (!profiles.some((profile) => profile.id === requestedProfileId)) return;
-    void setActiveProfile(requestedProfileId);
-  }, [activeProfile?.id, profiles, requestedProfileId, setActiveProfile]);
-
   const profile = activeProfile;
   const session = connection?.session ?? IDLE_SESSION;
   const webViewRef = useRef<WebView>(null);
   const canGoBack = useRef(false);
+  const pageNavigates = useRef(false);
   const [load, setLoad] = useState<ShellLoadPhase>({ kind: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
+  const [openPath, setOpenPath] = useState<string | null>(null);
   const [visited, setVisited] = useState<{
     scope: string;
     path: string;
   } | null>(null);
 
   const loadScope =
-    profile === null
-      ? null
-      : `${profile.id}#${profile.serverUrl}#${requestedPath ?? ""}`;
+    profile === null ? null : `${profile.id}#${profile.serverUrl}`;
 
   useEffect(() => {
     canGoBack.current = false;
+    pageNavigates.current = false;
   }, [loadScope, reloadKey]);
 
   useFocusEffect(
@@ -103,12 +112,12 @@ export function ProfileWebViewScreen() {
   const sourceUrl = useMemo(() => {
     if (profile === null) return null;
     const path = resolveShellLoadPath({
+      openPath,
       visitedPath:
         visited !== null && visited.scope === loadScope ? visited.path : null,
-      requestedPath,
     });
     return buildShellUrl(profile.serverUrl, path);
-  }, [loadScope, profile, requestedPath, visited]);
+  }, [loadScope, openPath, profile, visited]);
 
   const rememberPath = useCallback(
     (path: string) => {
@@ -128,17 +137,80 @@ export function ProfileWebViewScreen() {
     router.push(settingsSectionHref("device"));
   }, [router]);
 
+  const onFileDownload = useShellFileSaver();
+
   const bridge = useShellBridge(webViewRef, {
     onReady: (path) => {
       setLoad({ kind: "ready" });
+      setOpenPath(null);
       revealApp();
       rememberPath(path);
     },
     onPath: rememberPath,
+    onCapabilities: (capabilities) => {
+      pageNavigates.current = capabilities.includes("navigate");
+    },
     onOpenNative: (screen) => {
       if (screen === "device-settings") openDeviceSettings();
+      if (screen === "add-server") router.push("/settings/servers/add");
+    },
+    onSwitchServer: (id) => {
+      if (!canSwitchToProfile(profiles, activeProfile?.id ?? null, id)) return;
+      router.setParams({ profileId: undefined, path: undefined });
+      setActiveProfile(id).catch((error: unknown) => {
+        toast.error("Could not switch server", {
+          description: describeError(error),
+        });
+      });
     },
   });
+
+  const openRequest = useEffectEvent(
+    (profileId: string | undefined, path: string | undefined) => {
+      const switchingProfile =
+        profileId !== undefined &&
+        profileId !== activeProfile?.id &&
+        profiles.some((candidate) => candidate.id === profileId);
+      if (switchingProfile) void setActiveProfile(profileId);
+      if (path === undefined || path.length === 0) return;
+      const action = resolveShellOpen({
+        switchingProfile,
+        load,
+        pageNavigates: pageNavigates.current,
+      });
+      if (action === "navigate") {
+        bridge.send({ type: "navigate", path });
+        rememberPath(path);
+        return;
+      }
+      setOpenPath(path);
+      if (switchingProfile) return;
+      setLoad({ kind: "loading" });
+      setReloadKey((value) => value + 1);
+    },
+  );
+
+  useEffect(() => {
+    if (status !== "ready") return;
+    if (requestedProfileId === undefined && requestedPath === undefined) {
+      return;
+    }
+    router.setParams({ profileId: undefined, path: undefined });
+    openRequest(requestedProfileId, requestedPath);
+  }, [requestedPath, requestedProfileId, router, status]);
+
+  const servers = useMemo(
+    () => bridgeServersForProfiles(profiles, activeProfile?.id ?? null),
+    [activeProfile?.id, profiles],
+  );
+  const hasSentServers = useRef(false);
+  useEffect(() => {
+    if (!hasSentServers.current) {
+      hasSentServers.current = true;
+      return;
+    }
+    bridge.send({ type: "servers", servers });
+  }, [bridge, servers]);
 
   const connectProfileId = profile?.mode === "connect" ? profile.id : null;
   useEffect(
@@ -199,6 +271,11 @@ export function ProfileWebViewScreen() {
     return {
       bridgeVersion: MOBILE_BRIDGE_VERSION,
       appVersion: APP_VERSION,
+      ...(Platform.OS === "android" &&
+      Number.isSafeInteger(ANDROID_VERSION_CODE) &&
+      ANDROID_VERSION_CODE > 0
+        ? { androidVersionCode: ANDROID_VERSION_CODE }
+        : {}),
       platform: Platform.OS === "android" ? "android" : "ios",
       profileMode: profile.mode,
       secureContext: sourceUrl.startsWith("https://"),
@@ -211,6 +288,9 @@ export function ProfileWebViewScreen() {
         "safe-area",
         "open-native",
       ],
+      ...(SHELL_NATIVE_DOWNLOADS_SUPPORTED
+        ? { nativeDownloads: true as const }
+        : {}),
     };
   }, [profile, safeArea, sourceUrl]);
 
@@ -311,6 +391,7 @@ export function ProfileWebViewScreen() {
         ref={webViewRef}
         initialUrl={sourceUrl}
         style={{ backgroundColor: tokens.background }}
+        originWhitelist={SHELL_ORIGIN_WHITELIST}
         sharedCookiesEnabled
         javaScriptEnabled
         domStorageEnabled
@@ -320,23 +401,69 @@ export function ProfileWebViewScreen() {
         hideKeyboardAccessoryView
         allowsBackForwardNavigationGestures={false}
         bounces={false}
+        setBuiltInZoomControls={false}
         pullToRefreshEnabled={false}
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior="never"
         webviewDebuggingEnabled={__DEV__}
+        injectedJavaScript={
+          Platform.OS === "ios"
+            ? `(function () {
+                const viewport = document.querySelector('meta[name="viewport"]');
+                if (viewport) viewport.content += ", maximum-scale=1, user-scalable=no";
+              })(); true;`
+            : undefined
+        }
         injectedJavaScriptBeforeContentLoaded={buildBridgeInjectionScript(
           handshake,
+          servers,
         )}
         onMessage={(event) => {
           canGoBack.current = event.nativeEvent.canGoBack;
           bridge.onMessage(event);
         }}
         onShouldStartLoadWithRequest={(request) => {
+          if (
+            request.isTopFrame === false &&
+            allowsSubframeLoad(request.url, profile.serverUrl)
+          ) {
+            return true;
+          }
           if (isShellNavigation(request.url, profile.serverUrl)) return true;
           if (isExternallyOpenable(request.url)) {
             void Linking.openURL(request.url).catch(() => undefined);
           }
           return false;
+        }}
+        onFileDownload={
+          SHELL_NATIVE_DOWNLOADS_SUPPORTED ? onFileDownload : undefined
+        }
+        onOpenWindow={
+          !SHELL_NATIVE_DOWNLOADS_SUPPORTED
+            ? undefined
+            : (event) => {
+                const { targetUrl } = event.nativeEvent;
+                switch (resolveOpenWindowAction(targetUrl, profile.serverUrl)) {
+                  case "save":
+                    webViewRef.current?.injectJavaScript(
+                      `var link = document.createElement("a");link.href = ${JSON.stringify(targetUrl)};link.download = "";document.body.append(link);link.click();link.remove();true;`,
+                    );
+                    return;
+                  case "navigate":
+                    webViewRef.current?.injectJavaScript(
+                      `window.location.assign(${JSON.stringify(targetUrl)});true;`,
+                    );
+                    return;
+                  case "external":
+                    void Linking.openURL(targetUrl).catch(() => undefined);
+                    return;
+                  case "ignore":
+                    return;
+                }
+              }
+        }
+        onLoadStart={() => {
+          pageNavigates.current = false;
         }}
         onNavigationStateChange={(state) => {
           canGoBack.current = state.canGoBack;

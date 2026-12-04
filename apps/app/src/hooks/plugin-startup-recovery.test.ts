@@ -1,5 +1,3 @@
-// @vitest-environment jsdom
-
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { createRealtimeCacheEffects } from "./realtime-cache-effects";
@@ -15,7 +13,8 @@ import { definePluginApp } from "@/lib/plugin-app-definition";
 import { makeInstalledPlugin } from "@/test/fixtures/plugins";
 
 const scheduled = vi.hoisted(() => ({ run: () => {} }));
-vi.mock("@/lib/plugin-frontend-lazy", () => ({
+vi.mock(import("@/lib/plugin-frontend-lazy"), async (importOriginal) => ({
+  ...(await importOriginal()),
   schedulePluginFrontendReconcile: () => scheduled.run(),
 }));
 
@@ -43,6 +42,10 @@ it.each(["initial connect", "reconnect", "reload notification"])(
             sdkMajor: 0,
             sdkVersion: "0.1.0",
             compatible: true,
+            runtimeSlots: [],
+            staticChunkUrls: [],
+            lazyChunkUrls: [],
+            lazyRuntimeSlots: [],
           },
         },
       }),
@@ -60,16 +63,25 @@ it.each(["initial connect", "reconnect", "reload notification"])(
     const state = createPluginFrontendReconcileState();
     const register = vi.fn();
     const deps: PluginFrontendReconcileDeps = {
-      fetchCandidates: () => fetchFrontendCandidates(queryClient),
+      fetchCandidates: () =>
+        fetchFrontendCandidates(queryClient, "await-refresh"),
       importModule: async () => ({ default: definePluginApp(() => {}) }),
+      importRetryDelaysMs: [],
       applyCss: () => {},
+      prefetchCss: () => {},
+      prefetchModule: () => {},
       retainCss: () => () => {},
       resetCrashedSlots: () => {},
       setRegistrations: register,
       removeRegistrations: () => {},
+      setLoadingPlugins: () => {},
+      settlePluginLoad: () => {},
       beginSlotBatch: () => () => {},
+      flushSlotBatch: () => {},
       warn: () => {},
-      routePluginId: () => null,
+      priorityPluginIds: () => [],
+      restoredLazyParts: () => [],
+      whenScreenPainted: () => Promise.resolve(),
     };
     const effects = createRealtimeCacheEffects({ queryClient });
     let reconcile = Promise.resolve();

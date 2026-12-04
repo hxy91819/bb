@@ -95,6 +95,7 @@ function renderContainer({
     <SidebarProvider>
       <TooltipProvider>
         <SidebarSplitContainer
+          isTabListReady
           activeTabId={activeTabId}
           isFullScreen={isFullScreen}
           onActivateTab={onActivateTab}
@@ -196,6 +197,7 @@ describe("SidebarSplitContainer", () => {
       const [activeTabId, setActiveTabId] = useState("tab-a");
       return (
         <SidebarSplitContainer
+          isTabListReady
           activeTabId={activeTabId}
           isFullScreen={false}
           onActivateTab={(tabId) => {
@@ -275,6 +277,23 @@ describe("SidebarSplitContainer", () => {
     ).not.toBeNull();
   });
 
+  it("re-activates the active tab when it is selected again", () => {
+    const activate = vi.fn();
+
+    renderContainer({
+      activeTabId: "tab-a",
+      onActivateTab: activate,
+      renderPane: ({ group, onSelectTab }) => (
+        <button type="button" onClick={() => onSelectTab(group.activeTabId)}>
+          Select {group.activeTabId}
+        </button>
+      ),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Select tab-a" }));
+
+    expect(activate).toHaveBeenCalledExactlyOnceWith("tab-a");
+  });
+
   it("assigns focus and outer controls to the appropriate panes", () => {
     const split = createTwoPaneState();
     const focusedPaneId =
@@ -334,6 +353,7 @@ describe("SidebarSplitContainer", () => {
             Start terminal
           </button>
           <SidebarSplitContainer
+            isTabListReady
             activeTabId={terminalOpen ? "terminal-a" : "tab-b"}
             isFullScreen={false}
             onActivateTab={vi.fn()}
@@ -399,6 +419,7 @@ describe("SidebarSplitContainer", () => {
             Open new tab
           </button>
           <SidebarSplitContainer
+            isTabListReady
             activeTabId={phase === "file" ? file.id : launcher.id}
             isFullScreen={false}
             onActivateTab={vi.fn()}
@@ -660,6 +681,7 @@ describe("SidebarSplitContainer", () => {
       const [isFullScreen, setIsFullScreen] = useState(false);
       return (
         <SidebarSplitContainer
+          isTabListReady
           activeTabId="tab-b"
           isFullScreen={isFullScreen}
           onActivateTab={vi.fn()}

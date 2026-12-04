@@ -4,11 +4,7 @@ import path from "node:path";
 import type { AgentRuntime } from "@bb/agent-runtime";
 import type { HostDaemonDaemonWsMessage } from "@bb/host-daemon-contract";
 import type { HostWorkspace } from "@bb/host-workspace";
-import {
-  createDeferredPromise,
-  makeWorkspaceMergeBase,
-  makeWorkspaceStatus,
-} from "@bb/test-helpers";
+import { createDeferredPromise, makeTempDir } from "@bb/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostDaemonLogger } from "../logger.js";
 import { RuntimeManager } from "../runtime-manager.js";
@@ -24,7 +20,6 @@ import {
   type TerminalPtyProcess,
 } from "./terminal-manager.js";
 
-const tempDirs: string[] = [];
 const DEFAULT_TERMINAL_START = { mode: "shell" } as const;
 
 interface ResizeCall {
@@ -78,12 +73,6 @@ type TerminalOutputChunk = Extract<
 
 type SteerTurnResult = Awaited<ReturnType<AgentRuntime["steerTurn"]>>;
 
-async function makeTempDir(prefix: string): Promise<string> {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
-  tempDirs.push(tempDir);
-  return tempDir;
-}
-
 async function writeEmptyFile(filePath: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, "");
@@ -98,16 +87,11 @@ function createFakeLogger(): HostDaemonLogger {
   };
 }
 
-async function cleanupTempDirs(): Promise<void> {
-  await Promise.all(
-    tempDirs
-      .splice(0)
-      .map((tempDir) => fs.rm(tempDir, { force: true, recursive: true })),
-  );
-}
-
 class FakeTerminalPty implements TerminalPtyProcess {
   disposeCount: number;
+  exited = false;
+  paused = false;
+  pauseCount = 0;
   readonly killCalls: (string | null)[];
   readonly resizeCalls: ResizeCall[];
   readonly writeCalls: (Buffer | string)[];
@@ -131,6 +115,19 @@ class FakeTerminalPty implements TerminalPtyProcess {
 
   dispose(): void {
     this.disposeCount += 1;
+  }
+
+  hasExited(): boolean {
+    return this.exited;
+  }
+
+  pause(): void {
+    this.paused = true;
+    this.pauseCount += 1;
+  }
+
+  resume(): void {
+    this.paused = false;
   }
 
   kill(signal?: string): void {
@@ -224,14 +221,16 @@ function createFakeRuntime(): AgentRuntime {
     resumeThread: vi.fn(async () => ({
       providerThreadId: "provider-thread",
     })),
-    runTurn: vi.fn(async () => undefined),
+    runTurn: vi.fn(async () => ({ status: "started" as const })),
     steerTurn: vi.fn(async () => steerTurnResult),
     stopThread: vi.fn(async () => ({ providerCheckpointId: null })),
     clearThreadGoal: vi.fn(async () => ({ cleared: true })),
+    stopBackgroundTask: vi.fn(async () => ({ stopped: true })),
     renameThread: vi.fn(async () => undefined),
     archiveThread: vi.fn(async () => undefined),
     unarchiveThread: vi.fn(async () => undefined),
     listModels: vi.fn(async () => ({ models: [], selectedOnlyModels: [] })),
+    listCommands: vi.fn(async () => ({ commands: [] })),
     providerHealth: vi.fn(async () => ({ supported: false as const })),
     providerUsage: vi.fn(async () => ({ supported: false as const })),
     providerInstallationStatus: vi.fn(async () => {
@@ -242,12 +241,17 @@ function createFakeRuntime(): AgentRuntime {
     }),
     listRunningProviders: vi.fn(() => []),
     getActiveTurnId: vi.fn(() => null),
+    getActiveTurnRequestIds: vi.fn(() => []),
     waitForActiveTurn: vi.fn(async () => null),
     getProviderSession: vi.fn(() => null),
     reapIdleProviderSessions: vi.fn(async () => ({ reapedSessions: [] })),
     hasThread: vi.fn(() => false),
     getLiveThreadIds: vi.fn(() => []),
     hasOpenBackgroundWork: vi.fn(() => false),
+    listOpenBackgroundWork: vi.fn(() => []),
+    reconfigureSkillRoots: vi.fn(async () => ({
+      appliedToEveryProvider: false,
+    })),
     shutdown: vi.fn(async () => undefined),
   };
 }
@@ -257,37 +261,24 @@ function createFakeWorkspace(path: string): HostWorkspace {
     path,
     isGitRepo: true,
     isWorktree: false,
+    gitCommonDir: `${path}/.git`,
     getCurrentBranch: vi.fn(async () => "main"),
     getHeadSha: vi.fn(async () => "commit-1"),
-    getLocalStateFingerprint: vi.fn(async () => "local-1"),
-    getSharedGitRefsFingerprint: vi.fn(async () => "refs-1"),
+    getLocalStateSnapshot: vi.fn(async () => ({
+      fingerprint: "local-1",
+      branchName: "main",
+    })),
+    getSharedGitRefsSnapshot: vi.fn(async () => ({
+      defaultBranch: "main",
+      branchNamesFingerprint: "names-1",
+      fingerprintFor: () => "refs-1",
+    })),
     getAdditionalWorkspaceWriteRoots: vi.fn(async () => []),
-    getStatus: vi.fn(async () =>
-      makeWorkspaceStatus({
-        mergeBase: makeWorkspaceMergeBase(),
-      }),
-    ),
     getDefaultBranch: vi.fn(async () => "main"),
-    getDiff: vi.fn(async () => ({
-      diff: "",
-      files: "",
-      mergeBaseRef: null,
-      shortstat: "",
-      truncated: false,
-    })),
-    diffFiles: vi.fn(async () => ({
-      files: [],
-      shortstat: "",
-      mergeBaseRef: null,
-      truncated: false,
-    })),
-    diffPatch: vi.fn(async () => []),
-    getPullRequest: vi.fn(async () => ({ outcome: "none" as const })),
     commit: vi.fn(async () => ({
       commitSha: "commit-1",
       commitSubject: "commit",
     })),
-    runPullRequestAction: vi.fn(async () => undefined),
   };
 }
 
@@ -429,6 +420,17 @@ async function openTerminalWithId(
   return spawned.pty;
 }
 
+async function streamTerminalOutput(
+  manager: TerminalManager,
+  terminalId: string,
+): Promise<void> {
+  await manager.handleMessage({
+    type: "terminal.stream",
+    terminalId,
+    enabled: true,
+  });
+}
+
 async function attachTerminal(
   harness: TerminalManagerHarness,
   args: AttachTerminalArgs,
@@ -462,10 +464,9 @@ function textChunk(text: string, seq: number): TerminalOutputChunk {
 }
 
 describe("TerminalManager", () => {
-  afterEach(async () => {
+  afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
-    await cleanupTempDirs();
   });
 
   it("opens a PTY in the workspace and keeps the environment active", async () => {
@@ -514,6 +515,7 @@ describe("TerminalManager", () => {
         reason: "Git",
       },
     ]);
+    await streamTerminalOutput(harness.manager, "term-1");
     expect(harness.adapter.spawned[0]?.args.env.GH_TOKEN).toBe(
       "terminal-private-token",
     );
@@ -1025,6 +1027,7 @@ describe("TerminalManager", () => {
   it("forwards output and replays scrollback on attach", async () => {
     const harness = createHarness();
     const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
 
     pty.emitData("hello");
     pty.emitData("\n");
@@ -1060,6 +1063,150 @@ describe("TerminalManager", () => {
       ],
       replayStartSeq: 0,
       nextSeq: 1,
+    });
+  });
+
+  it("flushes the first output after an idle period without the batch delay", async () => {
+    const harness = createHarness();
+    const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setImmediate",
+        "clearImmediate",
+        "performance",
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(4);
+
+    pty.emitData("a");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(collectTerminalOutput(harness.messages)).toBe("a");
+
+    pty.emitData("b");
+    await vi.advanceTimersByTimeAsync(3);
+
+    expect(collectTerminalOutput(harness.messages)).toBe("a");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(collectTerminalOutput(harness.messages)).toBe("ab");
+
+    await vi.advanceTimersByTimeAsync(4);
+    pty.emitData("c");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(collectTerminalOutput(harness.messages)).toBe("abc");
+  });
+
+  it("pauses the PTY a window ahead of acknowledged output and resumes on acknowledgement", async () => {
+    const harness = createHarness();
+    const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
+    const chunk = "x".repeat(64 * 1024);
+
+    for (let index = 0; index < 16; index += 1) {
+      pty.emitData(chunk);
+    }
+    expect(pty.paused).toBe(false);
+    pty.emitData(chunk);
+    expect(pty.paused).toBe(true);
+
+    await harness.manager.handleMessage({
+      type: "terminal.ack",
+      terminalId: "term-1",
+      nextSeq: 8,
+    });
+    expect(pty.paused).toBe(true);
+    await harness.manager.handleMessage({
+      type: "terminal.ack",
+      terminalId: "term-1",
+      nextSeq: 9,
+    });
+    expect(pty.paused).toBe(false);
+  });
+
+  it("resumes a paused PTY whose process exited so node-pty can drain it", async () => {
+    const harness = createHarness();
+    const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
+    for (let index = 0; index < 17; index += 1) {
+      pty.emitData("x".repeat(64 * 1024));
+    }
+    expect(pty.paused).toBe(true);
+
+    pty.exited = true;
+
+    await vi.waitFor(() => {
+      expect(pty.paused).toBe(false);
+    });
+    pty.emitData("x".repeat(64 * 1024));
+    pty.emitData("tail");
+    pty.emitExit(0);
+
+    await vi.waitFor(() => {
+      expect(collectTerminalOutput(harness.messages).endsWith("tail")).toBe(
+        true,
+      );
+    });
+    expect(pty.pauseCount).toBe(1);
+  });
+
+  it("stops streaming and pacing every PTY when the server connection is released", async () => {
+    const harness = createHarness();
+    const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
+    for (let index = 0; index < 17; index += 1) {
+      pty.emitData("x".repeat(64 * 1024));
+    }
+    expect(pty.paused).toBe(true);
+    const streamedBytes = collectTerminalOutput(harness.messages).length;
+
+    harness.manager.releaseOutputStreams();
+    for (let index = 0; index < 17; index += 1) {
+      pty.emitData("x".repeat(64 * 1024));
+    }
+
+    expect(pty.paused).toBe(false);
+    expect(pty.pauseCount).toBe(1);
+    expect(collectTerminalOutput(harness.messages).length).toBe(streamedBytes);
+  });
+
+  it("keeps a flood bounded in scrollback without sending it until the server streams the terminal", async () => {
+    const harness = createHarness();
+    const pty = await openTerminal(harness);
+    const chunk = "x".repeat(64 * 1024);
+
+    for (let index = 0; index < 256; index += 1) {
+      pty.emitData(chunk);
+    }
+    pty.emitData("latest");
+    await attachTerminal(harness, {
+      requestId: "attach-after-flood",
+      terminalId: "term-1",
+    });
+
+    expect(pty.pauseCount).toBe(0);
+    expect(
+      harness.messages.filter((message) => message.type === "terminal.output"),
+    ).toEqual([]);
+    const replay = harness.messages.find(
+      (message) => message.type === "terminal.replay",
+    );
+    if (replay?.type !== "terminal.replay") {
+      throw new Error("Expected a terminal replay");
+    }
+    const replayText = replay.chunks
+      .map((entry) => Buffer.from(entry.dataBase64, "base64").toString("utf8"))
+      .join("");
+    expect(replay.nextSeq).toBe(257);
+    expect(replayText.length).toBeLessThanOrEqual(4 * 1024 * 1024);
+    expect(replayText.endsWith("latest")).toBe(true);
+
+    await streamTerminalOutput(harness.manager, "term-1");
+    pty.emitData("live");
+    await vi.waitFor(() => {
+      expect(collectTerminalOutput(harness.messages)).toBe("live");
     });
   });
 
@@ -1256,6 +1403,7 @@ describe("TerminalManager", () => {
   it("answers primary device attribute queries without replaying them", async () => {
     const harness = createHarness();
     const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
 
     pty.emitData("before\u001b[0cbetween\u001b[cafter");
     await harness.manager.handleMessage({
@@ -1288,6 +1436,7 @@ describe("TerminalManager", () => {
   it("answers primary device attribute queries split across output chunks", async () => {
     const harness = createHarness();
     const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
 
     for (const chunk of ["\u001b", "[", "0", "c", "\u001b[", "c"]) {
       pty.emitData(chunk);
@@ -1315,6 +1464,7 @@ describe("TerminalManager", () => {
   it("bounds device attribute replies for one flooded output chunk", async () => {
     const harness = createHarness();
     const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
 
     pty.emitData("\u001b[c".repeat(5_000));
 
@@ -1325,6 +1475,7 @@ describe("TerminalManager", () => {
   it("preserves near matches and incomplete device attribute queries on exit", async () => {
     const harness = createHarness();
     const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
 
     pty.emitData("before\u001b[1cafter\u001b[0");
     pty.emitExit(0);
@@ -1427,6 +1578,40 @@ describe("TerminalManager", () => {
     expect(harness.runtime.shutdown).toHaveBeenCalledTimes(1);
   });
 
+  it("streams a paced terminal's final output while it closes", async () => {
+    const harness = createHarness();
+    const pty = await openTerminal(harness);
+    await streamTerminalOutput(harness.manager, "term-1");
+    for (let index = 0; index < 17; index += 1) {
+      pty.emitData("x".repeat(64 * 1024));
+    }
+    expect(pty.paused).toBe(true);
+
+    await harness.manager.handleMessage({
+      type: "terminal.close",
+      terminalId: "term-1",
+      reason: "user",
+    });
+    expect(pty.paused).toBe(true);
+    pty.exited = true;
+    await vi.waitFor(() => {
+      expect(pty.paused).toBe(false);
+    });
+    pty.emitData("goodbye");
+    pty.emitExit(0);
+
+    await vi.waitFor(() => {
+      expect(
+        harness.messages.filter(
+          (message) => message.type === "terminal.exited",
+        ),
+      ).toHaveLength(1);
+    });
+    expect(collectTerminalOutput(harness.messages).endsWith("goodbye")).toBe(
+      true,
+    );
+  });
+
   it("acknowledges closing a terminal that is already gone", async () => {
     const harness = createHarness();
 
@@ -1508,6 +1693,7 @@ describe("TerminalManager", () => {
     if (!newPty) {
       throw new Error("Expected replacement terminal PTY to spawn");
     }
+    await streamTerminalOutput(harness.manager, "term-1");
 
     oldPty.emitStaleData("stale-output\n");
     oldPty.emitStaleExit(7);
@@ -1590,6 +1776,7 @@ describe("TerminalManager", () => {
       rows: 30,
       start: DEFAULT_TERMINAL_START,
     });
+    await streamTerminalOutput(manager, "term-real");
     await manager.handleMessage({
       type: "terminal.input",
       terminalId: "term-real",

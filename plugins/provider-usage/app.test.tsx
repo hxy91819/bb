@@ -27,6 +27,7 @@ function threadOnMachine(
     titleFallback: null,
     displayTitle: "Active thread",
     parentThreadId: null,
+    parentNotifications: "auto",
     lifecycleOwnerThreadId: null,
     sourceThreadId: null,
     sectionId: null,
@@ -42,7 +43,6 @@ function threadOnMachine(
       backgroundAgents: 0,
       backgroundCommands: 0,
       planMode: 0,
-      goals: 0,
     },
     indicator: "none",
     indicatorLabel: null,
@@ -60,6 +60,7 @@ function threadOnMachine(
     updatedAt: 1,
     lastReadAt: 1,
     latestAttentionAt: 1,
+    experimental_statusChangedAt: 0,
   };
 }
 
@@ -132,7 +133,7 @@ describe("provider usage footer disclosure", () => {
                           {
                             label: "Five-hour limit",
                             usedPercent: 82,
-                            resetsAt: "2026-09-02T18:42:00.000Z",
+                            resetsAt: "2099-09-02T18:42:00.000Z",
                             cost: null,
                           },
                         ],
@@ -239,7 +240,7 @@ describe("provider usage footer disclosure", () => {
             force: false,
             machineIds: null,
             maxAgeMs: 30 * 60_000,
-            providerId: null,
+            providerIds: [],
           }),
         }),
       ),
@@ -265,29 +266,34 @@ describe("provider usage footer disclosure", () => {
         .getAttribute("aria-selected"),
     ).toBe("true");
     expect(
-      slot
-        .getAllByRole("region")
-        .map((row) => row.getAttribute("aria-label")),
+      slot.getAllByRole("region").map((row) => row.getAttribute("aria-label")),
     ).toEqual([
       "Codex team@example.com",
       "Codex personal@example.com",
       "Claude Code claude-team@example.com",
     ]);
-    for (const providerId of ["codex", "claude-code"]) {
-      await waitFor(() =>
-        expect(fetchMock).toHaveBeenCalledWith(
-          "/api/v1/plugins/bb--provider-usage/rpc/getUsage",
-          expect.objectContaining({
-            body: JSON.stringify({
-              force: false,
-              machineIds: ["source:account-pool"],
-              maxAgeMs: 2 * 60_000,
-              providerId,
-            }),
-          }),
+    expect(
+      slot
+        .getAllByRole("region")
+        .map((row) =>
+          row
+            .querySelector('[data-provider-kind="agent"]')
+            ?.getAttribute("data-provider-id"),
         ),
-      );
-    }
+    ).toEqual(["codex", "codex", "claude-code"]);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/plugins/bb--provider-usage/rpc/getUsage",
+        expect.objectContaining({
+          body: JSON.stringify({
+            force: false,
+            machineIds: ["source:account-pool"],
+            maxAgeMs: 2 * 60_000,
+            providerIds: ["codex", "claude-code"],
+          }),
+        }),
+      ),
+    );
     fireEvent.pointerDown(
       slot.getByRole("button", { name: "Usage machine: Account Pooler" }),
       { button: 0 },
@@ -364,7 +370,7 @@ describe("provider usage footer disclosure", () => {
           force: true,
           machineIds: ["host-intel"],
           maxAgeMs: 0,
-          providerId: null,
+          providerIds: [],
         }),
       }),
     );
@@ -383,7 +389,7 @@ describe("provider usage footer disclosure", () => {
           force: false,
           machineIds: null,
           maxAgeMs: 5 * 60_000,
-          providerId: null,
+          providerIds: [],
         }),
       }),
     );
@@ -478,6 +484,7 @@ it.each([
   ],
   ["no-limits", "No usage limits reported for this plan."],
   ["source-error", "Couldn’t refresh. Showing last update."],
+  ["reset-since-update", "Limits have reset since the last update."],
 ] as const)("renders the %s shared-source state", async (state, expected) => {
   const usage: UsageProvider["usage"] =
     state === "expired" || state === "unauthenticated"
@@ -493,7 +500,10 @@ it.each([
                   {
                     label: "Weekly limit",
                     usedPercent: 42,
-                    resetsAt: null,
+                    resetsAt:
+                      state === "reset-since-update"
+                        ? new Date(Date.now() - 60_000).toISOString()
+                        : null,
                     cost: null,
                   },
                 ],
@@ -508,6 +518,9 @@ it.each([
     strings: { iconTint: null },
     signInHint: "Sign in to this account in the source plugin’s settings.",
     expiredHint: "Sign in again in the source plugin’s settings.",
+    ...(state === "reset-since-update"
+      ? { refreshError: "Usage checks are rate-limited." }
+      : {}),
     usage,
   };
   vi.stubGlobal(
@@ -543,6 +556,10 @@ it.each([
   await waitFor(() =>
     expect(slot.getByText(expected, { exact: false })).toBeTruthy(),
   );
+  if (state === "reset-since-update") {
+    expect(slot.queryByText("42%")).toBeNull();
+    expect(slot.getByText("Usage checks are rate-limited.")).toBeTruthy();
+  }
   if (state === "source-error") {
     expect(slot.getByText("42%")).toBeTruthy();
     expect(slot.queryByText("private backend error")).toBeNull();
@@ -550,5 +567,95 @@ it.each([
       slot.queryByRole("button", { name: "Retry usage refresh" }),
     ).toBeNull();
   }
+  await mounted.lifecycle.dispose();
+});
+
+it("keeps a measured refresh when an older snapshot response arrives late", async () => {
+  const account = (usage: UsageProvider["usage"]): UsageProvider => ({
+    id: "account",
+    providerId: "codex",
+    accountLabel: "review@example.com",
+    displayName: "Codex",
+    logoUrl: null,
+    icon: null,
+    strings: { iconTint: null },
+    signInHint: "Sign in.",
+    expiredHint: "Sign in again.",
+    usage,
+  });
+  const snapshot = (usage: UsageProvider["usage"]) =>
+    Response.json({
+      ok: true,
+      result: {
+        machines: [
+          {
+            id: "source:pool",
+            displayName: "Review pool",
+            status: "connected",
+            providers: [account(usage)],
+            error: null,
+          },
+        ],
+      },
+    });
+  let releaseInventory: (() => void) | null = null;
+  const fetchMock = vi.fn(
+    async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const { providerIds } = JSON.parse(String(init?.body)) as {
+        providerIds: string[];
+      };
+      if (providerIds.length > 0)
+        return snapshot({
+          status: "ok",
+          accountEmail: "review@example.com",
+          planLabel: null,
+          windows: [
+            {
+              label: "Weekly limit",
+              usedPercent: 37,
+              resetsAt: null,
+              cost: null,
+            },
+          ],
+        });
+      if (fetchMock.mock.calls.length === 1) return snapshot(null);
+      await new Promise<void>((resolve) => {
+        releaseInventory = resolve;
+      });
+      return snapshot(null);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const app = await loadPluginApp(() => import("./app"));
+  const mounted = await mountPluginContentScripts(app, {
+    pluginId: "bb--provider-usage",
+  });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  window.dispatchEvent(new Event("blur"));
+  now.mockReturnValue(5 * 60_000 + 1_001);
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(releaseInventory).not.toBeNull());
+  now.mockRestore();
+
+  const item = app.experimentalSidebarFooterItems[0];
+  if (item?.kind !== "disclosure") throw new Error("missing disclosure");
+  const slot = renderSlot(
+    item,
+    { dismiss: vi.fn() },
+    { pluginId: "bb--provider-usage" },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  releaseInventory!();
+  await waitFor(() => expect(slot.getByText("37%")).toBeTruthy());
+  await waitFor(() =>
+    expect(
+      slot
+        .getByRole("button", { name: "Reload provider usage" })
+        .hasAttribute("disabled"),
+    ).toBe(false),
+  );
+  expect(slot.queryByText("Usage not reported.")).toBeNull();
+  expect(slot.getByText("37%")).toBeTruthy();
   await mounted.lifecycle.dispose();
 });

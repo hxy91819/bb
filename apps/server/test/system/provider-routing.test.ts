@@ -166,7 +166,13 @@ describe("system provider host routing", () => {
       ]);
       expect(
         remoteModelCommands.map(({ bridgeLaunch: _ignored, ...rest }) => rest),
-      ).toEqual([{ type: "provider.list_models", providerId: "codex" }]);
+      ).toEqual([
+        {
+          type: "provider.list_models",
+          providerId: "codex",
+          contributedEnv: [],
+        },
+      ]);
     });
   });
 
@@ -288,7 +294,7 @@ const interleavedProviderOrder = [
   "acp-opencode",
   "codex",
   "pi",
-  "acp-cursor",
+  "acp-grok",
 ];
 
 describe("persisted provider ordering", () => {
@@ -396,7 +402,7 @@ describe("persisted provider ordering", () => {
         await providerIds(
           await harness.app.request("/api/v1/system/providers"),
         ),
-      ).toEqual(["claude-code", "codex", "pi", "acp-cursor"]);
+      ).toEqual(["claude-code", "codex", "pi", "acp-grok"]);
     });
   });
 

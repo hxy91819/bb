@@ -1,12 +1,16 @@
-import { spawn } from "node:child_process";
+import { experimental_spawnHostProcess as spawn } from "@get-bb/plugin-sdk/process";
 import {
   query,
   type CanUseTool,
   type McpSdkServerConfigWithInstance,
+  type McpServerStatus,
+  type OnElicitation,
   type Options,
   type Query,
+  type Settings,
   type SDKMessage,
   type SDKUserMessage,
+  type SlashCommand,
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -34,7 +38,9 @@ export interface SdkSessionOptions {
   hooks?: Options["hooks"];
   mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
   allowedTools?: string[];
+  disallowedTools?: string[];
   canUseTool?: CanUseTool;
+  onElicitation?: OnElicitation;
   env?: NodeJS.ProcessEnv;
   pathToClaudeCodeExecutable?: Options["pathToClaudeCodeExecutable"];
   plugins?: Options["plugins"];
@@ -128,7 +134,6 @@ function spawnRecordedClaudeProcess(args: {
     env: args.spawnOptions.env,
     signal: args.spawnOptions.signal,
     stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
   });
   child.stderr?.setEncoding("utf8").on("data", (data: string) => {
     args.onStderr(data);
@@ -190,12 +195,29 @@ export class SdkSession {
   }
 
   async setPermissionMode(mode: ClaudePermissionMode): Promise<void> {
-    this.options.permissionMode = mode;
     await this.query?.setPermissionMode(mode);
+    this.options.permissionMode = mode;
   }
 
-  async getContextUsage(): Promise<unknown> {
-    return this.query ? this.query.getContextUsage() : null;
+  async applyPermissionSettings(
+    settings: Pick<Settings, "sandbox" | "permissions">,
+  ): Promise<void> {
+    await this.query?.applyFlagSettings(settings);
+  }
+
+  async supportedCommands(): Promise<SlashCommand[]> {
+    return this.query ? this.query.supportedCommands() : [];
+  }
+
+  async mcpServerStatus(): Promise<McpServerStatus[]> {
+    return this.query ? this.query.mcpServerStatus() : [];
+  }
+
+  async stopTask(taskId: string): Promise<void> {
+    if (!this.query) {
+      throw new Error("Claude SDK session is not running");
+    }
+    await this.query.stopTask(taskId);
   }
 
   async setModel(model: string | undefined): Promise<void> {
@@ -263,8 +285,14 @@ export class SdkSession {
       ...(this.options.allowedTools
         ? { allowedTools: this.options.allowedTools }
         : {}),
+      ...(this.options.disallowedTools
+        ? { disallowedTools: this.options.disallowedTools }
+        : {}),
       ...(this.options.canUseTool
         ? { canUseTool: this.options.canUseTool }
+        : {}),
+      ...(this.options.onElicitation
+        ? { onElicitation: this.options.onElicitation }
         : {}),
       ...(this.options.sandbox ? { sandbox: this.options.sandbox } : {}),
       ...(this.options.hooks ? { hooks: this.options.hooks } : {}),
@@ -446,9 +474,13 @@ export class SdkSession {
     const q = this.query;
     if (!q) return;
 
+    let sessionAnnounced = false;
     try {
       for await (const message of q) {
-        this.captureSessionId(message);
+        if (message.type === "system" && message.subtype === "init") {
+          sessionAnnounced = true;
+        }
+        if (sessionAnnounced) this.captureSessionId(message);
         this.onMessage(message);
       }
       this.onDone();

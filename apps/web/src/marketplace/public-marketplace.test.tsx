@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -6,13 +7,47 @@ import {
   MARKETPLACE_V2_FIXTURE,
 } from "./marketplace-v2.fixture.js";
 import {
+  MarketplaceRenderTimeProvider,
   PublicMarketplaceAuthorPage,
   PublicMarketplaceDetailPage,
   PublicMarketplacePage,
   PublicMarketplaceUnavailablePage,
 } from "./public-marketplace.js";
+import type { MarketplaceV2Entry } from "./marketplace-v2.js";
+import { PublicMarketplacePublishPage } from "./marketplace-publish.js";
 
 describe("public marketplace route rendering", () => {
+  it.each([
+    ["Prompt Library [Experimental]", "attention", "Experimental"],
+    ["Prompt Library [Preview]", "neutral", "Preview"],
+    ["Prompt Library", null, null],
+  ] as const)("renders %j with a %s tag", (displayName, tone, label) => {
+    const entry = { ...MARKETPLACE_V2_FIXTURE.plugins[0]!, displayName };
+    const manifest = { ...MARKETPLACE_V2_FIXTURE, plugins: [entry] };
+    const pages = [
+      <PublicMarketplacePage
+        manifest={manifest}
+        stats={null}
+        state={{}}
+        onStateChange={() => {}}
+      />,
+      <PublicMarketplaceDetailPage
+        manifest={manifest}
+        entry={entry}
+        stats={null}
+      />,
+    ];
+    for (const page of pages) {
+      const html = renderToStaticMarkup(page);
+      expect(html.includes("marketplace-plugin-tag ")).toBe(tone !== null);
+      if (tone !== null) {
+        expect(html).toContain(
+          `class="marketplace-plugin-tag marketplace-plugin-tag-${tone}">${label}</span>`,
+        );
+      }
+    }
+  });
+
   it("renders the marketplace route with document shelves and controls", () => {
     const html = renderToStaticMarkup(
       <PublicMarketplacePage
@@ -31,7 +66,7 @@ describe("public marketplace route rendering", () => {
     expect(html).toContain("Featured");
     expect(html).toContain("Popular");
     expect(html).toContain("marketplace-shelf-notable");
-    expect(html).toContain("marketplace-new-chip");
+    expect(html).not.toContain("marketplace-new-chip");
     expect(html).toContain("https://github.com/get-bb.png?size=32");
     expect(html).toContain("https://getbb.app/marketplace/v1/icons");
     expect(html).toContain('aria-label="Category: All categories"');
@@ -48,6 +83,83 @@ describe("public marketplace route rendering", () => {
     expect(html).not.toContain("marketplace-category-filters");
     expect(html).toContain("mask-image");
     expect(html).toContain("marketplace-svg-icon");
+  });
+
+  it("links a six-plugin shelf to its complete ordered collection", () => {
+    const template = MARKETPLACE_V2_FIXTURE.plugins[0]!;
+    const plugins = Array.from({ length: 8 }, (_, index) => ({
+      ...template,
+      id: `curated-${index}`,
+      displayName: `Curated ${index}`,
+    }));
+    const manifest = {
+      ...MARKETPLACE_V2_FIXTURE,
+      plugins,
+      collections: [
+        {
+          id: "launch",
+          displayName: "Make bb yours",
+          pluginIds: [
+            "curated-7",
+            "curated-5",
+            "missing",
+            "curated-3",
+            "curated-1",
+            "curated-6",
+            "curated-4",
+            "curated-2",
+          ],
+        },
+      ],
+    };
+    const render = (
+      state: Parameters<typeof PublicMarketplacePage>[0]["state"],
+    ) =>
+      renderToStaticMarkup(
+        <PublicMarketplacePage
+          manifest={manifest}
+          stats={null}
+          state={state}
+          onStateChange={() => {}}
+        />,
+      );
+    const ids = (html: string) =>
+      [
+        ...html.matchAll(
+          /class="marketplace-card-link" href="\/marketplace\/(curated-\d+)"/g,
+        ),
+      ].map((match) => match[1]);
+    const shelf =
+      render({})
+        .split('class="marketplace-shelf marketplace-shelf-notable"')[1]
+        ?.split("</section>")[0] ?? "";
+    expect(shelf).toContain('href="/marketplace?collection=launch"');
+    expect(ids(shelf)).toEqual([
+      "curated-7",
+      "curated-5",
+      "curated-3",
+      "curated-1",
+      "curated-6",
+      "curated-4",
+    ]);
+    const collection = render({
+      collection: "launch",
+      sort: "most-installed",
+      category: "uncategorized",
+    });
+    expect(ids(collection)).toEqual([
+      "curated-7",
+      "curated-5",
+      "curated-3",
+      "curated-1",
+      "curated-6",
+      "curated-4",
+      "curated-2",
+    ]);
+    expect(collection).toContain('href="/marketplace">All plugins');
+    expect(render({ collection: "unknown" })).toContain(
+      "marketplace-shelf-notable",
+    );
   });
 
   it("keeps raster artwork as an image", () => {
@@ -76,8 +188,11 @@ describe("public marketplace route rendering", () => {
       />,
     );
     expect(html).toContain('aria-label="Category: Code &amp; Reviews"');
-    expect(html).toContain("Filtered plugins");
-    expect(html).toContain("2 plugins");
+    expect(html).toContain("<h2>Code &amp; Reviews");
+    expect(html).toContain(
+      "<span>2</span></h2><p>Work with code and reviews.</p>",
+    );
+    expect(html).not.toContain("Filtered plugins");
     expect(html).toContain(
       '<span class="marketplace-card-category">Code &amp; Reviews</span>',
     );
@@ -242,6 +357,160 @@ describe("public marketplace route rendering", () => {
     expect(html).toContain("Featured");
     expect(html).toContain("Popular");
     expect(html).toContain("Review Companion");
+  });
+
+  it("badges new plugins from the route render time on cards only", () => {
+    const entry = MARKETPLACE_V2_FIXTURE.plugins.find(
+      (candidate) => candidate.id === "review-companion",
+    )!;
+    const render = (renderedAt: string, node: ReactNode) =>
+      renderToStaticMarkup(
+        <MarketplaceRenderTimeProvider renderedAt={Date.parse(renderedAt)}>
+          {node}
+        </MarketplaceRenderTimeProvider>,
+      );
+    const page = (
+      <PublicMarketplacePage
+        manifest={MARKETPLACE_V2_FIXTURE}
+        stats={MARKETPLACE_STATS_FIXTURE}
+        state={{ category: "code-and-reviews" }}
+        onStateChange={() => {}}
+      />
+    );
+    expect(render("2026-08-25T00:00:00Z", page)).toContain(
+      'marketplace-card-installs is-new">New',
+    );
+    expect(render("2026-10-25T00:00:00Z", page)).not.toContain("is-new");
+    expect(
+      render(
+        "2026-08-25T00:00:00Z",
+        <PublicMarketplaceDetailPage
+          manifest={MARKETPLACE_V2_FIXTURE}
+          entry={entry}
+          stats={MARKETPLACE_STATS_FIXTURE}
+        />,
+      ),
+    ).not.toContain("marketplace-detail-installs");
+  });
+
+  it("labels only default-installed bundled plugins as built in", () => {
+    const bundled = (plugin: string): MarketplaceV2Entry => ({
+      id: plugin,
+      displayName: plugin,
+      description: `The ${plugin} plugin.`,
+      icon: "Puzzle",
+      category: "thread-content",
+      screenshots: [],
+      tags: [],
+      author: { name: "BB" },
+      source: { bundled: { plugin } },
+    });
+    const html = renderToStaticMarkup(
+      <PublicMarketplacePage
+        manifest={{
+          ...MARKETPLACE_V2_FIXTURE,
+          plugins: [
+            ...MARKETPLACE_V2_FIXTURE.plugins,
+            bundled("bb-guide"),
+            bundled("tasks"),
+          ],
+        }}
+        stats={{
+          ...MARKETPLACE_STATS_FIXTURE,
+          plugins: { "bb-guide": { installs: 2 }, tasks: { installs: 1357 } },
+        }}
+        state={{ category: "thread-content" }}
+        onStateChange={() => {}}
+      />,
+    );
+    const card = (name: string) =>
+      html
+        .split('<article class="marketplace-card">')
+        .find((segment) => segment.includes(`<strong>${name}</strong>`));
+    expect(card("bb-guide")).toContain("Built in");
+    expect(card("tasks")).toContain('aria-label="1,357 installs"');
+    expect(card("tasks")).not.toContain("Built in");
+  });
+
+  it("marks community listings as unreviewed and links a report", () => {
+    const community = MARKETPLACE_V2_FIXTURE.plugins[0]!;
+    const communityHtml = renderToStaticMarkup(
+      <PublicMarketplaceDetailPage
+        manifest={MARKETPLACE_V2_FIXTURE}
+        entry={community}
+        stats={null}
+      />,
+    );
+    expect(communityHtml).toContain("Not reviewed by BB");
+    expect(communityHtml).toContain(
+      'href="https://github.com/get-bb/marketplace/issues/new?template=report-plugin.yml&amp;plugin=prompt-library"',
+    );
+    expect(communityHtml).toContain(">Report<");
+
+    const bundled: MarketplaceV2Entry = {
+      ...community,
+      id: "tasks",
+      source: { bundled: { plugin: "tasks" } },
+    };
+    const bundledHtml = renderToStaticMarkup(
+      <PublicMarketplaceDetailPage
+        manifest={{ ...MARKETPLACE_V2_FIXTURE, plugins: [bundled] }}
+        entry={bundled}
+        stats={null}
+      />,
+    );
+    expect(bundledHtml).not.toContain("Not reviewed by BB");
+    expect(bundledHtml).not.toContain("report-plugin.yml");
+  });
+
+  it("links the publish page from the marketplace hero", () => {
+    const html = renderToStaticMarkup(
+      <PublicMarketplacePage
+        manifest={MARKETPLACE_V2_FIXTURE}
+        stats={null}
+        state={{}}
+        onStateChange={() => {}}
+      />,
+    );
+    expect(html).toContain("Community listings are not reviewed by BB.");
+    expect(html).toContain('href="/marketplace/publish">Publish a plugin</a>');
+  });
+
+  it("renders the publish page with the steps and only publishable categories", () => {
+    const bundledOnly: MarketplaceV2Entry = {
+      ...MARKETPLACE_V2_FIXTURE.plugins[0]!,
+      id: "worktrees",
+      category: "environments",
+      source: { bundled: { plugin: "environment-git-worktree" } },
+    };
+    const html = renderToStaticMarkup(
+      <PublicMarketplacePublishPage
+        manifest={{
+          ...MARKETPLACE_V2_FIXTURE,
+          categories: [
+            ...MARKETPLACE_V2_FIXTURE.categories,
+            { id: "environments", displayName: "Environments" },
+          ],
+          plugins: [...MARKETPLACE_V2_FIXTURE.plugins, bundledOnly],
+        }}
+      />,
+    );
+    expect(html).toContain("<h1>Publish a plugin</h1>");
+    expect(html).toContain("Listings are not reviewed by BB.");
+    expect(html).toContain("bb plugin publish --check");
+    expect(html).toContain("gh repo edit OWNER/REPO --add-topic bb-plugin");
+    expect(html).toContain("npm publish");
+    expect(html).toContain(
+      'href="https://getbb.app/marketplace/index/v1/report.json"',
+    );
+    expect(html).toContain("<code>thread-content</code>");
+    expect(html).not.toContain("<code>environments</code>");
+
+    const offline = renderToStaticMarkup(
+      <PublicMarketplacePublishPage manifest={null} />,
+    );
+    expect(offline).toContain("bb plugin publish --check");
+    expect(offline).not.toContain("<h2>Categories</h2>");
   });
 
   it("renders the unavailable route", () => {

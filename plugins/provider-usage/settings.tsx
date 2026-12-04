@@ -12,12 +12,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import type { providerUsageRpcContract } from "./server.js";
+import type { providerUsageRpcContract, UsageRequest } from "./server.js";
 import {
   emptyUsageMessage,
   hasReportedUsage,
   offlineUsageMessage,
   UsageFeedback,
+  currentUsageWindows,
+  emptyWindowsMessage,
+  refreshErrorNotice,
   usageFeedbackMessages,
 } from "./usage-feedback.js";
 import {
@@ -25,6 +28,7 @@ import {
   type UsageMachine,
   type UsageProvider,
   type ProviderUsage,
+  type UsageSnapshot,
   type UsageWindow,
 } from "./usage-schema.js";
 function SettingsBadge({ children }: { children: ReactNode }) {
@@ -134,6 +138,7 @@ function UsageWindowRow({ window }: { window: UsageWindow }) {
 }
 
 interface ProviderUsageBlockProps {
+  refreshError?: string;
   accountLabel?: string;
   config: ProviderConfig;
   usage: ProviderUsage | undefined;
@@ -208,6 +213,7 @@ function UsageLocationPicker({
 }
 
 function ProviderUsageBlock({
+  refreshError,
   accountLabel,
   config,
   usage,
@@ -219,7 +225,9 @@ function ProviderUsageBlock({
     accountLabel ?? (usage?.status === "ok" ? usage.accountEmail : null);
   const headingId = useId();
   const showsUsageWindows =
-    !isError && usage?.status === "ok" && usage.windows.length > 0;
+    !isError &&
+    usage?.status === "ok" &&
+    currentUsageWindows(usage.windows).length > 0;
 
   return (
     <section
@@ -245,6 +253,11 @@ function ProviderUsageBlock({
             {accountEmail && accountEmail !== config.name ? (
               <p className="truncate text-xs text-muted-foreground">
                 {accountEmail}
+              </p>
+            ) : null}
+            {refreshError ? (
+              <p className="text-xs text-muted-foreground">
+                {refreshErrorNotice(refreshError, showsUsageWindows)}
               </p>
             ) : null}
             {!showsUsageWindows ? (
@@ -297,6 +310,7 @@ function UsageResourceGroup({
         return (
           <ProviderUsageBlock
             key={resource.id}
+            refreshError={resource.refreshError}
             accountLabel={email ?? undefined}
             config={config}
             usage={usage}
@@ -330,21 +344,23 @@ function ProviderUsageBody({
     );
   }
   switch (usage.status) {
-    case "ok":
-      if (usage.windows.length === 0) {
+    case "ok": {
+      const windows = currentUsageWindows(usage.windows);
+      if (windows.length === 0) {
         return (
           <p className="text-xs text-muted-foreground">
-            No usage limits reported for this plan.
+            {emptyWindowsMessage(usage.windows)}
           </p>
         );
       }
       return (
         <div className="space-y-3.5">
-          {usage.windows.map((window) => (
+          {windows.map((window) => (
             <UsageWindowRow key={window.label} window={window} />
           ))}
         </div>
       );
+    }
     case "not_installed":
       return (
         <p className="text-xs text-muted-foreground">
@@ -404,8 +420,14 @@ export function UsageSettingsContent({
             ? emptyUsageMessage(selected)
             : null;
   return (
-    <section className="space-y-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:gap-4 sm:items-start">
+    <section className="@container/usage-settings space-y-3">
+      <div
+        className={cn(
+          machines.length > 1
+            ? "flex flex-col gap-3 @min-[36rem]/usage-settings:flex-row @min-[36rem]/usage-settings:justify-between @min-[36rem]/usage-settings:gap-4 @min-[36rem]/usage-settings:items-start"
+            : "flex flex-row items-start justify-between gap-4",
+        )}
+      >
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-1.5">
             <h2 className="min-w-0 text-sm font-semibold text-foreground">
@@ -481,6 +503,47 @@ export function UsageSettingsContent({
   );
 }
 
+interface UsageLoadTarget {
+  disposed: () => boolean;
+  setMachines: (machines: UsageMachine[]) => void;
+  setError: (error: boolean) => void;
+}
+
+export async function loadUsage(
+  getUsage: (input: UsageRequest) => Promise<UsageSnapshot>,
+  selectedId: string | null,
+  force: boolean,
+  target: UsageLoadTarget,
+): Promise<void> {
+  target.setError(false);
+  try {
+    const inventory = await getUsage({
+      force: false,
+      machineIds: null,
+      providerIds: [],
+      maxAgeMs: 60_000,
+    });
+    if (target.disposed()) return;
+    target.setMachines(inventory.machines);
+    const selected = selectUsageMachine(inventory.machines, selectedId, null);
+    const providerIds = [
+      ...new Set(selected?.providers.map((provider) => provider.providerId)),
+    ];
+    if (selected && selected.status === "connected" && providerIds.length > 0) {
+      const result = await getUsage({
+        force,
+        machineIds: [selected.id],
+        providerIds,
+        maxAgeMs: 60_000,
+      });
+      if (target.disposed()) return;
+      target.setMachines(result.machines);
+    }
+  } catch {
+    if (!target.disposed()) target.setError(true);
+  }
+}
+
 export function UsageSettings() {
   const rpc = useRpc<typeof providerUsageRpcContract>();
   const [machines, setMachines] = useState<UsageMachine[]>([]);
@@ -498,37 +561,13 @@ export function UsageSettings() {
       if (running) return;
       running = true;
       setLoading(true);
-      setError(false);
       try {
-        const inventory = await rpc.call("getUsage", {
-          force: false,
-          machineIds: null,
-          providerId: null,
-          maxAgeMs: 60_000,
-        });
-        if (disposed) return;
-        setMachines(inventory.machines);
-        const selected = selectUsageMachine(
-          inventory.machines,
+        await loadUsage(
+          (input) => rpc.call("getUsage", input),
           selectedId,
-          null,
+          force,
+          { disposed: () => disposed, setMachines, setError },
         );
-        if (selected && selected.status === "connected") {
-          for (const providerId of new Set(
-            selected.providers.map((provider) => provider.providerId),
-          )) {
-            const result = await rpc.call("getUsage", {
-              force,
-              machineIds: [selected.id],
-              providerId,
-              maxAgeMs: 60_000,
-            });
-            if (disposed) return;
-            setMachines(result.machines);
-          }
-        }
-      } catch {
-        if (!disposed) setError(true);
       } finally {
         running = false;
         if (!disposed) setLoading(false);

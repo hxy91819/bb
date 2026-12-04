@@ -88,10 +88,20 @@ trusted JavaScript with Puppeteer-style DevBrowser APIs, not a sandbox.
 operations and `localhost` refer to the browser host. Transfer files explicitly.
 
 Stop cancels running and queued work and releases desktop control. Cancellation
-and timeout stop the session too; open a new session to resume. Close disposes
+and timeout stop the session too; open a new session to resume. A run whose
+output passes 512 KB fails with exit code 1 but keeps the session open; return
+or print less and run again. Close disposes
 owned Chrome and desktop tabs the session opened while preserving a `--tab` tab.
-Close sessions after use. Five-minute idle and thirty-minute absolute expiry
-apply. Timeouts default to 30 seconds, maximum 120 seconds: pass either
+A foreground tab a controlled desktop page opens joins the session as a new
+page and keeps `window.opener`; a tab closing itself does not end the session.
+Close sessions after use. When `close` or `stop` fails, the session still
+accepts no more commands, but its browser may still be running; run `close`
+again to retry cleanup. `run`, `pages`, and `screenshot` renew expiry at their start and completion to
+30 minutes later, capped at eight hours from creation. Active scripts are not idle;
+the hard deadline still stops running work. `list` and live preview do not renew
+expiry. Desktop leases and connections cannot be renewed through the current API,
+so desktop sessions still end at their earlier deadline (at most 30 minutes from
+creation). Timeouts default to 30 seconds, maximum 120 seconds: pass either
 `--timeout-ms <1000-120000>` or `--timeout <duration>`, where a duration carries
 a unit (`90s`, `2m`, `1500ms`) and a bare number is read as seconds (1-120) or
 milliseconds (1000-120000).

@@ -45,14 +45,27 @@ function write(rel, content) {
 }
 
 describe("scanTree (pure)", () => {
-  it("excludes temporary packaged CLI builds while still scanning CLI source", () => {
-    write(
+  it.each([
+    [
       "apps/cli/.packaged-plugin-build-IZlVup/cli-chunks/server.js",
-      'const id = "codex";\n',
-    );
-    write("apps/cli/src/server.ts", 'const id = "claude-code";\n');
-    expect(scanTree(dir).files).toEqual({ "apps/cli/src/server.ts": 1 });
-  });
+      "apps/cli/src/server.ts",
+    ],
+    [
+      "apps/demo-server/.wrangler/tmp/dev-R0GX8u/worker.js",
+      "apps/demo-server/src/worker.ts",
+    ],
+    [
+      "packages/plugin-sdk/.runtime-test-repro/provider-bridge-testing.js",
+      "packages/plugin-sdk/src/provider-bridge.ts",
+    ],
+  ])(
+    "excludes generated artifact %s while scanning source",
+    (artifact, source) => {
+      write(artifact, 'const id = "codex";\n');
+      write(source, 'const id = "claude-code";\n');
+      expect(scanTree(dir).files).toEqual({ [source]: 1 });
+    },
+  );
 
   it("counts every occurrence, including two ids on one line", () => {
     write(
@@ -74,7 +87,7 @@ describe("scanTree (pure)", () => {
 
   it("catches ids in .mjs and .js, not only .ts", () => {
     write("packages/core/x.mjs", 'export const id = "codex";\n');
-    write("packages/core/y.js", 'export const id = "acp-cursor";\n');
+    write("packages/core/y.js", 'export const id = "acp-grok";\n');
     const { files } = scanTree(dir);
     expect(files["packages/core/x.mjs"]).toBe(1);
     expect(files["packages/core/y.js"]).toBe(1);
@@ -113,12 +126,12 @@ describe("scanTree (pure)", () => {
   it("excludes the published provider bridge kit but not its neighbours", () => {
     write(
       "packages/provider-bridge-acp/src/dialect.ts",
-      'const dialects = { "cursor-agent": "cursor" };\n',
+      'const dialects = { "acp-grok": "grok" };\n',
     );
     expect(scanTree(dir).total).toBe(0);
     write(
       "packages/provider-bridge-protocol/src/a.ts",
-      'const id = "acp-cursor";\n',
+      'const id = "acp-grok";\n',
     );
     expect(scanTree(dir).total).toBe(1);
   });
@@ -128,12 +141,12 @@ describe("scanTree (pure)", () => {
     expect(line.match(providerLiteralRegex())).toHaveLength(1);
   });
 
-  it("does not count a bare cursor: an editor id or a pagination cursor, not the acp-cursor provider", () => {
+  it("does not count a bare cursor: an editor id or a pagination cursor, not an acp-* provider", () => {
     write(
       "packages/core/open.ts",
       'const editor = { id: "cursor", executable: "cursor" }; const page = option(args, "cursor");\n',
     );
-    write("packages/core/agent.ts", 'const id = "acp-cursor";\n');
+    write("packages/core/agent.ts", 'const id = "acp-grok";\n');
     const { files, total } = scanTree(dir);
     expect(files["packages/core/open.ts"]).toBeUndefined();
     expect(files["packages/core/agent.ts"]).toBe(1);
@@ -303,6 +316,7 @@ describe("ratchet CLI (against the real repo baseline)", () => {
     // by checking the message path via --base against a synthetic higher ref is
     // out of scope here; the pure fixture tests above cover counting. This
     // asserts the OK path only.
-    expect(run().code).toBe(0);
+    const result = run();
+    expect(result.code, result.out).toBe(0);
   }, 30_000);
 });

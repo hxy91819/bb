@@ -1,16 +1,25 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { AppToasterView } from "@/components/AppToasterView";
 import { AppToastContent, appToast } from "@/components/ui/app-toast";
-import { createRecordingToast } from "./plugin-toast-recording";
+import { createPluginToast } from "./plugin-toast";
 import {
   getNotificationCenterState,
   getNotifications,
   resetNotificationStore,
 } from "./notification-store";
 
-beforeEach(() => {
+afterEach(() => {
   cleanup();
+  appToast.dismiss();
   vi.restoreAllMocks();
   resetNotificationStore();
 });
@@ -30,24 +39,44 @@ describe("toast history", () => {
     );
   });
 
-  it("records plugin toasts without breaking the wrapped sonner methods", () => {
-    const base = Object.assign(vi.fn(), {
-      error: vi.fn((message?: unknown, data?: unknown) => {
-        void message;
-        void data;
-        return "error";
-      }),
-      dismiss: vi.fn(() => "dismiss"),
+  it("renders and records plugin toasts through core's toast", async () => {
+    render(<AppToasterView />);
+    const toast = createPluginToast();
+
+    act(() => {
+      toast.error("Sandbox boot failed", { description: "exit code 1" });
     });
-    const recording = createRecordingToast(base);
 
-    recording.error("Sandbox boot failed", { description: "exit code 1" });
-
-    expect(getNotifications()[0]?.title).toBe("Sandbox boot failed");
-    expect(base.error).toHaveBeenCalledWith("Sandbox boot failed", {
+    const title = await screen.findByText("Sandbox boot failed");
+    expect(title.dataset.testid).toBe("app-toast-title");
+    expect(
+      title
+        .closest(".bb-app-toast")
+        ?.querySelector('[aria-label="Dismiss notification"]'),
+    ).not.toBeNull();
+    expect(getNotifications()[0]).toMatchObject({
+      tone: "error",
+      title: "Sandbox boot failed",
       description: "exit code 1",
     });
-    expect(recording.dismiss()).toBe("dismiss");
+
+    let resolve: (value: string) => void = () => {};
+    act(() => {
+      toast.promise(new Promise<string>((done) => (resolve = done)), {
+        id: "deploy",
+        loading: "Deploying",
+        success: (value) => `Deployed ${value}`,
+      });
+    });
+    await waitFor(() => expect(screen.getByText("Deploying")).toBeDefined());
+    await act(async () => resolve("v2"));
+    await waitFor(() => expect(screen.getByText("Deployed v2")).toBeDefined());
+    act(() => {
+      toast.dismiss();
+    });
+    await waitFor(() => {
+      expect(screen.queryAllByTestId("app-toast-title")).toHaveLength(0);
+    });
   });
 });
 

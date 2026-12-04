@@ -2,11 +2,14 @@ import type { CSSProperties, ReactNode } from "react";
 import { matchPath, useLocation } from "react-router-dom";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { SettingsSidebarContent } from "@/components/settings/SettingsSidebar";
+import type { SettingsSearchCondition } from "@/components/settings/settings-search";
 import {
   SETTINGS_NAV_SECTIONS,
   type SettingsSectionId,
+  getSettingsTargetPath,
 } from "@/components/settings/settings-sections";
 import {
+  Sidebar,
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
@@ -16,7 +19,6 @@ import {
   SETTINGS_ROUTE_PATH,
   SETTINGS_MACHINE_ROUTE_PATH,
   SETTINGS_PROJECT_ROUTE_PATH,
-  getSettingsRoutePath,
 } from "@/lib/route-paths";
 
 export type SettingsStoryRoute =
@@ -37,10 +39,17 @@ export function useSettingsStoryRoute(): SettingsStoryRoute {
   const section = SETTINGS_NAV_SECTIONS.find((entry) =>
     entry.id === "general"
       ? pathname === SETTINGS_ROUTE_PATH
-      : getSettingsRoutePath(entry.id) === pathname,
+      : getSettingsTargetPath({ section: entry.id }) === pathname,
   );
   return { kind: "section", id: section?.id ?? "general" };
 }
+
+const STORY_SEARCH_CONDITIONS: ReadonlySet<SettingsSearchCondition> = new Set([
+  "cliCommand",
+  "desktopBrowser",
+  "filePreferences",
+  "performanceDiagnostics",
+]);
 
 export function SettingsStoryChrome({
   activeSection,
@@ -65,18 +74,26 @@ export function SettingsStoryChrome({
       className="h-screen min-h-[640px] bg-background"
       style={{ "--bb-shell-height": "100vh" } as CSSProperties}
     >
-      <SettingsSidebarContent
-        appRoutePath="/"
-        isResizing={false}
-        navigation={{
-          activePluginId: null,
-          activeSection: resolvedActiveSection,
-          pluginEntries: [],
-          sections: SETTINGS_NAV_SECTIONS,
-        }}
-        onResizeMouseDown={() => {}}
-        testIdPrefix="settings-story"
-      />
+      <Sidebar>
+        <SettingsSidebarContent
+          backTo={null}
+          isResizing={false}
+          navigation={{
+            activePluginId: null,
+            activeSection: resolvedActiveSection,
+            pluginEntries: [],
+            sections: SETTINGS_NAV_SECTIONS,
+          }}
+          onResizeMouseDown={() => {}}
+          pluginSettingSearch={{
+            entries: [],
+            isLoading: false,
+            onActivate: () => {},
+          }}
+          searchConditions={STORY_SEARCH_CONDITIONS}
+          testIdPrefix="settings-story"
+        />
+      </Sidebar>
       <SidebarInset>
         <div className="relative flex h-full min-h-0 min-w-0 flex-col">
           <AppPageHeader

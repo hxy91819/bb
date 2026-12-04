@@ -7,19 +7,26 @@ import {
   type MachineEnvironmentList,
 } from "./api/machine-environment.js";
 import {
+  type DesktopQuitStatus,
   machineEnvironmentReplaceSchema,
+  recordTelemetryEventRequestSchema,
   setAiServiceSelectionRequestSchema,
   systemProviderEnabledRequestSchema,
   testAiServiceRequestSchema,
   type MachineEnvironmentReplace,
+  type RecordTelemetryEventRequest,
   type SetAiServiceSelectionRequest,
   type SystemAiServicesResponse,
   type SystemProviderCatalogEntry,
   type SystemProviderEnabledRequest,
   type TestAiServiceRequest,
   type TestAiServiceResponse,
+  type SystemSetupGuideResponse,
 } from "./api/system.js";
 import {
+  desktopBrowserBrokerProofRequestSchema,
+  type DesktopBrowserBrokerProofRequest,
+  type DesktopBrowserBrokerProof,
   desktopBrowserHostRequestSchema,
   desktopBrowserScopeSchema,
   desktopBrowserCreateRequestSchema,
@@ -46,24 +53,24 @@ import {
   type ExperimentalDesktopBrowserImportOutcome,
 } from "./api/desktop-browsers.js";
 import type { Hono } from "hono";
-import type {
-  AppTheme,
-  AppThemeSelection,
-  AppSettings,
-  AppSettingsUpdate,
-  AppKeybindingOverrides,
-  Environment,
-  ExperimentUpdates,
-  Experiments,
-  Host,
-  PendingInteraction,
-  ProjectExecutionDefaults,
-  ProjectSource,
-  ResolvedThreadExecutionOptions,
-  ThreadEventRow,
-  ThreadQueuedMessage,
-} from "@bb/domain";
 import {
+  type AppTheme,
+  type AppThemeSelection,
+  type AppSettings,
+  type AppSettingsUpdate,
+  type AppKeybindingOverrides,
+  type Environment,
+  type ExperimentUpdates,
+  type Experiments,
+  type Host,
+  type PendingInteraction,
+  type ProjectExecutionDefaults,
+  type ProjectSource,
+  type ProjectSourceFolder,
+  type ResolvedThreadExecutionOptions,
+  type ThreadEventRow,
+  type ThreadQueuedMessage,
+  type ThreadStatus,
   appSettingsUpdateSchema,
   appKeybindingOverridesSchema,
   appThemeSelectionSchema,
@@ -87,214 +94,217 @@ import type {
   PathId,
   PathProjectId,
   PathIdAndFilePath,
+  PathIdAndJobId,
   PathIdHostAndFilePath,
   PathIdRefAndFilePath,
   PathThreadAndQueuedMessage,
   PathTerminal,
 } from "./common.js";
-import type {
-  CloseTerminalRequest,
-  CommandListResponse,
-  CopyProjectAttachmentsRequest,
-  CreateHostJoinCodeRequest,
-  CreateHostJoinCodeResponse,
-  CreateMachineRequest,
-  CreateTerminalRequest,
-  CreateProjectRequest,
-  CreateProjectSourceRequest,
-  CreateQueuedMessageRequest,
-  CreateThreadSectionRequest,
-  CreateThreadRequest,
-  EditMessageRequest,
-  EditMessageResponse,
-  ForkThreadRequest,
-  RestartTerminalRequest,
-  DeleteThreadSectionRequest,
-  DeleteThreadRequest,
-  EnvironmentActionApiError,
-  EnvironmentActionRequest,
-  EnvironmentActionResponse,
-  EnvironmentArchiveThreadsResponse,
-  EnvironmentDiffBranchesQuery,
-  EnvironmentDiffBranchesResponse,
-  EnvironmentDiffFileQuery,
-  EnvironmentDiffFileResponse,
-  EnvironmentDiffFilesResponse,
-  EnvironmentDiffPatchRequest,
-  EnvironmentDiffPatchResponse,
-  EnvironmentDiffQuery,
-  EnvironmentDiffResponse,
-  EnvironmentPathsQuery,
-  EnvironmentPullRequestResponse,
-  EnvironmentStatusQuery,
-  EnvironmentStatusResponse,
-  HostDirectoryListing,
-  HostDirectoryQuery,
-  HostEnrollmentCommandResponse,
-  HostReconnectResponse,
-  HostListQuery,
-  HostActionResponse,
-  HostCloneDefaultPathQuery,
-  HostCloneDefaultPathResponse,
-  HostFileListRequest,
-  HostFileListResponse,
-  HostFileReadRequest,
-  HostFileReadResponse,
-  HostFileWriteRequest,
-  HostFileWriteResponse,
-  HostMkdirRequest,
-  HostMkdirResponse,
-  HostMovePathRequest,
-  HostMovePathResponse,
-  HostPathListRequest,
-  HostPathListResponse,
-  HostRemovePathRequest,
-  HostRemovePathResponse,
-  CreateFilePreviewRequest,
-  CreateFilePreviewResponse,
-  HostPickFolderRequest,
-  HostPickFolderResponse,
-  HostPathsExistRequest,
-  HostPathsExistResponse,
-  HostProviderCliInstallEvent,
-  HostProviderCliInstallRequest,
-  HostProviderCliStatusResponse,
-  HostRetryUpdateResponse,
-  ProjectAttachmentContentQuery,
-  ProjectAttachmentUploadForm,
-  ProjectBranchesQuery,
-  ProjectBranchesResponse,
-  ProjectCommandsQuery,
-  ProjectDefaultExecutionOptionsQuery,
-  ProjectFilesQuery,
-  ProjectListQuery,
-  ProjectPathsQuery,
-  ProjectResponse,
-  ProjectSkillsQuery,
-  DeleteSkillRequest,
-  SkillListResponse,
-  ProjectSkillContentQuery,
-  ProjectSkillFilesQuery,
-  SkillContentResponse,
-  SkillFilesResponse,
-  UpdateSkillRequest,
-  ProjectWithThreadsResponse,
-  PromptHistoryQuery,
-  PromptHistoryResponse,
-  PromptHistoryListQuery,
-  PromptHistoryListResponse,
-  ReorderPinnedThreadRequest,
-  ReorderProjectRequest,
-  ReorderQueuedMessageRequest,
-  ResolvePendingInteractionRequest,
-  ResolveThreadMentionsRequest,
-  ResolveThreadMentionsResponse,
-  RespondPluginInteractionRequest,
-  SendMessageRequest,
-  RetryTurnRequest,
-  RetryTurnResponse,
-  SendMessageResponse,
-  SetQueuedMessageGroupBoundaryRequest,
-  SendQueuedMessageRequest,
-  SendQueuedMessageResponse,
-  SidebarBootstrapResponse,
-  SystemAttentionResponse,
-  SystemConfigReloadResponse,
-  SystemConfigResponse,
-  SystemMobileAppReleasesResponse,
-  SystemCliSkillsStatusQuery,
-  SystemCliSkillsStatusResponse,
-  SystemInstallCliSkillsRequest,
-  SystemInstallCliSkillsResponse,
-  SystemExecutionOptionsQuery,
-  SystemExecutionOptionsResponse,
-  SystemEnvironmentProvidersQuery,
-  SystemEnvironmentProvidersResponse,
-  SystemMachineProvidersResponse,
-  SystemProviderInfo,
-  SystemProvidersQuery,
-  SystemProviderStatesResponse,
-  SystemUsageLimitsQuery,
-  SystemAppUpdateAcknowledgeRequest,
-  SystemAppUpdateApplyRequest,
-  SystemAppUpdateQuery,
-  SystemAppUpdateStatus,
-  SystemVersionQuery,
-  SystemVersionResponse,
-  SystemVoiceTranscriptionForm,
-  SystemVoiceTranscriptionResponse,
-  TerminalListResponse,
-  ThemeCatalogResponse,
-  TerminalSession,
-  TerminalInputRequest,
-  TerminalListQuery,
-  TerminalOutputQuery,
-  TerminalOutputResponse,
-  TerminalResizeRequest,
-  ThreadArchiveAllResponse,
-  ThreadChildSummaryResponse,
-  ThreadEventWaitQuery,
-  ThreadEventsQuery,
-  ThreadSectionMutationResponse,
-  ThreadSectionResponse,
-  ThreadGetQuery,
-  ThreadCountQuery,
-  ThreadCountResponse,
-  ThreadListQuery,
-  ThreadListResponse,
-  ThreadConversationOutlineResponse,
-  ThreadOpenRequest,
-  ThreadOpenResponse,
-  ThreadPaneActionRequest,
-  ThreadPaneActionResponse,
-  ThreadPendingInteractionsResponse,
-  ThreadRunningResponse,
-  QueuedMessageListQuery,
-  ThreadQueuedMessageListResponse,
-  ThreadResponse,
-  ThreadPluginMetadataQuery,
-  ThreadPluginMetadataResponse,
-  ThreadSearchQuery,
-  ThreadSearchResponse,
-  ThreadStorageFileListResponse,
-  ThreadStorageFilesQuery,
-  ThreadStorageLocationResponse,
-  ThreadStoragePathListResponse,
-  ThreadStoragePathsQuery,
-  ThreadTimelineQuery,
-  ThreadTimelineResponse,
-  ThreadContextResponse,
-  ThreadWithIncludesResponse,
-  TimelineTurnSummaryDetailsQuery,
-  TimelineTurnSummaryDetailsResponse,
-  ListEnvironmentsQuery,
-  UpdateEnvironmentRequest,
-  UpdateThreadSectionRequest,
-  UpdateTerminalRequest,
-  UpdateHostRequest,
-  UpdateHostPermissionCeilingRequest,
-  UpdateProjectRequest,
-  UpdateProjectSourceRequest,
-  UpdateThreadPluginMetadataRequest,
-  UpdateThreadRequest,
-  UpdateQueuedMessageRequest,
-  UploadedPromptAttachment,
-  WorkspaceFileListResponse,
-  WorkspacePathListResponse,
-} from "./api-types.js";
-import type {
-  ThreadTabsWireResponse,
-  UpdateThreadTabsRequest,
-} from "./api/thread-tabs.js";
-import { updateThreadTabsRequestSchema } from "./api/thread-tabs.js";
-import type {
-  PathUiPreferenceKey,
-  UiPreferenceResponse,
-  UiPreferencesResponse,
-  UpdateUiPreferenceRequest,
-} from "./api/ui-preferences.js";
-import { updateUiPreferenceRequestSchema } from "./api/ui-preferences.js";
 import {
+  type CloseTerminalRequest,
+  type CommandListResponse,
+  type CopyProjectAttachmentsRequest,
+  type CreateHostJoinCodeRequest,
+  type CreateHostJoinCodeResponse,
+  type CreateMachineRequest,
+  type CreateTerminalRequest,
+  type CreateProjectRequest,
+  type CreateProjectSourceRequest,
+  type CreateProjectSourceFolderRequest,
+  type UpdateProjectSourceFolderRequest,
+  type CreateQueuedMessageRequest,
+  type CreateThreadSectionRequest,
+  type CreateThreadRequest,
+  type EditMessageRequest,
+  type EditMessageResponse,
+  type ForkThreadRequest,
+  type RestartTerminalRequest,
+  type DeleteThreadSectionRequest,
+  type DeleteThreadRequest,
+  type EnvironmentActionApiError,
+  type EnvironmentActionRequest,
+  type EnvironmentActionResponse,
+  type EnvironmentArchiveThreadsResponse,
+  type EnvironmentPathsQuery,
+  type EnvironmentReposResponse,
+  type HostDirectoryListing,
+  type HostDirectoryQuery,
+  type HostDiscoveredReposResponse,
+  type HostEnrollmentCommandResponse,
+  type HostReconnectResponse,
+  type HostListQuery,
+  type HostGetQuery,
+  type HostDeleteQuery,
+  type HostProviderCliStatusQuery,
+  type EnvironmentCleanupQuery,
+  type HostRemovalResponse,
+  type OperationResponse,
+  type HostCloneDefaultPathQuery,
+  type HostCloneDefaultPathResponse,
+  type HostFileListRequest,
+  type HostFileListResponse,
+  type HostFileReadRequest,
+  type HostFileReadResponse,
+  type HostFileWriteRequest,
+  type HostFileWriteResponse,
+  type HostMkdirRequest,
+  type HostMovePathRequest,
+  type HostPathListRequest,
+  type HostPathListResponse,
+  type HostRemovePathRequest,
+  type CreateFilePreviewRequest,
+  type CreateFilePreviewResponse,
+  type HostPickFolderRequest,
+  type HostPickFolderResponse,
+  type HostPathsExistRequest,
+  type HostPathsExistResponse,
+  type HostProviderCliInstallEvent,
+  type HostProviderCliInstallJobListResponse,
+  type HostProviderCliInstallJobResponse,
+  type HostProviderCliInstallRequest,
+  type HostProviderCliStatusResponse,
+  type HostRetryUpdateResponse,
+  type ProjectAttachmentContentQuery,
+  type ProjectAttachmentUploadForm,
+  type ProjectBranchesQuery,
+  type ProjectBranchesResponse,
+  type ProjectCommandsQuery,
+  type ProjectDefaultExecutionOptionsQuery,
+  type ProjectFilesQuery,
+  type ProjectListQuery,
+  type ProjectPathsQuery,
+  type ProjectResponse,
+  type ProjectSkillsQuery,
+  type DeleteSkillRequest,
+  type SkillListResponse,
+  type ProjectSkillContentQuery,
+  type ProjectSkillFilesQuery,
+  type SkillContentResponse,
+  type SkillFilesResponse,
+  type UpdateSkillRequest,
+  type ProjectWithThreadsResponse,
+  type PromptHistoryQuery,
+  type PromptHistoryResponse,
+  type PromptHistoryListQuery,
+  type PromptHistoryListResponse,
+  type ReorderPinnedThreadRequest,
+  type ReorderProjectRequest,
+  type ReorderQueuedMessageRequest,
+  type QueuedMessageEditHoldResponse,
+  type ResolvePendingInteractionRequest,
+  type ResolveThreadMentionsRequest,
+  type ResolveThreadMentionsResponse,
+  type RespondPluginInteractionRequest,
+  type SendMessageRequest,
+  type RetryTurnRequest,
+  type RetryTurnResponse,
+  type SendMessageResponse,
+  type SetQueuedMessageGroupBoundaryRequest,
+  type SendQueuedMessageRequest,
+  type SendQueuedMessageResponse,
+  type SidebarBootstrapResponse,
+  type SystemAttentionResponse,
+  type SystemConfigReloadResponse,
+  type SystemConfigResponse,
+  type SystemMobileAppReleasesResponse,
+  type SystemCliSkillsStatusQuery,
+  type SystemCliSkillsStatusResponse,
+  type SystemInstallCliSkillsRequest,
+  type SystemInstallCliSkillsResponse,
+  type SystemExecutionOptionsQuery,
+  type SystemExecutionOptionsResponse,
+  type SystemEnvironmentProvidersQuery,
+  type SystemEnvironmentProvidersResponse,
+  type SystemMachineProvidersResponse,
+  type SystemProviderInfo,
+  type SystemProvidersQuery,
+  type SystemProviderStatesQuery,
+  type SystemProviderStatesResponse,
+  type SystemUsageLimitsQuery,
+  type SystemAppUpdateAcknowledgeRequest,
+  type SystemAppUpdateAutoRequest,
+  type SystemAppUpdateApplyRequest,
+  type SystemAppUpdateQuery,
+  type SystemAppUpdateStatus,
+  type SystemCliCommandStatus,
+  type SystemVersionQuery,
+  type SystemVersionResponse,
+  type SystemVoiceTranscriptionForm,
+  type SystemVoiceTranscriptionResponse,
+  type TerminalListResponse,
+  type ThemeCatalogResponse,
+  type TerminalSession,
+  type TerminalInputRequest,
+  type TerminalListQuery,
+  type TerminalOutputQuery,
+  type TerminalOutputResponse,
+  type TerminalResizeRequest,
+  type ThreadArchiveAllResponse,
+  type ThreadImportForm,
+  type ThreadImportResponse,
+  type ThreadChildSummaryResponse,
+  type ThreadEventWaitQuery,
+  type ThreadStatusWaitQuery,
+  type ThreadEventsQuery,
+  type ThreadMessageQuery,
+  type ThreadMessageResponse,
+  type ThreadSectionMutationResponse,
+  type ThreadSectionResponse,
+  type ThreadGetQuery,
+  type ThreadCountQuery,
+  type ThreadCountResponse,
+  type ThreadListQuery,
+  type ThreadListResponse,
+  type ThreadConversationOutlineQuery,
+  type ThreadConversationOutlineResponse,
+  type ThreadOpenRequest,
+  type ThreadOpenResponse,
+  type ThreadPaneActionRequest,
+  type ThreadPaneActionResponse,
+  type ThreadPendingInteractionsResponse,
+  type ThreadRunningResponse,
+  type QueuedMessageListQuery,
+  type ThreadQueuedMessageListResponse,
+  type ThreadResponse,
+  type PluginThreadMetadataListRequest,
+  type PluginThreadMetadataListResponse,
+  type ThreadAncestorsListRequest,
+  type ThreadAncestorsListResponse,
+  type ThreadDescendantsListRequest,
+  type ThreadDescendantsListResponse,
+  type ThreadCascadeListRequest,
+  type ThreadCascadeListResponse,
+  type ThreadPluginMetadataQuery,
+  type ThreadPluginMetadataResponse,
+  type ThreadSearchQuery,
+  type ThreadSearchResponse,
+  type ThreadStorageFileListResponse,
+  type ThreadStorageFilesQuery,
+  type ThreadStorageLocationResponse,
+  type ThreadStoragePathListResponse,
+  type ThreadStoragePathsQuery,
+  type ThreadTimelineQuery,
+  type ThreadTimelineReadResponse,
+  type ThreadContextResponse,
+  type ThreadHeadStateResponse,
+  type ThreadWithIncludesResponse,
+  type TimelineTurnSummaryDetailsQuery,
+  type TimelineTurnSummaryDetailsResponse,
+  type ListEnvironmentsQuery,
+  type CreateEnvironmentRequest,
+  type UpdateEnvironmentRequest,
+  type UpdateThreadSectionRequest,
+  type UpdateTerminalRequest,
+  type UpdateHostRequest,
+  type UpdateHostPermissionCeilingRequest,
+  type UpdateProjectRequest,
+  type UpdateProjectSourceRequest,
+  type UpdateThreadPluginMetadataRequest,
+  type UpdateThreadRequest,
+  type UpdateQueuedMessageRequest,
+  type UploadedPromptAttachment,
+  type WorkspaceFileListResponse,
+  type WorkspaceSearchPathListResponse,
   closeTerminalRequestSchema,
   copyProjectAttachmentsRequestSchema,
   createFilePreviewRequestSchema,
@@ -306,23 +316,28 @@ import {
   createHostJoinCodeRequestSchema,
   createMachineRequestSchema,
   createProjectSourceRequestSchema,
+  createProjectSourceFolderRequestSchema,
+  updateProjectSourceFolderRequestSchema,
   createQueuedMessageRequestSchema,
   queuedMessageListQuerySchema,
   updateQueuedMessageRequestSchema,
   createThreadRequestSchema,
   forkThreadRequestSchema,
   updateThreadPluginMetadataRequestSchema,
+  pluginThreadMetadataListRequestSchema,
+  threadAncestorsListRequestSchema,
+  threadDescendantsListRequestSchema,
+  threadCascadeListRequestSchema,
   threadPluginMetadataQuerySchema,
   deleteThreadRequestSchema,
   environmentActionRequestSchema,
-  environmentDiffBranchesQuerySchema,
-  environmentDiffFileQuerySchema,
-  environmentDiffPatchRequestSchema,
-  environmentDiffQuerySchema,
   environmentPathsQuerySchema,
-  environmentStatusQuerySchema,
   hostDirectoryQuerySchema,
   hostListQuerySchema,
+  hostGetQuerySchema,
+  hostDeleteQuerySchema,
+  hostProviderCliStatusQuerySchema,
+  environmentCleanupQuerySchema,
   hostCloneDefaultPathQuerySchema,
   hostFileListRequestSchema,
   hostFileReadRequestSchema,
@@ -362,13 +377,17 @@ import {
   systemExecutionOptionsQuerySchema,
   systemEnvironmentProvidersQuerySchema,
   systemProvidersQuerySchema,
+  systemProviderStatesQuerySchema,
   systemUsageLimitsQuerySchema,
   systemVersionQuerySchema,
   systemAppUpdateAcknowledgeRequestSchema,
+  systemAppUpdateAutoRequestSchema,
   systemAppUpdateApplyRequestSchema,
   systemAppUpdateQuerySchema,
   threadEventWaitQuerySchema,
+  threadStatusWaitQuerySchema,
   threadEventsQuerySchema,
+  threadMessageQuerySchema,
   threadGetQuerySchema,
   threadCountQuerySchema,
   threadListQuerySchema,
@@ -384,8 +403,10 @@ import {
   threadTimelineQuerySchema,
   systemCliSkillsStatusQuerySchema,
   systemInstallCliSkillsRequestSchema,
+  threadConversationOutlineQuerySchema,
   timelineTurnSummaryDetailsQuerySchema,
   listEnvironmentsQuerySchema,
+  createEnvironmentRequestSchema,
   updateEnvironmentRequestSchema,
   updateHostRequestSchema,
   updateHostPermissionCeilingRequestSchema,
@@ -396,20 +417,45 @@ import {
   updateThreadRequestSchema,
 } from "./api-types.js";
 import {
+  type ThreadTabsWireResponse,
+  type UpdateThreadTabsRequest,
+  updateThreadTabsRequestSchema,
+} from "./api/thread-tabs.js";
+import {
   serverMoveCheckRequestSchema,
   serverMoveStartRequestSchema,
   type DeleteOldServerCopyResponse,
+  type OldServerCopyDeleteJobResponse,
   type ServerMoveCheckRequest,
   type ServerMoveCheckResponse,
   type ServerMoveStartRequest,
   type ServerMoveStatus,
   type ServerMoveStatusResponse,
 } from "./api/server-move.js";
+import type {
+  ServerSweepFailuresResponse,
+  ServerSweepRetryResponse,
+} from "./api/server-sweeps.js";
+import {
+  updateUiPreferenceRequestSchema,
+  type PathUiPreferenceKey,
+  type UiPreferenceResponse,
+  type UiPreferencesResponse,
+  type UpdateUiPreferenceRequest,
+} from "./api/ui-preferences.js";
 import type { ApiError } from "./errors.js";
+import type { ThreadBackgroundTasksResponse } from "./api/thread-background-tasks.js";
 
 type PathProjectSourceId = { param: { id: string; sourceId: string } };
+type PathProjectSourceFolderId = {
+  param: { id: string; sourceId: string; folderId: string };
+};
+type PathThreadMessage = { param: { id: string; seq: string } };
 type PathThreadInteractionId = {
   param: { id: string; interactionId: string };
+};
+type PathThreadBackgroundTaskId = {
+  param: { id: string; itemId: string };
 };
 
 export const publicApiRoutes = {
@@ -497,7 +543,7 @@ export const publicApiRoutes = {
       path: "/projects/:id",
       method: "delete",
       request: noRequest<PathProjectId>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     reorder: defineRoute({
       path: "/projects/:id/order",
@@ -543,7 +589,37 @@ export const publicApiRoutes = {
       path: "/projects/:id/sources/:sourceId",
       method: "delete",
       request: noRequest<PathProjectSourceId>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
+    }),
+    listSourceFolders: defineRoute({
+      path: "/projects/:id/sources/:sourceId/folders",
+      method: "get",
+      request: noRequest<PathProjectSourceId>(),
+      response: jsonResponse<ProjectSourceFolder[]>(),
+    }),
+    addSourceFolder: defineRoute({
+      path: "/projects/:id/sources/:sourceId/folders",
+      method: "post",
+      request: jsonRequest<
+        PathProjectSourceId,
+        CreateProjectSourceFolderRequest
+      >(createProjectSourceFolderRequestSchema),
+      response: jsonResponse<ProjectSourceFolder>({ status: 201 }),
+    }),
+    updateSourceFolder: defineRoute({
+      path: "/projects/:id/sources/:sourceId/folders/:folderId",
+      method: "patch",
+      request: jsonRequest<
+        PathProjectSourceFolderId,
+        UpdateProjectSourceFolderRequest
+      >(updateProjectSourceFolderRequestSchema),
+      response: jsonResponse<ProjectSourceFolder>(),
+    }),
+    removeSourceFolder: defineRoute({
+      path: "/projects/:id/sources/:sourceId/folders/:folderId",
+      method: "delete",
+      request: noRequest<PathProjectSourceFolderId>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     files: defineRoute({
       path: "/projects/:id/files",
@@ -571,7 +647,7 @@ export const publicApiRoutes = {
       request: queryRequest<PathProjectId, ProjectPathsQuery>(
         projectPathsQuerySchema,
       ),
-      response: jsonResponse<WorkspacePathListResponse>(),
+      response: jsonResponse<WorkspaceSearchPathListResponse>(),
     }),
     commands: defineRoute({
       path: "/projects/:id/commands",
@@ -649,7 +725,7 @@ export const publicApiRoutes = {
       request: jsonRequest<PathProjectId, CopyProjectAttachmentsRequest>(
         copyProjectAttachmentsRequestSchema,
       ),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     attachmentContent: defineRoute({
       path: "/projects/:id/attachments/content",
@@ -700,7 +776,7 @@ export const publicApiRoutes = {
       request: jsonRequest<EmptyInput, HostMkdirRequest>(
         hostMkdirRequestSchema,
       ),
-      response: jsonResponse<HostMkdirResponse>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     move: defineRoute({
       path: "/files/move",
@@ -708,7 +784,7 @@ export const publicApiRoutes = {
       request: jsonRequest<EmptyInput, HostMovePathRequest>(
         hostMovePathRequestSchema,
       ),
-      response: jsonResponse<HostMovePathResponse>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     remove: defineRoute({
       path: "/files/remove",
@@ -716,7 +792,7 @@ export const publicApiRoutes = {
       request: jsonRequest<EmptyInput, HostRemovePathRequest>(
         hostRemovePathRequestSchema,
       ),
-      response: jsonResponse<HostRemovePathResponse>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     createPreview: defineRoute({
       path: "/files/previews",
@@ -738,6 +814,14 @@ export const publicApiRoutes = {
   },
 
   desktopBrowsers: {
+    brokerProof: defineRoute({
+      path: "/desktop-browsers/broker-proof",
+      method: "post",
+      request: jsonRequest<{}, DesktopBrowserBrokerProofRequest>(
+        desktopBrowserBrokerProofRequestSchema,
+      ),
+      response: jsonResponse<DesktopBrowserBrokerProof>(),
+    }),
     listInstances: defineRoute({
       path: "/desktop-browsers/instances",
       method: "post",
@@ -784,7 +868,7 @@ export const publicApiRoutes = {
       request: jsonRequest<EmptyInput, ExperimentalDesktopBrowserLeaseRequest>(
         desktopBrowserLeaseRequestSchema,
       ),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     closeTab: defineRoute({
       path: "/desktop-browsers/close",
@@ -792,7 +876,7 @@ export const publicApiRoutes = {
       request: jsonRequest<EmptyInput, ExperimentalDesktopBrowserTabRequest>(
         desktopBrowserTabRequestSchema,
       ),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     revealTab: defineRoute({
       path: "/desktop-browsers/reveal",
@@ -800,7 +884,7 @@ export const publicApiRoutes = {
       request: jsonRequest<EmptyInput, ExperimentalDesktopBrowserTabRequest>(
         desktopBrowserTabRequestSchema,
       ),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     captureTab: defineRoute({
       path: "/desktop-browsers/capture",
@@ -858,7 +942,7 @@ export const publicApiRoutes = {
     get: defineRoute({
       path: "/hosts/:id",
       method: "get",
-      request: noRequest<PathId>(),
+      request: optionalQueryRequest<PathId, HostGetQuery>(hostGetQuerySchema),
       response: jsonResponse<
         Host & {
           connectMachineId: string | null;
@@ -920,13 +1004,15 @@ export const publicApiRoutes = {
       path: "/hosts/:id/retry-cleanup",
       method: "post",
       request: noRequest<PathId>(),
-      response: jsonResponse<HostActionResponse>(),
+      response: jsonResponse<HostRemovalResponse>(),
     }),
     delete: defineRoute({
       path: "/hosts/:id",
       method: "delete",
-      request: noRequest<PathId>(),
-      response: jsonResponse<{ ok: true }>(),
+      request: optionalQueryRequest<PathId, HostDeleteQuery>(
+        hostDeleteQuerySchema,
+      ),
+      response: jsonResponse<HostRemovalResponse>(),
     }),
     directory: defineRoute({
       path: "/hosts/:id/directory",
@@ -935,6 +1021,12 @@ export const publicApiRoutes = {
         hostDirectoryQuerySchema,
       ),
       response: jsonResponse<HostDirectoryListing>(),
+    }),
+    discoveredRepos: defineRoute({
+      path: "/hosts/:id/discovered-repos",
+      method: "get",
+      request: noRequest<PathId>(),
+      response: jsonResponse<HostDiscoveredReposResponse>(),
     }),
     file: defineRoute({
       path: "/hosts/:id/files/:filePath{.+}",
@@ -969,7 +1061,9 @@ export const publicApiRoutes = {
     providerCliStatus: defineRoute({
       path: "/hosts/:id/provider-clis/status",
       method: "get",
-      request: noRequest<PathId>(),
+      request: optionalQueryRequest<PathId, HostProviderCliStatusQuery>(
+        hostProviderCliStatusQuerySchema,
+      ),
       response: jsonResponse<HostProviderCliStatusResponse>(),
     }),
     providerCliInstall: defineRoute({
@@ -980,11 +1074,47 @@ export const publicApiRoutes = {
       ),
       response: textResponse<HostProviderCliInstallEvent>(),
     }),
+    providerCliInstallJobStart: defineRoute({
+      path: "/hosts/:id/provider-clis/install-jobs",
+      method: "post",
+      request: jsonRequest<PathId, HostProviderCliInstallRequest>(
+        hostProviderCliInstallRequestSchema,
+      ),
+      response: jsonResponse<HostProviderCliInstallJobResponse, 202>({
+        status: 202,
+      }),
+    }),
+    providerCliInstallJobList: defineRoute({
+      path: "/hosts/:id/provider-clis/install-jobs",
+      method: "get",
+      request: noRequest<PathId>(),
+      response: jsonResponse<HostProviderCliInstallJobListResponse>(),
+    }),
+    providerCliInstallJobGet: defineRoute({
+      path: "/hosts/:id/provider-clis/install-jobs/:jobId",
+      method: "get",
+      request: noRequest<PathIdAndJobId>(),
+      response: jsonResponse<HostProviderCliInstallJobResponse>(),
+    }),
     deleteOldServerCopy: defineRoute({
       path: "/hosts/:id/old-server-copy",
       method: "delete",
       request: noRequest<PathId>(),
       response: jsonResponse<DeleteOldServerCopyResponse>(),
+    }),
+    oldServerCopyDeleteJobStart: defineRoute({
+      path: "/hosts/:id/old-server-copy/delete-jobs",
+      method: "post",
+      request: noRequest<PathId>(),
+      response: jsonResponse<OldServerCopyDeleteJobResponse, 202>({
+        status: 202,
+      }),
+    }),
+    oldServerCopyDeleteJobGet: defineRoute({
+      path: "/hosts/:id/old-server-copy/delete-jobs/:jobId",
+      method: "get",
+      request: noRequest<PathIdAndJobId>(),
+      response: jsonResponse<OldServerCopyDeleteJobResponse>(),
     }),
   },
   server: {
@@ -1021,6 +1151,18 @@ export const publicApiRoutes = {
       method: "post",
       request: noRequest(),
       response: binaryResponse<Uint8Array>(),
+    }),
+    sweepFailures: defineRoute({
+      path: "/server/sweep-failures",
+      method: "get",
+      request: noRequest(),
+      response: jsonResponse<ServerSweepFailuresResponse>(),
+    }),
+    retrySweepFailures: defineRoute({
+      path: "/server/sweep-failures/retry",
+      method: "post",
+      request: noRequest(),
+      response: jsonResponse<ServerSweepRetryResponse>(),
     }),
   },
 
@@ -1101,8 +1243,10 @@ export const publicApiRoutes = {
     cleanup: defineRoute({
       path: "/environments/:id/cleanup",
       method: "post",
-      request: noRequest<PathId>(),
-      response: jsonResponse<{ ok: true }>(),
+      request: optionalQueryRequest<PathId, EnvironmentCleanupQuery>(
+        environmentCleanupQuerySchema,
+      ),
+      response: jsonResponse<OperationResponse>(),
     }),
     list: defineRoute({
       path: "/environments",
@@ -1112,12 +1256,24 @@ export const publicApiRoutes = {
       ),
       response: jsonResponse<Environment[]>(),
     }),
+    create: defineRoute({
+      path: "/environments",
+      method: "post",
+      request: jsonRequest<EmptyInput, CreateEnvironmentRequest>(
+        createEnvironmentRequestSchema,
+      ),
+      response: [
+        jsonResponse<Environment>({ status: 201 }),
+        jsonResponse<ApiError>({ status: 404 }),
+        jsonResponse<ApiError>({ status: 409 }),
+      ],
+    }),
     delete: defineRoute({
       path: "/environments/:id",
       method: "delete",
       request: noRequest<PathId>(),
       response: [
-        jsonResponse<{ ok: true }>(),
+        jsonResponse<OperationResponse>(),
         jsonResponse<ApiError>({ status: 404 }),
         jsonResponse<ApiError>({ status: 409 }),
       ],
@@ -1139,59 +1295,11 @@ export const publicApiRoutes = {
       ),
       response: jsonResponse<Environment>(),
     }),
-    status: defineRoute({
-      path: "/environments/:id/status",
-      method: "get",
-      request: queryRequest<PathId, EnvironmentStatusQuery>(
-        environmentStatusQuerySchema,
-      ),
-      response: jsonResponse<EnvironmentStatusResponse>(),
-    }),
-    pullRequest: defineRoute({
-      path: "/environments/:id/pull-request",
+    repos: defineRoute({
+      path: "/environments/:id/repos",
       method: "get",
       request: noRequest<PathId>(),
-      response: jsonResponse<EnvironmentPullRequestResponse>(),
-    }),
-    diff: defineRoute({
-      path: "/environments/:id/diff",
-      method: "get",
-      request: queryRequest<PathId, EnvironmentDiffQuery>(
-        environmentDiffQuerySchema,
-      ),
-      response: jsonResponse<EnvironmentDiffResponse>(),
-    }),
-    diffFiles: defineRoute({
-      path: "/environments/:id/diff/files",
-      method: "get",
-      request: queryRequest<PathId, EnvironmentDiffQuery>(
-        environmentDiffQuerySchema,
-      ),
-      response: jsonResponse<EnvironmentDiffFilesResponse>(),
-    }),
-    diffPatch: defineRoute({
-      path: "/environments/:id/diff/patch",
-      method: "post",
-      request: jsonRequest<PathId, EnvironmentDiffPatchRequest>(
-        environmentDiffPatchRequestSchema,
-      ),
-      response: jsonResponse<EnvironmentDiffPatchResponse>(),
-    }),
-    diffFile: defineRoute({
-      path: "/environments/:id/diff/file",
-      method: "get",
-      request: queryRequest<PathId, EnvironmentDiffFileQuery>(
-        environmentDiffFileQuerySchema,
-      ),
-      response: jsonResponse<EnvironmentDiffFileResponse>(),
-    }),
-    diffBranches: defineRoute({
-      path: "/environments/:id/diff/branches",
-      method: "get",
-      request: queryRequest<PathId, EnvironmentDiffBranchesQuery>(
-        environmentDiffBranchesQuerySchema,
-      ),
-      response: jsonResponse<EnvironmentDiffBranchesResponse>(),
+      response: jsonResponse<EnvironmentReposResponse>(),
     }),
     paths: defineRoute({
       path: "/environments/:id/paths",
@@ -1199,7 +1307,7 @@ export const publicApiRoutes = {
       request: queryRequest<PathId, EnvironmentPathsQuery>(
         environmentPathsQuerySchema,
       ),
-      response: jsonResponse<WorkspacePathListResponse>(),
+      response: jsonResponse<WorkspaceSearchPathListResponse>(),
     }),
     file: defineRoute({
       path: "/environments/:id/files/:filePath{.+}",
@@ -1358,7 +1466,64 @@ export const publicApiRoutes = {
       ),
       response: jsonResponse<ThreadResponse>(),
     }),
+    /**
+     * Each of `threadIds` (1–200) that exists, with its ancestors' ids from
+     * the parent up to the root; archived and deleted threads included.
+     * Unknown ids are omitted.
+     */
+    ancestors: defineRoute({
+      path: "/threads/ancestors",
+      method: "post",
+      request: jsonRequest<EmptyInput, ThreadAncestorsListRequest>(
+        threadAncestorsListRequestSchema,
+      ),
+      response: jsonResponse<ThreadAncestorsListResponse>(),
+    }),
+    /**
+     * Each of `threadIds` (1–200) that exists and is not deleted, with the
+     * ids of every thread below it, children first. Archived and hidden
+     * descendants are omitted unless `includeArchived` / `includeHidden` is
+     * true, but threads below them are still returned; deleted threads and
+     * unknown ids are always omitted.
+     */
+    descendants: defineRoute({
+      path: "/threads/descendants",
+      method: "post",
+      request: jsonRequest<EmptyInput, ThreadDescendantsListRequest>(
+        threadDescendantsListRequestSchema,
+      ),
+      response: jsonResponse<ThreadDescendantsListResponse>(),
+    }),
+    /**
+     * Each of `threadIds` (1–200) that exists and is not deleted, with the
+     * ids of the visible threads that archiving (`action: "archive"`) or
+     * deleting (`action: "delete"`) it would also affect: the same cascade
+     * the archive-all and delete routes apply. Archive omits threads that
+     * are already archived; delete includes them. Hidden threads, deleted
+     * threads and unknown ids are omitted.
+     */
+    cascade: defineRoute({
+      path: "/threads/cascade",
+      method: "post",
+      request: jsonRequest<EmptyInput, ThreadCascadeListRequest>(
+        threadCascadeListRequestSchema,
+      ),
+      response: jsonResponse<ThreadCascadeListResponse>(),
+    }),
     pluginMetadata: {
+      /**
+       * `pluginId`'s metadata for each of `threadIds` (1–200) that has any,
+       * archived and deleted threads included. Threads without a namespace
+       * and corrupt records are omitted.
+       */
+      list: defineRoute({
+        path: "/threads/plugin-metadata",
+        method: "post",
+        request: jsonRequest<EmptyInput, PluginThreadMetadataListRequest>(
+          pluginThreadMetadataListRequestSchema,
+        ),
+        response: jsonResponse<PluginThreadMetadataListResponse>(),
+      }),
       get: defineRoute({
         path: "/threads/:id/plugin-metadata",
         method: "get",
@@ -1382,7 +1547,7 @@ export const publicApiRoutes = {
       request: jsonRequest<PathId, DeleteThreadRequest>(
         deleteThreadRequestSchema,
       ),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     childSummary: defineRoute({
       path: "/threads/:id/child-summary",
@@ -1453,6 +1618,29 @@ export const publicApiRoutes = {
       >(sendQueuedMessageRequestSchema),
       response: jsonResponse<SendQueuedMessageResponse>(),
     }),
+    /**
+     * Hold a queued message while someone edits it: no automatic dispatch
+     * claims it, and the drainable rows behind it wait, until the hold is
+     * released, a save clears it, or `leaseMs` passes without a renewal.
+     * Calling it again renews the lease. Responds 409 once a dispatch has
+     * claimed the row.
+     */
+    holdQueuedMessageForEdit: defineRoute({
+      path: "/threads/:id/queued-messages/:queuedMessageId/edit-hold",
+      method: "post",
+      request: noRequest<PathThreadAndQueuedMessage>(),
+      response: jsonResponse<QueuedMessageEditHoldResponse>(),
+    }),
+    /**
+     * Release an edit hold without saving, letting the row dispatch as it
+     * would have. Releasing a row that is not held is a no-op.
+     */
+    releaseQueuedMessageEditHold: defineRoute({
+      path: "/threads/:id/queued-messages/:queuedMessageId/edit-hold",
+      method: "delete",
+      request: noRequest<PathThreadAndQueuedMessage>(),
+      response: jsonResponse<OperationResponse>(),
+    }),
     reorderQueuedMessage: defineRoute({
       path: "/threads/:id/queued-messages/:queuedMessageId/order",
       method: "patch",
@@ -1482,37 +1670,49 @@ export const publicApiRoutes = {
       path: "/threads/:id/queued-messages/:queuedMessageId",
       method: "delete",
       request: noRequest<PathThreadAndQueuedMessage>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     stop: defineRoute({
       path: "/threads/:id/stop",
       method: "post",
       request: noRequest<PathId>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse & { status: ThreadStatus }>(),
     }),
     compact: defineRoute({
       path: "/threads/:id/compact",
       method: "post",
       request: noRequest<PathId>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     clearContext: defineRoute({
       path: "/threads/:id/context/clear",
       method: "post",
       request: noRequest<PathId>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     cancelPlan: defineRoute({
       path: "/threads/:id/plan/cancel",
       method: "post",
       request: noRequest<PathId>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     clearGoal: defineRoute({
       path: "/threads/:id/goal/clear",
       method: "post",
       request: noRequest<PathId>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
+    }),
+    backgroundTasks: defineRoute({
+      path: "/threads/:id/background-tasks",
+      method: "get",
+      request: noRequest<PathId>(),
+      response: jsonResponse<ThreadBackgroundTasksResponse>(),
+    }),
+    stopBackgroundTask: defineRoute({
+      path: "/threads/:id/background-tasks/:itemId/stop",
+      method: "post",
+      request: noRequest<PathThreadBackgroundTaskId>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     open: defineRoute({
       path: "/threads/:id/open",
@@ -1553,6 +1753,18 @@ export const publicApiRoutes = {
     }),
     unpin: defineRoute({
       path: "/threads/:id/unpin",
+      method: "post",
+      request: noRequest<PathId>(),
+      response: jsonResponse<ThreadResponse>(),
+    }),
+    /**
+     * Generate a new title from the thread's first task message, its latest
+     * user messages, and the agent's latest replies, replacing the current
+     * title unless it still fits. The title is unchanged when no title service
+     * is available or generation fails, and the error says why.
+     */
+    regenerateTitle: defineRoute({
+      path: "/threads/:id/title/regenerate",
       method: "post",
       request: noRequest<PathId>(),
       response: jsonResponse<ThreadResponse>(),
@@ -1611,7 +1823,32 @@ export const publicApiRoutes = {
       path: "/threads/:id/unarchive",
       method: "post",
       request: noRequest<PathId>(),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
+    }),
+    /**
+     * Download the thread as a self-contained thread file: zstd-compressed JSONL
+     * with a header line naming the thread, then the thread's rows, every event
+     * in sequence order, and its attachments. A deleted thread can still be
+     * exported until its purge starts; 409 after that.
+     */
+    exportThread: defineRoute({
+      path: "/threads/:id/export",
+      method: "get",
+      request: noRequest<PathId>(),
+      response: binaryResponse<Uint8Array>(),
+    }),
+    /**
+     * Import a thread file, recreating a deleted thread in its project. A
+     * recreated archived thread counts as archived now. 404 when the project
+     * is not on this server; 400 when the file is not a thread file or uses an
+     * unknown format version; 409 when the thread still exists, is still being
+     * deleted, or another import or export of it is running.
+     */
+    importThread: defineRoute({
+      path: "/threads/import",
+      method: "post",
+      request: formRequest<EmptyInput, ThreadImportForm>(),
+      response: jsonResponse<ThreadImportResponse>(),
     }),
     /**
      * Ask the environment provider to restore a thread's destroyed environment
@@ -1646,7 +1883,7 @@ export const publicApiRoutes = {
       request: optionalQueryRequest<PathId, ThreadTimelineQuery>(
         threadTimelineQuerySchema,
       ),
-      response: jsonResponse<ThreadTimelineResponse>(),
+      response: jsonResponse<ThreadTimelineReadResponse>(),
     }),
     context: defineRoute({
       path: "/threads/:id/context",
@@ -1654,10 +1891,18 @@ export const publicApiRoutes = {
       request: noRequest<PathId>(),
       response: jsonResponse<ThreadContextResponse>(),
     }),
+    headState: defineRoute({
+      path: "/threads/:id/head-state",
+      method: "get",
+      request: noRequest<PathId>(),
+      response: jsonResponse<ThreadHeadStateResponse>(),
+    }),
     conversationOutline: defineRoute({
       path: "/threads/:id/conversation-outline",
       method: "get",
-      request: noRequest<PathId>(),
+      request: queryRequest<PathId, ThreadConversationOutlineQuery>(
+        threadConversationOutlineQuerySchema,
+      ),
       response: jsonResponse<ThreadConversationOutlineResponse>(),
     }),
     timelineTurnSummaryDetails: defineRoute({
@@ -1682,6 +1927,14 @@ export const publicApiRoutes = {
       ),
       response: jsonResponse<ThreadEventRow[]>(),
     }),
+    message: defineRoute({
+      path: "/threads/:id/messages/:seq",
+      method: "get",
+      request: optionalQueryRequest<PathThreadMessage, ThreadMessageQuery>(
+        threadMessageQuerySchema,
+      ),
+      response: jsonResponse<ThreadMessageResponse>(),
+    }),
     eventWait: defineRoute({
       path: "/threads/:id/events/wait",
       method: "get",
@@ -1689,6 +1942,19 @@ export const publicApiRoutes = {
         threadEventWaitQuerySchema,
       ),
       response: jsonResponse<ThreadEventRow | null>(),
+    }),
+    /**
+     * Long-polls for a change that can end a status wait: answers with the
+     * thread as soon as its status is not `notStatus` or its queued messages
+     * change, and with 204 when `waitMs` (at most 60000) passes first.
+     */
+    statusWait: defineRoute({
+      path: "/threads/:id/status/wait",
+      method: "get",
+      request: queryRequest<PathId, ThreadStatusWaitQuery>(
+        threadStatusWaitQuerySchema,
+      ),
+      response: jsonResponse<ThreadResponse | null>(),
     }),
     defaultExecutionOptions: defineRoute({
       path: "/threads/:id/default-execution-options",
@@ -1794,6 +2060,12 @@ export const publicApiRoutes = {
       request: noRequest(),
       response: jsonResponse<SystemMobileAppReleasesResponse>(),
     }),
+    quitStatus: defineRoute({
+      path: "/system/quit-status",
+      method: "get",
+      request: noRequest(),
+      response: jsonResponse<DesktopQuitStatus>(),
+    }),
     config: defineRoute({
       path: "/system/config",
       method: "get",
@@ -1821,6 +2093,20 @@ export const publicApiRoutes = {
         testAiServiceRequestSchema,
       ),
       response: jsonResponse<TestAiServiceResponse>(),
+    }),
+    setupGuide: defineRoute({
+      path: "/system/setup-guide",
+      method: "get",
+      request: noRequest(),
+      response: jsonResponse<SystemSetupGuideResponse>(),
+    }),
+    recordTelemetryEvent: defineRoute({
+      path: "/system/telemetry/events",
+      method: "post",
+      request: jsonRequest<EmptyInput, RecordTelemetryEventRequest>(
+        recordTelemetryEventRequestSchema,
+      ),
+      response: jsonResponse<OperationResponse>(),
     }),
     generalSettings: defineRoute({
       path: "/settings/general",
@@ -1977,8 +2263,8 @@ export const publicApiRoutes = {
     providerStates: defineRoute({
       path: "/system/providers/state",
       method: "get",
-      request: optionalQueryRequest<EmptyInput, SystemProvidersQuery>(
-        systemProvidersQuerySchema,
+      request: optionalQueryRequest<EmptyInput, SystemProviderStatesQuery>(
+        systemProviderStatesQuerySchema,
       ),
       response: jsonResponse<SystemProviderStatesResponse>(),
     }),
@@ -2027,6 +2313,44 @@ export const publicApiRoutes = {
         systemAppUpdateAcknowledgeRequestSchema,
       ),
       response: jsonResponse<SystemAppUpdateStatus>(),
+    }),
+    scheduleAppUpdate: defineRoute({
+      path: "/system/app-update/schedule",
+      method: "post",
+      request: noRequest<EmptyInput>(),
+      response: jsonResponse<SystemAppUpdateStatus>(),
+    }),
+    cancelScheduledAppUpdate: defineRoute({
+      path: "/system/app-update/schedule/cancel",
+      method: "post",
+      request: noRequest<EmptyInput>(),
+      response: jsonResponse<SystemAppUpdateStatus>(),
+    }),
+    setAppUpdateAuto: defineRoute({
+      path: "/system/app-update/auto",
+      method: "post",
+      request: jsonRequest<EmptyInput, SystemAppUpdateAutoRequest>(
+        systemAppUpdateAutoRequestSchema,
+      ),
+      response: jsonResponse<SystemAppUpdateStatus>(),
+    }),
+    cliCommand: defineRoute({
+      path: "/system/cli-command",
+      method: "get",
+      request: noRequest<EmptyInput>(),
+      response: jsonResponse<SystemCliCommandStatus>(),
+    }),
+    installCliCommand: defineRoute({
+      path: "/system/cli-command/install",
+      method: "post",
+      request: noRequest<EmptyInput>(),
+      response: jsonResponse<SystemCliCommandStatus>(),
+    }),
+    removeCliCommand: defineRoute({
+      path: "/system/cli-command/remove",
+      method: "post",
+      request: noRequest<EmptyInput>(),
+      response: jsonResponse<SystemCliCommandStatus>(),
     }),
   },
 };

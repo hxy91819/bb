@@ -1,3 +1,4 @@
+import { markThreadPruningPolicyWork } from "./thread-pruning-work.js";
 import { and, eq, inArray } from "drizzle-orm";
 import type { DbConnection, DbQueryConnection } from "../connection.js";
 import {
@@ -673,7 +674,9 @@ function migrateNextCompletedEventOutput(
       if (update.changes !== 1) {
         throw new Error(strategy.eventChangedError);
       }
-      bumpThreadEventRewriteGeneration(candidate.thread_id);
+      if (prepared.data !== candidate.data)
+        markThreadPruningPolicyWork(tx, [candidate.thread_id], "resolved-items");
+      bumpThreadEventRewriteGeneration(tx, candidate.thread_id);
       if (retained) {
         insertPreparedRetainedEventOutput(tx, {
           eventId: candidate.id,

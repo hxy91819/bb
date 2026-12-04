@@ -5,6 +5,7 @@ import { takeEventLoopWorkWindowSnapshot } from "./event-loop-work.js";
 export interface EventLoopStallMonitorOptions {
   logger: Pick<ServerLogger, "info">;
   now?: () => number;
+  thresholdMs?: number | (() => number);
 }
 
 export interface EventLoopStallMonitor {
@@ -16,10 +17,30 @@ export function startEventLoopStallMonitor(
 ): EventLoopStallMonitor {
   return startEventLoopDelaySampler({
     now: options.now,
-    onSample: ({ stall }) => {
+    thresholdMs: options.thresholdMs,
+    prepareSample: () => {
       const work = takeEventLoopWorkWindowSnapshot();
-      if (stall !== null)
-        options.logger.info({ ...stall, ...work }, "Event loop stalled");
+      return ({ stall, suspension }) => {
+        if (suspension !== null)
+          options.logger.info(suspension, "System suspension observed");
+        if (stall !== null) {
+          const hasCandidate =
+            work.longestSynchronousWorkWallMs !== null &&
+            work.longestSynchronousWorkWallMs + stall.resolutionMs >=
+              stall.maxDelayMs;
+          options.logger.info(
+            {
+              ...stall,
+              ...work,
+              stallAttribution: hasCandidate ? "candidate" : "unattributed",
+              stallCauseCandidate: hasCandidate
+                ? work.longestSynchronousWork
+                : null,
+            },
+            "Event loop stalled",
+          );
+        }
+      };
     },
   });
 }

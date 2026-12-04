@@ -8,14 +8,20 @@ import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import type { AddressInfo } from "node:net";
 import {
-  createConnection,
+  ensurePersonalProject,
   getAppSettings,
   getDisabledProviderIds,
+  getAutoAppUpdate,
+  getSkippedAppUpdate,
+  setAutoAppUpdate,
+  setSkippedAppUpdate,
   listRunningThreads,
+  setAppSettings,
+  startWalCheckpointer,
   type DbConnection,
 } from "@bb/db";
 import { defaultFeatureFlags } from "@bb/domain";
-import { initDb } from "../../src/db.js";
+import { createMigratedConnection } from "@bb/db/testing";
 import { createApp } from "../../src/server.js";
 import { PendingInteractionLifecycle } from "../../src/services/interactions/pending-interactions.js";
 import { createMachineAuthService } from "../../src/services/machine-auth.js";
@@ -26,26 +32,31 @@ import type { PluginProviderDeclaration } from "@get-bb/plugin-sdk";
 import { buildPluginProviderRegistration } from "../../src/services/providers/plugin-provider-registration.js";
 import { SkillTreeRegistry } from "../../src/services/skills/injected-skills.js";
 import { PluginHostArtifactRegistry } from "../../src/services/plugins/plugin-host-artifact-registry.js";
-import { createProviderNativeRootsCache } from "../../src/services/providers/native-roots.js";
+import { createProjectSkillIndexCache } from "../../src/services/skills/skill-listing.js";
+import { createProviderLiveCommandsCache } from "../../src/services/providers/provider-live-commands.js";
 import { createAiServiceRegistry } from "../../src/services/ai/ai-service-registry.js";
 import {
   createAppUpdateService,
   type AppUpdateService,
 } from "../../src/services/system/app-update.js";
+import { createScheduledAppUpdateService } from "../../src/services/system/app-update-schedule.js";
+import { createAppUpdateSendHold } from "../../src/services/system/app-update-send-hold.js";
 import {
-  createAppVersionService,
-  type AppVersionService,
-} from "../../src/services/system/app-version.js";
+  createCliCommandService,
+  type CliCommandService,
+} from "../../src/services/system/cli-command.js";
+import { createAppVersionService } from "../../src/services/system/app-version.js";
 import { createBbAppManagedConfigReloader } from "../../src/services/system/bb-app-managed-config.js";
 import { createNoopTelemetryService } from "../../src/services/system/telemetry.js";
 import { TerminalSessionLifecycle } from "../../src/services/terminals/terminal-session-lifecycle.js";
 import { createLifecycleDedupers } from "../../src/lifecycle-dedupers.js";
 import type { ServerAppDeps, ServerRuntimeConfig } from "../../src/types.js";
-import type { NotificationHub } from "../../src/ws/hub.js";
-import { NotificationHub as NotificationHubImpl } from "../../src/ws/hub.js";
+import {
+  type NotificationHub,
+  NotificationHub as NotificationHubImpl,
+} from "../../src/ws/hub.js";
 import { WatchInterestCoordinator } from "../../src/ws/watch-interests.js";
 import { HostSharedPortCoordinator } from "../../src/ws/host-shared-ports.js";
-import { WorkspaceReadCaches } from "../../src/services/environments/workspace-read-cache.js";
 import {
   PluginToolCallRegistry,
   setPluginToolCallRegistry,
@@ -74,7 +85,7 @@ export interface RunningTestServer extends TestAppHarness {
 
 export async function installTestBuiltinPlugin(
   harness: Pick<TestAppHarness, "pluginService">,
-  name: "keep-awake",
+  name: "keep-awake" | "git",
 ): Promise<void> {
   const entry = await harness.pluginService.install(`builtin:${name}`, {
     kind: "root",
@@ -88,11 +99,12 @@ export async function installTestBuiltinPlugin(
 
 export type TestAppHarnessConfigOverrides = Partial<ServerRuntimeConfig> & {
   appUpdateService?: AppUpdateService;
-  appVersionService?: AppVersionService;
+  cliCommandService?: CliCommandService;
   terminalAttachTimeoutMs?: number;
   terminalCloseTimeoutMs?: number;
   terminalOpenTimeoutMs?: number;
-  nativeRootsClock?: () => number;
+  skillIndexClock?: () => number;
+  liveCommandsClock?: () => number;
   seedFirstPartyProviders?: boolean;
   extraProviders?: readonly {
     declaration: PluginProviderDeclaration;
@@ -141,13 +153,10 @@ export function createTestDaemonHostKey(
   });
 }
 
-let migratedTemplate: Buffer | null = null;
-
 export function createTestDb(): DbConnection {
-  if (migratedTemplate === null) {
-    migratedTemplate = initDb(":memory:").$client.serialize();
-  }
-  return createConnection(migratedTemplate);
+  const db = createMigratedConnection();
+  ensurePersonalProject(db);
+  return db;
 }
 
 export async function createTestAppHarness(
@@ -155,21 +164,25 @@ export async function createTestAppHarness(
 ): Promise<TestAppHarness> {
   const {
     appUpdateService,
-    appVersionService,
+    cliCommandService,
     terminalAttachTimeoutMs = TEST_TERMINAL_RPC_TIMEOUT_MS,
     terminalCloseTimeoutMs,
     terminalOpenTimeoutMs = TEST_TERMINAL_RPC_TIMEOUT_MS,
-    nativeRootsClock,
+    skillIndexClock,
+    liveCommandsClock,
     seedFirstPartyProviders = true,
     ...configOverrides
   } = overrides;
   const logger = createTestLogger();
   const dataDir = await mkdtemp(join(tmpdir(), "bb-server-test-"));
   const db = createTestDb();
+  setAppSettings(db, {
+    ...getAppSettings(db),
+    machineGitCredentialsEnabled: false,
+  });
   const hub = new NotificationHubImpl();
   const watchInterests = new WatchInterestCoordinator({ db, hub });
   const sharedPorts = new HostSharedPortCoordinator({ db, hub });
-  const workspaceReadCaches = new WorkspaceReadCaches({ hub });
   const providerRegistry = createProviderRegistryService({
     readUserProviderPreferences: () => {
       const settings = getAppSettings(db);
@@ -181,11 +194,12 @@ export async function createTestAppHarness(
     },
   });
   const pluginHostArtifacts = new PluginHostArtifactRegistry();
-  const providerNativeRoots = createProviderNativeRootsCache(
-    nativeRootsClock === undefined ? {} : { now: nativeRootsClock },
+  const projectSkillIndexes = createProjectSkillIndexCache(
+    skillIndexClock === undefined ? {} : { now: skillIndexClock },
   );
   for (const extra of overrides.extraProviders ?? []) {
     providerRegistry.register({
+      reportBridgeFailure: () => undefined,
       ...buildPluginProviderRegistration({
         available: true,
         pluginId: extra.pluginId,
@@ -228,6 +242,7 @@ export async function createTestAppHarness(
     customModels: [],
     dataDir,
     featureFlags: defaultFeatureFlags,
+    performanceDiagnosticsAvailable: false,
     hostDaemonPort: 3001,
     marketplaceUrl: "https://marketplace.invalid/marketplace.json",
     inheritedSkillsRootPaths: [],
@@ -272,28 +287,77 @@ export async function createTestAppHarness(
   });
   pendingInteractions.start();
   setPluginToolCallRegistry(new PluginToolCallRegistry({ logger }));
-  const appVersion =
-    appVersionService ??
-    createAppVersionService({
-      config,
-      logger,
-    });
-  const appUpdate =
-    appUpdateService ??
-    createAppUpdateService({
-      appSurface: "web",
-      appVersion,
-      config,
-      countRunningThreads: () => listRunningThreads(db).length,
-      launcher: null,
-      logger,
-      mode: null,
-      notifyChanged: () => hub.notifySystem(["app-update-changed"]),
-    });
+  const appVersion = createAppVersionService({
+    sourceCommit: null,
+    installKind: null,
+    config,
+    logger,
+  });
+  const countRunningThreads = (): number => listRunningThreads(db).length;
+  const notifyAppUpdateChanged = (): void =>
+    hub.notifySystem(["app-update-changed"]);
+  const appUpdate = createScheduledAppUpdateService({
+    autoCheckMs: null,
+    countRunningThreads,
+    inner:
+      appUpdateService ??
+      createAppUpdateService({
+        currentCommit: null,
+        appSurface: "web",
+        appVersion,
+        config,
+        countRunningThreads,
+        launcher: null,
+        logger,
+        mode: null,
+        notifyChanged: notifyAppUpdateChanged,
+        threadsResumeAfterRestart: () =>
+          getAppSettings(db).resumeThreadsAfterRestart,
+        sendHold: createAppUpdateSendHold({
+          aiServices,
+          config,
+          db,
+          hub,
+          lifecycleDedupers,
+          logger,
+          machineAuth: testMachineAuth,
+          pendingInteractions,
+          pluginHostArtifacts,
+          providerRegistry,
+          skillTreeRegistry,
+          telemetry,
+          terminalSessions,
+        }),
+      }),
+    logger,
+    notifyChanged: notifyAppUpdateChanged,
+    onChangedMessage: (listener) => hub.onChangedMessage(listener),
+    autoUpdate: {
+      get: () => getAutoAppUpdate(db),
+      set: (enabled) => setAutoAppUpdate(db, enabled),
+    },
+    skippedUpdate: {
+      get: () => getSkippedAppUpdate(db),
+      set: (key) => setSkippedAppUpdate(db, key),
+    },
+  });
+  const walCheckpointer = startWalCheckpointer({ logger });
   const deps: ServerAppDeps = {
     appUpdate,
     appVersion,
     bbAppManagedConfig,
+    cliCommand:
+      cliCommandService ??
+      createCliCommandService({
+        env: {},
+        homeDir: dataDir,
+        launcherPath: null,
+        platform: process.platform,
+        windowsUserPath: {
+          read: () => Promise.reject(new Error("no Windows PATH in tests")),
+          write: () => Promise.reject(new Error("no Windows PATH in tests")),
+        },
+      }),
     config,
     db,
     hub,
@@ -303,14 +367,17 @@ export async function createTestAppHarness(
     pendingInteractions,
     providerRegistry,
     pluginHostArtifacts,
-    providerNativeRoots,
+    projectSkillIndexes,
+    providerLiveCommands: createProviderLiveCommandsCache(
+      liveCommandsClock === undefined ? {} : { now: liveCommandsClock },
+    ),
     aiServices,
     skillTreeRegistry,
     telemetry,
     terminalSessions,
     watchInterests,
     sharedPorts,
-    workspaceReadCaches,
+    walCheckpointer,
   };
   const { app, pluginCatalogService, pluginService, serverMove } =
     createApp(deps);
@@ -329,6 +396,7 @@ export async function createTestAppHarness(
       clearAllThreadProvisionSchedules();
       setPluginEnvironmentProviderBridge(undefined);
       await pluginService.stop();
+      await walCheckpointer.stop();
       await rm(dataDir, {
         recursive: true,
         force: true,
@@ -411,6 +479,7 @@ export async function startTestServer(
       });
       await closeWebSockets();
       await closeServer;
+      await pluginService.stop();
       await harness.cleanup();
     },
   };

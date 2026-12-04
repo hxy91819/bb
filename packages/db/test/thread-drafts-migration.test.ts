@@ -9,7 +9,29 @@ import {
   migrate,
   noopNotifier,
 } from "../src/index.js";
-import { dropPluginEnabledFollowsDefaultColumn } from "./helpers/rewind.js";
+import {
+  dropPluginEnabledFollowsDefaultColumn,
+  dropIdleLifecycleIndexes,
+  rewindThreadPruningWork,
+  dropMarketplaceSourceGitSubdirectoryColumn,
+  dropThreadParentNotificationsColumn,
+  dropQueuedMessageDeliveryColumns,
+  dropPluginFailureLabelColumns,
+  dropPluginMarketplaceEnabledColumn,
+  rewindMachineTeardownRecoveryColumns,
+  dropEnvironmentHoldColumns,
+  dropForkHistoryCopyIndex,
+  dropQueuedMessageRecheckAtColumn,
+  dropProjectFolderSchema,
+  dropThreadSearchOrderIndex,
+  rewindThreadFailureKindColumn,
+  rewindThreadPurgeStartedColumn,
+  dropQueuedMessageSourcesAndCompactFirstColumns,
+  dropThreadRunStateTables,
+  dropServerAccessRouteTables,
+  dropThreadStatusChangedAtColumn,
+  dropQueuedMessageEditHeldUntilColumn,
+} from "./helpers/rewind.js";
 
 const THREAD_DRAFTS_MIGRATION_TIMESTAMP = 1790322211064;
 const originalMigration = readFileSync(
@@ -105,7 +127,27 @@ it.each([false, true])(
         .all();
       expect(queueBefore).toHaveLength(alreadyMigrated ? 2 : 5);
 
+      dropIdleLifecycleIndexes(db);
+      rewindThreadPruningWork(db);
       dropPluginEnabledFollowsDefaultColumn(db);
+      dropQueuedMessageEditHeldUntilColumn(db);
+      dropMarketplaceSourceGitSubdirectoryColumn(db);
+      dropThreadParentNotificationsColumn(db);
+      dropQueuedMessageDeliveryColumns(db);
+      dropThreadStatusChangedAtColumn(db);
+      dropThreadRunStateTables(db);
+      dropServerAccessRouteTables(db);
+      dropPluginFailureLabelColumns(db);
+      rewindMachineTeardownRecoveryColumns(db);
+      dropPluginMarketplaceEnabledColumn(db);
+      dropQueuedMessageRecheckAtColumn(db);
+      dropProjectFolderSchema(db);
+      dropForkHistoryCopyIndex(db);
+      dropEnvironmentHoldColumns(db);
+      dropThreadSearchOrderIndex(db);
+      rewindThreadFailureKindColumn(db);
+      rewindThreadPurgeStartedColumn(db);
+      dropQueuedMessageSourcesAndCompactFirstColumns(db);
       migrate(db);
       migrate(db);
 

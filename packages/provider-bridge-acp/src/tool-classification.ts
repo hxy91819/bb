@@ -22,15 +22,17 @@ import {
 import {
   classifyAcpToolCall as classifyAcpToolCallOperation,
   extractAcpToolCallPaths,
+  isAcpLocalAbsolutePath,
   resolveAcpToolCallPath,
   type AcpToolCallOperation,
   type AcpToolCallPathOptions,
 } from "./tool-call-operation.js";
 import { extractAcpContentText, type AcpToolCallUpdateEvent } from "./wire.js";
+import { sliceUtf16Head } from "@bb/text-utils";
 
 export interface AcpClassifiedToolCall {
   item: DeltaItemShape;
-  presentation: DeltaPresentation;
+  presentation: DeltaPresentation | undefined;
 }
 
 export interface AcpInjectedTool {
@@ -81,7 +83,7 @@ function truncatedPayloadText(text: string): string {
     return text;
   }
   const removed = text.length - ACP_TOOL_PAYLOAD_MAX_CHARS;
-  return `${text.slice(0, ACP_TOOL_PAYLOAD_MAX_CHARS)}\n…[${removed.toLocaleString("en-US")} more characters truncated]`;
+  return `${sliceUtf16Head(text, ACP_TOOL_PAYLOAD_MAX_CHARS)}\n…[${removed.toLocaleString("en-US")} more characters truncated]`;
 }
 
 export function boundAcpToolPayload(value: unknown): unknown {
@@ -317,6 +319,9 @@ function fileChangeVerb(
   return "update";
 }
 
+const DEV_NULL_OLD_TEXT = /^-{2,3} \/dev\/null$/u;
+const NEW_FILE_HEADER = /^\+{2,3} b\/[^\n]*(?:\n|$)/u;
+
 function buildAcpFileChanges(
   event: AcpToolCallUpdateEvent,
   operation: Extract<AcpToolCallOperation, { kind: "file_change" }>,
@@ -327,19 +332,36 @@ function buildAcpFileChanges(
     if (entry.type !== "diff") {
       continue;
     }
-    const oldText = entry.oldText ?? undefined;
+    const createsFile =
+      entry.oldText === null ||
+      entry.oldText === undefined ||
+      DEV_NULL_OLD_TEXT.test(entry.oldText);
     changes.push({
       path: resolveAcpToolCallPath(entry.path, options),
-      kind: oldText === undefined ? "add" : "update",
-      ...(oldText === undefined ? {} : { oldText }),
-      newText: entry.newText,
+      kind: createsFile ? "add" : "update",
+      ...(createsFile ? {} : { oldText: entry.oldText ?? undefined }),
+      newText: createsFile
+        ? entry.newText.replace(NEW_FILE_HEADER, "")
+        : entry.newText,
     });
   }
   if (changes.length > 0) {
     return changes;
   }
   const [path] = operation.paths;
-  return path === undefined ? [] : [{ path, kind: operation.changeKind }];
+  if (path === undefined) {
+    return [];
+  }
+  return [
+    {
+      path,
+      kind:
+        operation.changeKind === "update" &&
+        options?.existedBefore?.get(path) === false
+          ? "add"
+          : operation.changeKind,
+    },
+  ];
 }
 
 function fileChangeItem(
@@ -355,21 +377,31 @@ function fileChangeItem(
   };
 }
 
+const IMAGE_PATH_PATTERN = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+
 function fileReadItem(
   event: AcpToolCallUpdateEvent,
   title: string | undefined,
   options: AcpToolCallPathOptions | undefined,
 ): AcpClassifiedToolCall | null {
   const ticked = tickedTokenFromTitle(title);
-  const path =
+  const readPath =
     extractAcpToolCallPaths(event, options)[0] ??
-    (ticked !== undefined && looksLikePath(ticked) ? ticked : undefined);
-  if (path === undefined) {
+    (ticked !== undefined && looksLikePath(ticked)
+      ? resolveAcpToolCallPath(ticked, options)
+      : undefined);
+  if (readPath === undefined) {
     return null;
   }
+  if (isAcpLocalAbsolutePath(readPath) && IMAGE_PATH_PATTERN.test(readPath)) {
+    return {
+      item: { type: "imageView", path: readPath },
+      presentation: undefined,
+    };
+  }
   return {
-    item: { type: "fileRead", path },
-    presentation: fileReadPresentation(path),
+    item: { type: "fileRead", path: readPath },
+    presentation: fileReadPresentation(readPath),
   };
 }
 
@@ -448,6 +480,17 @@ function genericToolFields(
     ...(args === undefined ? {} : { args }),
     ...(result === undefined ? {} : { result }),
     ...(error === undefined ? {} : { error }),
+  };
+}
+
+export function acpToolItem(
+  event: AcpToolCallUpdateEvent,
+  tool: string,
+  presentation: DeltaPresentation,
+): AcpClassifiedToolCall {
+  return {
+    item: { type: "tool", tool, ...genericToolFields(event) },
+    presentation,
   };
 }
 

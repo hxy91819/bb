@@ -20,10 +20,12 @@ import {
   createThread,
   deleteThread,
   searchThreadsWithPendingInteractionState,
+  THREAD_SEARCH_COUNTED_MATCHES_MAX,
+  THREAD_SEARCH_RARE_SEGMENT_MAX,
   updateThread,
   upsertThreadSearchSegments,
 } from "../../src/data/threads.js";
-import { createMigratedConnection } from "../helpers/migrated-connection.js";
+import { createMigratedConnection } from "../../src/testing.js";
 
 interface SetupResult {
   db: ReturnType<typeof createConnection>;
@@ -366,6 +368,237 @@ describe("thread search data", () => {
     }
   });
 
+  it("ranks title matches first, then the rest by most recent activity", () => {
+    const { db, project } = setup();
+    try {
+      const titled = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Moss plugins",
+      });
+      const older = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Weekly planning",
+      });
+      const newer = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Release notes",
+      });
+      upsertThreadSearchSegments(db, {
+        segments: [older, newer].map((thread) => ({
+          threadId: thread.id,
+          sourceKind: "assistant_message",
+          sourceKey: "event:1",
+          sourceSeq: 1,
+          text: "moss plugins moss plugins moss plugins",
+        })),
+      });
+      const setUpdatedAt = db.$client.prepare(
+        "UPDATE threads SET updated_at = ? WHERE id = ?",
+      );
+      setUpdatedAt.run(1, titled.id);
+      setUpdatedAt.run(2, older.id);
+      setUpdatedAt.run(3, newer.id);
+
+      const results = searchThreadsWithPendingInteractionState(db, {
+        query: "moss plugins",
+        limitPerGroup: 20,
+      });
+
+      expect(results.active.results.map((result) => result.thread.id)).toEqual([
+        titled.id,
+        newer.id,
+        older.id,
+      ]);
+    } finally {
+      closeConnection(db);
+    }
+  });
+
+  it("does not rank a titled thread's fallback text as a title match", () => {
+    const { db, project } = setup();
+    try {
+      const titledWithFallback = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Weekly planning",
+        titleFallback: "fallbackneedle in the first prompt",
+      });
+      const newerMessage = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Release notes",
+      });
+      upsertThreadSearchSegments(db, {
+        segments: [
+          {
+            threadId: newerMessage.id,
+            sourceKind: "user_message",
+            sourceKey: "event:1",
+            sourceSeq: 1,
+            text: "a fallbackneedle message",
+          },
+        ],
+      });
+      const setUpdatedAt = db.$client.prepare(
+        "UPDATE threads SET updated_at = ? WHERE id = ?",
+      );
+      setUpdatedAt.run(1, titledWithFallback.id);
+      setUpdatedAt.run(2, newerMessage.id);
+
+      const results = searchThreadsWithPendingInteractionState(db, {
+        query: "fallbackneedle",
+        limitPerGroup: 20,
+      });
+
+      expect(results.active.results.map((result) => result.thread.id)).toEqual([
+        newerMessage.id,
+        titledWithFallback.id,
+      ]);
+    } finally {
+      closeConnection(db);
+    }
+  });
+
+  it("ranks a title as a title match only when it has every word", () => {
+    const { db, project } = setup();
+    try {
+      const fullTitle = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Moss plugins",
+      });
+      const partialTitle = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Moss editor",
+      });
+      upsertThreadSearchSegments(db, {
+        segments: [
+          {
+            threadId: partialTitle.id,
+            sourceKind: "user_message",
+            sourceKey: "event:1",
+            sourceSeq: 1,
+            text: "add plugins support",
+          },
+        ],
+      });
+      const setUpdatedAt = db.$client.prepare(
+        "UPDATE threads SET updated_at = ? WHERE id = ?",
+      );
+      setUpdatedAt.run(1, fullTitle.id);
+      setUpdatedAt.run(2, partialTitle.id);
+
+      const results = searchThreadsWithPendingInteractionState(db, {
+        query: "moss plugins",
+        limitPerGroup: 20,
+      });
+
+      expect(results.active.results.map((result) => result.thread.id)).toEqual([
+        fullTitle.id,
+        partialTitle.id,
+      ]);
+    } finally {
+      closeConnection(db);
+    }
+  });
+
+  it("splits an underscored query into words like other punctuation", () => {
+    const { db, project } = setup();
+    try {
+      const titled = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Search the thread list",
+      });
+      const newerMessage = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Weekly planning",
+      });
+      upsertThreadSearchSegments(db, {
+        segments: [
+          {
+            threadId: newerMessage.id,
+            sourceKind: "user_message",
+            sourceKey: "event:1",
+            sourceSeq: 1,
+            text: "rename thread_search before shipping",
+          },
+        ],
+      });
+      const setUpdatedAt = db.$client.prepare(
+        "UPDATE threads SET updated_at = ? WHERE id = ?",
+      );
+      setUpdatedAt.run(1, titled.id);
+      setUpdatedAt.run(2, newerMessage.id);
+
+      const results = searchThreadsWithPendingInteractionState(db, {
+        query: "thread_search",
+        limitPerGroup: 20,
+      });
+
+      expect(results.active.results.map((result) => result.thread.id)).toEqual([
+        titled.id,
+        newerMessage.id,
+      ]);
+      expect(
+        results.active.results[1]?.matches[0]?.highlightRanges,
+      ).toEqual([
+        { start: 7, end: 13 },
+        { start: 14, end: 20 },
+      ]);
+    } finally {
+      closeConnection(db);
+    }
+  });
+
+  it("shows the message that has every word over an earlier partial match", () => {
+    const { db, project } = setup();
+    try {
+      const thread = createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        title: "Weekly planning",
+      });
+      upsertThreadSearchSegments(db, {
+        segments: [
+          {
+            threadId: thread.id,
+            sourceKind: "user_message",
+            sourceKey: "event:1",
+            sourceSeq: 1,
+            text: "moss notes",
+          },
+          {
+            threadId: thread.id,
+            sourceKind: "assistant_message",
+            sourceKey: "event:2",
+            sourceSeq: 2,
+            text: "moss plugins",
+          },
+        ],
+      });
+
+      const results = searchThreadsWithPendingInteractionState(db, {
+        query: "moss plugins",
+        limitPerGroup: 20,
+      });
+
+      expect(
+        results.active.results[0]?.matches.map((match) => ({
+          text: match.text,
+          sourceSeq: match.sourceSeq,
+        })),
+      ).toEqual([{ text: "moss plugins", sourceSeq: 2 }]);
+    } finally {
+      closeConnection(db);
+    }
+  });
+
   it("returns title matches alongside the single best message match", () => {
     const { db, project } = setup();
     try {
@@ -413,7 +646,7 @@ describe("thread search data", () => {
     }
   });
 
-  it("limits and counts each group from one partitioned scan", () => {
+  it("limits and counts each group separately", () => {
     const { db, project } = setup();
     try {
       const activeIds: string[] = [];
@@ -439,8 +672,8 @@ describe("thread search data", () => {
         limitPerGroup: 2,
       });
 
-      expect(results.active.total).toBe(4);
-      expect(results.archived.total).toBe(4);
+      expect(results.active).toMatchObject({ total: 4, totalCapped: false });
+      expect(results.archived).toMatchObject({ total: 4, totalCapped: false });
       expect(results.active.results).toHaveLength(2);
       expect(results.archived.results).toHaveLength(2);
       for (const result of results.active.results) {
@@ -451,6 +684,140 @@ describe("thread search data", () => {
         expect(archivedIds).toContain(result.thread.id);
         expect(result.thread.archivedAt).not.toBeNull();
       }
+    } finally {
+      closeConnection(db);
+    }
+  });
+
+  it("stops counting a group's matches past the counted maximum", () => {
+    const { db, project } = setup();
+    try {
+      const threadIds = Array.from(
+        { length: THREAD_SEARCH_COUNTED_MATCHES_MAX + 1 },
+        (_, index) =>
+          createThread(db, noopNotifier, {
+            projectId: project.id,
+            providerId: "codex",
+            title: `capneedle ${index}`,
+          }).id,
+      );
+
+      const capped = searchThreadsWithPendingInteractionState(db, {
+        query: "capneedle",
+        limitPerGroup: 3,
+      });
+      expect(capped.active).toMatchObject({
+        total: THREAD_SEARCH_COUNTED_MATCHES_MAX,
+        totalCapped: true,
+      });
+      expect(capped.active.results).toHaveLength(3);
+      expect(capped.archived).toEqual({
+        total: 0,
+        totalCapped: false,
+        results: [],
+      });
+
+      deleteThread(db, noopNotifier, threadIds[0]!);
+      const exact = searchThreadsWithPendingInteractionState(db, {
+        query: "capneedle",
+        limitPerGroup: 3,
+      });
+      expect(exact.active).toMatchObject({
+        total: THREAD_SEARCH_COUNTED_MATCHES_MAX,
+        totalCapped: false,
+      });
+    } finally {
+      closeConnection(db);
+    }
+  });
+
+  it("matches the same threads whichever word is rare or common", () => {
+    const { db, project } = setup();
+    try {
+      const createTitledThread = (title: string) =>
+        createThread(db, noopNotifier, {
+          projectId: project.id,
+          providerId: "codex",
+          title,
+        });
+      const commonThreads = Array.from({ length: 8 }, (_, index) =>
+        createTitledThread(`busy ${index}`),
+      );
+      const bothThread = createTitledThread("both words");
+      const rareOnlyThread = createTitledThread("rare only");
+      const commonSegmentCount = THREAD_SEARCH_RARE_SEGMENT_MAX + 1;
+      upsertThreadSearchSegments(db, {
+        segments: Array.from({ length: commonSegmentCount }, (_, index) => {
+          const thread = commonThreads[index % commonThreads.length]!;
+          return {
+            threadId: thread.id,
+            sourceKind: "assistant_message" as const,
+            sourceKey: `event:${index + 1}`,
+            sourceSeq: index + 1,
+            text: `commonword reply ${index}`,
+          };
+        }),
+      });
+      upsertThreadSearchSegments(db, {
+        segments: [
+          {
+            threadId: bothThread.id,
+            sourceKind: "user_message",
+            sourceKey: "event:1",
+            sourceSeq: 1,
+            text: "commonword in the request",
+          },
+          {
+            threadId: bothThread.id,
+            sourceKind: "assistant_message",
+            sourceKey: "event:2",
+            sourceSeq: 2,
+            text: "rareword in the reply",
+          },
+          {
+            threadId: rareOnlyThread.id,
+            sourceKind: "user_message",
+            sourceKey: "event:1",
+            sourceSeq: 1,
+            text: "rareword alone",
+          },
+        ],
+      });
+
+      for (const query of ["commonword rareword", "rareword commonword"]) {
+        const results = searchThreadsWithPendingInteractionState(db, {
+          query,
+          limitPerGroup: 20,
+        });
+        expect(results.active).toMatchObject({ total: 1, totalCapped: false });
+        expect(
+          results.active.results.map((result) => [
+            result.thread.id,
+            result.matches.map((match) => match.text),
+          ]),
+        ).toEqual([[bothThread.id, ["commonword in the request"]]]);
+      }
+
+      upsertThreadSearchSegments(db, {
+        segments: Array.from({ length: commonSegmentCount }, (_, index) => {
+          const thread = commonThreads[index % commonThreads.length]!;
+          return {
+            threadId: thread.id,
+            sourceKind: "user_message" as const,
+            sourceKey: `event:${commonSegmentCount + index + 1}`,
+            sourceSeq: commonSegmentCount + index + 1,
+            text: `rareword request ${index}`,
+          };
+        }),
+      });
+      const common = searchThreadsWithPendingInteractionState(db, {
+        query: "commonword rareword",
+        limitPerGroup: 20,
+      });
+      expect(common.active.total).toBe(commonThreads.length + 1);
+      expect(
+        new Set(common.active.results.map((result) => result.thread.id)),
+      ).toEqual(new Set([...commonThreads, bothThread].map((thread) => thread.id)));
     } finally {
       closeConnection(db);
     }

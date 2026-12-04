@@ -15,6 +15,7 @@ const runningCommand = (
   backgroundCommandRow({
     status: "pending",
     taskStatus: "running",
+    stoppable: true,
     summary: null,
     ...args,
   });
@@ -45,6 +46,15 @@ const many: TimelineWorkflowWorkRow[] = [
   }),
 ];
 
+const longCommand: TimelineWorkflowWorkRow[] = [
+  runningCommand({
+    id: "thr_fixture:bg:ladle",
+    description:
+      "cd /Users/fixture/.bb/plugins/environment-git-worktree/host-data/worktrees/thr_fixture-1/bb/apps/app && (pnpm exec ladle serve --port 61234 > $TMPDIR/ladle.log 2>&1 &) ; for i in $(seq 1 40); do curl -s localhost:61234/meta.json >/dev/null && break; sleep 2; done",
+    startedAt: Date.now() - 74_000,
+  }),
+];
+
 function ExpandableCard({
   commands,
   startExpanded = false,
@@ -59,6 +69,7 @@ function ExpandableCard({
         commands={commands}
         isExpanded={expanded}
         onToggle={() => setExpanded((value) => !value)}
+        onStop={() => {}}
       />
       <FauxComposer />
     </div>
@@ -78,7 +89,7 @@ export function Overview() {
       </StoryRow>
       <StoryRow
         label="multiple (collapsed)"
-        hint='most recent command + "+N more"; click to expand'
+        hint="summary + newest command; click to expand"
       >
         <ResponsiveStage>
           <ExpandableCard commands={many} />
@@ -86,10 +97,18 @@ export function Overview() {
       </StoryRow>
       <StoryRow
         label="multiple (expanded)"
-        hint="expanded: the other running commands listed below the primary"
+        hint="expanded: every running command is a row with its duration and Stop"
       >
         <ResponsiveStage>
           <ExpandableCard commands={many} startExpanded />
+        </ResponsiveStage>
+      </StoryRow>
+      <StoryRow
+        label="long command (expanded)"
+        hint="compact rows clamp the command to two lines"
+      >
+        <ResponsiveStage>
+          <ExpandableCard commands={longCommand} startExpanded />
         </ResponsiveStage>
       </StoryRow>
     </StoryCard>

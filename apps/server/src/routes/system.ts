@@ -1,3 +1,6 @@
+import { operationComplete } from "../services/lib/operation-response.js";
+import { withReportedProviderId } from "../services/system/provider-telemetry.js";
+import { rememberPluginRecommendation } from "../services/plugins/plugin-use-telemetry.js";
 import { createMobileAppReleaseService } from "../services/install/mobile-app-releases.js";
 import {
   setMachineEnvironmentVariable,
@@ -8,9 +11,10 @@ import {
   replaceMachineEnvironment,
 } from "../services/machines/environment-settings.js";
 import { getGateAuthKind } from "../request-context.js";
-import { serverAccessStatus } from "../services/machines/server-access.js";
+import { serverAccessOverview } from "../services/machines/server-access.js";
 import {
   getAppSettings,
+  listRunningThreads,
   getAppKeybindingOverrides,
   getExperiments,
   getStoredFaviconColor,
@@ -55,6 +59,7 @@ import {
 import type { ServerAppDeps, ServerRuntimeConfig } from "../types.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { ApiError } from "../errors.js";
+import { readMultipartFormData } from "./multipart-form-data.js";
 import {
   buildAiServicesView,
   testAiService,
@@ -207,9 +212,12 @@ export function registerSystemRoutes(
         ...deps.hub.listDaemonLocalApiPorts(),
       ]),
     ];
+    const access = await serverAccessOverview(deps);
     return {
+      serverId: access.serverId,
+      routes: access.routes,
       generalSettings: compatibleGeneralSettings(),
-      serverAccess: await serverAccessStatus(deps),
+      serverAccess: access.status,
       keybindings: applyAppKeybindingOverrides(
         DEFAULT_APP_KEYBINDINGS,
         keybindingOverrides,
@@ -217,6 +225,8 @@ export function registerSystemRoutes(
       defaultKeybindings: DEFAULT_APP_KEYBINDINGS,
       keybindingOverrides,
       experiments: getExperiments(deps.db),
+      performanceDiagnosticsAvailable:
+        deps.config.performanceDiagnosticsAvailable,
       appearance: await resolveSelectedTheme(
         getStoredThemeId(deps.db),
         getStoredFaviconColor(deps.db),
@@ -296,6 +306,14 @@ export function registerSystemRoutes(
     return context.json(await machineEnvironmentView(deps.db));
   });
 
+  get(routes.quitStatus, (context) => {
+    context.header("cache-control", "no-store");
+    return context.json({
+      confirmDesktopQuit: getAppSettings(deps.db).confirmDesktopQuit,
+      runningAgentCount: listRunningThreads(deps.db).length,
+    });
+  });
+
   put(routes.generalSettings, (context, payload) => {
     const { showUnhandledProviderEvents, ...settings } = payload;
     const current = getAppSettings(deps.db);
@@ -305,11 +323,29 @@ export function registerSystemRoutes(
         : undefined;
     const updatedSettings = appSettingsSchema.parse({
       ...settings,
+      idleProviderSessionTimeoutMinutes:
+        settings.idleProviderSessionTimeoutMinutes === undefined
+          ? current.idleProviderSessionTimeoutMinutes
+          : settings.idleProviderSessionTimeoutMinutes,
       allowFastServiceTier:
         settings.allowFastServiceTier ?? current.allowFastServiceTier,
       telemetryEnabled: settings.telemetryEnabled ?? current.telemetryEnabled,
+      terminalCopyOnSelect:
+        settings.terminalCopyOnSelect ?? current.terminalCopyOnSelect,
+      keepHistoryAfterContextClear:
+        settings.keepHistoryAfterContextClear ??
+        current.keepHistoryAfterContextClear,
+      summarizeShellCommands:
+        settings.summarizeShellCommands ?? current.summarizeShellCommands,
       confirmThreadArchive:
         settings.confirmThreadArchive ?? current.confirmThreadArchive,
+      confirmDesktopQuit:
+        settings.confirmDesktopQuit ?? current.confirmDesktopQuit,
+      earlyAdopter: settings.earlyAdopter ?? current.earlyAdopter,
+      onboardingCompletedAt:
+        settings.onboardingCompletedAt === undefined
+          ? current.onboardingCompletedAt
+          : settings.onboardingCompletedAt,
       showDiagnosticEvents:
         diagnosticValue === undefined ||
         (showUnhandledProviderEvents !== undefined &&
@@ -324,6 +360,23 @@ export function registerSystemRoutes(
     deps.telemetry.setEnabled(updatedSettings.telemetryEnabled);
     deps.hub.notifySystem(["config-changed"]);
     return context.json(compatibleGeneralSettings());
+  });
+
+  get(routes.setupGuide, (context) => context.json({ variant: "new" }));
+
+  post(routes.recordTelemetryEvent, async (context, payload) => {
+    if (
+      payload.name === "recommendation" &&
+      payload.properties.action === "selected"
+    ) {
+      rememberPluginRecommendation(
+        deps,
+        payload.properties.resource_id,
+        payload.properties.recommendation_id,
+      );
+    }
+    deps.telemetry.capture(withReportedProviderId(payload));
+    return context.json(operationComplete());
   });
 
   put(routes.keyboardSettings, (context, payload) => {
@@ -392,7 +445,7 @@ export function registerSystemRoutes(
       const message = error instanceof Error ? error.message : String(error);
       throw new ApiError(422, "invalid_config", message);
     }
-    return context.json({ ok: true });
+    return context.json(operationComplete());
   });
 
   get(routes.cliSkillsStatus, async (context, query) =>
@@ -655,7 +708,7 @@ export function registerSystemRoutes(
   );
 
   post(routes.voiceTranscription, async (context) => {
-    const formData = await context.req.formData();
+    const formData = await readMultipartFormData(context.req);
     const file = formData.get("file");
     if (!(file instanceof File)) {
       throw new ApiError(400, "invalid_request", "Audio file is required");
@@ -698,12 +751,53 @@ export function registerSystemRoutes(
     );
   });
 
+  post(routes.scheduleAppUpdate, async (context) => {
+    assertAppUpdateAllowed(context);
+    return context.json(await deps.appUpdate.schedule());
+  });
+
+  post(routes.cancelScheduledAppUpdate, async (context) => {
+    assertAppUpdateAllowed(context);
+    return context.json(await deps.appUpdate.cancelScheduled());
+  });
+
+  post(routes.setAppUpdateAuto, async (context, body) => {
+    assertAppUpdateAllowed(context);
+    return context.json(await deps.appUpdate.setAutoUpdate(body.enabled));
+  });
+
   post(routes.acknowledgeAppUpdate, async (context, body) => {
     assertAppUpdateAllowed(context);
     return context.json(
       await deps.appUpdate.acknowledgeResult({ id: body.id }),
     );
   });
+
+  get(routes.cliCommand, async (context) =>
+    context.json(await deps.cliCommand.getStatus()),
+  );
+
+  post(routes.installCliCommand, async (context) => {
+    assertCliCommandChangeAllowed(context);
+    return context.json(await deps.cliCommand.install());
+  });
+
+  post(routes.removeCliCommand, async (context) => {
+    assertCliCommandChangeAllowed(context);
+    return context.json(await deps.cliCommand.remove());
+  });
+}
+
+function assertCliCommandChangeAllowed(
+  context: Parameters<typeof getGateAuthKind>[0],
+): void {
+  if (getGateAuthKind(context) === "machine") {
+    throw new ApiError(
+      403,
+      "forbidden",
+      "Machine credentials cannot change the bb command on the bb server's computer",
+    );
+  }
 }
 
 function assertAppUpdateAllowed(

@@ -15,11 +15,37 @@ export type SyncedPreferenceAtom<Key extends UiPreferenceKey> = WritableAtom<
   void
 >;
 
+export interface LastKnownPreferenceStore<Value> {
+  read(): Value | null;
+  write(value: Value): void;
+}
+
+export interface LegacyPreferenceStore<Value> {
+  read(): Value | null;
+  clear(): void;
+}
+
 export function createSyncedPreferenceAtom<Key extends UiPreferenceKey>(
   key: Key,
+  lastKnown?: LastKnownPreferenceStore<UiPreferenceValue<Key>>,
+  legacy?: LegacyPreferenceStore<UiPreferenceValue<Key>>,
 ): SyncedPreferenceAtom<Key> {
-  const valueAtom = atom<UiPreferenceValue<Key>>(getUiPreferenceDefault(key));
-  registerSyncedUiPreference(key, { valueAtom });
+  const storedAtom = atom<UiPreferenceValue<Key>>(
+    lastKnown?.read() ?? legacy?.read() ?? getUiPreferenceDefault(key),
+  );
+  const valueAtom = lastKnown
+    ? atom(
+        (get) => get(storedAtom),
+        (_get, set, value: UiPreferenceValue<Key>) => {
+          set(storedAtom, value);
+          lastKnown.write(value);
+        },
+      )
+    : storedAtom;
+  registerSyncedUiPreference(key, {
+    valueAtom,
+    ...(legacy === undefined ? {} : { legacy }),
+  });
   return atom(
     (get) => get(valueAtom),
     (get, set, update: SetStateAction<UiPreferenceValue<Key>>) => {

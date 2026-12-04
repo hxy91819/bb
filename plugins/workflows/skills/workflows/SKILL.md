@@ -12,6 +12,9 @@ A workflow puts deterministic control flow around normal BB worker threads. The
 script can fan out work, pipeline stages, verify results, and return structured
 data. Worker threads retain normal workspace tools and permissions.
 
+The plugin is disabled on fresh installations; `bb plugin enable workflows`
+turns it on. `bb workflows` commands must run from a BB project thread.
+
 ## Start safely
 
 1. Inspect the task and repository before you choose the work list.
@@ -27,7 +30,11 @@ Check an explicit model selection with:
 ```sh
 bb provider list --environment "$BB_ENVIRONMENT_ID" --json
 bb provider models <provider-id> --environment "$BB_ENVIRONMENT_ID" --json
+bb provider models <provider-id> --environment "$BB_ENVIRONMENT_ID" --selected-model <model-id> --json
 ```
+
+A model with `reasoningDiscovery: "unknown"` lists no reasoning levels until
+its levels are discovered. The `--selected-model` form discovers them.
 
 Do not guess model identifiers or partial selection tuples.
 
@@ -38,7 +45,7 @@ Do not guess model identifiers or partial selection tuples.
 - Read references/orchestration.md when you design pipelines, barriers,
   verification, panels, loops, or other quality controls.
 - Read references/runs.md when you validate, start, inspect, stop, or resume a
-  workflow.
+  workflow, or change the plugin's run limits.
 
 ## Minimal source
 

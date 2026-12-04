@@ -8,6 +8,7 @@ import type {
 } from "@bb/server-contract";
 import { sdk } from "@/lib/sdk";
 import { registerLocalAttachmentPreview } from "@/lib/attachment-local-previews";
+import { uploadWithinPromptAttachmentLimit } from "@/lib/prompt-attachment-size";
 import {
   applyProjectCreateResult,
   applyProjectDeleteResult,
@@ -217,13 +218,88 @@ export function useUploadPromptAttachment() {
       projectId,
       file,
     }: UploadPromptAttachmentRequest): Promise<UploadedPromptAttachment> => {
-      const uploaded = await sdk.projects.attachments.upload({
-        projectId,
-        clientFile: file,
-      });
+      const uploaded = await uploadWithinPromptAttachmentLimit(file, () =>
+        sdk.projects.attachments.upload({ projectId, clientFile: file }),
+      );
       registerLocalAttachmentPreview(uploaded.path, file);
       return uploaded;
     },
     retry: false,
+  });
+}
+
+interface AddProjectSourceFolderRequest {
+  path: string;
+  projectId: string;
+  sourceId: string;
+}
+
+export function useAddProjectSourceFolder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    meta: {
+      errorMessage: "Failed to add folder.",
+    },
+    mutationFn: (request: AddProjectSourceFolderRequest) =>
+      sdk.projects.sources.experimental_folders.add(request),
+    onSuccess: (_data, variables) => {
+      invalidateProjectSourceQueries({
+        projectId: variables.projectId,
+        queryClient,
+      });
+    },
+  });
+}
+
+interface UpdateProjectSourceFolderRequest {
+  folderId: string;
+  path: string;
+  projectId: string;
+  sourceId: string;
+}
+
+export function useUpdateProjectSourceFolder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    meta: {
+      errorMessage: "Failed to change folder.",
+    },
+    mutationFn: (request: UpdateProjectSourceFolderRequest) =>
+      sdk.projects.sources.experimental_folders.update(request),
+    onSuccess: (_data, variables) => {
+      invalidateProjectSourceQueries({
+        projectId: variables.projectId,
+        queryClient,
+      });
+    },
+  });
+}
+
+interface RemoveProjectSourceFolderRequest {
+  folderId: string;
+  projectId: string;
+  sourceId: string;
+}
+
+export function useRemoveProjectSourceFolder() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    meta: {
+      errorMessage: "Failed to remove folder.",
+    },
+    mutationFn: async (
+      request: RemoveProjectSourceFolderRequest,
+    ): Promise<void> => {
+      await sdk.projects.sources.experimental_folders.remove(request);
+    },
+    onSuccess: (_data, variables) => {
+      invalidateProjectSourceQueries({
+        projectId: variables.projectId,
+        queryClient,
+      });
+    },
   });
 }

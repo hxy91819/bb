@@ -128,6 +128,33 @@ function renderPicker(ui: ReactElement) {
 }
 
 describe("EnvironmentPickerUI", () => {
+  it("prompts for an environment in both layouts when nothing is selected", () => {
+    const remoteHost = makeHost({ id: "host_remote", name: "Remote machine" });
+    renderPicker(
+      <EnvironmentPickerUI
+        value=""
+        sources={[{ ...sources[0]!, hostId: remoteHost.id }]}
+        host={host}
+        isLocal
+        machines={{
+          hosts: [host, remoteHost],
+          localDaemonHostId: host.id,
+          primaryHostId: host.id,
+        }}
+        providers={[checkoutProvider]}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Environment" });
+    expect(
+      ["full", "compact"].map(
+        (layout) =>
+          trigger.querySelector(`[data-promptbox-${layout}-label]`)
+            ?.textContent,
+      ),
+    ).toEqual(["Choose environment", "Choose environment"]);
+  });
+
   it("does not expose an ephemeral host through the single-machine fallback", () => {
     const ephemeralHost: Host = {
       ...host,
@@ -187,12 +214,9 @@ describe("EnvironmentPickerUI", () => {
       ).not.toBeNull();
       expect(trigger.textContent).not.toContain("Loading environments…");
       fireEvent.click(trigger, { button: 0 });
-      const status = screen.getByRole("status", {
-        name: "Loading environments",
-      });
       expect(
-        status.querySelectorAll("[data-environment-loading-row]"),
-      ).toHaveLength(4);
+        screen.getByRole("status", { name: "Loading environments" }),
+      ).toBeTruthy();
       expect(screen.queryByText("Not set up for this project")).toBeNull();
       expect(screen.queryByRole("option")).toBeNull();
 
@@ -281,8 +305,10 @@ describe("EnvironmentPickerUI", () => {
       screen.queryByRole("option", { name: /New branch workspace/u }),
     ).toBeNull();
     expect(
-      screen.getByRole("option", { name: /Optional sandbox/u }),
-    ).toBeTruthy();
+      screen
+        .getByRole("option", { name: /Optional sandbox/u })
+        .getAttribute("aria-disabled"),
+    ).toBe("false");
     expect(screen.getByText("Configure credentials")).toBeTruthy();
   });
   it("omits a projectless-only provider from a project picker", () => {
@@ -394,40 +420,6 @@ describe("EnvironmentPickerUI", () => {
     expect(
       screen.getByRole("option", { name: /Optional sandbox/u }),
     ).toBeTruthy();
-  });
-
-  it("shows a setup-required provider enabled with its message", () => {
-    render(
-      <EnvironmentPickerUI
-        value="provider:project-checkout"
-        sources={sources}
-        host={host}
-        isLocal
-        providers={[
-          checkoutProvider,
-          {
-            ...branchProvider,
-            availability: {
-              status: "setup-required",
-              message: "Configure credentials",
-            },
-          },
-        ]}
-        selectedProviderHostId={host.id}
-        onSelectProvider={vi.fn()}
-        modal={false}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Environment" }), {
-      button: 0,
-    });
-
-    const branchItem = screen.getByRole("option", {
-      name: /New branch workspace/u,
-    });
-    expect(branchItem.getAttribute("aria-disabled")).toBe("false");
-    expect(screen.getByText("Configure credentials")).toBeTruthy();
   });
 
   it("selects a setup-required composed provider without navigating away", () => {

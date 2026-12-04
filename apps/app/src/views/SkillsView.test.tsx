@@ -51,7 +51,7 @@ function makeSkill(overrides: Partial<SkillSummary> = {}): SkillSummary {
     id: `skill_${"a".repeat(64)}`,
     name: "code-review",
     description: "Review the current diff.",
-    provider: "claude-code",
+    providers: ["claude-code"],
     scope: "provider-user",
     pluginId: null,
     filePath: "/home/u/.claude/skills/code-review/SKILL.md",
@@ -127,7 +127,7 @@ const DEFAULT_PROVIDER_ROSTER: ReadonlyMap<string, ProviderInfo> = new Map(
   [
     makeProviderInfo({ id: "codex", displayName: "Codex" }),
     makeProviderInfo({ id: "claude-code", displayName: "Claude Code" }),
-    makeProviderInfo({ id: "acp-cursor", displayName: "Cursor" }),
+    makeProviderInfo({ id: "acp-grok", displayName: "Grok Build" }),
   ].map((provider) => [provider.id, provider]),
 );
 
@@ -274,7 +274,7 @@ function renderRegistrySkillRoute() {
 function NavigateButton({ to, label }: { to: string; label: string }) {
   const navigate = useNavigate();
   return (
-    <button type="button" onClick={() => navigate(to)}>
+    <button type="button" onClick={() => void navigate(to)}>
       {label}
     </button>
   );
@@ -284,15 +284,15 @@ describe("SkillsOverview", () => {
   it("shows skills from every provider by default with BB Official skills first", () => {
     const markup = render({
       skills: [
-        makeSkill({ name: "claude-skill", provider: "claude-code" }),
+        makeSkill({ name: "claude-skill", providers: ["claude-code"] }),
         makeSkill({
           name: "aa-user-skill",
-          provider: null,
+          providers: [],
           scope: "bb-user",
         }),
         makeSkill({
           name: "zz-official-skill",
-          provider: null,
+          providers: [],
           scope: "bb-builtin",
           manageable: false,
         }),
@@ -321,20 +321,20 @@ describe("SkillsOverview", () => {
         skills={[
           makeSkill({
             name: "official-skill",
-            provider: null,
+            providers: [],
             scope: "bb-builtin",
             manageable: false,
           }),
           makeSkill({
             name: "automations",
-            provider: null,
+            providers: [],
             scope: "plugin",
             pluginId: "automations",
             manageable: false,
           }),
           makeSkill({
             name: "user-skill",
-            provider: null,
+            providers: [],
             scope: "bb-user",
           }),
         ]}
@@ -393,17 +393,17 @@ describe("SkillsOverview", () => {
         skills={[
           makeSkill({
             name: "claude-authored",
-            provider: "claude-code",
+            providers: ["claude-code"],
             scope: "provider-user",
           }),
           makeSkill({
             name: "codex-authored",
-            provider: "codex",
+            providers: ["codex"],
             scope: "provider-project",
           }),
           makeSkill({
             name: "official-skill",
-            provider: null,
+            providers: [],
             scope: "bb-builtin",
             manageable: false,
           }),
@@ -442,13 +442,13 @@ describe("SkillsOverview", () => {
         skills={[
           makeSkill({
             name: "official-skill",
-            provider: null,
+            providers: [],
             scope: "bb-builtin",
             manageable: false,
           }),
           makeSkill({
             name: "automations",
-            provider: null,
+            providers: [],
             scope: "plugin",
             pluginId: "automations",
             manageable: false,
@@ -494,7 +494,7 @@ describe("SkillsOverview", () => {
         skills={[
           makeSkill({
             name: "official-skill",
-            provider: null,
+            providers: [],
             scope: "bb-builtin",
             manageable: false,
           }),
@@ -569,13 +569,13 @@ describe("SkillsOverview", () => {
           makeSkill({
             name: "foo-skill",
             description: null,
-            provider: "acp-foo",
+            providers: ["acp-foo"],
             scope: "provider-user",
           }),
           makeSkill({
             name: "bar-skill",
             description: null,
-            provider: "acp-bar",
+            providers: ["acp-bar"],
             scope: "provider-user",
           }),
         ]}
@@ -608,7 +608,7 @@ describe("SkillsOverview", () => {
         skills={[
           makeSkill({
             name: "codex-skill",
-            provider: "codex",
+            providers: ["codex"],
             scope: "provider-user",
           }),
         ]}
@@ -646,17 +646,28 @@ describe("SkillsOverview", () => {
     ).toBe("true");
   });
 
-  it("labels the Provider filter and prefixes its logo tooltip", async () => {
+  it("files a skill several providers read under Shared and under each of those providers", async () => {
     renderDom(
       <SkillsOverview
-        providerRoster={NO_PROVIDER_ROSTER}
+        providerRoster={DEFAULT_PROVIDER_ROSTER}
         skills={[
           makeSkill({
+            name: "shared-skill",
+            providers: ["claude-code", "codex"],
+            scope: "provider-user",
+            filePath: "/home/u/.agents/skills/shared-skill/SKILL.md",
+          }),
+          makeSkill({
+            id: `skill_${"b".repeat(64)}`,
             name: "bb-skill",
-            provider: null,
+            providers: [],
             scope: "bb-user",
           }),
-          makeSkill({ name: "claude-skill", provider: "claude-code" }),
+          makeSkill({
+            id: `skill_${"c".repeat(64)}`,
+            name: "grok-skill",
+            providers: ["acp-grok"],
+          }),
         ]}
         isLoading={false}
         hasError={false}
@@ -665,20 +676,17 @@ describe("SkillsOverview", () => {
       />,
     );
 
-    const providerTrigger = screen.getByRole("button", { name: /^Filters/ });
-    fireEvent.pointerDown(providerTrigger);
-    expect(screen.getByText("Provider")).toBeTruthy();
-    const bbFilter = screen.getByRole("menuitemcheckbox", { name: "bb" });
-    expect(bbFilter.querySelector("img")).not.toBeNull();
-    fireEvent.click(bbFilter);
-    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^Filters/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Shared" }));
+    expect(await screen.findByText("shared-skill")).toBeTruthy();
+    expect(screen.queryByText("bb-skill")).toBeNull();
+    expect(screen.queryByText("grok-skill")).toBeNull();
 
-    expect(await screen.findByText("bb-skill")).toBeTruthy();
-    expect(screen.queryByText("claude-skill")).toBeNull();
-    focusWithKeyboard(screen.getByRole("button", { name: /^Filters/ }));
-    expect((await screen.findByRole("tooltip")).textContent?.trim()).toBe(
-      "Provider: bb",
-    );
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Shared" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Codex" }));
+    expect(await screen.findByText("shared-skill")).toBeTruthy();
+    expect(screen.queryByText("bb-skill")).toBeNull();
+    expect(screen.queryByText("grok-skill")).toBeNull();
   });
 
   it("shows provider skills when the library has no bb skills", async () => {
@@ -688,7 +696,7 @@ describe("SkillsOverview", () => {
         skills={[
           makeSkill({
             name: "codex-skill",
-            provider: "codex",
+            providers: ["codex"],
             scope: "provider-user",
           }),
         ]}
@@ -714,10 +722,10 @@ describe("SkillsOverview", () => {
       makeSkill({
         id: `skill_${"b".repeat(64)}`,
         name: "bb-skill",
-        provider: null,
+        providers: [],
         scope: "bb-user",
       }),
-      makeSkill({ name: "claude-skill", provider: "claude-code" }),
+      makeSkill({ name: "claude-skill", providers: ["claude-code"] }),
     ];
     const view = renderDom(
       <SkillsOverview
@@ -752,7 +760,7 @@ describe("SkillsOverview", () => {
           makeSkill({
             id: `skill_${"c".repeat(64)}`,
             name: "new-bb-skill",
-            provider: null,
+            providers: [],
             scope: "bb-user",
           }),
         ]}
@@ -772,7 +780,7 @@ describe("SkillsOverview", () => {
       skills: [
         makeSkill({
           name: "bb-skill",
-          provider: null,
+          providers: [],
           scope: "bb-user",
           manageable: true,
         }),
@@ -792,7 +800,7 @@ describe("SkillsOverview", () => {
       renderDom(
         <SkillsOverview
           providerRoster={NO_PROVIDER_ROSTER}
-          skills={[makeSkill({ provider: null, scope: "bb-user" })]}
+          skills={[makeSkill({ providers: [], scope: "bb-user" })]}
           isLoading={false}
           hasError={false}
           onCreateSkill={() => {}}
@@ -813,20 +821,6 @@ describe("SkillsOverview", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("shows a loading skeleton", () => {
-    const markup = render({ skills: [], isLoading: true });
-    expect(markup).toContain('role="status"');
-    expect(markup).toContain("Loading skills");
-    expect(markup).not.toContain("Start from an example");
-  });
-
-  it("shows a recoverable error state with a retry", () => {
-    const markup = render({ skills: [], hasError: true, onRetry: () => {} });
-    expect(markup).toContain("load skills.");
-    expect(markup).toContain("Retry");
-    expect(markup).toContain('role="alert"');
   });
 });
 
@@ -941,11 +935,10 @@ describe("SkillsLibrary registry detail lifecycle", () => {
         focusPrompt: true,
         initialPrompt: buildRegistrySkillReferencePrompt(registrySkill),
         replaceInitialPrompt: true,
-        createDraftKind: "skill",
       });
       expect(
-        fetchMock.mock.calls.some(
-          ([input]) => requestPath(input) === "/api/v1/skills-registry/install",
+        fetchMock.mock.calls.some(([input]) =>
+          requestPath(input).startsWith("/api/v1/skills-registry/install"),
         ),
       ).toBe(false);
     },
@@ -1205,21 +1198,6 @@ describe("SkillsLibrary registry detail lifecycle", () => {
 });
 
 describe("RegistrySkillsBrowsePage", () => {
-  it("uses the shared error state and retry action", () => {
-    const onRetry = vi.fn();
-    renderRegistryBrowse({
-      skills: [],
-      hasError: true,
-      onRetry,
-    });
-
-    expect(screen.getByRole("alert").textContent).toContain(
-      "Couldn't load skills.sh.",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(onRetry).toHaveBeenCalledOnce();
-  });
-
   it("renders the authoritative page order, exposes social proof, and loads more on scroll", () => {
     const alpha = makeRegistrySkill({
       id: "owner/repo/alpha",
@@ -1464,7 +1442,7 @@ describe("RegistrySkillDetailView reference creation", () => {
         {...props}
         localSkill={makeSkill({
           name: registrySkill.skillId,
-          provider: null,
+          providers: [],
           scope: "bb-user",
           registrySkillId: registrySkill.id,
         })}
@@ -1484,7 +1462,7 @@ describe("SkillDetailDialogView", () => {
   it("presents a built-in skill as BB Official without an actions menu", async () => {
     const skill = makeSkill({
       name: "bb-cli",
-      provider: null,
+      providers: [],
       scope: "bb-builtin",
       manageable: false,
     });
@@ -1503,7 +1481,7 @@ describe("SkillDetailDialogView", () => {
     {
       skill: makeSkill({
         name: "documents",
-        provider: "codex",
+        providers: ["codex"],
         scope: "plugin",
         pluginId: "documents",
         manageable: false,
@@ -1515,7 +1493,7 @@ describe("SkillDetailDialogView", () => {
     {
       skill: makeSkill({
         name: "plugin-notes",
-        provider: null,
+        providers: [],
         scope: "plugin",
         pluginId: "skill-catalog-fixture",
         manageable: false,
@@ -1524,6 +1502,19 @@ describe("SkillDetailDialogView", () => {
         "plugin-notes is included with Skill catalog fixture (bb plugin)",
       tooltipName: "Skill catalog fixture plugin.",
       providerIcon: "bb",
+    },
+    {
+      skill: makeSkill({
+        name: "pstack:poteto",
+        providers: ["acp-grok", "claude-code"],
+        scope: "plugin",
+        pluginId: "pstack",
+        manageable: false,
+      }),
+      accessibleLabel:
+        "pstack:poteto is included with Pstack plugin, read by Claude Code, Grok Build",
+      tooltipName: "Pstack plugin, read by Claude Code, Grok Build.",
+      providerIcon: "shared",
     },
   ])("presents $skill.name as plugin-provided", async (example) => {
     renderSkillDetailDialog(example.skill);
@@ -1551,7 +1542,7 @@ describe("SkillDetailDialogView", () => {
   it("labels externally discovered provider skills as imported", async () => {
     const skill = makeSkill({
       name: "code-review",
-      provider: "claude-code",
+      providers: ["claude-code"],
       scope: "provider-user",
       manageable: true,
     });
@@ -1573,7 +1564,7 @@ describe("SkillDetailDialogView", () => {
   it("uses a hoverable copy target and delegates editing to the thread flow", () => {
     const skill = makeSkill({
       name: "bb-skill",
-      provider: null,
+      providers: [],
       scope: "bb-user",
       manageable: true,
       filePath: "/home/u/.bb/skills/bb-skill/SKILL.md",

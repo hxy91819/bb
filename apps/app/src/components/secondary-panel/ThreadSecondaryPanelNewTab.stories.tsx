@@ -5,7 +5,7 @@ import { makeHost } from "@bb/test-helpers/domain-fixtures";
 import type {
   ThreadStoragePathListResponse,
   WorkspacePathEntry,
-  WorkspacePathListResponse,
+  WorkspaceSearchPathListResponse,
 } from "@bb/server-contract";
 import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 import { WithDesktopBrowser } from "../../../.ladle/story-desktop";
@@ -14,8 +14,10 @@ import {
   environmentPathsQueryKey,
   threadStoragePathsQueryKey,
 } from "@/hooks/queries/query-keys";
-import { ThreadSecondaryPanel } from "./ThreadSecondaryPanel";
-import type { SecondaryPanelRenderableTab } from "./ThreadSecondaryPanel";
+import {
+  ThreadSecondaryPanel,
+  type SecondaryPanelRenderableTab,
+} from "./ThreadSecondaryPanel";
 import { NewTabPage } from "./NewTabPage";
 import type { FileSearchSelection } from "./useThreadFileTabs";
 import { Icon } from "@bb/shared-ui/icon";
@@ -31,7 +33,7 @@ import {
 import {
   getFileNameFromPath,
   resolveRightPanelFileIconName,
-} from "./rightPanelFileVisuals";
+} from "@bb/shared-ui/right-panel-file-visuals";
 import {
   resolveTerminalHost,
   TerminalHostSelector,
@@ -50,6 +52,7 @@ const MULTIPLE_HOSTS_THREAD_ID = "thr_new_tab_multiple_hosts_story";
 const RECENTS_THREAD_ID = "thr_new_tab_recents_story";
 const LONG_RECENTS_THREAD_ID = "thr_new_tab_long_recents_story";
 const SEARCH_THREAD_ID = "thr_new_tab_search_story";
+const ACTION_SEARCH_THREAD_ID = "thr_new_tab_action_search_story";
 const STORY_TERMINAL_ID = "term_new_tab_story";
 
 const MAC_STUDIO = makeHost({
@@ -316,9 +319,9 @@ function PanelStage({ children, presentation = "card" }: PanelStageProps) {
 
 function makeWorkspacePathResponse(
   paths: readonly WorkspacePathEntry[],
-): WorkspacePathListResponse {
+): WorkspaceSearchPathListResponse {
   return {
-    paths: [...paths],
+    paths: paths.map((path) => ({ ...path, folderPath: null })),
     truncated: false,
   };
 }
@@ -379,6 +382,7 @@ function useStoryQueryClient({
         STORY_SOURCE_LIMIT,
         true,
         false,
+        "main",
       ),
       makeWorkspacePathResponse(workspacePaths),
     );
@@ -485,7 +489,6 @@ function NewTabPanelStory({
           startTerminalTrailing={
             terminalHosts === undefined ? undefined : (
               <TerminalHostSelector
-                disabled={false}
                 hosts={terminalHosts}
                 isLoading={false}
                 onChange={setPreferredTerminalHostId}
@@ -559,13 +562,9 @@ function NewTabPanelStory({
     <PanelStage presentation={presentation}>
       <ThreadSecondaryPanel
         activeTab={activeTab}
-        canUseGitUi
-        requestedMergeBaseBranch="main"
-        environmentId={ENVIRONMENT_ID}
         tabs={[panelTab]}
         fixedTabs={[]}
         isOpen
-        metadataContent={null}
         onCollapse={noop}
         onClose={noop}
         onTabReorder={noop}
@@ -678,6 +677,20 @@ export function NewTab() {
           <NewTabPanelStory
             currentThreadId={SEARCH_THREAD_ID}
             initialQuery="review"
+            projectId={PROJECT_ID}
+            recentItems={RECENT_ROW_ITEMS}
+            showOpenBrowser
+            threadStoragePaths={THREAD_STORAGE_PATH_RESULTS}
+            workspacePaths={WORKSPACE_PATH_RESULTS}
+          />
+        </StoryRow>
+        <StoryRow
+          label="action search"
+          hint="matching actions lead the results; Enter opens the first one"
+        >
+          <NewTabPanelStory
+            currentThreadId={ACTION_SEARCH_THREAD_ID}
+            initialQuery="start"
             projectId={PROJECT_ID}
             recentItems={RECENT_ROW_ITEMS}
             showOpenBrowser

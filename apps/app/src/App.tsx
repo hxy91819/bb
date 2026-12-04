@@ -1,6 +1,13 @@
+import { appQueryClient } from "./lib/app-query-client";
+import { preloadCoreContributionParts } from "./lib/core-contribution-parts";
+import { environmentProvidersQueryOptions } from "./hooks/queries/environment-provider-queries";
+import { machineProvidersQueryOptions } from "./hooks/queries/machine-provider-queries";
+import { PluginUpdateJobsHost } from "./components/plugin/PluginUpdateJobsHost";
 import { LazyThreadDetailView } from "./views/thread-detail/LazyThreadDetailView";
+import { LazyRootComposeView } from "./views/LazyRootComposeView";
 import { useRouteState } from "./hooks/useRouteState";
 import { lazy, Suspense, useEffect } from "react";
+import { parseMessageLink } from "@bb/client-core";
 import {
   matchPath,
   Navigate,
@@ -15,7 +22,7 @@ import { QuickCreateProjectProvider } from "./hooks/useQuickCreateProject";
 import { RouteNavigationProvider } from "./components/ui/app-route-anchor";
 import { RouteNavigationIndicator } from "./components/ui/route-navigation-indicator";
 import { AppNavigationUrlHost } from "./lib/url-open-routing";
-import { NativeShellReporter } from "./lib/native-shell";
+import { NativeShellNavigator, NativeShellReporter } from "./lib/native-shell";
 import { UiPreferencesSync } from "@/lib/ui-preferences/UiPreferencesSync";
 import { AppFileExternalNavigationHost } from "./components/plugin/AppFileExternalNavigationHost";
 import { pluginDetailKeyFromRoute } from "./components/plugin/plugin-detail-key";
@@ -23,7 +30,8 @@ import { useAppTheme } from "./hooks/useAppTheme";
 import { useFaviconColorSync } from "./lib/favicon-color-preference";
 import { useDesktopThemeSync } from "./hooks/useDesktopThemeSync";
 import { usePluginFrontendBoot } from "./hooks/usePluginFrontendBoot";
-import { markRouteContentPainted } from "./lib/route-content-paint";
+import { useCodeRendererPreloads } from "./hooks/useCodeRendererPreloads";
+import { ScreenPaintSignal } from "./components/ScreenPaintSignal";
 import { useRememberPluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { useWebSocket } from "./hooks/useWebSocket";
 import {
@@ -58,22 +66,25 @@ import {
   TOOLS_REGISTRY_SKILL_DETAIL_ROUTE_PATH,
   TOOLS_REGISTRY_SKILLS_ROUTE_PATH,
   TOOLS_ROUTE_PATH,
+  APP_ROOT_ROUTE_PATH,
   TOOLS_SKILL_DETAIL_ROUTE_PATH,
   TOOLS_SKILLS_ROUTE_PATH,
   getAutomationDetailRoutePath,
   getAutomationEditRoutePath,
   getAutomationsRoutePath,
-  getPluginConfigurationRoutePath,
-  getSettingsRoutePath,
-  getSettingsProjectRoutePath,
 } from "./lib/route-paths";
 import { AppCommandProvider } from "./components/commands/AppCommandProvider";
 import { WindowFindHost } from "./components/layout/WindowFindHost";
 import { DesktopZoomIndicator } from "./components/layout/DesktopZoomIndicator";
 import { ProviderCliInstallLogDialogHost } from "./components/provider-cli/provider-cli-install";
 import { ServerMoveOverlay } from "./components/machines/ServerMoveOverlay";
+import { OnboardingGate } from "./components/onboarding/OnboardingGate";
 import { AppUpdateHost } from "./components/app-update/AppUpdateHost";
+import { PluginInstallJobsHost } from "./components/plugin/PluginInstallJobsHost";
 import { RouteLoadingSkeleton } from "./components/ui/route-loading-skeleton";
+import { ThreadTimelineLoadingSkeleton } from "./components/thread/timeline/ThreadTimelineLoadingSkeleton";
+import { trackCriticalLoad } from "./lib/split-prefetch";
+import { getSettingsTargetPath } from "@/components/settings/settings-sections";
 
 const SettingsView = lazy(() =>
   import("./views/SettingsView").then((m) => ({
@@ -100,7 +111,9 @@ const MachineSettingsView = lazy(() =>
     default: m.MachineSettingsView,
   })),
 );
-const splitWorkspaceRouteModule = import("./views/SplitWorkspaceRoute");
+const splitWorkspaceRouteModule = trackCriticalLoad(
+  import("./views/SplitWorkspaceRoute"),
+);
 splitWorkspaceRouteModule.catch(() => {});
 const SplitWorkspaceRoute = lazy(() => splitWorkspaceRouteModule);
 
@@ -120,8 +133,8 @@ function LegacyProjectSettingsRedirect() {
     <NavigatePreservingLocation
       pathname={
         projectId
-          ? getSettingsProjectRoutePath(projectId)
-          : getSettingsRoutePath("projects")
+          ? getSettingsTargetPath({ projectId: projectId })
+          : getSettingsTargetPath({ section: "projects" })
       }
     />
   );
@@ -230,6 +243,9 @@ export function HashNavigationScroll() {
   const location = useLocation();
 
   useEffect(() => {
+    if (parseMessageLink(`${location.pathname}${location.hash}`) !== null) {
+      return;
+    }
     const targetId = hashTargetId(location.hash);
     if (targetId === null) return;
 
@@ -262,16 +278,25 @@ export function HashNavigationScroll() {
     observer.observe(document.body, { childList: true, subtree: true });
     timeoutId = window.setTimeout(stopWaiting, HASH_NAVIGATION_WAIT_MS);
     return stopWaiting;
-  }, [location.hash, location.key]);
+  }, [location.hash, location.key, location.pathname]);
 
   return null;
 }
 
 export function AppRoutes() {
   const { isThreadView } = useRouteState();
+  const isRootComposeView = useLocation().pathname === APP_ROOT_ROUTE_PATH;
   useEffect(() => {
-    if (isThreadView) void LazyThreadDetailView.preload();
+    if (!isThreadView) return;
+    void trackCriticalLoad(LazyThreadDetailView.preload());
+    preloadCoreContributionParts();
   }, [isThreadView]);
+  useEffect(() => {
+    if (!isRootComposeView) return;
+    void appQueryClient.prefetchQuery(environmentProvidersQueryOptions({}));
+    void appQueryClient.prefetchQuery(machineProvidersQueryOptions());
+    void trackCriticalLoad(LazyRootComposeView.preload());
+  }, [isRootComposeView]);
   return (
     <AppLayout>
       <Suspense fallback={null}>
@@ -280,9 +305,7 @@ export function AppRoutes() {
             path="/settings/usage"
             element={
               <Navigate
-                to={getPluginConfigurationRoutePath({
-                  pluginId: "bb--provider-usage",
-                })}
+                to={getSettingsTargetPath({ pluginId: "bb--provider-usage" })}
                 replace
               />
             }
@@ -311,11 +334,21 @@ export function AppRoutes() {
           />
           <Route
             path={PROJECT_ARCHIVED_ROUTE_PATH}
-            element={<Navigate to={getSettingsRoutePath("archived")} replace />}
+            element={
+              <Navigate
+                to={getSettingsTargetPath({ section: "archived" })}
+                replace
+              />
+            }
           />
           <Route
             path={PROJECTLESS_ARCHIVED_ROUTE_PATH}
-            element={<Navigate to={getSettingsRoutePath("archived")} replace />}
+            element={
+              <Navigate
+                to={getSettingsTargetPath({ section: "archived" })}
+                replace
+              />
+            }
           />
           <Route
             path={LEGACY_TOOLS_AUTOMATIONS_ROUTE_PATH}
@@ -400,24 +433,24 @@ export function AppRoutes() {
             path="*"
             element={
               <Suspense
-                fallback={<RouteLoadingSkeleton isBoundedPane={false} />}
+                fallback={
+                  <RouteLoadingSkeleton
+                    isBoundedPane={false}
+                    variant={isRootComposeView ? "root-compose" : "default"}
+                  >
+                    {isThreadView ? <ThreadTimelineLoadingSkeleton /> : null}
+                  </RouteLoadingSkeleton>
+                }
               >
                 <SplitWorkspaceRoute />
               </Suspense>
             }
           />
         </Routes>
-        <RouteContentPaintSignal />
+        <ScreenPaintSignal />
       </Suspense>
     </AppLayout>
   );
-}
-
-function RouteContentPaintSignal() {
-  useEffect(() => {
-    markRouteContentPainted();
-  }, []);
-  return null;
 }
 
 function PluginsRoute() {
@@ -440,6 +473,7 @@ export function App() {
   useAppTheme();
   useFaviconColorSync();
   usePluginFrontendBoot();
+  useCodeRendererPreloads();
   useRememberPluginNavPanelChrome();
 
   return (
@@ -451,19 +485,29 @@ export function App() {
             <AppFileExternalNavigationHost>
               <HashNavigationScroll />
               <NativeShellReporter />
+              <NativeShellNavigator />
               <UiPreferencesSync />
               <Routes>
                 <Route
                   path={AUTH_CALLBACK_ROUTE_PATH}
                   element={<AuthCallbackView />}
                 />
-                <Route path="*" element={<AppRoutes />} />
+                <Route
+                  path="*"
+                  element={
+                    <OnboardingGate>
+                      <AppRoutes />
+                    </OnboardingGate>
+                  }
+                />
               </Routes>
               <WindowFindHost />
               <DesktopZoomIndicator />
               <ProviderCliInstallLogDialogHost />
               <ServerMoveOverlay />
               <AppUpdateHost />
+              <PluginInstallJobsHost />
+              <PluginUpdateJobsHost />
             </AppFileExternalNavigationHost>
           </AppNavigationUrlHost>
         </RouteNavigationProvider>

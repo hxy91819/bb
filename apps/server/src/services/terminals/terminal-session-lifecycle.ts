@@ -5,6 +5,7 @@ import {
   createTerminalSession,
   getSessionById,
   getTerminalSession,
+  countTerminalSessions,
   listTerminalSessions,
   updateTerminalSession,
   updateTerminalSessions,
@@ -53,6 +54,8 @@ import {
   type PendingRpcKey,
   PendingRpcRegistry,
 } from "./pending-rpc-registry.js";
+import { TerminalOutputFlowControl } from "./terminal-output-flow-control.js";
+import { sliceUtf16Head } from "@bb/text-utils";
 
 const DEFAULT_TERMINAL_OPEN_TIMEOUT_MS = 10_000;
 const DEFAULT_TERMINAL_CLOSE_TIMEOUT_MS = 5_000;
@@ -160,6 +163,7 @@ interface ResolvedTerminalLaunchTarget {
 }
 
 interface AttachBrowserTerminalArgs {
+  outputAcks: boolean;
   socket: TerminalClientSocket;
   sinceSeq: number;
   terminalId: string;
@@ -275,6 +279,7 @@ interface GetTerminalArgs {
 
 interface TerminalCreatePayload {
   cols: number;
+  id?: string;
   rows: number;
   start?: NonNullable<CreateTerminalRequest["start"]>;
   title?: string;
@@ -371,7 +376,7 @@ function titleFromCommand(command: string): string {
   if (normalized.length <= 80) {
     return normalized;
   }
-  return `${normalized.slice(0, 77)}...`;
+  return `${sliceUtf16Head(normalized, 77)}...`;
 }
 
 function initialTitleForTerminal(
@@ -553,8 +558,18 @@ export class TerminalSessionLifecycle {
   >;
   private readonly catchingUpTerminalIds = new Set<string>();
   private readonly forwardedNextSeqByTerminalId = new Map<string, number>();
+  private readonly outputAckSocketVisibility = new WeakMap<
+    TerminalClientSocket,
+    boolean
+  >();
+  private readonly outputFlow: TerminalOutputFlowControl;
 
   constructor(private readonly options: TerminalSessionLifecycleOptions) {
+    this.outputFlow = new TerminalOutputFlowControl({
+      sendDaemonMessage: (daemonSessionId, message) => {
+        this.options.hub.sendDaemonSessionMessage(daemonSessionId, message);
+      },
+    });
     const attachTimeoutMs =
       options.attachTimeoutMs ?? DEFAULT_TERMINAL_OPEN_TIMEOUT_MS;
     const closeTimeoutMs =
@@ -674,7 +689,14 @@ export class TerminalSessionLifecycle {
   }
 
   async createTerminal(args: CreateTerminalArgs): Promise<TerminalSession> {
-    const { target } = args.payload;
+    const { id, target } = args.payload;
+    if (id !== undefined && getTerminalById(this.options.db, id)) {
+      throw new ApiError(
+        409,
+        "terminal_id_conflict",
+        `Terminal session ${id} already exists`,
+      );
+    }
     const existingSessionCount = this.countExistingSessionsForTarget(target);
     const launchTarget =
       target.kind === "thread"
@@ -692,30 +714,24 @@ export class TerminalSessionLifecycle {
     switch (target.kind) {
       case "thread": {
         const thread = requirePublicThread(this.options.db, target.threadId);
-        return listTerminalSessions(this.options.db, {
+        return countTerminalSessions(this.options.db, {
           scope: { kind: "thread", threadId: thread.id },
           visible: false,
-        }).length;
+        });
       }
       case "environment":
-        return listTerminalSessions(this.options.db, {
+        return countTerminalSessions(this.options.db, {
           scope: {
             environmentId: target.environmentId,
             kind: "threadless-environment",
           },
           visible: false,
-        }).length;
+        });
       case "host_path":
-        return listTerminalSessions(this.options.db, {
-          scope: { kind: "all" },
+        return countTerminalSessions(this.options.db, {
+          scope: { kind: "host-path", hostId: target.hostId, cwd: target.cwd },
           visible: true,
-        }).filter(
-          (session) =>
-            session.threadId === null &&
-            session.environmentId === null &&
-            session.hostId === target.hostId &&
-            (target.cwd === null || session.initialCwd === target.cwd),
-        ).length;
+        });
     }
   }
 
@@ -745,6 +761,7 @@ export class TerminalSessionLifecycle {
       daemonSessionId: daemonSession.id,
       environmentId: launchTarget.environmentId,
       hostId: launchTarget.hostId,
+      id: args.payload.id,
       initialCwd: launchTarget.initialCwd,
       rows: args.payload.rows,
       status: "starting",
@@ -859,6 +876,13 @@ export class TerminalSessionLifecycle {
       },
     });
     if (!runningSession) {
+      const finished = getTerminalById(this.options.db, startingSession.id);
+      if (
+        finished?.status === "exited" &&
+        finished.closeReason === "process-exit"
+      ) {
+        return toTerminalSession(finished);
+      }
       this.closeStaleOpenedTerminal({
         daemonSessionId: daemonSession.id,
         terminalId: startingSession.id,
@@ -1440,6 +1464,9 @@ export class TerminalSessionLifecycle {
   }
 
   attachBrowserTerminal(args: AttachBrowserTerminalArgs): void {
+    if (args.outputAcks) {
+      this.outputAckSocketVisibility.set(args.socket, true);
+    }
     const current = this.getBrowserTerminalSession({
       ...args,
       reportMissing: false,
@@ -1484,6 +1511,7 @@ export class TerminalSessionLifecycle {
     }
 
     this.options.hub.claimTerminalResizeOwnership(current.id, args.socket);
+    this.outputFlow.subscribe(current.id, args.socket, current.daemonSessionId);
     const requestId = randomUUID();
     const pendingAttach: PendingTerminalAttachKey = {
       daemonSessionId: current.daemonSessionId,
@@ -1524,6 +1552,8 @@ export class TerminalSessionLifecycle {
     socket: TerminalClientSocket;
   }): void {
     this.options.hub.registerTerminalClient(args.session.id, args.socket);
+    this.outputFlow.subscribe(args.session.id, args.socket, null);
+    this.setOutputFlowClientState(args.session.id, args.socket, args.sinceSeq);
     this.forwardedNextSeqByTerminalId.set(
       args.session.id,
       Math.max(
@@ -1541,6 +1571,10 @@ export class TerminalSessionLifecycle {
 
   detachBrowserTerminal(args: DetachBrowserTerminalArgs): void {
     this.options.hub.unregisterTerminalClient(args.terminalId, args.socket);
+    this.outputFlow.removeClient(args.terminalId, args.socket);
+    if (!this.options.hub.hasTerminalClients(args.terminalId)) {
+      this.forwardedNextSeqByTerminalId.delete(args.terminalId);
+    }
     this.pendingAttaches.failAllMatching(
       (pending) =>
         pending.terminalId === args.terminalId &&
@@ -1561,6 +1595,23 @@ export class TerminalSessionLifecycle {
         return;
       case "resize":
         this.resizeBrowserTerminal(args);
+        return;
+      case "ack":
+        this.outputFlow.acknowledge(
+          args.terminalId,
+          args.socket,
+          args.message.nextSeq,
+        );
+        return;
+      case "visibility":
+        if (this.outputAckSocketVisibility.has(args.socket)) {
+          this.outputAckSocketVisibility.set(args.socket, args.message.visible);
+        }
+        this.outputFlow.setVisible(
+          args.terminalId,
+          args.socket,
+          args.message.visible,
+        );
         return;
     }
   }
@@ -1620,6 +1671,7 @@ export class TerminalSessionLifecycle {
         });
         if (exited) {
           this.forwardedNextSeqByTerminalId.delete(exited.id);
+          this.outputFlow.forgetTerminal(exited.id);
           this.pendingCloses.settle(
             terminalRpcKey(args.sessionId, exited.id, exited.id),
             exited,
@@ -1643,6 +1695,14 @@ export class TerminalSessionLifecycle {
         }
         return;
       case "terminal.output": {
+        this.outputFlow.recordOutput(
+          args.message.terminalId,
+          args.sessionId,
+          args.message.chunk.seq,
+        );
+        if (!this.options.hub.hasTerminalClients(args.message.terminalId)) {
+          return;
+        }
         const current = getTerminalById(
           this.options.db,
           args.message.terminalId,
@@ -1766,6 +1826,7 @@ export class TerminalSessionLifecycle {
     args: NotifyExitedTerminalSessionArgs,
   ): void {
     this.forwardedNextSeqByTerminalId.delete(args.session.id);
+    this.outputFlow.forgetTerminal(args.session.id);
     this.notifyTerminalSessionChanged(args.session);
     this.options.hub.sendTerminalClientMessage(args.session.id, {
       type: "exited",
@@ -2036,6 +2097,7 @@ export class TerminalSessionLifecycle {
     ) {
       return;
     }
+    this.outputFlow.bindDaemonSession(args.terminalId, args.daemonSessionId);
     const requestId = randomUUID();
     const pending: PendingTerminalRpcKey = {
       daemonSessionId: args.daemonSessionId,
@@ -2094,6 +2156,7 @@ export class TerminalSessionLifecycle {
   ): void {
     const current = getTerminalById(this.options.db, pending.terminalId);
     if (!current) {
+      this.outputFlow.removeClient(pending.terminalId, pending.socket);
       this.options.hub.unregisterTerminalClient(
         pending.terminalId,
         pending.socket,
@@ -2107,6 +2170,7 @@ export class TerminalSessionLifecycle {
     }
 
     this.options.hub.registerTerminalClient(current.id, pending.socket);
+    this.setOutputFlowClientState(current.id, pending.socket, message.nextSeq);
     this.forwardedNextSeqByTerminalId.set(
       current.id,
       Math.max(
@@ -2126,6 +2190,19 @@ export class TerminalSessionLifecycle {
         chunk: toTerminalOutputChunk(chunk),
       });
     }
+  }
+
+  private setOutputFlowClientState(
+    terminalId: string,
+    socket: TerminalClientSocket,
+    nextSeq: number,
+  ): void {
+    const visible = this.outputAckSocketVisibility.get(socket);
+    this.outputFlow.setClientState(terminalId, socket, {
+      acknowledgesOutput: visible !== undefined,
+      nextSeq,
+      visible: visible ?? false,
+    });
   }
 
   private rejectPendingOpenForTerminal(
@@ -2164,6 +2241,7 @@ export class TerminalSessionLifecycle {
     if (error === TERMINAL_ATTACH_CANCELLED) {
       return;
     }
+    this.outputFlow.removeClient(pending.terminalId, pending.socket);
     this.options.hub.unregisterTerminalClient(
       pending.terminalId,
       pending.socket,

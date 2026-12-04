@@ -27,6 +27,11 @@
  * - FAKE_ACP_INITIAL_FAST    → set the initial Fast mode value
  * - FAKE_ACP_UNMAPPED_REASONING_CONFIG=1
  *                            → advertise unmapped thought_level values
+ * - FAKE_ACP_SESSION_OPTIONS=1
+ *                            → advertise an "approach" select and a "web"
+ *                              boolean; "web" answers its setter with null
+ * - FAKE_ACP_SESSION_OPTION_REJECTED_VALUE
+ *                            → fail the "approach" setter for this value
  * - FAKE_ACP_ACCEPT_NATIVE_REASONING=1
  *                            → accept reasoning_effort config updates without
  *                              advertising a thought_level config option
@@ -36,22 +41,32 @@
  *                            → fail session/set_config_option for one model
  * - FAKE_ACP_SET_CONFIG_FAST_ERROR=1
  *                            → fail session/set_config_option for Fast values
- * - FAKE_ACP_CURSOR_PARAMETERIZED_MODELS=1
- *                            → mirror Cursor compatibility-vs-parameterized
- *                              model/config-option responses
+ * - FAKE_ACP_EMPTY_MODEL_RESULT=1
+ *                            → answer model setters with an empty result
+ * - FAKE_ACP_GROK_MODELS=1    → mirror Grok Build's model, reasoning_effort
+ *                              and fast config options, with every model's
+ *                              reasoning ladder in session/new `models._meta`
  * - FAKE_ACP_REQUEST_LOG     → append each client request as JSON
  * - FAKE_ACP_MODEL_COUNT=<n> → pad the catalog to n reasoning-capable models
  *                              (exercises large-catalog reasoning discovery)
  * - FAKE_ACP_AUTH_METHODS    → comma-separated auth method ids to advertise;
  *                              session creation requires authenticate first
+ * - FAKE_ACP_TERMINAL_AUTH_ARGS
+ *                            → also advertise a terminal auth method with
+ *                              these space-separated args, only to a client
+ *                              that enabled terminal authentication
  * - FAKE_ACP_AUTH_OPTIONAL=1 → advertise the auth methods but never require
- *                              authenticate (a signed-in agent, as Cursor is)
+ *                              authenticate (a signed-in agent, as Grok Build is)
  * - FAKE_ACP_SESSION_NEW_ERROR
  *                            → reject session/new with this message (-32603)
  * - FAKE_ACP_EXIT_ON_SESSION_NEW=<code>
  *                            → exit with this code when session/new arrives
  * - FAKE_ACP_SESSION_NEW_DELAY_MS=<ms>
  *                            → answer session/new only after this delay
+ * - FAKE_ACP_LATE_MODEL      → add this model this long after session/new
+ *   FAKE_ACP_LATE_MODEL_DELAY_MS=<ms>
+ *                              and announce it with config_option_update, the
+ *                              way OpenCode publishes plugin-loaded providers
  * - FAKE_ACP_UPDATES_WITH_SESSION_RESPONSE=1
  *                            → write a usage_update and a message chunk for
  *                              the new session (plus one for a stale session
@@ -59,24 +74,105 @@
  *                              session/fork responses
  * - FAKE_ACP_IGNORE_CANCEL=1 → never answer a prompt after session/cancel
  * - FAKE_ACP_READY_FILE      → written once the agent process is up
+ * - FAKE_ACP_LINGERING_DESCENDANT_HOLD
+ *                            → spawn a descendant that ignores SIGTERM, so
+ *                              process-tree cleanup outlasts the agent's exit,
+ *                              and run this source in it (a test lifeline)
  * - FAKE_ACP_WRITE_PATH      → target path for the "write-file" prompt
  * - FAKE_ACP_LAUNCH_LOG      → append one line per process launch (used to
  *                              count model-discovery spawns in cache/TTL tests)
  * - FAKE_ACP_PROMPT_LOG      → append one JSON-encoded prompt text per request
  * - FAKE_ACP_PROMPT_ERROR=1  → reject every session/prompt request
+ * - FAKE_ACP_LOST_SESSION_ERROR
+ *                            → JSON-RPC error object; the first launched
+ *                              process rejects every session/prompt with it,
+ *                              as an agent that lost its session does
+ * - FAKE_ACP_LOST_SESSION_FILE
+ *                            → marker that limits the lost session to the
+ *                              first launch
  * - FAKE_ACP_GROK_CONTEXT=1  → advertise Grok model _meta.totalContextTokens
  *                              and prompt-result _meta.usage
  * - FAKE_ACP_COMPACT_STOP_REASON
  *                            → stop reason returned for /compact
+ * - FAKE_ACP_COMPACT_UPDATE_STATUS
+ *                            → during /compact, send compaction_update
+ *                              in_progress, then this status
+ * - FAKE_ACP_COMPACT_UPDATE_ERROR
+ *                            → error text for that terminal update
+ * - FAKE_ACP_COMPACT_EXTENSION=1
+ *                            → after answering /compact, report it with
+ *                              Devin's _cognition.ai/compaction started and
+ *                              completed notifications
+ * - FAKE_ACP_RESUME_SESSION=1
+ *                            → advertise and serve session/resume
+ * - FAKE_ACP_ADDITIONAL_DIRECTORIES=1
+ *                            → advertise sessionCapabilities.additionalDirectories
+ * - FAKE_ACP_SYSTEM_PROMPT=1
+ *                            → advertise sessionCapabilities.systemPrompt
+ * - FAKE_ACP_AGENT_META=<json>
+ *                            → advertise this object as agentCapabilities._meta
+ * - FAKE_ACP_SESSION_BUSY_PROMPTS=<n>
+ *                            → reject the first n prompts as session_busy
+ *                              (omp's typed -32003 rejection)
+ * - FAKE_ACP_DELETE_SESSION=1
+ *                            → advertise and serve session/delete
+ * - FAKE_ACP_MODEL_LIST_CWD_LOG
+ *                            → write the `--list-models` working directory
+ * - FAKE_ACP_SESSION_DELETE_LOG
+ *                            → append the id passed to `session delete <id>`
+ *
+ * Prompt texts that script agent-initiated work after the turn has ended:
+ * - "then-unprompted-stream"     → message chunks and a finished tool call
+ * - "then-unprompted-permission" → a permission request, then its outcome
+ * - "then-unprompted-ask-form"   → a form question after the turn ended
+ * - "then-unprompted-open-tool"  → a tool call that stays in progress
+ * - "then-unprompted-compaction" → a compaction_update in_progress, then
+ *                                  completed
+ * - "then-unprompted-finished-compaction"
+ *                                → a completed update followed by stale progress
+ * - "then-extension-compaction:<status>"
+ *                                → Devin's _cognition.ai/compaction started,
+ *                                  then <status>
+ * - "hang-with-open-command"     → start a command, then hang until cancelled
+ *                                  without ever closing it
+ * - "stop-reason:<reason>"       → end the turn with that stop reason
+ * - "advertise-commands"         → advertise two slash commands, twice
+ * - "ask-grok-question"          → ask two questions with Grok Build's
+ *                                  `_x.ai/ask_user_question` request
+ * - "ask-form"                   → ask a two-field form question
+ * - "ask-form-too-large"         → ask a form with more fields than bb shows
+ * - "request-edit-permission:<path>"
+ *                                → ask permission to edit one file
+ * - "request-permission-reject-only"
+ *                                → ask permission offering only reject options
  */
 
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { appendFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 
 const failLoad = process.env.FAKE_ACP_FAIL_LOAD === "1";
 const loadSession = process.env.FAKE_ACP_LOAD_SESSION === "1" || failLoad;
 const forkSession = process.env.FAKE_ACP_FORK_SESSION === "1";
+const closeSession = process.env.FAKE_ACP_CLOSE_SESSION === "1";
+const deleteSession = process.env.FAKE_ACP_DELETE_SESSION === "1";
+const systemPromptCapability = process.env.FAKE_ACP_SYSTEM_PROMPT === "1";
+const agentMeta = process.env.FAKE_ACP_AGENT_META
+  ? JSON.parse(process.env.FAKE_ACP_AGENT_META)
+  : undefined;
+const mcpHttpCapability = process.env.FAKE_ACP_MCP_HTTP === "1";
+const additionalDirectories =
+  process.env.FAKE_ACP_ADDITIONAL_DIRECTORIES === "1";
 const forkReuseSourceId = process.env.FAKE_ACP_FORK_REUSE_SOURCE_ID === "1";
+const forkIdOnly = process.env.FAKE_ACP_FORK_ID_ONLY === "1";
+const resumeIdOnly = process.env.FAKE_ACP_RESUME_ID_ONLY === "1";
+let forkSerial = 0;
 const usageOnLoad = process.env.FAKE_ACP_USAGE_ON_LOAD === "1";
 const usageSessionId = process.env.FAKE_ACP_USAGE_SESSION_ID;
 const modelConfig = process.env.FAKE_ACP_MODEL_CONFIG === "1";
@@ -87,19 +183,35 @@ const unmappedReasoningConfig =
   process.env.FAKE_ACP_UNMAPPED_REASONING_CONFIG === "1";
 const acceptNativeReasoning =
   process.env.FAKE_ACP_ACCEPT_NATIVE_REASONING === "1";
+const sessionOptionsConfig = process.env.FAKE_ACP_SESSION_OPTIONS === "1";
+const sessionOptionRejectedValue =
+  process.env.FAKE_ACP_SESSION_OPTION_REJECTED_VALUE;
+let selectedApproach = "build";
+let webSearchEnabled = false;
 const setConfigModelError = process.env.FAKE_ACP_SET_CONFIG_MODEL_ERROR === "1";
 const setConfigModelErrorValue =
   process.env.FAKE_ACP_SET_CONFIG_MODEL_ERROR_VALUE;
 const setConfigFastError = process.env.FAKE_ACP_SET_CONFIG_FAST_ERROR === "1";
-const cursorParameterizedModels =
-  process.env.FAKE_ACP_CURSOR_PARAMETERIZED_MODELS === "1";
+const emptyModelResult = process.env.FAKE_ACP_EMPTY_MODEL_RESULT === "1";
+const modelConfigReply = process.env.FAKE_ACP_MODEL_CONFIG_REPLY;
+const grokModels = process.env.FAKE_ACP_GROK_MODELS === "1";
 const requestLog = process.env.FAKE_ACP_REQUEST_LOG;
+
+function logPermissionResult(outcome) {
+  if (requestLog) {
+    appendFileSync(
+      requestLog,
+      `${JSON.stringify({ permissionResult: outcome })}\n`,
+    );
+  }
+}
 const hangInitialize = process.env.FAKE_ACP_HANG_INITIALIZE === "1";
 const authMethods = (process.env.FAKE_ACP_AUTH_METHODS ?? "")
   .split(",")
   .map((method) => method.trim())
   .filter(Boolean);
 const authOptional = process.env.FAKE_ACP_AUTH_OPTIONAL === "1";
+const terminalAuthArgs = process.env.FAKE_ACP_TERMINAL_AUTH_ARGS;
 const sessionNewError = process.env.FAKE_ACP_SESSION_NEW_ERROR;
 const exitOnSessionNew = process.env.FAKE_ACP_EXIT_ON_SESSION_NEW;
 const sessionNewDelayMs = Number(
@@ -107,16 +219,65 @@ const sessionNewDelayMs = Number(
 );
 const updatesWithSessionResponse =
   process.env.FAKE_ACP_UPDATES_WITH_SESSION_RESPONSE === "1";
+const lateModel = process.env.FAKE_ACP_LATE_MODEL;
+const lateModelDelayMs = Number(
+  process.env.FAKE_ACP_LATE_MODEL_DELAY_MS ?? "0",
+);
 const ignoreCancel = process.env.FAKE_ACP_IGNORE_CANCEL === "1";
+const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1";
+let sessionBusyPromptsLeft = Number(
+  process.env.FAKE_ACP_SESSION_BUSY_PROMPTS ?? "0",
+);
+const UNPROMPTED_DELAY_MS = 150;
 // `--list-models` is the agent's own model-list mode: the bridge derives its
 // list command from the launch spec's agent binary plus `modelCli.listArgs`,
 // so a list command can only ever be this binary.
 if (process.argv.includes("--list-models")) {
+  if (process.env.FAKE_ACP_MODEL_LIST_CWD_LOG) {
+    writeFileSync(process.env.FAKE_ACP_MODEL_LIST_CWD_LOG, process.cwd());
+  }
   if (process.env.FAKE_ACP_MODEL_LIST_STDERR) {
     process.stderr.write(`${process.env.FAKE_ACP_MODEL_LIST_STDERR}\n`);
     process.exit(1);
   }
   process.stdout.write(`${process.env.FAKE_ACP_MODEL_LINES ?? ""}\n`);
+  process.exit(0);
+}
+
+const apiIndex = process.argv.indexOf("api");
+if (apiIndex !== -1) {
+  const statePath = process.env.FAKE_ACP_OPENCODE_PERMISSIONS_FILE;
+  const [method, , flag, body] = process.argv.slice(apiIndex + 1);
+  appendFileSync(
+    process.env.FAKE_ACP_OPENCODE_API_LOG,
+    `${process.argv.slice(apiIndex + 1, apiIndex + 3).join(" ")}\n`,
+  );
+  if (process.env.FAKE_ACP_KILL_AGENT_DURING_API === "1" && method === "GET") {
+    process.kill(
+      Number(readFileSync(process.env.FAKE_ACP_READY_FILE, "utf8")),
+      "SIGKILL",
+    );
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  }
+  if (method === "PATCH" && flag === "-d") {
+    writeFileSync(statePath, JSON.stringify(JSON.parse(body).permissions));
+  } else {
+    process.stdout.write(
+      JSON.stringify({
+        data: { permissions: JSON.parse(readFileSync(statePath, "utf8")) },
+      }),
+    );
+  }
+  process.exit(0);
+}
+
+if (process.argv.slice(-3, -1).join(" ") === "session delete") {
+  if (process.env.FAKE_ACP_SESSION_DELETE_LOG) {
+    appendFileSync(
+      process.env.FAKE_ACP_SESSION_DELETE_LOG,
+      `${process.argv.at(-1)}\n`,
+    );
+  }
   process.exit(0);
 }
 
@@ -127,12 +288,12 @@ const fakeModels = [
 ];
 
 let activePromptId = null;
+let permissionRequestCount = 0;
 let stuckAfterCancel = false;
 let nextAgentRequestId = 1000;
-let selectedModel = "fake/default";
+let selectedModel = process.env.FAKE_ACP_INITIAL_MODEL ?? "fake/default";
 let selectedEffort = "none";
 let selectedFast = process.env.FAKE_ACP_INITIAL_FAST ?? "false";
-let clientSupportsParameterizedModels = false;
 let authenticatedMethod = null;
 let activeSessionId = sessionId;
 const pendingClientRequests = new Map();
@@ -153,16 +314,60 @@ process.on("SIGTERM", () => {
   process.exit(0);
 });
 
+if (process.env.FAKE_ACP_LINGERING_DESCENDANT_HOLD) {
+  spawn(
+    process.execPath,
+    [
+      "-e",
+      [
+        "process.on('SIGTERM', () => {});",
+        process.env.FAKE_ACP_LINGERING_DESCENDANT_HOLD,
+        "setInterval(() => {}, 1000);",
+      ].join(" "),
+    ],
+    { stdio: "ignore" },
+  );
+}
+
 if (process.env.FAKE_ACP_READY_FILE) {
-  writeFileSync(process.env.FAKE_ACP_READY_FILE, String(process.pid));
+  const readyFile = process.env.FAKE_ACP_READY_FILE;
+  writeFileSync(readyFile + ".tmp", String(process.pid));
+  renameSync(readyFile + ".tmp", readyFile);
 }
 
 if (process.env.FAKE_ACP_LAUNCH_LOG) {
   appendFileSync(process.env.FAKE_ACP_LAUNCH_LOG, `launch ${process.pid}\n`);
 }
 
+let lostSessionError = null;
+if (
+  process.env.FAKE_ACP_LOST_SESSION_ERROR &&
+  process.env.FAKE_ACP_LOST_SESSION_FILE &&
+  !existsSync(process.env.FAKE_ACP_LOST_SESSION_FILE)
+) {
+  writeFileSync(process.env.FAKE_ACP_LOST_SESSION_FILE, "");
+  lostSessionError = JSON.parse(process.env.FAKE_ACP_LOST_SESSION_ERROR);
+}
+
 function send(message) {
   process.stdout.write(JSON.stringify(message) + "\n");
+}
+
+function compactionUpdate(compactionId, status, error) {
+  return {
+    sessionUpdate: "compaction_update",
+    compactionId,
+    status,
+    ...(error === undefined ? {} : { error }),
+  };
+}
+
+function notifyExtensionCompaction(status, extra = {}) {
+  send({
+    jsonrpc: "2.0",
+    method: "_cognition.ai/compaction",
+    params: { status, sessionId: activeSessionId, ...extra },
+  });
 }
 
 function notifyUpdate(update, targetSessionId = activeSessionId) {
@@ -208,34 +413,48 @@ function effortOptionForModel(model) {
   };
 }
 
-function cursorModelOptions() {
-  return clientSupportsParameterizedModels
-    ? [
-        { value: "default", name: "Auto" },
-        { value: "composer-2.5", name: "Composer 2.5" },
-        { value: "grok-4.6", name: "Cursor Grok 4.6" },
-        { value: "grok-4.5", name: "Cursor Grok 4.5" },
-        { value: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
-      ]
-    : [
-        { value: "default[]", name: "Auto" },
-        {
-          value: "composer-2.5[fast=true]",
-          name: "composer-2.5",
-        },
-        {
-          value: "grok-4.6[effort=high,fast=true]",
-          name: "grok-4.6",
-        },
-        {
-          value: "grok-4.5[effort=high,fast=true]",
-          name: "grok-4.5",
-        },
-      ];
+const GROK_REASONING_MODELS = new Set(["grok-4.6", "claude-sonnet-4-6"]);
+const GROK_EFFORTS = ["low", "medium", "high", "xhigh"];
+
+function grokModelOptions() {
+  return [
+    { value: "default", name: "Auto" },
+    { value: "composer-2.5", name: "Composer 2.5" },
+    { value: "grok-4.6", name: "Grok 4.6" },
+    { value: "grok-4.5", name: "Grok 4.5" },
+    { value: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+  ];
 }
 
-function cursorConfigOptions() {
-  const models = cursorModelOptions();
+function grokModelMeta(modelId) {
+  const fast = {
+    id: "fast",
+    name: "Speed",
+    kind: "boolean",
+    values: [
+      { value: "false", name: "Standard" },
+      { value: "true", name: "Fast" },
+    ],
+    currentValue: selectedFast,
+  };
+  if (!GROK_REASONING_MODELS.has(modelId)) {
+    return modelId === "default" ? {} : { modelOptions: [fast] };
+  }
+  return {
+    supportsReasoningEffort: true,
+    reasoningEfforts: GROK_EFFORTS.map((value) => ({
+      id: value,
+      value,
+      label: value,
+      default: value === "high",
+    })),
+    reasoningEffort: "high",
+    modelOptions: [fast],
+  };
+}
+
+function grokConfigOptions() {
+  const models = grokModelOptions();
   if (!models.some((model) => model.value === selectedModel)) {
     selectedModel = models[0].value;
   }
@@ -249,37 +468,57 @@ function cursorConfigOptions() {
       options: models,
     },
   ];
-  if (
-    clientSupportsParameterizedModels &&
-    (selectedModel.startsWith("grok-") || selectedModel === "claude-sonnet-4-6")
-  ) {
-    options.push(
-      {
-        id: "effort",
-        name: "Effort",
-        category: "thought_level",
-        type: "select",
-        currentValue: selectedEffort,
-        options: ["low", "medium", "high", "xhigh"].map((value) => ({
-          value,
-        })),
-      },
-      {
-        id: "fast",
-        name: "Fast",
-        category: "model_config",
-        type: "select",
-        currentValue: selectedFast,
-        options: [{ value: "false" }, { value: "true" }],
-      },
-    );
+  if (GROK_REASONING_MODELS.has(selectedModel)) {
+    options.push({
+      id: "reasoning_effort",
+      name: "Reasoning",
+      category: "thought_level",
+      type: "select",
+      currentValue: selectedEffort,
+      options: GROK_EFFORTS.map((value) => ({ value })),
+    });
+  }
+  if (selectedModel !== "default") {
+    options.push({
+      id: "fast",
+      name: "Fast",
+      type: "select",
+      currentValue: selectedFast,
+      options: [{ value: "false" }, { value: "true" }],
+    });
   }
   return options;
 }
 
+function sessionOptionConfigOptions() {
+  return [
+    {
+      id: "approach",
+      name: "Approach",
+      description: "How the agent works on a task",
+      category: "mode",
+      type: "select",
+      currentValue: selectedApproach,
+      options: [
+        { value: "build", name: "Build" },
+        { value: "plan", name: "Plan", description: "Read only" },
+      ],
+    },
+    {
+      id: "web",
+      name: "Web search",
+      type: "boolean",
+      currentValue: webSearchEnabled,
+    },
+  ];
+}
+
 function configOptions() {
-  if (cursorParameterizedModels) {
-    return cursorConfigOptions();
+  if (grokModels) {
+    return grokConfigOptions();
+  }
+  if (sessionOptionsConfig) {
+    return sessionOptionConfigOptions();
   }
   if (!modelConfig) {
     return undefined;
@@ -311,13 +550,13 @@ function configState() {
   if (options !== undefined) {
     state.configOptions = options;
   }
-  if (cursorParameterizedModels) {
-    const availableModels = cursorModelOptions();
+  if (grokModels) {
     state.models = {
       currentModelId: selectedModel,
-      availableModels: availableModels.map((model) => ({
+      availableModels: grokModelOptions().map((model) => ({
         modelId: model.value,
         name: model.name,
+        _meta: grokModelMeta(model.value),
       })),
     };
   } else if (modelsField || grokContext) {
@@ -431,6 +670,27 @@ async function handlePrompt(message) {
     );
   }
 
+  if (sessionBusyPromptsLeft > 0) {
+    sessionBusyPromptsLeft -= 1;
+    activePromptId = null;
+    send({
+      jsonrpc: "2.0",
+      id: message.id,
+      error: {
+        code: -32003,
+        message: "Agent is already processing. Use steer or wait.",
+        data: { reason: "session_busy" },
+      },
+    });
+    return;
+  }
+
+  if (lostSessionError !== null) {
+    activePromptId = null;
+    send({ jsonrpc: "2.0", id: message.id, error: lostSessionError });
+    return;
+  }
+
   if (process.env.FAKE_ACP_PROMPT_ERROR === "1") {
     activePromptId = null;
     send({
@@ -447,6 +707,49 @@ async function handlePrompt(message) {
     if (compactMessage !== undefined) {
       notifyUpdate(messageChunk(compactMessage));
     }
+    const compactUpdateStatus = process.env.FAKE_ACP_COMPACT_UPDATE_STATUS;
+    if (compactUpdateStatus !== undefined) {
+      notifyUpdate(compactionUpdate("cmp-manual", "in_progress"));
+      notifyUpdate(
+        compactionUpdate(
+          "cmp-manual",
+          compactUpdateStatus,
+          process.env.FAKE_ACP_COMPACT_UPDATE_ERROR,
+        ),
+      );
+    }
+    if (process.env.FAKE_ACP_COMPACT_EXTENSION === "1") {
+      setTimeout(() => {
+        notifyExtensionCompaction("started");
+        notifyExtensionCompaction("completed", { summary: "manual summary" });
+      }, UNPROMPTED_DELAY_MS);
+    }
+  } else if (text.includes("then-extension-compaction:")) {
+    const status = text.split("then-extension-compaction:")[1].trim();
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      notifyExtensionCompaction("started");
+      setTimeout(() => {
+        notifyExtensionCompaction(status, {
+          summary: "Full conversation history saved at /tmp/history.jsonl",
+          ...(status === "failed" ? { error: "summary model rejected" } : {}),
+        });
+      }, UNPROMPTED_DELAY_MS * 4);
+    }, UNPROMPTED_DELAY_MS);
+  } else if (text.includes("then-unprompted-finished-compaction")) {
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      notifyUpdate(compactionUpdate("cmp-finished", "completed"));
+      notifyUpdate(compactionUpdate("cmp-finished", "in_progress"));
+    }, UNPROMPTED_DELAY_MS);
+  } else if (text.includes("then-unprompted-compaction")) {
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      notifyUpdate(compactionUpdate("cmp-idle", "in_progress"));
+      setTimeout(() => {
+        notifyUpdate(compactionUpdate("cmp-idle", "completed"));
+      }, UNPROMPTED_DELAY_MS * 4);
+    }, UNPROMPTED_DELAY_MS);
   } else if (text.includes("request-external-directory-permission")) {
     // opencode's external_directory permission: the running edit tool asks
     // with the generic kind "other", a bare directory title, and
@@ -489,28 +792,28 @@ async function handlePrompt(message) {
       outcome = "error";
     }
     notifyUpdate(messageChunk(`permission:${outcome}`));
-  } else if (text.includes("request-permission")) {
+  } else if (text.includes("request-edit-permission")) {
+    const path = /request-edit-permission:(\S+)/.exec(text)?.[1] ?? "notes.md";
     notifyUpdate({
       sessionUpdate: "tool_call",
-      toolCallId: "perm-tool-1",
-      title: "Run rm",
-      kind: "execute",
+      toolCallId: "edit-tool-1",
+      title: `Edit ${path}`,
+      kind: "edit",
       status: "pending",
-      rawInput: { command: "rm -rf /tmp/scratch" },
+      locations: [{ path }],
     });
     let outcome = "cancelled";
     try {
       const result = await requestClient("session/request_permission", {
         sessionId: activeSessionId,
         toolCall: {
-          toolCallId: "perm-tool-1",
-          title: "Run rm",
-          kind: "execute",
-          rawInput: { command: "rm -rf /tmp/scratch" },
+          toolCallId: "edit-tool-1",
+          title: `Edit ${path}`,
+          kind: "edit",
+          locations: [{ path }],
         },
         options: [
           { optionId: "yes", name: "Allow", kind: "allow_once" },
-          { optionId: "always", name: "Always allow", kind: "allow_always" },
           { optionId: "no", name: "Deny", kind: "reject_once" },
         ],
       });
@@ -522,6 +825,95 @@ async function handlePrompt(message) {
       outcome = "error";
     }
     notifyUpdate(messageChunk(`permission:${outcome}`));
+  } else if (text.includes("request-tool-permission:")) {
+    permissionRequestCount += 1;
+    const toolCallId = `perm-tool-${permissionRequestCount}`;
+    const encoded = /request-tool-permission:(\S+)/.exec(text)?.[1] ?? "";
+    const toolCall = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8"),
+    );
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      status: "pending",
+      ...toolCall,
+    });
+    let outcome = "cancelled";
+    try {
+      const result = await requestClient("session/request_permission", {
+        sessionId: activeSessionId,
+        toolCall: { toolCallId, status: "pending", ...toolCall },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "deny", name: "Deny", kind: "reject_once" },
+        ],
+      });
+      outcome =
+        result?.outcome?.outcome === "selected"
+          ? result.outcome.optionId
+          : "cancelled";
+    } catch {
+      outcome = "error";
+    }
+    notifyUpdate(messageChunk(`permission:${outcome}`));
+  } else if (text.includes("request-permission")) {
+    permissionRequestCount += 1;
+    const toolCallId = `perm-tool-${permissionRequestCount}`;
+    const command =
+      /request-permission:(\S+)/.exec(text)?.[1] ?? "rm -rf /tmp/scratch";
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "Run rm",
+      kind: "execute",
+      status: "pending",
+      rawInput: { command },
+    });
+    let outcome = "cancelled";
+    try {
+      const result = await requestClient("session/request_permission", {
+        sessionId: activeSessionId,
+        toolCall: {
+          toolCallId,
+          title: "Run rm",
+          kind: "execute",
+          rawInput: { command },
+        },
+        options: text.includes("request-permission-reject-only")
+          ? [{ optionId: "no", name: "Deny", kind: "reject_once" }]
+          : [
+              { optionId: "yes", name: "Allow", kind: "allow_once" },
+              {
+                optionId: "always",
+                name: "Always allow",
+                kind: "allow_always",
+              },
+              { optionId: "no", name: "Deny", kind: "reject_once" },
+            ],
+      });
+      outcome =
+        result?.outcome?.outcome === "selected"
+          ? result.outcome.optionId
+          : "cancelled";
+    } catch {
+      outcome = "error";
+    }
+    logPermissionResult(outcome);
+    notifyUpdate(messageChunk(`permission:${outcome}`));
+  } else if (text.includes("permission-probe")) {
+    let wrote = false;
+    try {
+      await requestClient("fs/write_text_file", {
+        sessionId: activeSessionId,
+        path: process.env.FAKE_ACP_WRITE_PATH,
+        content: "permission probe\n",
+      });
+      wrote = true;
+    } catch {}
+    notifyUpdate(
+      messageChunk(JSON.stringify({ wrote, args: process.argv.slice(2) })),
+    );
+    if (text.includes("hold")) return;
   } else if (text.includes("write-file")) {
     try {
       const result = await requestClient("fs/write_text_file", {
@@ -536,6 +928,178 @@ async function handlePrompt(message) {
     } catch {
       notifyUpdate(messageChunk("write:denied"));
     }
+  } else if (text.includes("then-unprompted-stream")) {
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      notifyUpdate(messageChunk("unprompted one"));
+      notifyUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "unprompted-tool",
+        title: "Background job",
+        kind: "other",
+        status: "in_progress",
+      });
+      notifyUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "unprompted-tool",
+        status: "completed",
+      });
+      notifyUpdate(messageChunk(" unprompted two"));
+    }, UNPROMPTED_DELAY_MS);
+  } else if (text.includes("then-unprompted-permission")) {
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      void requestClient("session/request_permission", {
+        sessionId: activeSessionId,
+        toolCall: {
+          toolCallId: "unprompted-permission-tool",
+          title: "Deploy the build",
+          kind: "execute",
+        },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      }).then(
+        (result) => {
+          const outcome = result?.outcome;
+          const text = `${outcome?.outcome === "selected" ? outcome.optionId : (outcome?.outcome ?? "none")}`;
+          logPermissionResult(text);
+          notifyUpdate(messageChunk(`permission:${text}`));
+        },
+        () => {
+          logPermissionResult("error");
+          notifyUpdate(messageChunk("permission:error"));
+        },
+      );
+    }, UNPROMPTED_DELAY_MS);
+  } else if (text.includes("then-unprompted-ask-form")) {
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      void requestClient("elicitation/create", {
+        sessionId: activeSessionId,
+        mode: "form",
+        message: "Which environment?",
+        requestedSchema: {
+          type: "object",
+          properties: { target: { type: "string", enum: ["staging", "prod"] } },
+          required: ["target"],
+        },
+      })
+        .catch((error) => ({ error: String(error) }))
+        .then((result) => {
+          if (requestLog) {
+            appendFileSync(
+              requestLog,
+              `${JSON.stringify({ elicitationResult: result })}\n`,
+            );
+          }
+        });
+    }, UNPROMPTED_DELAY_MS);
+  } else if (text.includes("advertise-commands")) {
+    const availableCommands = [
+      { name: "review", description: "Review the current diff" },
+      { name: "web", description: "Search the web", input: { hint: "query" } },
+    ];
+    notifyUpdate({
+      sessionUpdate: "available_commands_update",
+      availableCommands,
+    });
+    notifyUpdate({
+      sessionUpdate: "available_commands_update",
+      availableCommands,
+    });
+    notifyUpdate(messageChunk("commands advertised"));
+  } else if (text.includes("ask-grok-question")) {
+    const result = await requestClient("_x.ai/ask_user_question", {
+      sessionId: activeSessionId,
+      toolCallId: "call-ask",
+      questions: [
+        {
+          id: "indent",
+          question: "Tabs or spaces?",
+          options: [
+            { id: "tabs", label: "tabs", description: "" },
+            { id: "spaces", label: "spaces", description: "Four of them" },
+          ],
+          multiSelect: false,
+        },
+        {
+          id: "langs",
+          question: "Which languages?",
+          options: [{ label: "Rust" }, { label: "Go" }],
+          multiSelect: true,
+        },
+      ],
+      mode: "default",
+    }).catch((error) => ({ error: String(error) }));
+    notifyUpdate(messageChunk(`grok-question:${JSON.stringify(result)}`));
+  } else if (text.includes("ask-form")) {
+    const droid = text.includes("ask-form-other-droid");
+    const properties = text.includes("ask-form-other")
+      ? {
+          choice: {
+            type: "string",
+            enum: droid ? ["a", "b", "other"] : ["a", "b"],
+          },
+          [droid ? "choice_other" : "choice__other"]: { type: "string" },
+        }
+      : text.includes("ask-form-too-large")
+        ? Object.fromEntries(
+            Array.from({ length: 11 }, (_, index) => [
+              `field${index}`,
+              { type: "string" },
+            ]),
+          )
+        : {
+            strategy: {
+              type: "string",
+              title: "Strategy",
+              enum: ["conservative", "balanced"],
+            },
+            dryRun: { type: "boolean", title: "Dry run" },
+          };
+    const required = droid ? ["choice"] : Object.keys(properties);
+    const result = await requestClient("elicitation/create", {
+      sessionId: activeSessionId,
+      mode: "form",
+      message: "How should I proceed?",
+      requestedSchema: {
+        type: "object",
+        properties,
+        ...(text.includes("ask-form-other-omp") ? {} : { required }),
+      },
+    }).catch((error) => ({ error: String(error) }));
+    if (requestLog) {
+      appendFileSync(
+        requestLog,
+        `${JSON.stringify({ elicitationResult: result })}\n`,
+      );
+    }
+    notifyUpdate(messageChunk(`elicitation:${JSON.stringify(result)}`));
+  } else if (text.includes("then-unprompted-open-tool")) {
+    notifyUpdate(messageChunk("prompted reply"));
+    setTimeout(() => {
+      notifyUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "unprompted-open-tool",
+        title: "Long build",
+        kind: "other",
+        status: "in_progress",
+      });
+    }, UNPROMPTED_DELAY_MS);
+  } else if (text.includes("end-silently")) {
+    notifyUpdate({ sessionUpdate: "usage_update", used: 100, size: 1000 });
+  } else if (text.includes("hang-with-open-command")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "open-command",
+      title: "`sleep 40`",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command: "sleep 40" },
+    });
+    return;
   } else if (text.includes("hang")) {
     // Stay pending until the client sends session/cancel.
     return;
@@ -544,6 +1108,10 @@ async function handlePrompt(message) {
   } else if (text.includes("slow")) {
     notifyUpdate(messageChunk(`echo:${text}`));
     await sleep(300);
+  } else if (text.includes("echo-permission-env")) {
+    notifyUpdate(
+      messageChunk(`permission:${process.env.OPENCODE_PERMISSION ?? "unset"}`),
+    );
   } else if (text.includes("echo-question-env")) {
     notifyUpdate(
       messageChunk(
@@ -556,6 +1124,10 @@ async function handlePrompt(message) {
   } else if (text.includes("echo-argv")) {
     // Lets bridge tests assert the launch args (e.g. the --model pin).
     notifyUpdate(messageChunk(`argv:${process.argv.slice(2).join(" ")}`));
+  } else if (text.includes("self-switch-model")) {
+    selectedModel = "fake/strong";
+    notifyUpdate({ sessionUpdate: "config_option_update", ...configState() });
+    notifyUpdate(messageChunk(`selected-model:${selectedModel}`));
   } else if (text.includes("echo-selected-model")) {
     notifyUpdate(messageChunk(`selected-model:${selectedModel}`));
   } else if (text.includes("echo-selected-effort")) {
@@ -586,10 +1158,11 @@ async function handlePrompt(message) {
 
   if (activePromptId === message.id) {
     activePromptId = null;
+    const scriptedStopReason = /stop-reason:([a-z_]+)/.exec(text)?.[1];
     const stopReason =
       text === "/compact"
         ? (process.env.FAKE_ACP_COMPACT_STOP_REASON ?? "end_turn")
-        : "end_turn";
+        : (scriptedStopReason ?? "end_turn");
     send({
       jsonrpc: "2.0",
       id: message.id,
@@ -612,13 +1185,8 @@ async function handleMessage(message) {
       if (hangInitialize) {
         return;
       }
-      if (cursorParameterizedModels) {
-        clientSupportsParameterizedModels =
-          message.params?.clientCapabilities?._meta
-            ?.parameterizedModelPicker === true;
-        selectedModel = clientSupportsParameterizedModels
-          ? "default"
-          : "default[]";
+      if (grokModels) {
+        selectedModel = "default";
       }
       send({
         jsonrpc: "2.0",
@@ -628,10 +1196,53 @@ async function handleMessage(message) {
           agentCapabilities: {
             loadSession,
             promptCapabilities: { image: false },
-            ...(forkSession ? { sessionCapabilities: { fork: {} } } : {}),
+            ...(agentMeta === undefined ? {} : { _meta: agentMeta }),
+            ...(mcpHttpCapability ? { mcpCapabilities: { http: true } } : {}),
+            ...(forkSession ||
+            resumeSession ||
+            closeSession ||
+            deleteSession ||
+            additionalDirectories ||
+            systemPromptCapability
+              ? {
+                  sessionCapabilities: {
+                    ...(forkSession ? { fork: {} } : {}),
+                    ...(resumeSession ? { resume: {} } : {}),
+                    ...(closeSession ? { close: {} } : {}),
+                    ...(deleteSession ? { delete: {} } : {}),
+                    ...(additionalDirectories
+                      ? { additionalDirectories: {} }
+                      : {}),
+                    ...(systemPromptCapability ? { systemPrompt: {} } : {}),
+                  },
+                }
+              : {}),
           },
+          ...(process.env.FAKE_ACP_AGENT_VERSION
+            ? {
+                agentInfo: {
+                  name: "Fake ACP",
+                  version: process.env.FAKE_ACP_AGENT_VERSION,
+                },
+              }
+            : {}),
           ...(authMethods.length > 0
-            ? { authMethods: authMethods.map((id) => ({ id })) }
+            ? {
+                authMethods: [
+                  ...authMethods.map((id) => ({ id, name: `Sign in (${id})` })),
+                  ...(terminalAuthArgs !== undefined &&
+                  message.params?.clientCapabilities?.auth?.terminal === true
+                    ? [
+                        {
+                          id: "terminal.login",
+                          name: "Terminal login",
+                          type: "terminal",
+                          args: terminalAuthArgs.split(" "),
+                        },
+                      ]
+                    : []),
+                ],
+              }
             : {}),
         },
       });
@@ -682,8 +1293,59 @@ async function handleMessage(message) {
         sessionId: activeSessionId,
         ...configState(),
       });
+      if (lateModel !== undefined) {
+        const lateSessionId = activeSessionId;
+        setTimeout(() => {
+          fakeModels.push({ value: lateModel, name: lateModel });
+          notifyUpdate(
+            { sessionUpdate: "config_option_update", ...configState() },
+            lateSessionId,
+          );
+        }, lateModelDelayMs);
+      }
+      if (process.env.FAKE_ACP_STARTUP_BANNER !== undefined) {
+        notifyUpdate(
+          {
+            sessionUpdate: "agent_message_chunk",
+            content: {
+              type: "text",
+              text: process.env.FAKE_ACP_STARTUP_BANNER,
+            },
+          },
+          activeSessionId,
+        );
+      }
+      return;
+    case "session/close":
+      if (closeSession) {
+        send({ jsonrpc: "2.0", id: message.id, result: {} });
+      } else {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32601, message: "Unknown method session/close" },
+        });
+      }
+      return;
+    case "session/delete":
+      if (deleteSession) {
+        send({ jsonrpc: "2.0", id: message.id, result: {} });
+      } else {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32601, message: "Unknown method session/delete" },
+        });
+      }
       return;
     case "session/load":
+      if (
+        process.env.FAKE_ACP_EXIT_ON_FIRST_LOAD &&
+        !existsSync(process.env.FAKE_ACP_EXIT_ON_FIRST_LOAD)
+      ) {
+        writeFileSync(process.env.FAKE_ACP_EXIT_ON_FIRST_LOAD, "");
+        process.exit(1);
+      }
       if (!requireAuthenticated(message)) {
         return;
       }
@@ -713,6 +1375,26 @@ async function handleMessage(message) {
         });
       }
       return;
+    case "session/resume":
+      if (!requireAuthenticated(message)) {
+        return;
+      }
+      if (!resumeSession) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32601, message: "session/resume is not supported" },
+        });
+        return;
+      }
+      captureMcpServers(message);
+      activeSessionId = message.params?.sessionId;
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: resumeIdOnly ? {} : configState(),
+      });
+      return;
     case "session/fork":
       if (!requireAuthenticated(message)) {
         return;
@@ -733,20 +1415,18 @@ async function handleMessage(message) {
       }
       activeSessionId = forkReuseSourceId
         ? message.params.sessionId
-        : `fake-fork-${process.pid}`;
+        : `fake-fork-${process.pid}-${++forkSerial}`;
       captureMcpServers(message);
       sendSessionResponse(message, {
         sessionId: activeSessionId,
-        ...configState(),
+        ...(forkIdOnly ? {} : configState()),
       });
       return;
     case "session/set_model": {
       const modelId = message.params?.modelId;
-      const availableModels = cursorParameterizedModels
-        ? cursorModelOptions()
-        : fakeModels;
+      const availableModels = grokModels ? grokModelOptions() : fakeModels;
       if (
-        (!cursorParameterizedModels && !modelConfig && !modelsField) ||
+        (!grokModels && !modelConfig && !modelsField) ||
         typeof modelId !== "string" ||
         !availableModels.some((model) => model.value === modelId)
       ) {
@@ -758,7 +1438,11 @@ async function handleMessage(message) {
         return;
       }
       selectedModel = modelId;
-      send({ jsonrpc: "2.0", id: message.id, result: configState() });
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: emptyModelResult ? {} : configState(),
+      });
       return;
     }
     case "session/set_config_option": {
@@ -773,11 +1457,9 @@ async function handleMessage(message) {
           });
           return;
         }
-        const availableModels = cursorParameterizedModels
-          ? cursorModelOptions()
-          : fakeModels;
+        const availableModels = grokModels ? grokModelOptions() : fakeModels;
         if (
-          (!cursorParameterizedModels && !modelConfig) ||
+          (!grokModels && !modelConfig) ||
           typeof value !== "string" ||
           !availableModels.some((model) => model.value === value)
         ) {
@@ -788,16 +1470,54 @@ async function handleMessage(message) {
           });
           return;
         }
-        selectedModel = value;
-        send({ jsonrpc: "2.0", id: message.id, result: configState() });
+        await new Promise((resolve) =>
+          setTimeout(
+            resolve,
+            Number(process.env.FAKE_ACP_MODEL_DELAY_MS ?? "0"),
+          ),
+        );
+        const previousConfig = configState();
+        const previousModel = selectedModel;
+        if (value !== "fake/strong" || modelConfigReply !== "stale") {
+          selectedModel = value;
+        }
+        const result = emptyModelResult ? {} : configState();
+        if (value === "fake/strong") {
+          if (
+            modelConfigReply === "stale" ||
+            (modelConfigReply === "stale-once" && previousModel !== value)
+          ) {
+            send({ jsonrpc: "2.0", id: message.id, result: previousConfig });
+            return;
+          }
+          if (modelConfigReply === "missing-model") {
+            result.configOptions = result.configOptions?.filter(
+              (option) => option.category !== "model",
+            );
+          }
+          if (modelConfigReply === "missing-value") {
+            const modelOption = result.configOptions?.find(
+              (option) => option.category === "model",
+            );
+            if (modelOption) delete modelOption.currentValue;
+          }
+        }
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          result,
+        });
         return;
       }
-      if (configId === "effort") {
-        const efforts = cursorParameterizedModels
-          ? ["low", "medium", "high", "xhigh"]
+      if (
+        (configId === "effort" && !grokModels) ||
+        (configId === "reasoning_effort" && grokModels)
+      ) {
+        const efforts = grokModels
+          ? GROK_EFFORTS
           : effortsByModel.get(selectedModel);
         if (
-          (!cursorParameterizedModels && !thoughtLevelConfig) ||
+          (!grokModels && !thoughtLevelConfig) ||
           typeof value !== "string" ||
           !efforts?.includes(value)
         ) {
@@ -812,7 +1532,7 @@ async function handleMessage(message) {
         send({ jsonrpc: "2.0", id: message.id, result: configState() });
         return;
       }
-      if (configId === "fast" && cursorParameterizedModels) {
+      if (configId === "fast" && grokModels) {
         if (setConfigFastError) {
           send({
             jsonrpc: "2.0",
@@ -831,6 +1551,24 @@ async function handleMessage(message) {
         }
         selectedFast = value;
         send({ jsonrpc: "2.0", id: message.id, result: configState() });
+        return;
+      }
+      if (configId === "approach" && sessionOptionsConfig) {
+        if (value === sessionOptionRejectedValue) {
+          send({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32602, message: `approach unavailable: ${value}` },
+          });
+          return;
+        }
+        selectedApproach = value;
+        send({ jsonrpc: "2.0", id: message.id, result: configState() });
+        return;
+      }
+      if (configId === "web" && sessionOptionsConfig) {
+        webSearchEnabled = value === true;
+        send({ jsonrpc: "2.0", id: message.id, result: null });
         return;
       }
       if (configId === "reasoning_effort" && acceptNativeReasoning) {

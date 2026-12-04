@@ -115,13 +115,33 @@ function contrastRatio(foreground: OklchColor, background: OklchColor): number {
 }
 
 describe("theme.css neutral ramp", () => {
-  it("keeps coarse mobile sidebar titles stable under hover and open action states", () => {
-    const mobileRules = css.slice(
-      css.indexOf("@media (max-width: 767px) and (pointer: coarse)"),
-    );
+  it("keeps touch sidebar titles stable under hover and open action states", () => {
+    const mobileRules = css.slice(css.indexOf("@media (hover: none)"));
 
     expect(mobileRules).toMatch(
       /\.bb-sidebar-hover-actions-row:is\(:hover, :has\(:focus-visible\)\)\s+\.bb-sidebar-hover-actions-inset,\s+\.bb-sidebar-hover-actions-row:has\(\s+\.bb-sidebar-hover-actions\[data-sidebar-hover-actions-open="true"\]\s+\)\s+\.bb-sidebar-hover-actions-inset\s*\{\s*padding-right:\s*0;/,
+    );
+  });
+
+  it("brings hover-collapsed sidebar controls back into the row under the same states that reserve the actions inset", () => {
+    const activeRowStates = (target: string, declaration: string) => {
+      const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
+        ([, selector, body]) =>
+          selector.includes(".bb-sidebar-hover-actions-row") &&
+          selector.includes(target) &&
+          body.includes(declaration),
+      );
+      expect(rule).toBeDefined();
+      return rule![1].replaceAll(target, "").replace(/\s+/g, " ").trim();
+    };
+
+    expect(
+      activeRowStates(
+        ".bb-sidebar-hover-actions-collapse",
+        "position: relative",
+      ),
+    ).toEqual(
+      activeRowStates(".bb-sidebar-hover-actions-inset", "padding-right: var("),
     );
   });
 
@@ -132,6 +152,17 @@ describe("theme.css neutral ramp", () => {
 
     expect(rule).toContain(
       "linear-gradient(var(--state-active), var(--state-active))",
+    );
+    expect(rule).toContain("linear-gradient(var(--sidebar), var(--sidebar))");
+  });
+
+  it("backs accent-tinted sticky sidebar rows with an opaque sidebar layer", () => {
+    const rule = css.match(
+      /\[data-sidebar-sticky-tier\]\.bb-sidebar-accent-row:is\([^{]+\)\s*\{([^}]*)\}/s,
+    )?.[1];
+
+    expect(rule).toContain(
+      "linear-gradient(var(--sidebar-accent), var(--sidebar-accent))",
     );
     expect(rule).toContain("linear-gradient(var(--sidebar), var(--sidebar))");
   });
@@ -210,12 +241,6 @@ describe("theme.css neutral ramp", () => {
     expect(
       stickyRule?.match(/var\(--bb-sidebar-open-in-split-background\)/g),
     ).toHaveLength(2);
-
-    const interactiveRule = css.match(
-      /\[data-sidebar-sticky-tier\]\.bb-sidebar-open-in-split-row:is\([^{]+\)\s*\{([^}]*)\}/s,
-    )?.[1];
-    expect(interactiveRule).toContain("background-image: linear-gradient(");
-    expect(interactiveRule?.match(/var\(--sidebar-accent\)/g)).toHaveLength(2);
   });
 
   for (const mode of MODES) {
@@ -360,7 +385,7 @@ describe("theme.css desktop portal hit testing", () => {
   });
 });
 
-describe("theme.css sidebar width registration", () => {
+describe("theme.css resize width registration", () => {
   it("registers --sidebar-width as a non-inherited length", () => {
     const rule = css.match(/@property --sidebar-width\s*\{([^}]*)\}/)?.[1];
 
@@ -369,9 +394,20 @@ describe("theme.css sidebar width registration", () => {
     expect(rule).toMatch(/inherits:\s*false;/);
     expect(rule).toMatch(/initial-value:\s*\d+px;/);
   });
+
+  it("registers --secondary-swipe-width as non-inherited, keeping its var() fallback", () => {
+    const rule = css.match(
+      /@property --secondary-swipe-width\s*\{([^}]*)\}/,
+    )?.[1];
+
+    expect(rule).toBeDefined();
+    expect(rule).toMatch(/syntax:\s*"\*";/);
+    expect(rule).toMatch(/inherits:\s*false;/);
+    expect(rule).not.toMatch(/initial-value/);
+  });
 });
 
-describe("theme.css shimmer and scroll-anchor paint scope", () => {
+describe("theme.css shimmer paint scope", () => {
   function ruleBody(selector: string, source = css): string {
     const at = source.indexOf(`${selector} {`);
     if (at === -1) throw new Error(`no ${selector} rule in theme.css`);
@@ -460,15 +496,5 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     expect(rule).toBeDefined();
     expect(rule).toMatch(/(?<!-)mask-image:\s*none;/);
     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
-  });
-
-  it("excludes the bottom-anchored wrapper without a universal descendant rule", () => {
-    expect(css).not.toMatch(/\.scroll-bottom-anchor-content\s*\*/);
-    expect(ruleBody(".scroll-bottom-anchor-content")).toMatch(
-      /overflow-anchor:\s*none;/,
-    );
-    expect(ruleBody(".scroll-bottom-anchor")).toMatch(
-      /overflow-anchor:\s*auto;/,
-    );
   });
 });

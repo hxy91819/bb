@@ -3,7 +3,8 @@
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { createStore, Provider } from "jotai";
 import { splitLayoutAtom, maximizedPaneIdAtom } from "@/lib/split-layout/atoms";
-import type { ReactNode } from "react";
+import type { QueryClient } from "@tanstack/react-query";
+import type { ComponentProps, ReactNode } from "react";
 import {
   act,
   cleanup,
@@ -51,22 +52,63 @@ import {
   makePluginListItem,
   makePluginRegistrationSet,
 } from "@/test/fixtures/plugins";
+import { LocationProbe } from "@/test/location-probe";
+import {
+  AppCommandProvider,
+  useAppCommandRunner,
+} from "@/components/commands/AppCommandProvider";
+import { getFixedPanelTabsStateStorageKey } from "@bb/client-core";
+import { resetFixedPanelTabsStateForTest } from "@/lib/fixed-panel-tabs";
+import { getFocusedAppPanelController } from "@/lib/app-navigation-host";
+import { createPluginPanelController } from "@/lib/plugin-panel-controller";
+import type { ExperimentalOpenTabOptions } from "@get-bb/plugin-sdk";
+import { createBbDesktopApi } from "@/test/bb-desktop-test-utils";
+import type { BbDesktopCloseWindowRequestHandler } from "@bb/desktop-contract";
+
+function seedBrowseTabs(
+  tabs: readonly string[],
+  activePluginId: string | null,
+) {
+  window.localStorage.setItem(
+    "bb.plugins.workspace.tabs",
+    JSON.stringify({ tabs, activePluginId }),
+  );
+}
+
+function browseTabs(): { tabs: string[]; activePluginId: string | null } {
+  const state = JSON.parse(
+    window.localStorage.getItem(
+      getFixedPanelTabsStateStorageKey({ threadId: "plugins-browse" }),
+    ) ?? "null",
+  ) as {
+    secondary: {
+      tabs: { id: string; detailKey: string }[];
+      activeTabId: string | null;
+      isOpen: boolean;
+    };
+  } | null;
+  const tabs = state?.secondary.tabs ?? [];
+  const active = state?.secondary.isOpen
+    ? tabs.find((tab) => tab.id === state.secondary.activeTabId)
+    : undefined;
+  return {
+    tabs: tabs.map((tab) => tab.detailKey),
+    activePluginId: active?.detailKey ?? null,
+  };
+}
+
+vi.mock("@/components/ScreenPaintSignal", () => ({
+  ScreenPaintSignal: () => null,
+}));
 
 vi.mock("@/components/layout/AppLayout", () => ({
   AppLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
-vi.mock("react-resizable-panels", async () => {
-  const { createRequire } = await import("node:module");
-  const { dirname, join } = await import("node:path");
-  const require = createRequire(import.meta.url);
-  return require(
-    join(
-      dirname(require.resolve("react-resizable-panels/package.json")),
-      "dist/react-resizable-panels.browser.cjs.js",
-    ),
-  );
-});
+vi.mock(
+  "react-resizable-panels",
+  () => import("@/test/react-resizable-panels-browser"),
+);
 
 const GITHUB_PLUGIN = makePluginListItem({
   id: "github",
@@ -100,9 +142,11 @@ const GITHUB_CATALOG_ENTRY = {
   publisherKey: "bb-official",
   publisherLabel: "BB Official",
   official: true,
+  listings: [],
   author: null,
   installed: false,
   conflictingInstallSource: null,
+  installedByDefault: false,
   installs: null,
   compatible: true,
   incompatibleReason: null,
@@ -137,37 +181,190 @@ function RoutedPluginsView() {
   );
 }
 
-function LocationProbe() {
-  const location = useLocation();
-  return (
-    <>
-      <output data-testid="route-path">{location.pathname}</output>
-      <output data-testid="route-search">{location.search}</output>
-    </>
-  );
-}
-
-function routeUrl(): string {
-  return `${screen.getByTestId("route-path").textContent}${screen.getByTestId("route-search").textContent}`;
-}
-
 function HistoryBackButton() {
   const navigate = useNavigate();
-  return <button onClick={() => navigate(-1)}>Browser back</button>;
+  return <button onClick={() => void navigate(-1)}>Browser back</button>;
+}
+
+function renderWithQueryClient(ui: ReactNode) {
+  return render(ui, { wrapper: createQueryClientTestHarness().wrapper });
+}
+
+function renderPluginDetail(
+  plugin: PluginListItem,
+  overrides: Partial<Omit<ComponentProps<typeof PluginDetail>, "plugin">> = {},
+  options: {
+    seedQueryClient?: (queryClient: QueryClient) => void;
+    withBanners?: boolean;
+  } = {},
+) {
+  const { queryClient, wrapper: QueryClientWrapper } =
+    createQueryClientTestHarness();
+  options.seedQueryClient?.(queryClient);
+  const result = render(
+    <MemoryRouter>
+      <QueryClientWrapper>
+        {options.withBanners ? (
+          <PluginDetailBanners
+            plugin={plugin}
+            catalogEntry={null}
+            catalogEntries={[]}
+            onOpenPlugin={vi.fn()}
+          />
+        ) : null}
+        <PluginDetail
+          isLoading={false}
+          plugin={plugin}
+          pending={false}
+          openSourceDisabled
+          onToggle={() => {}}
+          onEdit={() => {}}
+          onOpenSource={() => {}}
+          onDelete={() => {}}
+          catalogEntries={[]}
+          onOpenPlugin={() => undefined}
+          {...overrides}
+        />
+      </QueryClientWrapper>
+    </MemoryRouter>,
+  );
+  return { ...result, queryClient };
 }
 
 afterEach(() => {
   cleanup();
-  window.localStorage.removeItem("bb.plugins.workspace.tabs");
+  window.localStorage.clear();
+  resetFixedPanelTabsStateForTest();
   resetPluginSlotStoreForTest();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  delete window.bbDesktop;
+});
+
+function ClosePluginCommand({
+  onHandled,
+}: {
+  onHandled: (handled: boolean) => void;
+}) {
+  const runner = useAppCommandRunner();
+  return (
+    <button onClick={() => onHandled(runner.dispatch("panel.close", null))}>
+      Request plugin close
+    </button>
+  );
+}
+
+describe("Plugins catalog close arbitration", () => {
+  it.each([
+    ["desktop", false],
+    ["command", false],
+    ["desktop", true],
+    ["command", true],
+  ] as const)(
+    "closes active details before window fallback via %s (compact: %s)",
+    async (entryPoint, compact) => {
+      const handlers = new Set<BbDesktopCloseWindowRequestHandler>();
+      window.bbDesktop = {
+        ...createBbDesktopApi({
+          platform: "macos",
+          version: "0.0.0-test",
+          lastCheckedAt: null,
+          latestVersion: null,
+          pendingVersion: null,
+          updateAvailable: false,
+          updateDownloaded: false,
+        }),
+        onCloseWindowRequest(handler) {
+          handlers.add(handler);
+          return () => handlers.delete(handler);
+        },
+      };
+      const entries = [
+        GITHUB_CATALOG_ENTRY,
+        {
+          ...GITHUB_CATALOG_ENTRY,
+          entryId: "automations",
+          pluginId: "automations",
+          displayName: "Automations",
+          source: "builtin:automations",
+        },
+      ];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === "/api/v1/plugins") {
+            return Response.json({ enabled: true, plugins: [] });
+          }
+          if (url.startsWith("/api/v1/plugin-catalog/search")) {
+            return Response.json({ results: entries, collections: [] });
+          }
+          return Response.json({ error: "not found" }, { status: 404 });
+        }),
+      );
+      const store = createStore();
+      seedBrowseTabs(["github", "automations"], "automations");
+      const onHandled = vi.fn();
+      const view = renderWithQueryClient(
+        <Provider store={store}>
+          <CompactViewportOverrideProvider isCompactViewport={compact}>
+            <MemoryRouter initialEntries={["/plugins/automations"]}>
+              <AppCommandProvider>
+                <ClosePluginCommand onHandled={onHandled} />
+                <RoutedPluginsView />
+              </AppCommandProvider>
+            </MemoryRouter>
+          </CompactViewportOverrideProvider>
+        </Provider>,
+      );
+      await screen.findByRole("heading", { name: "Automations", level: 1 });
+      const requestClose = () => {
+        let handled = false;
+        act(() => {
+          if (entryPoint === "desktop") {
+            handled = [...handlers].some((handler) => handler());
+          } else {
+            fireEvent.click(
+              screen.getByRole("button", { name: "Request plugin close" }),
+            );
+            handled = onHandled.mock.lastCall?.[0] ?? false;
+          }
+        });
+        return handled;
+      };
+      expect(
+        window.localStorage.getItem("bb.plugins.workspace.tabs"),
+      ).toBeNull();
+      expect(getFocusedAppPanelController()?.getTabs()).toMatchObject({
+        open: true,
+        tabs: [
+          { detail: { kind: "plugin-details", pluginId: "github" } },
+          { detail: { kind: "plugin-details", pluginId: "automations" } },
+        ],
+      });
+      expect(requestClose()).toBe(true);
+      expect(browseTabs()).toEqual({
+        tabs: ["github"],
+        activePluginId: "github",
+      });
+      await screen.findByRole("heading", { name: "GitHub", level: 1 });
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/plugins/github",
+      );
+      expect(requestClose()).toBe(true);
+      expect(browseTabs()).toEqual({ tabs: [], activePluginId: null });
+      expect(screen.getByTestId("location").textContent).toBe("/plugins");
+      expect(requestClose()).toBe(false);
+      view.unmount();
+      expect(handlers.size).toBe(0);
+    },
+  );
 });
 
 describe("PluginDetail official catalog lifecycle", () => {
   it("offers Install from an unowned BB Official plugin detail page", () => {
     const onInstall = vi.fn();
-    const { container } = render(
+    const { container } = renderWithQueryClient(
       <CatalogPluginDetail
         entry={GITHUB_CATALOG_ENTRY}
         onInstall={onInstall}
@@ -190,7 +387,7 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("links the catalog entry's repository from the metadata line", () => {
-    render(
+    renderWithQueryClient(
       <CatalogPluginDetail
         entry={{
           ...GITHUB_CATALOG_ENTRY,
@@ -210,7 +407,7 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("loads remote screenshots only in detail and shows the listed date", () => {
-    const { container } = render(
+    const { container } = renderWithQueryClient(
       <CatalogPluginDetail
         entry={{
           ...GITHUB_CATALOG_ENTRY,
@@ -236,7 +433,7 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("links the category from the byline and drops the duplicate official marketplace", () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <CatalogPluginDetail
           entry={{
@@ -267,7 +464,7 @@ describe("PluginDetail official catalog lifecycle", () => {
       compatible: false,
       incompatibleReason: "Requires bb 0.20 or newer.",
     };
-    render(
+    renderWithQueryClient(
       <>
         <CatalogPluginDetailBanner
           entry={incompatibleEntry}
@@ -302,27 +499,12 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("keeps catalog provenance and release management in the unified detail taxonomy", async () => {
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
     const onDelete = vi.fn();
-    const { container } = render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={GITHUB_PLUGIN}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={onDelete}
-            catalogEntry={GITHUB_CATALOG_ENTRY}
-            catalogEntries={[GITHUB_CATALOG_ENTRY]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    const { container } = renderPluginDetail(GITHUB_PLUGIN, {
+      onDelete,
+      catalogEntry: GITHUB_CATALOG_ENTRY,
+      catalogEntries: [GITHUB_CATALOG_ENTRY],
+    });
 
     expect(screen.getAllByText("BB Official").length).toBeGreaterThan(0);
     expect(screen.queryByText("Developer tools")).toBeNull();
@@ -357,7 +539,6 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("keeps the update action separate from Details metadata", () => {
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
     const plugin: PluginListItem = {
       ...GITHUB_PLUGIN,
       source: "npm:@example/github@^1.0.0",
@@ -367,26 +548,10 @@ describe("PluginDetail official catalog lifecycle", () => {
       updateState: {
         ...EMPTY_PLUGIN_UPDATE_STATE,
         availableVersion: "1.5.0",
+        availableLabel: "1.5.0",
       },
     };
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail(plugin);
 
     const version = screen.getByText(GITHUB_PLUGIN.version);
     const update = screen.getByRole("button", {
@@ -426,27 +591,13 @@ describe("PluginDetail official catalog lifecycle", () => {
       catalogEntryId: null,
       publisherLabel: null,
     };
-    const { queryClient, wrapper: QueryClientWrapper } =
-      createQueryClientTestHarness();
-    queryClient.setQueryData(pluginSourceQueryKey(plugin.id), null);
-
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
+    renderPluginDetail(
+      plugin,
+      {},
+      {
+        seedQueryClient: (queryClient) =>
+          queryClient.setQueryData(pluginSourceQueryKey(plugin.id), null),
+      },
     );
 
     expect(screen.getByText("Installed", { selector: "dt" })).toBeTruthy();
@@ -478,25 +629,7 @@ describe("PluginDetail official catalog lifecycle", () => {
       catalogEntryId: null,
       publisherLabel: null,
     };
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail(plugin);
 
     expect(
       await screen.findByText(formatAbsoluteDate(installedAt)),
@@ -510,8 +643,10 @@ describe("PluginDetail official catalog lifecycle", () => {
       updateState: {
         ...EMPTY_PLUGIN_UPDATE_STATE,
         availableVersion: "1.5.0",
+        availableLabel: "1.5.0",
         lastFailure: {
           version: "1.5.0",
+          label: "1.5.0",
           at: null,
           detail: "The plugin failed to load.",
         },
@@ -524,6 +659,7 @@ describe("PluginDetail official catalog lifecycle", () => {
       updateState: {
         ...EMPTY_PLUGIN_UPDATE_STATE,
         blockedVersion: "2.0.0",
+        blockedLabel: "2.0.0",
         blockedReasons: ["Requires bb 0.20 or newer."],
       },
       expected: "Update blocked",
@@ -532,32 +668,14 @@ describe("PluginDetail official catalog lifecycle", () => {
   ])(
     "places $state information below metadata and keeps its action in the section header",
     ({ updateState, expected, actionName }) => {
-      const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-      render(
-        <MemoryRouter>
-          <QueryClientWrapper>
-            <PluginDetail
-              isLoading={false}
-              plugin={{
-                ...GITHUB_PLUGIN,
-                source: "npm:@example/github@^1.0.0",
-                provenance: "direct",
-                catalogEntryId: null,
-                publisherLabel: null,
-                updateState,
-              }}
-              pending={false}
-              openSourceDisabled
-              onToggle={() => {}}
-              onEdit={() => {}}
-              onOpenSource={() => {}}
-              onDelete={() => {}}
-              catalogEntries={[]}
-              onOpenPlugin={() => undefined}
-            />
-          </QueryClientWrapper>
-        </MemoryRouter>,
-      );
+      renderPluginDetail({
+        ...GITHUB_PLUGIN,
+        source: "npm:@example/github@^1.0.0",
+        provenance: "direct",
+        catalogEntryId: null,
+        publisherLabel: null,
+        updateState,
+      });
 
       const updateLabel = screen.getByText("Update", { selector: "p" });
       const updateRow = updateLabel.parentElement;
@@ -578,35 +696,17 @@ describe("PluginDetail official catalog lifecycle", () => {
 
   it("uses a plugin-owned canonical icon when no rich logo is declared", () => {
     const compactIconUrl = "/api/v1/plugins/omega/assets/icon?h=abc";
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    const { container } = render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={{
-              ...GITHUB_PLUGIN,
-              id: "omega",
-              name: "Omegacode",
-              icon: null,
-              compactIconUrl,
-              source: "path:/plugins/omega",
-              provenance: "direct",
-              catalogEntryId: null,
-              publisherLabel: null,
-            }}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    const { container } = renderPluginDetail({
+      ...GITHUB_PLUGIN,
+      id: "omega",
+      name: "Omegacode",
+      icon: null,
+      compactIconUrl,
+      source: "path:/plugins/omega",
+      provenance: "direct",
+      catalogEntryId: null,
+      publisherLabel: null,
+    });
 
     const icon = container.querySelector(
       `[data-plugin-icon-asset="${compactIconUrl}"]`,
@@ -626,25 +726,7 @@ describe("PluginDetail official catalog lifecycle", () => {
       publisherKey: "bb-official",
       publisherLabel: "BB Official",
     };
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={builtinPlugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={onDelete}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail(builtinPlugin, { onDelete });
 
     expect(screen.getAllByText("BB Official").length).toBeGreaterThan(0);
     expect(
@@ -668,6 +750,58 @@ describe("PluginDetail official catalog lifecycle", () => {
     ).not.toHaveLength(0);
   });
 
+  it("installs a plugin listed by two marketplaces from the one the user picks", () => {
+    const onInstall = vi.fn();
+    const listing = {
+      entryId: "acme-github",
+      source: "git:https://github.com/acme/bb-github.git@^1.0.0",
+    };
+    const entry = {
+      ...GITHUB_CATALOG_ENTRY,
+      ...listing,
+      pluginId: "acme-github",
+      marketplace: "bb-community",
+      marketplaceDisplayName: "BB Community",
+      publisherLabel: "BB Community",
+      official: true,
+      listings: [
+        {
+          ...listing,
+          marketplace: "bb-community",
+          marketplaceDisplayName: "BB Community",
+          publisherLabel: "BB Community",
+          official: true,
+        },
+        {
+          ...listing,
+          marketplace: "acme",
+          marketplaceDisplayName: "Acme Plugins",
+          publisherLabel: "Acme Plugins",
+          official: false,
+        },
+      ],
+    } satisfies PluginCatalogSearchEntry;
+    renderWithQueryClient(
+      <CatalogPluginDetail
+        entry={entry}
+        onInstall={onInstall}
+        catalogEntries={[entry]}
+        onOpenPlugin={() => undefined}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: /Acme Plugins/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Install/u }));
+
+    expect(onInstall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        marketplace: "acme",
+        publisherLabel: "Acme Plugins",
+        official: false,
+      }),
+    );
+  });
+
   it("copies the public marketplace link for a BB Community catalog entry", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
@@ -679,7 +813,7 @@ describe("PluginDetail official catalog lifecycle", () => {
       marketplaceDisplayName: "BB Community",
       official: false,
     } satisfies PluginCatalogSearchEntry;
-    render(
+    renderWithQueryClient(
       <CatalogPluginDetail
         entry={entry}
         onInstall={() => {}}
@@ -704,30 +838,12 @@ describe("PluginDetail official catalog lifecycle", () => {
   it("copies the marketplace link for an installed BB Community plugin without a loaded catalog entry", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={{
-              ...GITHUB_PLUGIN,
-              source: "github:acme/bb-github",
-              catalogEntryId: "acme-github",
-              catalogMarketplaceName: "bb-community",
-            }}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({
+      ...GITHUB_PLUGIN,
+      source: "github:acme/bb-github",
+      catalogEntryId: "acme-github",
+      catalogMarketplaceName: "bb-community",
+    });
 
     fireEvent.pointerDown(
       screen.getByRole("button", { name: "GitHub actions" }),
@@ -743,26 +859,10 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("offers no marketplace link for plugins outside BB Community", async () => {
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={GITHUB_PLUGIN}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntry={GITHUB_CATALOG_ENTRY}
-            catalogEntries={[GITHUB_CATALOG_ENTRY]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail(GITHUB_PLUGIN, {
+      catalogEntry: GITHUB_CATALOG_ENTRY,
+      catalogEntries: [GITHUB_CATALOG_ENTRY],
+    });
 
     fireEvent.pointerDown(
       screen.getByRole("button", { name: "GitHub actions" }),
@@ -775,6 +875,101 @@ describe("PluginDetail official catalog lifecycle", () => {
 });
 
 describe("BB Official plugin detail routing", () => {
+  it.each([
+    {
+      action: "Close other tabs",
+      target: "memory",
+      active: "memory",
+      remaining: ["memory"],
+      nextActive: "memory",
+    },
+    {
+      action: "Close other tabs",
+      target: "github",
+      active: "memory",
+      remaining: ["github"],
+      nextActive: "github",
+    },
+    {
+      action: "Close tabs to the right",
+      target: "automations",
+      active: "memory",
+      remaining: ["github", "automations"],
+      nextActive: "automations",
+    },
+    {
+      action: "Close tabs to the right",
+      target: "automations",
+      active: "github",
+      remaining: ["github", "automations"],
+      nextActive: "github",
+    },
+  ])(
+    "$action on $target with $active active persists every close and the surviving selection",
+    async ({ action, target, active, remaining, nextActive }) => {
+      const entries = ["github", "automations", "tasks", "memory"].map(
+        (id) => ({
+          ...GITHUB_CATALOG_ENTRY,
+          entryId: id,
+          pluginId: id,
+          displayName: id,
+          source: `builtin:${id}`,
+        }),
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === "/api/v1/plugins") {
+            return Response.json({ enabled: true, plugins: [] });
+          }
+          if (url.startsWith("/api/v1/plugin-catalog/search")) {
+            return Response.json({ results: entries, collections: [] });
+          }
+          return Response.json({ error: "not found" }, { status: 404 });
+        }),
+      );
+      const store = createStore();
+      seedBrowseTabs(
+        entries.map((entry) => entry.entryId),
+        active,
+      );
+      const { wrapper } = createQueryClientTestHarness();
+      render(
+        <Provider store={store}>
+          <CompactViewportOverrideProvider isCompactViewport={false}>
+            <MemoryRouter initialEntries={[`/plugins/${active}`]}>
+              <RoutedPluginsView />
+            </MemoryRouter>
+          </CompactViewportOverrideProvider>
+        </Provider>,
+        { wrapper },
+      );
+
+      fireEvent.contextMenu(
+        await screen.findByRole("button", { name: target }),
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: action }));
+
+      await waitFor(() => {
+        expect(browseTabs()).toEqual({
+          tabs: remaining,
+          activePluginId: nextActive,
+        });
+        expect(screen.getByTestId("location").textContent).toBe(
+          `/plugins/${nextActive}`,
+        );
+      });
+      for (const entry of entries) {
+        expect(
+          screen.queryByRole("button", {
+            name: `Close ${entry.displayName}`,
+          }) !== null,
+        ).toBe(remaining.includes(entry.entryId));
+      }
+    },
+  );
+
   it.each([false, true])(
     "keeps official attribution and tabs through collection navigation (compact: %s)",
     async (compact) => {
@@ -861,11 +1056,7 @@ describe("BB Official plugin detail routing", () => {
             screen.queryByRole("heading", { name: "GitHub", level: 1 }),
           ).toBeNull(),
         );
-        expect(
-          JSON.parse(
-            window.localStorage.getItem("bb.plugins.workspace.tabs") ?? "{}",
-          ).tabs,
-        ).toContain("github");
+        expect(browseTabs().tabs).toContain("github");
         fireEvent.click(
           (
             await screen.findAllByRole("button", {
@@ -908,7 +1099,7 @@ describe("BB Official plugin detail routing", () => {
       expect(screen.getByRole("button", { name: "Close GitHub" })).toBeTruthy();
       fireEvent.click(screen.getByRole("link", { name: "Browse plugins" }));
       await waitFor(() =>
-        expect(screen.getByTestId("route-search").textContent).toBe(""),
+        expect(screen.getByTestId("location").textContent).toBe("/plugins"),
       );
       expect(
         screen.getByRole("button", { name: "Close Automations" }),
@@ -991,12 +1182,14 @@ describe("BB Official plugin detail routing", () => {
     );
 
     await waitFor(() => {
-      expect(routeUrl()).toBe("/plugins/canvas?q=canvas&listing=bb-community");
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/plugins/canvas?q=canvas&listing=bb-community",
+      );
     });
     await waitFor(() => {
-      expect(
-        document.querySelector("[data-plugin-summary]")?.textContent,
-      ).toBe("Draw diagrams on a shared tldraw canvas.");
+      expect(document.querySelector("[data-plugin-summary]")?.textContent).toBe(
+        "Draw diagrams on a shared tldraw canvas.",
+      );
     });
     expect(screen.getByText("Another plugin uses this ID")).toBeTruthy();
     const installButtons = screen.getAllByRole("button", { name: /Install/u });
@@ -1009,18 +1202,22 @@ describe("BB Official plugin detail routing", () => {
       screen.getByRole("button", { name: "View installed plugin" }),
     );
     await waitFor(() => {
-      expect(routeUrl()).toBe("/plugins/canvas?q=canvas");
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/plugins/canvas?q=canvas",
+      );
     });
     await waitFor(() => {
-      expect(
-        document.querySelector("[data-plugin-summary]")?.textContent,
-      ).toBe("Edit .mdx files beside the chat.");
+      expect(document.querySelector("[data-plugin-summary]")?.textContent).toBe(
+        "Edit .mdx files beside the chat.",
+      );
     });
     expect(screen.getByText("Also published in BB Community")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "View listing" }));
     await waitFor(() => {
-      expect(routeUrl()).toBe("/plugins/canvas?q=canvas&listing=bb-community");
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/plugins/canvas?q=canvas&listing=bb-community",
+      );
     });
   });
 
@@ -1340,13 +1537,19 @@ describe("BB Official plugin detail routing", () => {
       );
       expect(screen.getByRole("textbox", { name: searchLabel })).toBe(search);
 
+      const detailLocation = installed
+        ? "/plugins/github?view=installed&query=Local+GitHub"
+        : "/plugins/github";
+      await waitFor(() => {
+        expect(screen.getByTestId("location").textContent).toBe(detailLocation);
+      });
+
       fireEvent.click(
         screen.getByRole("button", { name: `Close ${pluginName}` }),
       );
       await waitFor(() => {
-        expect(screen.getByTestId("route-path").textContent).toBe("/plugins");
-        expect(screen.getByTestId("route-search").textContent).toBe(
-          installed ? "?view=installed&query=Local+GitHub" : "",
+        expect(screen.getByTestId("location").textContent).toBe(
+          installed ? "/plugins?view=installed&query=Local+GitHub" : "/plugins",
         );
         expect(document.activeElement).toBe(card);
         if (installed) expect(search).toHaveProperty("value", "Local GitHub");
@@ -1360,9 +1563,7 @@ describe("BB Official plugin detail routing", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
       await waitFor(() => {
-        expect(screen.getByTestId("route-path").textContent).toBe(
-          "/plugins/github",
-        );
+        expect(screen.getByTestId("location").textContent).toBe(detailLocation);
       });
     },
   );
@@ -1442,9 +1643,7 @@ describe("BB Official plugin detail routing", () => {
           name: "Search installed plugins",
         }),
       ).toBeTruthy();
-      expect(screen.getByTestId("route-path").textContent).toBe(
-        path.split("?")[0],
-      );
+      expect(screen.getByTestId("location").textContent).toBe(path);
       const pluginButton = await screen.findByRole("button", {
         name: "GitHub plugin details",
       });
@@ -1458,13 +1657,10 @@ describe("BB Official plugin detail routing", () => {
     expect(screen.getAllByText("GitHub", { selector: "h1" })).toHaveLength(1);
     fireEvent.click(relatedPluginButton);
     await waitFor(() => {
-      expect(screen.getByTestId("route-path").textContent).toBe(
-        "/plugins/automations",
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/plugins/automations?view=installed",
       );
     });
-    expect(screen.getByTestId("route-search").textContent).toBe(
-      "?view=installed",
-    );
     expect(
       await screen.findByRole("button", { name: "Close Automations" }),
     ).toBeTruthy();
@@ -1534,23 +1730,17 @@ describe("BB Official plugin detail routing", () => {
       (await screen.findAllByRole("link", { name: "BB Official" }))[0]!,
     );
     expect(await screen.findByRole("heading", { name: /^BB/u })).toBeTruthy();
-    let params = new URLSearchParams(
-      screen.getByTestId("route-search").textContent ?? "",
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/plugins?category=code-and-reviews&sort=recently-added&author=11%3Abb-official%3Agithub%3Aget-bb",
     );
-    expect(params.get("author")).toBe("11:bb-official:github:get-bb");
-    expect(params.getAll("category")).toEqual(["code-and-reviews"]);
-    expect(params.get("sort")).toBe("recently-added");
 
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: /^BB/u })).toBeNull();
     });
-    params = new URLSearchParams(
-      screen.getByTestId("route-search").textContent ?? "",
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/plugins?category=code-and-reviews&sort=recently-added",
     );
-    expect(params.has("author")).toBe(false);
-    expect(params.getAll("category")).toEqual(["code-and-reviews"]);
-    expect(params.get("sort")).toBe("recently-added");
 
     fireEvent.click(
       (await screen.findAllByRole("link", { name: "BB Official" }))[0]!,
@@ -1621,19 +1811,16 @@ describe("BB Official plugin detail routing", () => {
     const authorLinks = screen.getAllByRole("link", { name: "BB Official" });
     fireEvent.click(authorLinks.at(-1)!);
     await waitFor(() => {
-      expect(screen.getByTestId("route-path").textContent).toBe("/plugins");
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/plugins?author=11%3Abb-official%3Agithub%3Aget-bb",
+      );
     });
     expect(await screen.findByRole("heading", { name: /^BB/u })).toBeTruthy();
-    expect(
-      new URLSearchParams(
-        screen.getByTestId("route-search").textContent ?? "",
-      ).get("author"),
-    ).toBe("11:bb-official:github:get-bb");
   });
 });
 
 describe("plugin removal confirmation", () => {
-  it("warns that removing a local plugin deletes its settings, secrets, and schedules and names the move path", async () => {
+  it("warns that removing a local plugin deletes its settings, secrets, stored files, and schedules and names the move path", async () => {
     const localPlugin = {
       id: "github",
       source: "path:/Users/you/src/bb-plugin-github",
@@ -1707,7 +1894,7 @@ describe("plugin removal confirmation", () => {
     ).toBeTruthy();
     const description = screen.getByText(/Remove "github" from bb/);
     expect(description.textContent).toContain(
-      "delete its settings, secrets, and schedules",
+      "delete its settings, secrets, stored files, and schedules",
     );
     expect(description.textContent).toContain("source files stay on disk");
     expect(description.textContent).toContain("install the new path instead");
@@ -1733,10 +1920,13 @@ describe("PluginDetail banner precedence", () => {
     updateState: {
       ...EMPTY_PLUGIN_UPDATE_STATE,
       availableVersion: "1.5.0",
+      availableLabel: "1.5.0",
       blockedVersion: "2.0.0",
+      blockedLabel: "2.0.0",
       blockedReasons: ["Requires a newer bb."],
       lastFailure: {
         version: "1.4.5",
+        label: "1.4.5",
         at: null,
         detail: "The plugin failed to load after the update.",
       },
@@ -1748,6 +1938,7 @@ describe("PluginDetail banner precedence", () => {
     render(
       <PluginDetailBanners
         plugin={collision}
+        catalogEntry={null}
         catalogEntries={[]}
         onOpenPlugin={vi.fn()}
       />,
@@ -1761,8 +1952,53 @@ describe("PluginDetail banner precedence", () => {
     expect(alerts[0]?.textContent).toContain("Wait, then reload.");
     expect(alerts[0]?.textContent).not.toContain("issue-sync");
     expect(alerts[0]?.textContent).not.toContain("handler");
+    expect(alerts[0]?.textContent).not.toContain("Restart bb");
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+  });
+
+  it("names the other marketplaces that list an installed plugin's source", () => {
+    const listing = {
+      entryId: "acme-github",
+      source: "git:https://github.com/acme/bb-github.git@^1.0.0",
+      official: false,
+    };
+    const entry = {
+      ...GITHUB_CATALOG_ENTRY,
+      ...listing,
+      pluginId: managedPlugin.id,
+      marketplace: "acme",
+      marketplaceDisplayName: "Acme Plugins",
+      installed: true,
+      listings: [
+        {
+          ...listing,
+          marketplace: "bb-community",
+          marketplaceDisplayName: "BB Community",
+          publisherLabel: "BB Community",
+          official: true,
+        },
+        {
+          ...listing,
+          marketplace: "acme",
+          marketplaceDisplayName: "Acme Plugins",
+          publisherLabel: "Acme Plugins",
+        },
+      ],
+    } satisfies PluginCatalogSearchEntry;
+    const { wrapper } = createQueryClientTestHarness();
+    render(
+      <PluginDetailBanners
+        plugin={managedPlugin}
+        catalogEntry={entry}
+        catalogEntries={[entry]}
+        onOpenPlugin={vi.fn()}
+      />,
+      { wrapper },
+    );
+
+    expect(screen.getByText("Also listed in BB Community")).toBeTruthy();
+    expect(screen.queryByText(/Acme Plugins/u)).toBeNull();
   });
 
   it("does not promote cumulative handler diagnostics into a page banner", () => {
@@ -1773,6 +2009,7 @@ describe("PluginDetail banner precedence", () => {
           ...managedPlugin,
           handlerStats: { ...managedPlugin.handlerStats, errorCount: 3 },
         }}
+        catalogEntry={null}
         catalogEntries={[]}
         onOpenPlugin={vi.fn()}
       />,
@@ -1827,43 +2064,20 @@ describe("PluginDetail runtime health", () => {
     >,
     overrides: Partial<PluginListItem> = {},
   ) {
-    const { queryClient, wrapper: QueryClientWrapper } =
-      createQueryClientTestHarness();
-    const plugin = {
-      ...GITHUB_PLUGIN,
-      source: "builtin:github",
-      provenance: "builtin" as const,
-      catalogEntryId: null,
-      publisherKey: "bb-official",
-      publisherLabel: "BB Official",
-      status,
-      statusDetail: "The runtime reported a problem.",
-      ...overrides,
-    };
-    const result = render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetailBanners
-            plugin={plugin}
-            catalogEntries={[]}
-            onOpenPlugin={vi.fn()}
-          />
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
+    return renderPluginDetail(
+      {
+        ...GITHUB_PLUGIN,
+        source: "builtin:github",
+        provenance: "builtin",
+        catalogEntryId: null,
+        publisherLabel: "BB Official",
+        status,
+        statusDetail: "The runtime reported a problem.",
+        ...overrides,
+      },
+      {},
+      { withBanners: true },
     );
-    return { ...result, queryClient };
   }
 
   it("shows startup as a neutral status without failure recovery", () => {
@@ -1892,27 +2106,6 @@ describe("PluginDetail runtime health", () => {
     expect(
       alert.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-  });
-
-  it("offers Reload for degraded runtime status and keeps diagnostics out of the banner", () => {
-    renderRuntimeStatus("degraded", {
-      statusDetail: "service issue-sync did not stop",
-      handlerStats: {
-        ...GITHUB_PLUGIN.handlerStats,
-        errorCount: 3,
-      },
-    });
-
-    const alerts = screen.getAllByRole("alert");
-    expect(alerts).toHaveLength(1);
-    const alertText = alerts[0]?.textContent;
-    expect(alertText).toContain("Degraded");
-    expect(alertText).toContain("A service is still stopping.");
-    expect(alertText).toContain("Wait, then reload.");
-    expect(alertText).not.toContain("issue-sync");
-    expect(alertText).not.toContain("handler");
-    expect(alertText).not.toContain("Restart bb");
-    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
   });
 
   it.each([
@@ -2171,25 +2364,7 @@ describe("PluginDetail capability inventory", () => {
         },
       ],
     } satisfies PluginListItem;
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    const { container } = render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    const { container } = renderPluginDetail(plugin);
 
     const includes = container.querySelector(
       '[data-resource-detail-section="includes"]',
@@ -2329,30 +2504,12 @@ describe("PluginDetail capability inventory", () => {
         messageDirectives: [{ id: "docs", component: EmptySlot }],
       }),
     );
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={{
-              ...GITHUB_PLUGIN,
-              id: "simple-notes",
-              name: "Docs",
-              capabilities: [],
-            }}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({
+      ...GITHUB_PLUGIN,
+      id: "simple-notes",
+      name: "Docs",
+      capabilities: [],
+    });
 
     expect(screen.getAllByText("Docs")).toHaveLength(2);
     for (const label of ["Document", "Markdown", "::docs"]) {
@@ -2442,7 +2599,7 @@ describe("detail disable workspace cleanup", () => {
       if (fails) {
         expect(store.get(splitLayoutAtom)).toEqual(layout);
         expect(store.get(maximizedPaneIdAtom)).toBe("github");
-        expect(screen.getByTestId("route-path").textContent).toBe(
+        expect(screen.getByTestId("location").textContent).toBe(
           "/plugins/github/main",
         );
       } else {
@@ -2450,9 +2607,9 @@ describe("detail disable workspace cleanup", () => {
           content: { kind: "new-thread" },
         });
         expect(store.get(maximizedPaneIdAtom)).toBeNull();
-        expect(screen.getByTestId("route-path").textContent).toBe("/");
+        expect(screen.getByTestId("location").textContent).toBe("/");
         fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
-        expect(screen.getByTestId("route-path").textContent).toBe("/skills");
+        expect(screen.getByTestId("location").textContent).toBe("/skills");
       }
     },
   );
@@ -2471,25 +2628,7 @@ describe("plugin detail source and settings", () => {
       catalogEntryId: null,
       publisherLabel: null,
     };
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled={false}
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={onOpenSource}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail(plugin, { openSourceDisabled: false, onOpenSource });
 
     const source = screen
       .getByRole("heading", { name: "Source" })
@@ -2544,16 +2683,16 @@ describe("plugin detail source and settings", () => {
       "value",
       "get-bb/bb",
     );
-    expect(screen.getByTestId("route-search").textContent).toBe(
-      "?view=installed&configure=github",
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/plugins/github?view=installed&configure=github",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Plugin details" }));
     expect(
       await screen.findByRole("heading", { name: "Details" }),
     ).toBeTruthy();
-    expect(screen.getByTestId("route-search").textContent).toBe(
-      "?view=installed",
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/plugins/github?view=installed",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
@@ -2635,8 +2774,8 @@ describe("plugin detail source and settings", () => {
       "value",
       "get-bb/bb",
     );
-    expect(screen.getByTestId("route-search").textContent).toBe(
-      "?view=installed&configure=github",
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/plugins/github?view=installed&configure=github",
     );
   });
 
@@ -2661,13 +2800,77 @@ describe("plugin detail source and settings", () => {
       "value",
       "get-bb/bb",
     );
-    expect(screen.getByTestId("route-path").textContent).toBe("/threads/thr_1");
-    expect(screen.getByTestId("route-search").textContent).toBe("?panel=files");
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/threads/thr_1?panel=files",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Plugin details" }));
     expect(
       await screen.findByRole("heading", { name: "Details" }),
     ).toBeTruthy();
-    expect(screen.getByTestId("route-search").textContent).toBe("?panel=files");
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/threads/thr_1?panel=files",
+    );
+  });
+});
+
+describe("Plugins view panel controller", () => {
+  it("gives plugin commands a panel that declines plugin tabs without changing the view's tabs", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/plugins") {
+          return Response.json({ enabled: true, plugins: [] });
+        }
+        if (url.startsWith("/api/v1/plugin-catalog/search")) {
+          return Response.json({ results: [], collections: [] });
+        }
+        return Response.json({ error: "not found" }, { status: 404 });
+      }),
+    );
+    renderWithQueryClient(
+      <Provider store={createStore()}>
+        <MemoryRouter initialEntries={["/plugins"]}>
+          <AppCommandProvider>
+            <RoutedPluginsView />
+          </AppCommandProvider>
+        </MemoryRouter>
+      </Provider>,
+    );
+    await waitFor(() => expect(getFocusedAppPanelController()).not.toBeNull());
+    const panel = createPluginPanelController(
+      "contract",
+      getFocusedAppPanelController,
+    );
+    const before = panel.getTabs();
+    const declined: ExperimentalOpenTabOptions[] = [
+      {
+        tab: {
+          id: "probe",
+          context: { kind: "thread" },
+          availability: "action",
+        },
+      },
+      {
+        tab: {
+          id: "probe",
+          context: { kind: "thread" },
+          availability: "fixed",
+        },
+      },
+      {
+        tab: {
+          id: "probe",
+          context: { kind: "nav-panel", panelId: "plugins" },
+          availability: "action",
+        },
+      },
+    ];
+    for (const options of declined) {
+      expect(panel.openTab(options)).toBe(false);
+      expect(panel.toggleTab(options)).toBe(false);
+    }
+    expect(panel.getTabs()).toEqual(before);
   });
 });

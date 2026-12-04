@@ -1,4 +1,8 @@
-import type { BbPluginApi, PluginCliContext } from "@get-bb/plugin-sdk";
+import {
+  experimental_BbHttpError,
+  type BbPluginApi,
+  type PluginCliContext,
+} from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
 const hostSchema = z.object({ id: z.string().min(1), name: z.string().min(1) });
@@ -26,15 +30,6 @@ export class ShareHostNotFoundError extends Error {
   }
 }
 
-function isNotFoundError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    error.status === 404
-  );
-}
-
 export class ShareHostResolver {
   constructor(private readonly getSdk: () => BbPluginApi["sdk"]) {}
 
@@ -42,11 +37,16 @@ export class ShareHostResolver {
     return this.byId(await this.serverHostId(), true);
   }
 
-  async serverHostId(): Promise<string> {
+  async primaryHostId(): Promise<string | null> {
     const config = serverHostConfigSchema.parse(
       await this.getSdk().system.config(),
     );
-    if (config.primaryHostId !== null) return config.primaryHostId;
+    return config.primaryHostId;
+  }
+
+  async serverHostId(): Promise<string> {
+    const primaryHostId = await this.primaryHostId();
+    if (primaryHostId !== null) return primaryHostId;
     throw new Error(
       "this bb has no server machine yet — connect a machine before sharing ports",
     );
@@ -61,7 +61,8 @@ export class ShareHostResolver {
         await this.getSdk().hosts.get({ hostId: normalized }),
       );
     } catch (error) {
-      if (isNotFoundError(error)) throw new ShareHostNotFoundError(normalized);
+      if (error instanceof experimental_BbHttpError && error.status === 404)
+        throw new ShareHostNotFoundError(normalized);
       throw error;
     }
     const server = knownServerHost ? null : await this.serverHost();

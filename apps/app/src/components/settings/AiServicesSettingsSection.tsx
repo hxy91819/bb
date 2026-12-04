@@ -8,7 +8,7 @@ import type {
   TestAiServiceResponse,
 } from "@bb/server-contract";
 import { Button } from "@bb/shared-ui/button";
-import { SettingsSection } from "@/components/ui/settings-section";
+import { SettingsSection } from "@bb/shared-ui/settings-section";
 import { appToast } from "@/components/ui/app-toast";
 import { useSystemAiServices } from "@/hooks/queries/system-queries";
 import { writeCachedAiServices } from "@/hooks/cache-owners/system-config-cache-owner";
@@ -203,7 +203,7 @@ export function AiServicesSettingsSection() {
   return (
     <SettingsSection
       title="AI services"
-      description="Choose which plugin writes thread titles, commit messages, and voice transcripts. Automatic tries bb cloud first, then other services by plugin ID; a service you pick is never swapped for another."
+      description="Choose services for thread titles, commit messages, and voice input. Automatic prefers bb cloud, then other available services. A service you choose stays selected."
     >
       <div className="space-y-5">
         {AI_TASK_ROWS.map((row) => {
@@ -246,7 +246,8 @@ export function AiServicesSettingsSection() {
                 if (selection === null) return;
                 setTestResults((current) => {
                   if (testTask === null) return current;
-                  const { [testTask]: _cleared, ...rest } = current;
+                  const rest = { ...current };
+                  delete rest[testTask];
                   return rest;
                 });
                 select.mutate({ task: row.task, selection });

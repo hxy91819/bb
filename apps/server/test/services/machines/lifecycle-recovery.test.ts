@@ -15,8 +15,6 @@ import {
   createTerminalSession,
   environments,
   getEnvironment,
-  getAppSettings,
-  setAppSettings,
   getHost,
   getThread,
   hosts,
@@ -131,10 +129,6 @@ it.each([
   "removes environments on a $phase persistent machine (cleanup fails first: $failCleanup)",
   async ({ phase, failCleanup }) =>
     withTestHarness(async (harness) => {
-      setAppSettings(harness.db, {
-        ...getAppSettings(harness.db),
-        machineGitCredentialsEnabled: false,
-      });
       const target = seedHostSession(harness.deps, { id: "review-removing" });
       const { project } = seedProjectWithSource(harness.deps, {
         hostId: target.host.id,
@@ -551,10 +545,7 @@ it("holds the machine drain deadline while the server is moving", async () =>
       await vi.advanceTimersByTimeAsync(
         5 * 60_000 + SERVER_MOVE_FROZEN_RETRY_MS,
       );
-      expect(getHost(harness.db, target.host.id)).toMatchObject({
-        phase: "suspending",
-        suspendRetryAt: null,
-      });
+      expect(getHost(harness.db, target.host.id)?.phase).toBe("suspending");
     } finally {
       setServerMoveFrozen(harness.db, false);
     }
@@ -566,5 +557,7 @@ it("holds the machine drain deadline while the server is moving", async () =>
     });
     expect(save).not.toHaveBeenCalled();
     expect(getHost(harness.db, target.host.id)?.phase).toBe("active");
-    expect(getHost(harness.db, target.host.id)?.suspendRetryAt).not.toBeNull();
+    expect(getHost(harness.db, target.host.id)?.statusMessage).toBe(
+      "Machine suspension failed: Machine drain exceeded its deadline; old compute is retained",
+    );
   }));

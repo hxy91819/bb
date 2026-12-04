@@ -1,4 +1,4 @@
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import {
   experimental_defineHostEntry,
   experimental_killProcessesWithCwdUnder,
@@ -8,6 +8,7 @@ import {
   assertRemovableWorkspacePath,
   resolveWorkspacePath,
 } from "./host/paths.js";
+import { removeTree } from "./host/remove-tree.js";
 
 async function pathExists(target: string): Promise<boolean> {
   try {
@@ -44,9 +45,11 @@ export function createPersonalWorkspaceHostEntry() {
               });
         const existed = await pathExists(target);
         if (existed) {
-          await experimental_killProcessesWithCwdUnder({ directory: target });
+          await experimental_killProcessesWithCwdUnder({
+            directories: [target],
+          });
         }
-        await rm(target, { recursive: true, force: true });
+        await removeTree(target);
         return { removed: existed };
       },
     },

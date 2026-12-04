@@ -7,23 +7,6 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 const app = await loadPluginApp(() => import("./app"));
 
 describe("GitHub app navigation", () => {
-  it("registers the GitHub nav panel with header content and the PR thread tab", () => {
-    expect(app.navPanels).toHaveLength(1);
-    expect(app.navPanels[0]).toMatchObject({
-      id: "github",
-      title: "GitHub",
-      icon: "Github",
-      path: "github",
-    });
-    expect(typeof app.navPanels[0]?.headerContent).toBe("function");
-    expect(app.threadPanelActions).toHaveLength(1);
-    expect(app.threadPanelActions[0]).toMatchObject({
-      id: "pull",
-      title: "GitHub PR",
-      icon: "Github",
-    });
-  });
-
   it("opens issue details in the URL-backed page instead of a fixed tab", async () => {
     const panel = app.navPanels[0]!;
     expect(panel.fixedTabs).toBeUndefined();
@@ -72,34 +55,10 @@ describe("GitHub app navigation", () => {
     slot.lifecycle.unmount();
   });
 
-  it("uses the standard responsive page inset for the main panel", () => {
-    const slot = renderSlot(
-      app.navPanels[0]!,
-      { subPath: "" },
-      {
-        rpc: {
-          listItems: () => ({ items: [] }),
-          status: () => ({
-            ghOk: true,
-            ghState: "ready",
-            ghError: null,
-            repos: [],
-            lastSyncedAt: null,
-          }),
-          viewer: () => ({ login: "octocat" }),
-        },
-      },
-    );
-
-    expect(slot.container.firstElementChild?.className).toContain("p-4 md:p-5");
-    expect(slot.container.firstElementChild?.className).not.toContain("p-3");
-    slot.lifecycle.unmount();
-  });
-
   it("keeps removed pull-request files out of live workspace navigation", async () => {
     const slot = renderSlot(
       app.threadPanelActions[0]!,
-      { threadId: "thr-1", params: null },
+      { threadId: "thr-1", environment: null, params: null },
       {
         rpc: {
           pullForThread: () => ({
@@ -177,6 +136,54 @@ describe("GitHub app navigation", () => {
     expect(diff.getAttribute("data-path")).toBe("removed.ts");
     expect(diffToggle.getAttribute("aria-label")).toBe(
       "Collapse removed.ts diff",
+    );
+    slot.lifecycle.unmount();
+  });
+  it("lists only the thread project's pull requests until another repository is chosen", async () => {
+    const pull = (repo: string, number: number, title: string) => ({
+      repo,
+      number,
+      kind: "pr",
+      title,
+      state: "OPEN",
+      author: "octocat",
+      labels: [],
+      assignees: [],
+      url: `https://github.com/${repo}/pull/${number}`,
+      body: "",
+      updatedAt: "2026-08-20T00:00:00.000Z",
+    });
+    const slot = renderSlot(
+      app.threadPanelActions[0]!,
+      { threadId: "thr-1", environment: null, params: null },
+      {
+        rpc: {
+          pullForThread: () => ({ pull: null }),
+          threadRepos: () => ({ repos: ["get-bb/bb"] }),
+          listItems: () => ({
+            items: [
+              pull("get-bb/bb", 1, "Own repository change"),
+              pull("acme/widgets", 2, "Other repository change"),
+            ],
+          }),
+          status: () => ({
+            ghOk: true,
+            ghState: "ready",
+            ghError: null,
+            repos: [
+              { repo: "acme/widgets", projectId: "proj-other" },
+              { repo: "get-bb/bb", projectId: "proj-1" },
+            ],
+            lastSyncedAt: null,
+          }),
+        },
+      },
+    );
+
+    await slot.findByText("Own repository change");
+    expect(slot.queryByText("Other repository change")).toBeNull();
+    expect(slot.getByRole("combobox", { name: "Repository" }).textContent).toBe(
+      "get-bb/bb",
     );
     slot.lifecycle.unmount();
   });

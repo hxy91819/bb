@@ -8,6 +8,7 @@ import {
   makeThreadListEntry,
 } from "../../.ladle/story-fixtures";
 import { RootComposeMobileRecents } from "./RootComposeMobileRecents";
+import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
 
 export default {
   title: "views/Mobile Recents",
@@ -31,7 +32,7 @@ function MobileStage({ children }: MobileStageProps) {
           }
         }
       `}</style>
-      {children}
+      <ThreadActionsProvider>{children}</ThreadActionsProvider>
     </div>
   );
 }
@@ -57,6 +58,7 @@ const recentThreads: ThreadListEntry[] = [
       latestAttentionAt: 300,
       runtime: {
         displayStatus: "starting",
+        failure: null,
       },
     },
   }),
@@ -71,6 +73,7 @@ const recentThreads: ThreadListEntry[] = [
       latestAttentionAt: 250,
       runtime: {
         displayStatus: "active",
+        failure: null,
       },
     },
   }),
@@ -97,6 +100,7 @@ const statusThreads: ThreadListEntry[] = [
       latestAttentionAt: 500,
       runtime: {
         displayStatus: "active",
+        failure: null,
       },
     },
   }),
@@ -111,6 +115,7 @@ const statusThreads: ThreadListEntry[] = [
       latestAttentionAt: 450,
       runtime: {
         displayStatus: "waiting-for-host",
+        failure: null,
       },
     },
   }),
@@ -124,6 +129,7 @@ const statusThreads: ThreadListEntry[] = [
       latestAttentionAt: 400,
       runtime: {
         displayStatus: "error",
+        failure: null,
       },
     },
   }),
@@ -177,7 +183,7 @@ const hierarchyThreads: ThreadListEntry[] = [
       status: "active",
       createdAt: 900,
       latestAttentionAt: 900,
-      runtime: { displayStatus: "active" },
+      runtime: { displayStatus: "active", failure: null },
     },
   }),
   makeRecentThread({
@@ -190,7 +196,7 @@ const hierarchyThreads: ThreadListEntry[] = [
       status: "active",
       createdAt: 880,
       latestAttentionAt: 880,
-      runtime: { displayStatus: "active" },
+      runtime: { displayStatus: "active", failure: null },
     },
   }),
   makeRecentThread({
@@ -206,7 +212,7 @@ const hierarchyThreads: ThreadListEntry[] = [
   makeRecentThread({
     overrides: {
       id: "thr_mobile_grandchild",
-      providerId: "acp-cursor",
+      providerId: "acp-grok",
       parentThreadId: "thr_mobile_child_a",
       title: "Backfill folder migration tests",
       titleFallback: "Backfill folder migration tests",

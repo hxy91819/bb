@@ -18,7 +18,10 @@ export interface StartupAction {
   label: string;
 }
 
-export type LocalViewModel = LoadingViewModel | StartupErrorViewModel;
+export type LocalViewModel =
+  | LoadingViewModel
+  | RendererCrashViewModel
+  | StartupErrorViewModel;
 
 interface LoadingViewModel {
   kind: "loading";
@@ -34,6 +37,13 @@ interface StartupErrorViewModel {
   title: string;
 }
 
+interface RendererCrashViewModel {
+  details: string;
+  kind: "renderer-crash";
+  reloadHref: string;
+  title: string;
+}
+
 interface CreateLocalViewUrlArgs {
   viewModel: LocalViewModel;
 }
@@ -45,7 +55,9 @@ function formatPlainLogText(value: string): string {
 function renderLoadingView(viewModel: LoadingViewModel): string {
   return `
     <main class="shell">
-      <div class="spinner"></div>
+      <svg class="spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5" aria-hidden="true">
+        <path d="M12 3V6M12 18V21M21 12L18 12M6 12L3 12M18.3635 5.63672L16.2422 7.75804M7.75804 16.2422L5.63672 18.3635M18.3635 18.3635L16.2422 16.2422M7.75804 7.75804L5.63672 5.63672" />
+      </svg>
       <h1>${escapeHtmlText(viewModel.title)}</h1>
       <p>${escapeHtmlText(viewModel.message)}</p>
     </main>
@@ -74,11 +86,29 @@ function renderErrorView(viewModel: StartupErrorViewModel): string {
   `;
 }
 
+function renderRendererCrashView(viewModel: RendererCrashViewModel): string {
+  return `
+    <main class="shell shell-error">
+      <h1>${escapeHtmlText(viewModel.title)}</h1>
+      <p>${escapeHtmlText(viewModel.details)}</p>
+      <div class="actions"><a class="action" href="${escapeHtmlText(viewModel.reloadHref)}">Reload</a></div>
+    </main>
+  `;
+}
+
+function renderLocalViewBody(viewModel: LocalViewModel): string {
+  switch (viewModel.kind) {
+    case "loading":
+      return renderLoadingView(viewModel);
+    case "renderer-crash":
+      return renderRendererCrashView(viewModel);
+    case "error":
+      return renderErrorView(viewModel);
+  }
+}
+
 function renderLocalView(viewModel: LocalViewModel): string {
-  const body =
-    viewModel.kind === "loading"
-      ? renderLoadingView(viewModel)
-      : renderErrorView(viewModel);
+  const body = renderLocalViewBody(viewModel);
   return `<!doctype html>
 <html>
 <head>
@@ -152,7 +182,8 @@ function renderLocalView(viewModel: LocalViewModel): string {
       margin: 0;
     }
 
-    button {
+    button,
+    .action {
       background: CanvasText;
       border: 0;
       border-radius: 6px;
@@ -162,6 +193,7 @@ function renderLocalView(viewModel: LocalViewModel): string {
       font-size: 14px;
       font-weight: 600;
       padding: 8px 14px;
+      text-decoration: none;
     }
 
     .actions {
@@ -190,13 +222,18 @@ function renderLocalView(viewModel: LocalViewModel): string {
     }
 
     .spinner {
-      animation: spin 0.9s linear infinite;
-      border: 2px solid color-mix(in srgb, CanvasText 16%, transparent);
-      border-top-color: CanvasText;
-      border-radius: 999px;
+      animation: spin 1s linear infinite;
+      color: color-mix(in srgb, CanvasText 60%, transparent);
+      display: block;
       height: 24px;
       margin: 0 auto;
       width: 24px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .spinner {
+        animation: none;
+      }
     }
 
     @keyframes spin {

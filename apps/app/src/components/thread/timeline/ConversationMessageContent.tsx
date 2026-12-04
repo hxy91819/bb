@@ -1,13 +1,21 @@
-import { useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import type {
   TimelineConversationAttachments,
   TimelineRowBase,
   TimelineUserConversationRow,
 } from "@bb/server-contract";
-import type { PromptTextMention, ThreadOriginKind } from "@bb/domain";
+import type { PromptTextMention } from "@bb/domain";
 import { fileNameFromPath } from "@bb/thread-view";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
+  AUTHORED_MARKDOWN_THREAD_MENTIONS,
   MarkdownPreview,
   type MarkdownThreadMentions,
 } from "../../ui/markdown-preview.js";
@@ -16,15 +24,13 @@ import {
   parseLocalFileHref,
   resolveRelativeLocalFileHref,
 } from "@/components/ui/markdown-local-file-link.js";
-import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
-import { computeMutedPrefixLength } from "@bb/client-core";
+import type { PromptMentionLinkResolver } from "@bb/client-core";
+import {
+  computeMutedPrefixLength,
+  parseAutomationDueMessage,
+} from "@bb/client-core";
 import type { TimelineTitleActionResolver } from "./TimelineTitleView.js";
-import type {
-  ThreadTimelineAddToChatHandler,
-  ThreadTimelineLinkHandler,
-  ThreadTimelineLocalFileLinkHandler,
-  UserAttachmentImageSrcResolver,
-} from "./types.js";
+import type { UserAttachmentImageSrcResolver } from "./types.js";
 import {
   ConversationAttachments,
   buildAttachmentItems,
@@ -39,20 +45,18 @@ import {
   shiftMentionsToTextRange,
 } from "./ConversationMessageMentions.js";
 import type { MarkdownPromptMentions } from "@/components/ui/markdown-prompt-mentions.js";
+import type { MarkdownMessageDirectives } from "@/components/ui/markdown-message-directives.js";
 import {
-  useMessageDirectiveRegistry,
-  type MarkdownMessageDirectives,
-} from "@/components/ui/markdown-message-directives.js";
+  MessageCodeFences,
+  useMessageDirectives,
+} from "@/components/ui/message-markdown-slots.js";
 import {
   boundedMarkdownPreview,
   closeUnterminatedMarkdownCodeSpan,
   USER_MESSAGE_CHAR_CAP,
 } from "@bb/client-core";
 import { turnRequestLabel } from "@bb/client-core";
-import {
-  repairStreamingMarkdownTail,
-  splitStreamingMarkdown,
-} from "./streaming-markdown-split.js";
+import { resolveStreamingMarkdown } from "./streaming-markdown-split.js";
 import { TurnRequestLabel } from "./TurnRequestLabel.js";
 import {
   MessageActionBar,
@@ -66,32 +70,31 @@ import {
   SelectableMessageProse,
   type MessageProseSelection,
 } from "./SelectableMessageProse.js";
-import type { ThreadTimelinePluginMessageAction } from "./types.js";
+import type { ThreadTimelineMessageAction } from "./types.js";
+import type { MessageActions } from "@/lib/plugin-message-actions";
 import type { PromptDraftAttachment } from "@bb/client-core";
-import { buildMarkdownMessageLinkRouting } from "@/components/ui/markdown-message-link-routing";
+import {
+  useMessageLinkRouting,
+  useThreadTimelineNavigation,
+} from "./ThreadTimelineNavigationContext";
+import { markStreamTrace } from "@/lib/stream-trace";
 
 interface ConversationMessageContentBaseProps {
+  actionMetadata?: ReactNode;
   attachments: TimelineConversationAttachments | null;
-  onOpenLocalFileLink?: ThreadTimelineLocalFileLinkHandler;
-  onOpenPluginPanel?: MarkdownMessageDirectives["openThreadPanel"];
-  pluginActions?: readonly ThreadTimelinePluginMessageAction[];
+  actions?: MessageActions;
   projectId?: string;
   resolveUserAttachmentImageSrc?: UserAttachmentImageSrcResolver;
   text: string;
   timestamp: number;
-  workspaceRootPath?: string;
 }
 
 interface ConversationMessageContentUserProps extends ConversationMessageContentBaseProps {
   role: "user";
   mobileActionDisplay?: "inline" | "overflow";
-  originKind: ThreadOriginKind | null;
   initiator: TimelineUserConversationRow["initiator"];
   mentions: readonly PromptTextMention[];
-  onAddToChat?: ThreadTimelineAddToChatHandler;
-  onEdit?: () => void;
   resolveMentionLink?: PromptMentionLinkResolver;
-  onOpenLink?: ThreadTimelineLinkHandler;
   onTitleAction?: TimelineTitleActionResolver;
   senderThreadId: TimelineUserConversationRow["senderThreadId"];
   senderThreadProjectId?: string;
@@ -115,11 +118,6 @@ const COLLAPSED_MESSAGE_FADE_STYLE: CSSProperties = {
     "linear-gradient(to bottom, black calc(100% - 2.5rem), transparent)",
 };
 
-const ASSISTANT_THREAD_MENTIONS: MarkdownThreadMentions = {
-  mentions: [],
-  preserveSoftBreaks: false,
-};
-
 const STREAMING_SETTLED_MARKDOWN_CLASS_NAME = "[&>p:last-child]:mb-2";
 const STREAMING_TAIL_MARKDOWN_CLASS_NAME =
   "[&>h1:first-child]:mt-4 [&>h2:first-child]:mt-4 [&>h3:first-child]:mt-3 [&>h4:first-child]:mt-3 [&>h5:first-child]:mt-2 [&>h6:first-child]:mt-2";
@@ -127,16 +125,10 @@ const STREAMING_TAIL_MARKDOWN_CLASS_NAME =
 interface ConversationMessageContentAssistantProps
   extends ConversationMessageContentBaseProps, AssistantMessageRowIdentity {
   role: "assistant";
-  onOpenLink?: ThreadTimelineLinkHandler;
-  onAddToChat?: ThreadTimelineAddToChatHandler;
-  onFork?: () => void;
-  onSendToMain?: () => void;
-  forkDisabled?: boolean;
   onSelectProse?: (selection: MessageProseSelection | null) => void;
   showActions: boolean;
   mobileActionDisplay: "inline" | "overflow";
   streaming: boolean;
-  workspaceRootPath?: string;
 }
 
 type ConversationMessageContentProps =
@@ -144,17 +136,12 @@ type ConversationMessageContentProps =
   | ConversationMessageContentAssistantProps;
 
 interface UserConversationMessageProps {
-  addToChatAttachments: readonly PromptDraftAttachment[];
+  actionMetadata?: ReactNode;
   attachmentItems: ConversationAttachmentItems;
-  originKind: ThreadOriginKind | null;
-  pluginActions?: readonly ThreadTimelinePluginMessageAction[];
+  actions: MessageActions;
   initiator: TimelineUserConversationRow["initiator"];
   mentions: readonly PromptTextMention[];
   mobileActionDisplay: "inline" | "overflow";
-  onAddToChat?: ThreadTimelineAddToChatHandler;
-  onEdit?: () => void;
-  onOpenLink?: ThreadTimelineLinkHandler;
-  onOpenLocalFileLink?: ThreadTimelineLocalFileLinkHandler;
   projectId?: string;
   resolveMentionLink?: PromptMentionLinkResolver;
   onTitleAction?: TimelineTitleActionResolver;
@@ -168,28 +155,19 @@ interface UserConversationMessageProps {
   timestamp: number;
   threadId?: string;
   turnRequest: TimelineUserConversationRow["turnRequest"];
-  workspaceRootPath?: string;
 }
 
 interface AssistantConversationMessageProps extends AssistantMessageRowIdentity {
-  addToChatAttachments: readonly PromptDraftAttachment[];
+  actionMetadata?: ReactNode;
   attachmentItems: ConversationAttachmentItems;
-  pluginActions?: readonly ThreadTimelinePluginMessageAction[];
-  onAddToChat?: ThreadTimelineAddToChatHandler;
-  onFork?: () => void;
-  onSendToMain?: () => void;
-  forkDisabled?: boolean;
+  actions: MessageActions;
   onSelectProse?: (selection: MessageProseSelection | null) => void;
-  onOpenLink?: ThreadTimelineLinkHandler;
-  onOpenLocalFileLink?: ThreadTimelineLocalFileLinkHandler;
-  onOpenPluginPanel?: MarkdownMessageDirectives["openThreadPanel"];
   projectId?: string;
   showActions: boolean;
   mobileActionDisplay: "inline" | "overflow";
   streaming: boolean;
   text: string;
   timestamp: number;
-  workspaceRootPath?: string;
 }
 
 interface CollapsibleMessageTextProps {
@@ -247,6 +225,7 @@ function CollapsibleMessageText({
     [body.mentions],
   );
   const isOverflowing = useIsOverflowing({
+    axis: "vertical",
     elementRef: bodyRef,
     enabled: !isExpanded,
     measurementKey: body.text,
@@ -267,8 +246,8 @@ function CollapsibleMessageText({
         ref={bodyRef}
         data-image-gallery-clipped={!isExpanded ? "" : undefined}
         className={cn(
-          "break-words",
-          !isExpanded && "max-h-[15lh] overflow-hidden",
+          "break-words overflow-x-auto",
+          !isExpanded && "max-h-[15lh] overflow-y-hidden",
         )}
         style={
           !isExpanded && showToggle ? COLLAPSED_MESSAGE_FADE_STYLE : undefined
@@ -278,6 +257,7 @@ function CollapsibleMessageText({
           <span>{body.text}</span>
         ) : (
           <MarkdownPreview
+            tableLayout="contained"
             content={
               collapsedPreview?.wasCapped === true
                 ? closeUnterminatedMarkdownCodeSpan(body.text)
@@ -299,7 +279,9 @@ function CollapsibleMessageText({
   );
 }
 
-function buildAddToChatAttachments(
+const NO_MESSAGE_ACTIONS: readonly ThreadTimelineMessageAction[] = [];
+
+export function buildAddToChatAttachments(
   attachments: TimelineConversationAttachments | null,
 ): PromptDraftAttachment[] {
   if (!attachments) {
@@ -311,29 +293,28 @@ function buildAddToChatAttachments(
       type: "localImage" as const,
       path,
       name: fileNameFromPath(path),
-      sizeBytes: 0,
     })),
-    ...attachments.localFilePaths.map((path) => ({
-      type: "localFile" as const,
-      path,
-      name: fileNameFromPath(path),
-      sizeBytes: 0,
-    })),
+    ...attachments.localFilePaths.map((path) => {
+      const detail = attachments.localFileDetails.find(
+        (file) => file.path === path,
+      );
+      return {
+        type: "localFile" as const,
+        path,
+        name: detail?.name ?? fileNameFromPath(path),
+        ...(detail?.sizeBytes == null ? {} : { sizeBytes: detail.sizeBytes }),
+      };
+    }),
   ];
 }
 
 function UserConversationMessage({
-  addToChatAttachments,
+  actionMetadata,
   attachmentItems,
-  originKind,
+  actions,
   initiator,
   mentions,
   mobileActionDisplay,
-  onAddToChat,
-  onEdit,
-  onOpenLink,
-  onOpenLocalFileLink,
-  pluginActions = [],
   projectId,
   resolveMentionLink,
   onTitleAction,
@@ -347,18 +328,10 @@ function UserConversationMessage({
   timestamp,
   threadId,
   turnRequest,
-  workspaceRootPath,
 }: UserConversationMessageProps) {
-  const linkRouting = useMemo(
-    () =>
-      buildMarkdownMessageLinkRouting({
-        onOpenLink,
-        onOpenLocalFileLink,
-        threadId,
-        workspaceRootPath,
-      }),
-    [onOpenLink, onOpenLocalFileLink, threadId, workspaceRootPath],
-  );
+  const linkRouting = useMessageLinkRouting(threadId);
+  const automationDue =
+    initiator === "user" ? parseAutomationDueMessage(text) : null;
   const generatedSource =
     initiator === "agent" && senderThreadId !== null
       ? {
@@ -369,7 +342,6 @@ function UserConversationMessage({
           sourceProjectId: senderThreadProjectId,
           sourceThreadId: senderThreadId,
           sourceIsPluginSideChat: senderIsPluginSideChat,
-          originKind,
         }
       : initiator === "system"
         ? {
@@ -378,11 +350,24 @@ function UserConversationMessage({
             sourceProjectId: null,
             sourceThreadId: null,
             sourceIsPluginSideChat: false,
-            originKind: null,
           }
-        : null;
+        : automationDue !== null
+          ? {
+              sourceKind: "automation" as const,
+              sourceName: "Automation",
+              sourceProjectId: null,
+              sourceThreadId: null,
+              sourceIsPluginSideChat: false,
+            }
+          : null;
   if (generatedSource !== null) {
-    const body = generatedConversationBodySlice({ initiator, text });
+    const body =
+      automationDue === null
+        ? generatedConversationBodySlice({ initiator, text })
+        : {
+            startOffset: automationDue.bodyOffset,
+            text: text.slice(automationDue.bodyOffset),
+          };
     const bodyMentions = shiftMentionsToTextRange({
       mentions,
       rangeStart: body.startOffset,
@@ -392,9 +377,12 @@ function UserConversationMessage({
       <GeneratedConversationMessage
         {...generatedSource}
         attachmentItems={attachmentItems}
+        automationLink={
+          automationDue === null || projectId === undefined
+            ? null
+            : { projectId, automationId: automationDue.automationId }
+        }
         mentions={bodyMentions}
-        onOpenLink={onOpenLink}
-        onOpenLocalFileLink={onOpenLocalFileLink}
         projectId={projectId}
         resolveMentionLink={resolveMentionLink}
         onTitleAction={onTitleAction}
@@ -402,8 +390,8 @@ function UserConversationMessage({
         systemMessageSubject={systemMessageSubject}
         text={body.text}
         threadId={threadId}
+        timestamp={timestamp}
         turnRequest={turnRequest}
-        workspaceRootPath={workspaceRootPath}
       />
     );
   }
@@ -439,21 +427,17 @@ function UserConversationMessage({
             <ConversationAttachments
               align="end"
               filePaths={attachmentItems.filePaths}
+              fileDetails={attachmentItems.fileDetails}
               imageItems={attachmentItems.imageItems}
-              onOpenLocalFileLink={onOpenLocalFileLink}
               projectId={projectId}
             />
           </div>
           <MessageActionBar
             timestamp={timestamp}
-            messageText={messageText}
             alignment="end"
             mobileActionDisplay={mobileActionDisplay}
-            addToChatAttachments={addToChatAttachments}
-            copyImageUrl={attachmentItems.imageItems[0]?.src}
-            onAddToChat={onAddToChat}
-            onEdit={onEdit}
-            pluginActions={pluginActions}
+            actions={actions}
+            metadata={actionMetadata}
           />
         </div>
       </div>
@@ -462,18 +446,11 @@ function UserConversationMessage({
 }
 
 function AssistantConversationMessage({
-  addToChatAttachments,
+  actionMetadata,
   attachmentItems,
+  actions,
   id,
-  onAddToChat,
-  onFork,
-  onSendToMain,
-  forkDisabled,
   onSelectProse,
-  onOpenLink,
-  onOpenLocalFileLink,
-  onOpenPluginPanel,
-  pluginActions,
   projectId,
   showActions,
   mobileActionDisplay,
@@ -482,28 +459,25 @@ function AssistantConversationMessage({
   timestamp,
   threadId,
   turnId,
-  workspaceRootPath,
 }: AssistantConversationMessageProps) {
-  const streamingSplit = useMemo(
-    () => (streaming ? splitStreamingMarkdown(text) : null),
+  useLayoutEffect(() => {
+    if (streaming) {
+      markStreamTrace("bb:stream-row-commit", {
+        rowId: id,
+        threadId: threadId ?? null,
+        textLength: text.length,
+      });
+    }
+  }, [id, streaming, text, threadId]);
+  const { split: streamingSplit, liveMarkdown } = useMemo(
+    () => resolveStreamingMarkdown(text, streaming),
     [streaming, text],
   );
-  const liveMarkdown = useMemo(() => {
-    const tail = streamingSplit?.tail ?? text;
-    return streaming ? repairStreamingMarkdownTail(tail) : tail;
-  }, [streaming, streamingSplit, text]);
-  const linkRouting = useMemo(
-    () =>
-      buildMarkdownMessageLinkRouting({
-        onOpenLink,
-        onOpenLocalFileLink,
-        threadId,
-        workspaceRootPath,
-      }),
-    [onOpenLink, onOpenLocalFileLink, threadId, workspaceRootPath],
-  );
+  const linkRouting = useMessageLinkRouting(threadId);
+  const navigation = useThreadTimelineNavigation();
+  const onOpenLocalFileLink = navigation?.onOpenLocalFileLink;
+  const workspaceRootPath = navigation?.workspaceRootPath;
 
-  const messageDirectiveRegistry = useMessageDirectiveRegistry();
   const openDirectiveWorkspaceFile = useMemo<
     MarkdownMessageDirectives["openWorkspaceFile"]
   >(() => {
@@ -527,35 +501,45 @@ function AssistantConversationMessage({
       return link === null ? false : onOpenLocalFileLink(link);
     };
   }, [onOpenLocalFileLink, workspaceRootPath]);
-  const messageDirectives = useMemo<
-    MarkdownMessageDirectives | undefined
-  >(() => {
-    if (
-      messageDirectiveRegistry === null ||
-      messageDirectiveRegistry.size === 0
-    ) {
-      return undefined;
-    }
-    return {
-      registry: messageDirectiveRegistry,
-      message: {
-        id,
-        threadId,
-        turnId,
-        projectId: projectId ?? null,
-      },
-      openWorkspaceFile: openDirectiveWorkspaceFile,
-      openThreadPanel: onOpenPluginPanel ?? null,
-    };
-  }, [
-    messageDirectiveRegistry,
-    id,
-    threadId,
-    turnId,
-    projectId,
+  const slotMessage = useMemo(
+    () => ({ id, threadId, turnId, projectId: projectId ?? null }),
+    [id, threadId, turnId, projectId],
+  );
+  const messageDirectives = useMessageDirectives(
+    slotMessage,
     openDirectiveWorkspaceFile,
-    onOpenPluginPanel,
-  ]);
+  );
+  const markdown = (
+    <>
+      <MarkdownPreview
+        allowHtml
+        className={
+          streamingSplit === null
+            ? undefined
+            : STREAMING_SETTLED_MARKDOWN_CLASS_NAME
+        }
+        content={
+          streamingSplit === null ? liveMarkdown : streamingSplit.settled
+        }
+        incrementalBlocks
+        linkRouting={linkRouting}
+        messageDirectives={messageDirectives}
+        threadMentions={AUTHORED_MARKDOWN_THREAD_MENTIONS}
+      />
+      {streamingSplit === null ? null : (
+        <MarkdownPreview
+          allowHtml
+          className={STREAMING_TAIL_MARKDOWN_CLASS_NAME}
+          content={liveMarkdown}
+          sourcePrefix={streamingSplit.settled}
+          incrementalBlocks
+          linkRouting={linkRouting}
+          messageDirectives={messageDirectives}
+          threadMentions={AUTHORED_MARKDOWN_THREAD_MENTIONS}
+        />
+      )}
+    </>
+  );
 
   return (
     <div
@@ -566,53 +550,23 @@ function AssistantConversationMessage({
       data-message-column=""
     >
       <SelectableMessageProse onSelect={onSelectProse}>
-        <MarkdownPreview
-          allowHtml
-          className={
-            streamingSplit === null
-              ? undefined
-              : STREAMING_SETTLED_MARKDOWN_CLASS_NAME
-          }
-          content={
-            streamingSplit === null ? liveMarkdown : streamingSplit.settled
-          }
-          incrementalBlocks
-          linkRouting={linkRouting}
-          messageDirectives={messageDirectives}
-          threadMentions={ASSISTANT_THREAD_MENTIONS}
-        />
-        {streamingSplit === null ? null : (
-          <MarkdownPreview
-            allowHtml
-            className={STREAMING_TAIL_MARKDOWN_CLASS_NAME}
-            content={liveMarkdown}
-            sourcePrefix={streamingSplit.settled}
-            incrementalBlocks
-            linkRouting={linkRouting}
-            messageDirectives={messageDirectives}
-            threadMentions={ASSISTANT_THREAD_MENTIONS}
-          />
-        )}
+        <MessageCodeFences message={slotMessage} streaming={streaming}>
+          {markdown}
+        </MessageCodeFences>
       </SelectableMessageProse>
       <ConversationAttachments
         filePaths={attachmentItems.filePaths}
+        fileDetails={attachmentItems.fileDetails}
         imageItems={attachmentItems.imageItems}
-        onOpenLocalFileLink={onOpenLocalFileLink}
         projectId={projectId}
       />
       {showActions ? (
         <MessageActionBar
           timestamp={timestamp}
-          messageText={text}
           alignment="start"
           mobileActionDisplay={mobileActionDisplay}
-          addToChatAttachments={addToChatAttachments}
-          copyImageUrl={attachmentItems.imageItems[0]?.src}
-          onAddToChat={onAddToChat}
-          onFork={onFork}
-          onSendToMain={onSendToMain}
-          disabled={forkDisabled}
-          pluginActions={pluginActions}
+          actions={actions}
+          metadata={actionMetadata}
         />
       ) : null}
     </div>
@@ -622,14 +576,7 @@ function AssistantConversationMessage({
 export function ConversationMessageContent(
   props: ConversationMessageContentProps,
 ) {
-  const {
-    attachments,
-    onOpenLocalFileLink,
-    onOpenPluginPanel,
-    projectId,
-    resolveUserAttachmentImageSrc,
-    text,
-  } = props;
+  const { attachments, projectId, resolveUserAttachmentImageSrc, text } = props;
   const attachmentItems = useMemo(
     () =>
       buildAttachmentItems({
@@ -639,25 +586,15 @@ export function ConversationMessageContent(
       }),
     [attachments, projectId, resolveUserAttachmentImageSrc],
   );
-  const addToChatAttachments = useMemo(
-    () => buildAddToChatAttachments(attachments),
-    [attachments],
-  );
-
   if (props.role === "user") {
     return (
       <UserConversationMessage
-        addToChatAttachments={addToChatAttachments}
+        actionMetadata={props.actionMetadata}
         attachmentItems={attachmentItems}
-        originKind={props.originKind}
-        pluginActions={props.pluginActions}
+        actions={props.actions ?? NO_MESSAGE_ACTIONS}
         initiator={props.initiator}
         mentions={props.mentions}
         mobileActionDisplay={props.mobileActionDisplay ?? "overflow"}
-        onAddToChat={props.onAddToChat}
-        onEdit={props.onEdit}
-        onOpenLink={props.onOpenLink}
-        onOpenLocalFileLink={onOpenLocalFileLink}
         projectId={projectId}
         resolveMentionLink={props.resolveMentionLink}
         onTitleAction={props.onTitleAction}
@@ -671,25 +608,17 @@ export function ConversationMessageContent(
         timestamp={props.timestamp}
         threadId={props.threadId}
         turnRequest={props.turnRequest}
-        workspaceRootPath={props.workspaceRootPath}
       />
     );
   }
 
   return (
     <AssistantConversationMessage
-      addToChatAttachments={addToChatAttachments}
+      actionMetadata={props.actionMetadata}
       attachmentItems={attachmentItems}
+      actions={props.actions ?? NO_MESSAGE_ACTIONS}
       id={props.id}
-      pluginActions={props.pluginActions}
-      onAddToChat={props.onAddToChat}
-      onFork={props.onFork}
-      onSendToMain={props.onSendToMain}
-      forkDisabled={props.forkDisabled}
       onSelectProse={props.onSelectProse}
-      onOpenLink={props.onOpenLink}
-      onOpenLocalFileLink={onOpenLocalFileLink}
-      onOpenPluginPanel={onOpenPluginPanel}
       projectId={projectId}
       showActions={props.showActions}
       mobileActionDisplay={props.mobileActionDisplay}
@@ -698,7 +627,6 @@ export function ConversationMessageContent(
       timestamp={props.timestamp}
       threadId={props.threadId}
       turnId={props.turnId}
-      workspaceRootPath={props.workspaceRootPath}
     />
   );
 }

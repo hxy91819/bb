@@ -1,13 +1,18 @@
+import { performance } from "node:perf_hooks";
 import { Buffer } from "node:buffer";
-import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import {
   appendDaemonEventsInTransaction,
   deriveStoredEventItemFields,
+  findLastCompletedRootStoredTurn,
+  findLatestUnresolvedClientTurnRequestIdAfterSequence,
+  getLatestStoredThreadProvisioningStatus,
   getThread,
+  getLatestThreadSequence,
+  hasRootStoredTurnStarted,
+  isTurnAimedAtByEarlierStop,
   listStoredTurnCompletedKeys,
   listThreadEnvironmentAssignmentsOnHost,
   MissingStoredTurnStartedError,
-  events as storedEvents,
 } from "@bb/db";
 import type {
   AcceptedDaemonEvent,
@@ -24,11 +29,11 @@ import {
   type HostDaemonRejectedEvent,
 } from "@bb/host-daemon-contract";
 import {
+  THREAD_SESSION_OPTIONS_STATE_KIND,
+  THREAD_PROVIDER_MODEL_CATALOG_STATE_KIND,
   requireThreadEventScopeTurnId,
-  systemThreadInterruptedEventDataSchema,
-  type ChildThreadOutcome,
+  type ClientTurnRequestId,
   type ThreadEventType,
-  type ThreadEventTurnStatus,
 } from "@bb/domain";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
@@ -40,19 +45,26 @@ import {
   isActivePruneTriggerThreadEventType,
   maybePruneActiveThreadEventHistory,
 } from "../services/system/event-pruning.js";
-import { queueChildThreadTurnNotificationBestEffort } from "../services/threads/child-thread-notifications.js";
-import { isParentNotifiableChildThread } from "../services/threads/thread-parent.js";
 import {
-  runQueuedMessageDispatch,
-  type QueuedMessageDispatchWake,
-} from "../services/threads/queued-message-dispatch.js";
+  executeTurnEndFollowUpBestEffort,
+  idleFollowUpForTurnEnd,
+  planTurnEnd,
+  type TurnEndFollowUp,
+} from "../services/threads/turn-end-follow-ups.js";
+import type { ThreadLifecycleEffect } from "../services/threads/lifecycle/machine.js";
+import {
+  runThreadLifecycleTransaction,
+  type ThreadLifecycleOutcome,
+} from "../services/threads/lifecycle/run.js";
+import { finishThreadLifecycle } from "../services/threads/lifecycle/finish.js";
 import { deferAfterResponse } from "../services/lib/response-deferral.js";
+import { runtimeErrorLogFields } from "../services/lib/error-log-fields.js";
+import { dropSettledThreadSessionOptionSelections } from "../services/threads/thread-session-options.js";
+import { rememberSessionModelCatalog } from "../services/providers/session-model-catalog.js";
 import {
-  isCommandTimeoutError,
-  runtimeErrorLogFields,
-} from "../services/lib/error-log-fields.js";
-import { applyLoggedThreadLifecycleEvent } from "../services/threads/lifecycle-outcome.js";
-import { applyTurnCompletedEvent } from "./turn-completed-events.js";
+  applyGeneratedThreadTitle,
+  sanitizeGeneratedTitle,
+} from "../services/threads/title-generation.js";
 import {
   getInactiveSessionLogFields,
   requireAuthenticatedDaemonSession,
@@ -60,6 +72,10 @@ import {
 import { getAuthenticatedDaemon } from "./auth.js";
 import { validateExtensionPayloads } from "./extension-payloads.js";
 import { validatePresentationIcons } from "./presentation-icons.js";
+import {
+  observeStreamTraceEventBatch,
+  observeTurnTraceEventBatch,
+} from "../services/system/turn-trace.js";
 
 interface ToStoredEventArgs {
   envelope: HostDaemonEventEnvelope;
@@ -94,6 +110,7 @@ interface ResolveEventsToApplyArgs {
 }
 
 interface NotifyInsertedEventThreadsDeps {
+  db: AppDeps["db"];
   hub: AppDeps["hub"];
 }
 
@@ -110,22 +127,10 @@ function preserveTerminalProvisioningStatus(
   if (event.type !== "system/thread-provisioning") {
     return entry;
   }
-  const latest = deps.db
-    .select({
-      status: sql<unknown>`json_extract(${storedEvents.data}, '$.status')`,
-    })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, entry.envelope.threadId),
-        eq(storedEvents.type, "system/thread-provisioning"),
-        sql`json_extract(${storedEvents.data}, '$.provisioningId') = ${event.provisioningId}`,
-      ),
-    )
-    .orderBy(desc(storedEvents.sequence))
-    .limit(1)
-    .get();
-  const status = latest?.status;
+  const status = getLatestStoredThreadProvisioningStatus(deps.db, {
+    provisioningId: event.provisioningId,
+    threadId: entry.envelope.threadId,
+  });
   if (status !== "completed" && status !== "failed" && status !== "cancelled") {
     return entry;
   }
@@ -190,20 +195,6 @@ interface TurnKeyArgs {
   turnId: string;
 }
 
-interface HasThreadCommandFailureSystemErrorForTurnDeps {
-  db: AppDeps["db"];
-}
-
-interface HasThreadCommandFailureSystemErrorForTurnArgs {
-  threadId: string;
-  turnId: string;
-}
-
-interface HasThreadStopBeforeTurnStartedArgs {
-  threadId: string;
-  turnId: string;
-}
-
 interface ActivePruneCandidate {
   latestPrunableSequence: number;
   threadId: string;
@@ -214,36 +205,6 @@ interface ResolveActivePruneCandidatesArgs {
   events: HostDaemonEventEnvelope[];
   insertedEventIndexes: number[];
 }
-
-interface AddParentTurnNotificationFollowUpArgs {
-  failedParentNotificationThreadIds: Set<string>;
-  followUps: EventEffectFollowUp[];
-  thread: NonNullable<ReturnType<typeof getThread>>;
-  turnStatus: ThreadEventTurnStatus;
-  interruption?: ChildThreadOutcome["interruption"];
-}
-
-interface ParentTurnNotificationFollowUp {
-  kind: "parent-turn-notification";
-  childThreadId: string;
-  projectId: string;
-  parentThreadId: string;
-  title: string | null;
-  turnStatus: ThreadEventTurnStatus;
-  interruption?: ChildThreadOutcome["interruption"];
-}
-
-interface QueuedMessageDispatchFollowUp {
-  kind: "queued-message-dispatch";
-  wake: Extract<
-    QueuedMessageDispatchWake,
-    { kind: "thread-ready" } | { kind: "turn-started" }
-  >;
-}
-
-type EventEffectFollowUp =
-  | ParentTurnNotificationFollowUp
-  | QueuedMessageDispatchFollowUp;
 
 function isRootTurnStartedEvent(
   event: Extract<HostDaemonEventEnvelope["event"], { type: "turn/started" }>,
@@ -302,6 +263,7 @@ function resolveProviderIdentifiers(event: HostDaemonEventEnvelope["event"]): {
     case "thread/tokenUsage/updated":
     case "turn/plan/updated":
     case "turn/diff/updated":
+    case "turn/mainRun/updated":
     case "provider/error":
     case "provider/unhandled":
       return { providerThreadId: event.providerThreadId };
@@ -353,129 +315,80 @@ function notifyInsertedEventThreads(
         ? { backgroundActivityChanged: true }
         : {}),
       eventTypes: Array.from(eventTypes),
+      timelineSequence: getLatestThreadSequence(deps.db, { threadId }),
     });
   }
-}
-
-function addParentTurnNotificationFollowUp(
-  args: AddParentTurnNotificationFollowUpArgs,
-): void {
-  if (!isParentNotifiableChildThread(args.thread)) {
-    return;
-  }
-  if (args.turnStatus === "failed") {
-    if (args.failedParentNotificationThreadIds.has(args.thread.id)) {
-      return;
-    }
-    args.failedParentNotificationThreadIds.add(args.thread.id);
-  }
-  args.followUps.push({
-    kind: "parent-turn-notification",
-    childThreadId: args.thread.id,
-    projectId: args.thread.projectId,
-    parentThreadId: args.thread.parentThreadId,
-    title: args.thread.title,
-    turnStatus: args.turnStatus,
-    ...(args.interruption ? { interruption: args.interruption } : {}),
-  });
 }
 
 async function applyEventEffects(
   deps: LoggedPendingInteractionWorkSessionDeps,
   events: HostDaemonEventEnvelope[],
-): Promise<EventEffectFollowUp[]> {
-  const followUps: EventEffectFollowUp[] = [];
+  hostId: string,
+): Promise<TurnEndFollowUp[]> {
+  const followUps: TurnEndFollowUp[] = [];
   const failedParentNotificationThreadIds = new Set<string>();
   for (const entry of events) {
     try {
       const event = entry.event;
       if (event.type === "turn/started") {
-        const turnId = requireThreadEventScopeTurnId({
-          type: event.type,
-          scope: event.scope,
-        });
-        if (
-          hasThreadStopBeforeTurnStarted(deps, {
-            threadId: entry.threadId,
-            turnId,
-          })
-        ) {
-          continue;
-        }
         if (!isRootTurnStartedEvent(event)) {
           continue;
         }
-        followUps.push({
-          kind: "queued-message-dispatch",
-          wake: { kind: "turn-started", threadId: entry.threadId },
-        });
-        if (hasThreadAlreadyStartedRun(deps, entry.threadId)) {
-          continue;
-        }
-        applyLoggedThreadLifecycleEvent(deps, {
-          event: { type: "run.started" },
-          threadId: entry.threadId,
-        });
-        continue;
-      }
-
-      if (event.type === "turn/completed") {
         const turnId = requireThreadEventScopeTurnId({
           type: event.type,
           scope: event.scope,
         });
-        if (
-          event.status !== "interrupted" &&
-          hasThreadStopBeforeTurnStarted(deps, {
+        const outcome = runThreadLifecycleTransaction(deps, entry.threadId, {
+          type: "turn.started",
+          aimedAtByStop: isTurnAimedAtByEarlierStop(deps.db, {
             threadId: entry.threadId,
             turnId,
-          })
-        ) {
-          continue;
-        }
-        const turnCompleted = applyTurnCompletedEvent(deps, {
-          ...event,
-          threadId: entry.threadId,
+          }),
+          turnId,
+          now: Date.now(),
         });
-        if (
-          turnCompleted.thread &&
-          turnCompleted.isRootTurnCompletion &&
-          isParentNotifiableChildThread(turnCompleted.thread)
-        ) {
-          const alreadyHandledByCommandFailure =
-            event.status === "failed" &&
-            hasThreadCommandFailureSystemErrorForTurn(deps, {
-              threadId: turnCompleted.thread.id,
-              turnId,
-            });
-          const interruption =
-            event.status === "interrupted"
-              ? getTurnInterruption(deps, {
-                  threadId: turnCompleted.thread.id,
-                  turnId,
-                })
-              : undefined;
-          const manuallyStopped =
-            interruption?.reason === "manual-stop" ||
-            (event.status === "interrupted" &&
-              wasTurnManuallyStopped(deps, {
-                threadId: turnCompleted.thread.id,
-                turnId,
-              }));
-          if (!alreadyHandledByCommandFailure && !manuallyStopped) {
-            addParentTurnNotificationFollowUp({
-              failedParentNotificationThreadIds,
-              followUps,
-              thread: turnCompleted.thread,
-              turnStatus: event.status,
-              ...(interruption ? { interruption } : {}),
+        await finishLifecycleFromEvents(deps, outcome, followUps);
+        continue;
+      }
+
+      if (event.type === "turn/input/accepted") {
+        const outcome = runThreadLifecycleTransaction(deps, entry.threadId, {
+          type: "request.accepted",
+          requestId: event.clientRequestId,
+        });
+        await finishLifecycleFromEvents(deps, outcome, followUps);
+        continue;
+      }
+
+      if (event.type === "thread/name/updated") {
+        if (event.source === "agent") {
+          const title = sanitizeGeneratedTitle(event.threadName);
+          if (title !== null) {
+            applyGeneratedThreadTitle(deps, {
+              threadId: entry.threadId,
+              title,
             });
           }
         }
-        if (
-          event.status === "completed" &&
-          turnCompleted.nextStatus === "idle"
-        ) {
+        continue;
+      }
+
+      if (event.type === "thread/extensionState/updated") {
+        if (event.kind === THREAD_PROVIDER_MODEL_CATALOG_STATE_KIND) {
+          await rememberSessionModelCatalog(deps, entry);
+        }
+        if (event.kind === THREAD_SESSION_OPTIONS_STATE_KIND) {
+          dropSettledThreadSessionOptionSelections(deps, {
+            threadId: entry.threadId,
+            environmentId:
+              getThread(deps.db, entry.threadId)?.environmentId ?? null,
+          });
+        }
+        continue;
+      }
+
+      if (event.type === "turn/mainRun/updated") {
+        if (event.state === "idle") {
           followUps.push({
             kind: "queued-message-dispatch",
             wake: { kind: "thread-ready", threadId: entry.threadId },
@@ -484,31 +397,99 @@ async function applyEventEffects(
         continue;
       }
 
-      if (
-        event.type === "system/error" &&
-        event.code === "provider_process_exited"
-      ) {
+      if (event.type === "turn/completed") {
+        const turnId = requireThreadEventScopeTurnId({
+          type: event.type,
+          scope: event.scope,
+        });
         const thread = getThread(deps.db, entry.threadId);
-        if (!thread) {
+        if (
+          thread === null ||
+          !hasRootStoredTurnStarted(deps.db, {
+            threadId: entry.threadId,
+            turnId,
+          })
+        ) {
           continue;
         }
-        deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
-          threadIds: [entry.threadId],
-          reason:
-            "Provider process exited while awaiting user interaction; retry the thread to continue",
-        });
-        const outcome = applyLoggedThreadLifecycleEvent(deps, {
-          event: { type: "run.failed" },
+        const aimedAtByStop = isTurnAimedAtByEarlierStop(deps.db, {
           threadId: entry.threadId,
+          turnId,
         });
-        if (outcome.applied) {
-          addParentTurnNotificationFollowUp({
-            failedParentNotificationThreadIds,
-            followUps,
-            thread,
-            turnStatus: "failed",
+        if (aimedAtByStop && event.status !== "interrupted") {
+          continue;
+        }
+        const outcome = runThreadLifecycleTransaction(deps, entry.threadId, {
+          type: "turn.completed",
+          turnId,
+          status: event.status,
+        });
+        const ended = outcome.effects.find(
+          (effect) => effect.kind === "turn-ended",
+        );
+        await finishLifecycleFromEvents(deps, outcome, followUps);
+        if (ended === undefined || ended.kind !== "turn-ended") {
+          continue;
+        }
+        const plan = planTurnEnd(deps, {
+          aimedAtByStop,
+          failedParentNotificationThreadIds,
+          status: event.status,
+          thread,
+          turnId,
+        });
+        const idle =
+          ended.disposition === "applied" && outcome.thread?.status === "idle";
+        const idleFollowUp = idle
+          ? idleFollowUpForTurnEnd(plan, {
+              status: event.status,
+              threadId: entry.threadId,
+            })
+          : null;
+        if (
+          plan.continuation === null ||
+          !(idle || ended.disposition === "held")
+        ) {
+          followUps.push(...plan.parentNotifications);
+        }
+        if (idleFollowUp !== null) {
+          followUps.push(idleFollowUp);
+        }
+        continue;
+      }
+
+      if (
+        event.type === "system/error" &&
+        (event.code === "provider_process_exited" ||
+          event.code === "provider_turn_start_failed")
+      ) {
+        const thread = getThread(deps.db, entry.threadId);
+        if (thread === null) {
+          continue;
+        }
+        if (event.code === "provider_process_exited") {
+          deps.providerRegistry.get(thread.providerId)?.reportBridgeFailure({
+            hostId,
+            operation: `session for thread ${thread.id}`,
+            message:
+              event.detail === undefined
+                ? event.message
+                : `${event.message}\n${event.detail}`,
+          });
+          deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
+            threadIds: [entry.threadId],
+            reason:
+              "Provider process exited while awaiting user interaction; retry the thread to continue",
           });
         }
+        const outcome = runThreadLifecycleTransaction(deps, entry.threadId, {
+          type: "provider.failed",
+          unstartedRequestId:
+            event.scope.kind === "thread"
+              ? findUnstartedTurnRequestId(deps, entry.threadId)
+              : null,
+        });
+        await finishLifecycleFromEvents(deps, outcome, followUps);
         continue;
       }
     } catch (error) {
@@ -525,54 +506,44 @@ async function applyEventEffects(
   return followUps;
 }
 
-async function executeEventFollowUpBestEffort(
+const EVENT_DEFERRED_LIFECYCLE_EFFECTS: ReadonlySet<
+  ThreadLifecycleEffect["kind"]
+> = new Set(["drain-queue"]);
+
+async function finishLifecycleFromEvents(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  followUp: EventEffectFollowUp,
+  outcome: ThreadLifecycleOutcome,
+  followUps: TurnEndFollowUp[],
 ): Promise<void> {
-  try {
-    switch (followUp.kind) {
-      case "parent-turn-notification":
-        await queueChildThreadTurnNotificationBestEffort(deps, {
-          childThread: {
-            id: followUp.childThreadId,
-            projectId: followUp.projectId,
-            title: followUp.title,
-          },
-          parentThreadId: followUp.parentThreadId,
-          turnStatus: followUp.turnStatus,
-          ...(followUp.interruption
-            ? { interruption: followUp.interruption }
-            : {}),
-        });
-        return;
-      case "queued-message-dispatch":
-        await runQueuedMessageDispatch(deps, followUp.wake);
-        return;
+  for (const effect of outcome.effects) {
+    if (effect.kind === "drain-queue") {
+      followUps.push({
+        kind: "queued-message-dispatch",
+        wake: { kind: effect.wake, threadId: outcome.threadId },
+      });
     }
-  } catch (error) {
-    if (isCommandTimeoutError(error)) {
-      deps.logger.warn(
-        {
-          followUp,
-          ...runtimeErrorLogFields(deps.config, error),
-        },
-        "Event follow-up deferred by host timeout",
-      );
-      return;
-    }
-    deps.logger.error(
-      {
-        err: error,
-        followUp,
-      },
-      "Failed to run event follow-up",
-    );
   }
+  await finishThreadLifecycle(deps, outcome, {
+    skip: EVENT_DEFERRED_LIFECYCLE_EFFECTS,
+  });
+}
+
+function findUnstartedTurnRequestId(
+  deps: Pick<AppDeps, "db">,
+  threadId: string,
+): ClientTurnRequestId | null {
+  const lastCompletedTurn = findLastCompletedRootStoredTurn(deps.db, {
+    threadId,
+  });
+  return findLatestUnresolvedClientTurnRequestIdAfterSequence(deps.db, {
+    afterSequence: lastCompletedTurn?.completedSequence ?? 0,
+    threadId,
+  });
 }
 
 function deferEventFollowUpBatch(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  followUps: EventEffectFollowUp[],
+  followUps: TurnEndFollowUp[],
 ): void {
   if (followUps.length === 0) {
     return;
@@ -585,7 +556,7 @@ function deferEventFollowUpBatch(
     work: async () => {
       await Promise.all(
         followUps.map((followUp) =>
-          executeEventFollowUpBestEffort(deps, followUp),
+          executeTurnEndFollowUpBestEffort(deps, followUp),
         ),
       );
     },
@@ -594,183 +565,6 @@ function deferEventFollowUpBatch(
 
 function toTurnKey(args: TurnKeyArgs): string {
   return `${args.threadId}:${args.turnId}`;
-}
-
-function hasThreadCommandFailureSystemErrorForTurn(
-  deps: HasThreadCommandFailureSystemErrorForTurnDeps,
-  args: HasThreadCommandFailureSystemErrorForTurnArgs,
-): boolean {
-  return (
-    deps.db
-      .select({ id: storedEvents.id })
-      .from(storedEvents)
-      .where(
-        and(
-          eq(storedEvents.threadId, args.threadId),
-          eq(storedEvents.turnId, args.turnId),
-          eq(storedEvents.scopeKind, "turn"),
-          eq(storedEvents.type, "system/error"),
-          sql`json_extract(${storedEvents.data}, '$.code') = 'thread_command_failed'`,
-        ),
-      )
-      .limit(1)
-      .get() !== undefined
-  );
-}
-
-function hasThreadStopBeforeTurnStarted(
-  deps: Pick<AppDeps, "db">,
-  args: HasThreadStopBeforeTurnStartedArgs,
-): boolean {
-  const turnStarted = deps.db
-    .select({ sequence: storedEvents.sequence })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, args.threadId),
-        eq(storedEvents.turnId, args.turnId),
-        eq(storedEvents.type, "turn/started"),
-      ),
-    )
-    .limit(1)
-    .get();
-  if (!turnStarted) {
-    return false;
-  }
-
-  const latestTurnRequest = deps.db
-    .select({ sequence: storedEvents.sequence })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, args.threadId),
-        eq(storedEvents.type, "client/turn/requested"),
-        lt(storedEvents.sequence, turnStarted.sequence),
-      ),
-    )
-    .orderBy(desc(storedEvents.sequence))
-    .limit(1)
-    .get();
-  const lowerSequence = latestTurnRequest?.sequence ?? 0;
-
-  return (
-    deps.db
-      .select({ id: storedEvents.id })
-      .from(storedEvents)
-      .where(
-        and(
-          eq(storedEvents.threadId, args.threadId),
-          eq(storedEvents.type, "system/thread/interrupted"),
-          gt(storedEvents.sequence, lowerSequence),
-          lt(storedEvents.sequence, turnStarted.sequence),
-        ),
-      )
-      .limit(1)
-      .get() !== undefined
-  );
-}
-
-function wasTurnManuallyStopped(
-  deps: Pick<AppDeps, "db">,
-  args: HasThreadStopBeforeTurnStartedArgs,
-): boolean {
-  const turnStarted = deps.db
-    .select({ sequence: storedEvents.sequence })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, args.threadId),
-        eq(storedEvents.turnId, args.turnId),
-        eq(storedEvents.type, "turn/started"),
-      ),
-    )
-    .limit(1)
-    .get();
-  if (!turnStarted) return false;
-
-  return (
-    deps.db
-      .select({ id: storedEvents.id })
-      .from(storedEvents)
-      .where(
-        and(
-          eq(storedEvents.threadId, args.threadId),
-          eq(storedEvents.type, "system/thread/interrupted"),
-          gt(storedEvents.sequence, turnStarted.sequence),
-          sql`json_extract(${storedEvents.data}, '$.reason') = 'manual-stop'`,
-        ),
-      )
-      .limit(1)
-      .get() !== undefined
-  );
-}
-
-function getTurnInterruption(
-  deps: Pick<AppDeps, "db">,
-  args: HasThreadStopBeforeTurnStartedArgs,
-): ChildThreadOutcome["interruption"] {
-  const turnStarted = deps.db
-    .select({ sequence: storedEvents.sequence })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, args.threadId),
-        eq(storedEvents.turnId, args.turnId),
-        eq(storedEvents.type, "turn/started"),
-      ),
-    )
-    .limit(1)
-    .get();
-  if (!turnStarted) {
-    return undefined;
-  }
-
-  const turnCompleted = deps.db
-    .select({ sequence: storedEvents.sequence })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, args.threadId),
-        eq(storedEvents.turnId, args.turnId),
-        eq(storedEvents.type, "turn/completed"),
-      ),
-    )
-    .orderBy(desc(storedEvents.sequence))
-    .limit(1)
-    .get();
-  if (!turnCompleted) return undefined;
-
-  const interruption = deps.db
-    .select({ data: storedEvents.data })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, args.threadId),
-        eq(storedEvents.type, "system/thread/interrupted"),
-        gt(storedEvents.sequence, turnStarted.sequence),
-        lt(storedEvents.sequence, turnCompleted.sequence),
-      ),
-    )
-    .orderBy(desc(storedEvents.sequence))
-    .limit(1)
-    .get();
-  return interruption
-    ? systemThreadInterruptedEventDataSchema.parse(
-        JSON.parse(interruption.data),
-      )
-    : undefined;
-}
-
-function hasThreadAlreadyStartedRun(
-  deps: Pick<AppDeps, "db">,
-  threadId: string,
-): boolean {
-  const thread = getThread(deps.db, threadId);
-  return (
-    thread?.status === "active" &&
-    thread.archivedAt === null &&
-    thread.deletedAt === null
-  );
 }
 
 function listCompletedTurnKeysForStartedEvents(
@@ -1015,6 +809,7 @@ export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
     "/session/events",
     hostDaemonEventBatchRequestSchema,
     async (context, payload) => {
+      const receivedAt = performance.now();
       let session: ReturnType<typeof requireAuthenticatedDaemonSession>;
       try {
         session = requireAuthenticatedDaemonSession({
@@ -1125,10 +920,19 @@ export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
           "Dropped orphan thread-state snapshot with no stored turn/started",
         );
       }
+      const committedAt = performance.now();
       notifyInsertedEventThreads(deps, {
         eventInputs,
         insertedInputIndexes: appendResult.insertedInputIndexes,
       });
+      const turnTraceBatch = {
+        committedAt,
+        events: postableEvents,
+        notifiedAt: performance.now(),
+        receivedAt,
+      };
+      observeTurnTraceEventBatch(turnTraceBatch);
+      observeStreamTraceEventBatch(deps, turnTraceBatch);
 
       const followUps = await applyEventEffects(
         deps,
@@ -1137,6 +941,7 @@ export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
           events: postableEvents,
           insertedEventIndexes: appendResult.insertedInputIndexes,
         }),
+        session.hostId,
       );
       for (const candidate of resolveActivePruneCandidates({
         acceptedEvents: appendResult.acceptedEvents,

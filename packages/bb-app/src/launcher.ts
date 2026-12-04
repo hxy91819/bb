@@ -1,7 +1,13 @@
 #!/usr/bin/env node
+import {
+  hostToolchain,
+  nodeNetworkArgs,
+  spawnHostProcess as spawn,
+} from "@bb/process-utils";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { relayDesktopAppUpdates } from "@bb/config/desktop-app-update";
+import { announceDesktopRuntimeReady } from "@bb/config/desktop-runtime-ready";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { spawnLoggedProcess } from "./logged-process.js";
 import {
@@ -11,7 +17,7 @@ import {
   type StartMovedResponderArgs,
 } from "./moved-responder.js";
 import { mutateManagedJsonFile } from "@bb/config/managed-json-file";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +33,7 @@ import {
 import { stopVerifiedProcess } from "@bb/config/verified-process-stop";
 import {
   findMachineServiceFile,
+  HOST_DAEMON_AUTH_REJECTED_EXIT_CODE,
   HOST_DAEMON_RESTART_EXIT_CODE,
   MACHINE_INSTALLER_ENV_NAME,
 } from "@bb/config/machine-service";
@@ -92,7 +99,25 @@ import {
   type AppRevision,
   type AppUpdateMode,
 } from "@bb/config/app-update";
+import {
+  APP_INSTALL_KIND_ENV_NAME,
+  APP_SOURCE_COMMIT_ENV_NAME,
+  APP_SOURCE_ORIGIN_ENV_NAME,
+  appInstallEnv,
+  type AppInstall,
+} from "@bb/config/app-install";
+import {
+  CLI_LAUNCHER_ENV_NAME,
+  CLI_REEXEC_ENV_NAME,
+} from "@bb/config/cli-command";
 import { z } from "zod";
+import { resolveAppInstall } from "./app-install.js";
+import {
+  formatCliLauncherPath,
+  renderCliLauncher,
+  resolveCliLauncherTarget,
+  writeCliLauncher,
+} from "./cli-launcher.js";
 import {
   createLauncherAppUpdateController,
   type LauncherAppUpdateController,
@@ -157,6 +182,15 @@ const MANAGED_CONFIG_KEYS = BB_APP_MANAGED_CONFIG_KEYS;
 const MANAGED_CONFIG_KEY_VALUES = new Set<string>(MANAGED_CONFIG_KEYS);
 const STARTUP_ONLY_MANAGED_CONFIG_KEYS = new Set<string>(["BB_LOG_LEVEL"]);
 const STARTUP_ONLY_MANAGED_ENV_KEYS = new Set<string>([
+  "NODE_USE_ENV_PROXY",
+  "NODE_USE_SYSTEM_CA",
+  "NODE_EXTRA_CA_CERTS",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
   "BB_APP_SURFACE",
   "BB_APP_URL",
   "BB_DATA_DIR",
@@ -165,8 +199,9 @@ const STARTUP_ONLY_MANAGED_ENV_KEYS = new Set<string>([
   "BB_HOST_DAEMON_PORT",
   "BB_INHERITED_SKILLS_ROOTS",
   "BB_LOG_LEVEL",
+  "BB_PERF_DIAGNOSTICS",
   "BB_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD",
-  "BB_POSTHOG_API_KEY",
+  "BB_TELEMETRY_URL",
   "BB_SERVER_BIND_HOST",
   "BB_SERVER_PORT",
   "BB_TELEMETRY",
@@ -339,11 +374,12 @@ interface LauncherCliOptions {
   dataDir?: string;
   enrollKey?: string;
   help: boolean;
-  inAppUpdates?: boolean;
+  performanceDiagnostics?: boolean;
   hostDaemonPort?: string;
   hostId?: string;
   joinCode?: string;
   json?: boolean;
+  noInAppUpdates?: boolean;
   serverBindHost?: string;
   serverPort?: string;
   serverUrl?: string;
@@ -507,6 +543,7 @@ interface SuperviseBbAppStartArgs {
   findMachineService: () => Promise<string | null>;
   isShutdownRequested: () => boolean;
   onFullStackReady?: () => Promise<void>;
+  onRuntimeReady: () => void;
   prepareFullStack: (entry: FullStackEntry) => Promise<FullStackStarters>;
   processes: ManagedFullStackProcesses;
   readServerMoveMarkers: ReadServerMoveMarkersFn;
@@ -604,8 +641,10 @@ interface CreateSharedEnvArgs {
 }
 
 interface CreateServerEnvArgs {
+  cliLauncherPath: string | null;
   context: BbAppStartContext;
   env: NodeJS.ProcessEnv;
+  install: AppInstall;
 }
 
 interface CreateServerBaseEnvArgs {
@@ -613,6 +652,7 @@ interface CreateServerBaseEnvArgs {
   env: NodeJS.ProcessEnv;
   envFile: ManagedEnvFile;
   serverBindHostOverride?: string;
+  performanceDiagnostics?: boolean;
 }
 
 interface CreateDaemonEnvArgs {
@@ -817,6 +857,8 @@ export function parseLauncherArgs(args: string[]): ParsedLauncherArgs {
       "enroll-key": { type: "string" },
       "host-daemon-port": { type: "string" },
       "in-app-updates": { type: "boolean" },
+      "no-in-app-updates": { type: "boolean" },
+      "perf-diagnostics": { type: "boolean" },
       "host-id": { type: "string" },
       "join-code": { type: "string" },
       "server-bind-host": { type: "string" },
@@ -841,8 +883,16 @@ export function parseLauncherArgs(args: string[]): ParsedLauncherArgs {
   if (readBooleanOption(parsed.values.bundled)) {
     options.bundled = true;
   }
-  if (readBooleanOption(parsed.values["in-app-updates"])) {
-    options.inAppUpdates = true;
+  if (readBooleanOption(parsed.values["no-in-app-updates"])) {
+    if (readBooleanOption(parsed.values["in-app-updates"])) {
+      throw new Error(
+        "--in-app-updates and --no-in-app-updates cannot be used together",
+      );
+    }
+    options.noInAppUpdates = true;
+  }
+  if (readBooleanOption(parsed.values["perf-diagnostics"])) {
+    options.performanceDiagnostics = true;
   }
   const dataDir = readStringOption(parsed.values["data-dir"]);
   const enrollKey = readStringOption(parsed.values["enroll-key"]);
@@ -962,6 +1012,9 @@ function createEnvFromOptions(
   args: CreateEnvFromOptionsArgs,
 ): NodeJS.ProcessEnv {
   const env = { ...args.env };
+  if (args.options.performanceDiagnostics === true) {
+    env.BB_PERF_DIAGNOSTICS = "1";
+  }
   if (args.options.dataDir !== undefined) {
     env.BB_DATA_DIR = args.options.dataDir;
   }
@@ -1036,6 +1089,9 @@ function createServerBaseEnv(args: CreateServerBaseEnvArgs): NodeJS.ProcessEnv {
     ...args.env,
     ...args.config.config,
     ...args.envFile.env,
+    ...(args.performanceDiagnostics === true
+      ? { BB_PERF_DIAGNOSTICS: "1" }
+      : {}),
     ...(args.serverBindHostOverride !== undefined
       ? { BB_SERVER_BIND_HOST: args.serverBindHostOverride }
       : {}),
@@ -1377,6 +1433,7 @@ export async function resolveBbAppRuntimeState(
           envFile,
           env: initialEnv,
           serverBindHostOverride: args.options.serverBindHost,
+          performanceDiagnostics: args.options.performanceDiagnostics,
         }),
       ),
     );
@@ -1418,6 +1475,7 @@ export async function resolveBbAppRuntimeState(
           envFile,
           env: initialEnv,
           serverBindHostOverride: args.options.serverBindHost,
+          performanceDiagnostics: args.options.performanceDiagnostics,
         }),
       ),
     ),
@@ -1528,7 +1586,8 @@ Usage:
 Startup-only server and launcher keys:
   BB_APP_SURFACE, BB_APP_URL, BB_DATA_DIR, BB_DEV_APP_PORT,
   BB_EXTERNAL_URL, BB_HOST_DAEMON_PORT, BB_INHERITED_SKILLS_ROOTS,
-  BB_LOG_LEVEL, BB_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD, BB_POSTHOG_API_KEY,
+  BB_LOG_LEVEL, BB_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD, BB_PERF_DIAGNOSTICS,
+  BB_TELEMETRY_URL,
   BB_SERVER_BIND_HOST, BB_SERVER_PORT, BB_TELEMETRY, and BB_FF_* feature
   flags.
   Changes require a full bb-app restart with bb-app stop && bb-app start,
@@ -1980,6 +2039,38 @@ async function runEnvCommand(args: RunEnvCommandArgs): Promise<void> {
   );
   process.stdout.write(`Set ${key} in ${formatBbAppEnvPath(args.dataDir)}\n`);
   await refreshRunningServerConfigAfterWrite(args.serverUrl, "env", key);
+}
+
+async function writeOwnCliLauncher(
+  context: BbAppStartContext,
+): Promise<string | null> {
+  const launcherPath = formatCliLauncherPath({
+    dataDir: context.dataDir,
+    platform: process.platform,
+  });
+  try {
+    const written = await writeCliLauncher({
+      content: renderCliLauncher({
+        dataDir: context.dataDir,
+        platform: process.platform,
+        target: resolveCliLauncherTarget({
+          electron: process.versions.electron !== undefined,
+          env: process.env,
+          execPath: process.execPath,
+          packageRoot: context.packageRoot,
+          platform: process.platform,
+        }),
+      }),
+      launcherPath,
+    });
+    return written === "foreign" ? null : launcherPath;
+  } catch (error) {
+    log(
+      yellow("!"),
+      `Could not write the bb command launcher at ${launcherPath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
 }
 
 async function runClientCommand(args: RunClientCommandArgs): Promise<void> {
@@ -2465,9 +2556,31 @@ function resolveServerAppSurface(env: NodeJS.ProcessEnv): AppSurface {
   return parseAppSurface(env[APP_SURFACE_ENV_NAME]) ?? APP_SURFACE_WEB;
 }
 
+function resolveOwnAppInstall(args: {
+  context: BbAppStartContext;
+  env: NodeJS.ProcessEnv;
+}): Promise<AppInstall> {
+  return resolveAppInstall({
+    desktop: resolveServerAppSurface(args.env) === APP_SURFACE_DESKTOP,
+    runner: runCommand,
+    sourceRoot: runsFromSourceCheckout(import.meta.url)
+      ? resolve(args.context.packageRoot, "..", "..")
+      : null,
+  });
+}
+
 export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
+  const inheritedEnv = hostToolchain.environment(args.env);
+  delete inheritedEnv[APP_INSTALL_KIND_ENV_NAME];
+  delete inheritedEnv[APP_SOURCE_COMMIT_ENV_NAME];
+  delete inheritedEnv[APP_SOURCE_ORIGIN_ENV_NAME];
+  delete inheritedEnv[CLI_LAUNCHER_ENV_NAME];
   return {
-    ...args.env,
+    ...inheritedEnv,
+    ...appInstallEnv(args.install),
+    ...(args.cliLauncherPath === null
+      ? {}
+      : { [CLI_LAUNCHER_ENV_NAME]: args.cliLauncherPath }),
     BB_APP_VERSION: args.context.appVersion,
     [APP_SURFACE_ENV_NAME]: resolveServerAppSurface(args.env),
     BB_CLI: join(args.context.daemonBundleDir, "bb"),
@@ -2481,7 +2594,7 @@ export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
 
 export function createDaemonEnv(args: CreateDaemonEnvArgs): NodeJS.ProcessEnv {
   return {
-    ...stripThreadContextEnv(args.env),
+    ...hostToolchain.environment(stripThreadContextEnv(args.env)),
     BB_APP_VERSION: args.context.appVersion,
     BB_BRIDGE_DIR: args.context.daemonBundleDir,
     BB_CLI_DIR: args.context.daemonBundleDir,
@@ -2619,7 +2732,8 @@ export async function createHostDaemonJoinEnv(
 
 interface ResolveBundledCliLaunchArgs {
   args: string[];
-  cliPath: string;
+  bundledCliPath: string;
+  cliOverride: string | null;
   nodePath: string;
   platform: NodeJS.Platform;
 }
@@ -2628,40 +2742,74 @@ export function resolveBundledCliLaunch(args: ResolveBundledCliLaunchArgs): {
   command: string;
   args: string[];
 } {
-  return args.platform === "win32" && win32.extname(args.cliPath) === ""
-    ? { command: args.nodePath, args: [args.cliPath, ...args.args] }
-    : { command: args.cliPath, args: args.args };
+  if (args.cliOverride === null) {
+    return {
+      command: args.nodePath,
+      args: [args.bundledCliPath, ...args.args],
+    };
+  }
+  return args.platform === "win32" && win32.extname(args.cliOverride) === ""
+    ? { command: args.nodePath, args: [args.cliOverride, ...args.args] }
+    : { command: args.cliOverride, args: args.args };
 }
 
 export async function runBundledCliCommand(
   args: RunBundledCliCommandArgs,
 ): Promise<number> {
-  const bbCliOverride = toOptionalString(args.env.BB_CLI);
-  const cliPath = bbCliOverride ?? join(args.context.daemonBundleDir, "bb");
+  const cliOverride =
+    args.env[CLI_REEXEC_ENV_NAME] === "1"
+      ? null
+      : (toOptionalString(args.env.BB_CLI) ?? null);
   const launch = resolveBundledCliLaunch({
     args: args.args,
-    cliPath,
+    bundledCliPath: join(args.context.daemonBundleDir, "bb"),
+    cliOverride,
     nodePath: process.execPath,
     platform: process.platform,
   });
+  const env = createCliEnv({ context: args.context, env: args.env });
+  if (cliOverride !== null) {
+    env[CLI_REEXEC_ENV_NAME] = "1";
+  }
   const childProcess = spawn(launch.command, launch.args, {
     cwd: process.cwd(),
-    env: createCliEnv({ context: args.context, env: args.env }),
+    env,
     stdio: "inherit",
   });
 
   return toExitCode(await waitForProcessExit(childProcess));
 }
 
+interface ResolveBbCliRuntimeArgs {
+  entrypointUrl: string;
+  env: NodeJS.ProcessEnv;
+  homeDir: string;
+}
+
+export async function resolveBbCliRuntime(
+  args: ResolveBbCliRuntimeArgs,
+): Promise<{ context: BbAppStartContext; env: NodeJS.ProcessEnv }> {
+  if (toOptionalString(args.env.BB_CLI) !== undefined) {
+    return {
+      context: resolveBbAppStartContext(args),
+      env: args.env,
+    };
+  }
+  const runtime = await resolveBbAppRuntimeState({
+    ...args,
+    options: createDefaultLauncherOptions(),
+    serverUrlMode: "managed",
+  });
+  return { context: runtime.context, env: runtime.env };
+}
+
 export async function runBbCli(
   cliArgs: string[] = process.argv.slice(2),
 ): Promise<void> {
-  const runtime = await resolveBbAppRuntimeState({
+  const runtime = await resolveBbCliRuntime({
     entrypointUrl: import.meta.url,
     env: process.env,
     homeDir: homedir(),
-    options: createDefaultLauncherOptions(),
-    serverUrlMode: "managed",
   });
   assertBbHostArtifacts(runtime.context);
   process.exitCode = await runBundledCliCommand({
@@ -2707,7 +2855,7 @@ export async function runBbServer(
 Usage:
   bb-server [--data-dir <path>] [--server-bind-host <host>] [--server-port <port>]
 
-Service stdout and stderr append to <data-dir>/logs/server-stdio.log.
+Logs rotate in <data-dir>/logs/server.N.log. Startup errors and crashes append to <data-dir>/logs/server-stdio.log.
 Exits with code 3 without starting when the server on this data directory moved to another machine, unless a move back to this computer is in progress.
 `);
     return;
@@ -2737,15 +2885,20 @@ Exits with code 3 without starting when the server on this data directory moved 
   });
   assertBbAppArtifacts(runtime.context);
 
-  log(" ", dim(`logs: ${runtime.context.logDir}/server-stdio.log`));
+  log(" ", dim(`logs: ${runtime.context.logDir}/`));
   const childProcess = spawnLoggedProcess({
     command: process.execPath,
-    args: [runtime.context.serverEntry],
+    args: [...nodeNetworkArgs(runtime.serverEnv), runtime.context.serverEntry],
     logDir: runtime.context.logDir,
     logName: "server",
     env: createServerEnv({
+      cliLauncherPath: null,
       context: runtime.context,
       env: runtime.serverEnv,
+      install: await resolveOwnAppInstall({
+        context: runtime.context,
+        env: runtime.serverEnv,
+      }),
     }),
   });
   process.exitCode = toExitCode(await waitForProcessExit(childProcess));
@@ -2806,15 +2959,12 @@ async function runHostDaemonOnly(args: RunHostDaemonOnlyArgs): Promise<void> {
 
   const startDaemon = (): ChildManagedProcessRun =>
     spawnNamedManagedProcess({
-      args: [args.context.daemonEntry],
+      args: [...nodeNetworkArgs(daemonEnv), args.context.daemonEntry],
       command: process.execPath,
       env: daemonEnv,
       logDir: args.context.logDir,
       processName: "daemon",
     });
-  const firstRun = startDaemon();
-  let currentRun: ManagedProcessRun = firstRun;
-
   let shuttingDown = false;
 
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
@@ -2832,6 +2982,9 @@ async function runHostDaemonOnly(args: RunHostDaemonOnlyArgs): Promise<void> {
       void shutdown(signal);
     },
   );
+
+  const firstRun = startDaemon();
+  let currentRun: ManagedProcessRun = firstRun;
 
   const supervise = args.supervise && command.kind === "start";
   const readiness = new AbortController();
@@ -2983,12 +3136,14 @@ function printBbAppHelp(): void {
   process.stdout.write(`bb-app
 
 Usage:
-  bb-app [--data-dir <path>] [--server-bind-host <host>] [--server-port <port>] [--host-daemon-port <port>] [--in-app-updates] [--bundled]
+  bb-app [--data-dir <path>] [--server-bind-host <host>] [--server-port <port>] [--host-daemon-port <port>] [--no-in-app-updates] [--bundled]
   bb-app start
 
-  --in-app-updates lets Settings → Updates and bb updates app update and
-  restart bb. bb-app then runs the newest of this package and any version
-  installed by an in-app update; --bundled runs this package regardless.
+  --perf-diagnostics permits CPU profiles and detailed logs when the performanceDiagnostics experiment is also on.
+  Settings → Updates and bb updates app can update and restart bb. bb-app
+  runs the newest of this package and any version installed by an in-app
+  update; --bundled runs this package regardless. --no-in-app-updates turns
+  in-app updates off and runs this package.
 
   bb-app stop
   bb-app config set <key> <value>
@@ -3004,6 +3159,8 @@ Usage:
 
 CLI:
   npx --package bb-app bb <command>
+  Settings → General → bb CLI, or bb settings cli-command install,
+  installs the bb CLI for use outside bb.
 `);
 }
 
@@ -3026,7 +3183,7 @@ export async function startFullStackServerProcess(
 
   const launchId = randomUUID();
   const serverRun = spawnNamedManagedProcess({
-    args: [args.context.serverEntry],
+    args: [...nodeNetworkArgs(args.env), args.context.serverEntry],
     command: process.execPath,
     env: { ...args.env, BB_SERVER_LAUNCH_ID: launchId },
     ipc: args.onSpawned !== undefined,
@@ -3062,7 +3219,7 @@ async function startDaemonProcess(
   args: StartDaemonProcessArgs,
 ): Promise<ManagedProcessRun> {
   const daemonRun = spawnNamedManagedProcess({
-    args: [args.context.daemonEntry],
+    args: [...nodeNetworkArgs(args.env), args.context.daemonEntry],
     command: process.execPath,
     env: args.env,
     logDir: args.context.logDir,
@@ -3091,8 +3248,44 @@ async function startDaemonProcess(
     if (args.processes.daemonRun === daemonRun) {
       args.processes.daemonRun = null;
     }
+    if (
+      daemonRun.childProcess.exitCode === HOST_DAEMON_AUTH_REJECTED_EXIT_CODE
+    ) {
+      throw new HostDaemonAuthRejectedError();
+    }
     throw new Error("Host daemon failed to become healthy");
   }
+}
+
+export class HostDaemonAuthRejectedError extends Error {
+  constructor() {
+    super("The server rejected the host key saved in auth.json");
+    this.name = "HostDaemonAuthRejectedError";
+  }
+}
+
+export async function createOwnedServerDaemonStarter<T>(args: {
+  dataDir: string;
+  prepareEnv: () => Promise<NodeJS.ProcessEnv>;
+  start: (env: NodeJS.ProcessEnv) => Promise<T>;
+}): Promise<() => Promise<T>> {
+  let env = await args.prepareEnv();
+  return async () => {
+    try {
+      return await args.start(env);
+    } catch (error) {
+      if (!(error instanceof HostDaemonAuthRejectedError)) {
+        throw error;
+      }
+      log(
+        yellow("!"),
+        "The server rejected this computer's saved host key - enrolling it again",
+      );
+      await rm(join(args.dataDir, HOST_AUTH_FILE_NAME), { force: true });
+      env = await args.prepareEnv();
+      return args.start(env);
+    }
+  };
 }
 
 async function restartManagedProcess(
@@ -3604,6 +3797,7 @@ export async function superviseBbAppStart(
     log(" ", formatReadyOutputRow("lock", args.context.daemonLockFile));
     process.stdout.write("\n");
     log(" ", dim("Press Ctrl+C to stop"));
+    args.onRuntimeReady();
     await args.onFullStackReady?.();
 
     return superviseFullStackProcesses({
@@ -3621,6 +3815,7 @@ export async function superviseBbAppStart(
   const enterMovedMode = async (
     movedFile: ServerMovedFile,
   ): Promise<FullStackSupervisionResult> => {
+    args.onRuntimeReady();
     const movedModeResult = await runMovedMode({
       bindHost: args.serverBindHost,
       context: args.context,
@@ -3760,13 +3955,13 @@ function isRunningUnderAppUpdateShim(env: NodeJS.ProcessEnv): boolean {
 }
 
 function shouldRunNpmAppUpdateShim(args: {
+  enabled: boolean;
   options: RunBbAppOptions;
-  requested: boolean;
   runtime: BbAppRuntimeState;
   underShim: boolean;
 }): boolean {
   return (
-    args.requested &&
+    args.enabled &&
     !args.underShim &&
     args.options.worktreePolicy === null &&
     !runsFromSourceCheckout(import.meta.url) &&
@@ -3809,7 +4004,7 @@ const shimOutput: ShimOutput = {
 export function shouldRunSourceAppUpdateShim(cliArgs: string[]): boolean {
   const parsed = parseLauncherArgs(cliArgs);
   return (
-    parsed.options.inAppUpdates === true &&
+    parsed.options.noInAppUpdates !== true &&
     !parsed.options.help &&
     resolveBbAppCommand(parsed.positionals).kind === "start"
   );
@@ -3863,14 +4058,6 @@ export async function runSourceAppUpdateShim(
       log(dim("●"), "Rebuilding bb");
       await args.prepareRuntime();
     },
-    readHead: async () =>
-      (
-        await runCheckedCommand(runCommand, "git rev-parse", {
-          args: ["rev-parse", "HEAD"],
-          command: "git",
-          cwd: args.repoRoot,
-        })
-      ).stdout.trim(),
     repoRoot: args.repoRoot,
     runner: runCommand,
     spawnLauncher: (mode) =>
@@ -3999,7 +4186,7 @@ export async function runBbApp(
   if (
     shouldRunNpmAppUpdateShim({
       options,
-      requested: parsedArgs.options.inAppUpdates === true,
+      enabled: parsedArgs.options.noInAppUpdates !== true,
       runtime,
       underShim: underAppUpdateShim,
     })
@@ -4074,7 +4261,19 @@ export async function runBbApp(
   });
   if (!runtimeRecordOwned) {
     warnExistingRuntimeRecord(context.dataDir);
+    if (await isHealthyServerAnswering(`${serverListenerUrl}/health`)) {
+      log(
+        red("✗"),
+        `bb already serves ${serverListenerUrl} from this data directory`,
+      );
+      process.exitCode = 1;
+      return;
+    }
   }
+  const cliLauncherPath =
+    options.worktreePolicy === null && !runsFromSourceCheckout(import.meta.url)
+      ? await writeOwnCliLauncher(context)
+      : null;
 
   const processes: ManagedFullStackProcesses = {
     daemonRun: null,
@@ -4142,9 +4341,11 @@ export async function runBbApp(
         : {
             onFullStackReady: () => appUpdateController.onFullStackReady(),
           }),
+      onRuntimeReady: announceDesktopRuntimeReady,
       prepareFullStack: async (entry) => {
         const fullStackRuntime = await resolveFullStackRuntime(entry);
         const serverEnv = createServerEnv({
+          cliLauncherPath,
           context,
           env:
             appUpdateController === null || appUpdateMode === null
@@ -4153,31 +4354,37 @@ export async function runBbApp(
                   ...fullStackRuntime.serverEnv,
                   [APP_UPDATE_MODE_ENV_NAME]: appUpdateMode,
                 },
+          install: await resolveOwnAppInstall({
+            context,
+            env: fullStackRuntime.serverEnv,
+          }),
         });
         const sharedEnv = createSharedEnv({
           context,
           env: stripThreadContextEnv(fullStackRuntime.env),
         });
         return {
-          prepareDaemon: async () => {
-            const autoJoinEnv = await maybeAddAutoJoinEnv({
+          prepareDaemon: () =>
+            createOwnedServerDaemonStarter({
               dataDir: context.dataDir,
-              env: sharedEnv,
-              serverUrl: context.serverUrl,
-            });
-            const daemonEnv = createDaemonEnv({
-              context,
-              env: autoJoinEnv,
-              serverUrl: context.serverUrl,
-            });
-            return () =>
-              startDaemonProcess({
-                context,
-                env: daemonEnv,
-                processes,
-                serverUrl: context.serverUrl,
-              });
-          },
+              prepareEnv: async () =>
+                createDaemonEnv({
+                  context,
+                  env: await maybeAddAutoJoinEnv({
+                    dataDir: context.dataDir,
+                    env: sharedEnv,
+                    serverUrl: context.serverUrl,
+                  }),
+                  serverUrl: context.serverUrl,
+                }),
+              start: (env) =>
+                startDaemonProcess({
+                  context,
+                  env,
+                  processes,
+                  serverUrl: context.serverUrl,
+                }),
+            }),
           startServer: () =>
             startFullStackServerProcess({
               ...(options.beforeServerStart === undefined
@@ -4185,12 +4392,15 @@ export async function runBbApp(
                 : { beforeStart: options.beforeServerStart }),
               context,
               env: serverEnv,
-              ...(appUpdateController === null
-                ? {}
-                : {
-                    onSpawned: (childProcess: ChildProcess) =>
-                      appUpdateController.attachServer(childProcess),
-                  }),
+              ...(parseAppSurface(serverEnv[APP_SURFACE_ENV_NAME]) ===
+                APP_SURFACE_DESKTOP && process.send !== undefined
+                ? { onSpawned: relayDesktopAppUpdates }
+                : appUpdateController === null
+                  ? {}
+                  : {
+                      onSpawned: (childProcess: ChildProcess) =>
+                        appUpdateController.attachServer(childProcess),
+                    }),
               processes,
             }),
         };
@@ -4231,7 +4441,7 @@ export async function runBbApp(
     await shutdown("SIGTERM");
     throw error;
   } finally {
-    appUpdateController?.dispose();
+    await appUpdateController?.dispose();
     removeSignalForwarding();
     if (runtimeRecordOwned) {
       await clearOwnBbAppRuntimeFile({

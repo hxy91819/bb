@@ -14,6 +14,7 @@ export const UNCATEGORIZED_CATEGORY_ID = "uncategorized";
 export type MarketplaceSort = "recently-added" | "most-installed";
 
 export interface MarketplaceIndexState {
+  collection?: string;
   category?: string;
   sort?: MarketplaceSort;
 }
@@ -175,6 +176,23 @@ export function sortMarketplaceEntries(
   });
 }
 
+export function indexableMarketplaceCategories(
+  manifest: MarketplaceV2Manifest,
+): MarketplaceCategory[] {
+  const listed = new Set(
+    marketplaceCategoryOptions(manifest, manifest.plugins).map(
+      (option) => option.id,
+    ),
+  );
+  return manifest.categories.filter((category) => listed.has(category.id));
+}
+
+export function marketplaceIndexPath(categoryId: string | undefined): string {
+  return categoryId === undefined
+    ? "/marketplace"
+    : `/marketplace?category=${encodeURIComponent(categoryId)}`;
+}
+
 export function parseMarketplaceCategory(input: unknown): string | undefined {
   const values = Array.isArray(input) ? input : [input];
   return values.find(
@@ -196,6 +214,7 @@ export function marketplaceAuthorPath(github: string): string {
 }
 
 export function marketplaceAssetUrl(declared: string): string {
+  if (declared.startsWith("/") && !declared.startsWith("//")) return declared;
   return new URL(declared, "https://getbb.app/marketplace/v2/marketplace.json")
     .href;
 }
@@ -205,6 +224,9 @@ export function marketplaceInstallCommand(entryId: string): string {
 }
 
 export function marketplaceRepositoryUrl(entry: MarketplaceV2Entry): string {
+  if ("bundled" in entry.source) {
+    return `https://github.com/get-bb/bb/tree/main/plugins/${entry.source.bundled.plugin}`;
+  }
   if ("npm" in entry.source) {
     if (entry.source.npm.registry === undefined) {
       return `https://www.npmjs.com/package/${entry.source.npm.package}`;
@@ -213,6 +235,38 @@ export function marketplaceRepositoryUrl(entry: MarketplaceV2Entry): string {
     return `${registry}/${entry.source.npm.package}`;
   }
   return entry.source.git.url.replace(/\.git$/u, "");
+}
+
+export const MARKETPLACE_PUBLISH_PATH = "/marketplace/publish";
+
+export const MARKETPLACE_LISTING_REPORT_URL =
+  "https://getbb.app/marketplace/index/v1/report.json";
+
+export function marketplaceIsCommunityEntry(
+  entry: MarketplaceV2Entry,
+): boolean {
+  return !("bundled" in entry.source);
+}
+
+export function marketplacePublishableCategories(
+  manifest: MarketplaceV2Manifest,
+): MarketplaceV2Manifest["categories"] {
+  return manifest.categories.filter((category) => {
+    const entries = manifest.plugins.filter(
+      (entry) => entry.category === category.id,
+    );
+    return (
+      entries.length === 0 ||
+      entries.some((entry) => marketplaceIsCommunityEntry(entry))
+    );
+  });
+}
+
+export function marketplaceReportUrl(pluginId: string): string {
+  const url = new URL("https://github.com/get-bb/marketplace/issues/new");
+  url.searchParams.set("template", "report-plugin.yml");
+  url.searchParams.set("plugin", pluginId);
+  return url.toString();
 }
 
 export function marketplaceAuthorEntries(

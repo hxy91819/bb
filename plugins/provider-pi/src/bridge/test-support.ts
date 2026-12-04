@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { vi } from "vitest";
 import { z } from "zod";
 import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@get-bb/plugin-sdk/provider-bridge/testing";
+import { experimental_trackChildProcesses } from "@get-bb/plugin-sdk/testing";
 import type {
   BridgeJsonRpcId,
   BridgeJsonRpcObject,
@@ -34,15 +36,6 @@ const threadDeltaParamsSchema = z.object({
   threadId: z.string(),
   deltas: z.array(z.record(z.string(), z.unknown())),
 });
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export interface StartFakePiBridgeOptions {
   prefix: string;
@@ -78,7 +71,16 @@ export interface FakePiBridgeHarness {
     what: string,
   ): Promise<BridgeJsonRpcOutputMessage>;
   readProcessLog(): { spawned: number[]; exited: number[] };
+  runningChildPids(): number[];
   teardown(): Promise<void>;
+}
+
+function fakePiPids(children: readonly ChildProcess[]): number[] {
+  return children.flatMap((child) =>
+    child.spawnargs.includes(fakePiPath) && child.pid !== undefined
+      ? [child.pid]
+      : [],
+  );
 }
 
 export async function startFakePiBridge(
@@ -97,6 +99,7 @@ export async function startFakePiBridge(
     vi.stubEnv("FAKE_PI_PROCESS_LOG", processLogPath);
   }
   const harness = createBridgeJsonRpcTestHarness(handleLine);
+  const children = experimental_trackChildProcesses();
   let nextHarnessRequestId = FIRST_HARNESS_REQUEST_ID;
   const bridge: FakePiBridgeHarness = {
     workspaceDir,
@@ -165,28 +168,37 @@ export async function startFakePiBridge(
       const lines = existsSync(processLogPath)
         ? readFileSync(processLogPath, "utf8").split("\n").filter(Boolean)
         : [];
-      const spawned: number[] = [];
-      const exited: number[] = [];
-      for (const line of lines) {
+      const spawned = lines.flatMap((line) => {
         const [step, pid] = line.split(":");
-        (step === "spawn" ? spawned : exited).push(Number(pid));
-      }
+        return step === "spawn" ? [Number(pid)] : [];
+      });
+      const running = new Set(bridge.runningChildPids());
+      const exited = fakePiPids(children.children).filter(
+        (pid) => !running.has(pid),
+      );
       return { spawned, exited };
     },
+    runningChildPids() {
+      return fakePiPids(children.running());
+    },
     async teardown() {
-      await experimental_closeAllForTests();
-      await bridge.waitFor(
-        () => bridge.readProcessLog().spawned.every((pid) => !isRunning(pid)),
-        "fake Pi processes to exit",
-      );
-      harness.restore();
-      vi.unstubAllEnvs();
-      await rm(workspaceDir, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 100,
-      });
+      try {
+        await experimental_closeAllForTests();
+        await bridge.waitFor(
+          () => bridge.runningChildPids().length === 0,
+          "fake Pi processes to exit",
+        );
+      } finally {
+        children.dispose();
+        harness.restore();
+        vi.unstubAllEnvs();
+        await rm(workspaceDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      }
     },
   };
   if (options.initialize) {

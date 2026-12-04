@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  createConnection,
-  migrate,
   noopNotifier,
   updateHost,
   upsertHost,
   type EnvironmentRow,
 } from "@bb/db";
+import { createMigratedConnection } from "@bb/db/testing";
 import {
   resolveEnvironmentWorkspaceDisplayKind,
   toEnvironmentResponse,
@@ -14,8 +13,7 @@ import {
 } from "../../../src/services/environments/environment-response.js";
 
 function setupDb() {
-  const db = createConnection(":memory:");
-  migrate(db);
+  const db = createMigratedConnection();
   upsertHost(db, noopNotifier, { id: "host_1", name: "Host" });
   return db;
 }
@@ -27,6 +25,8 @@ function makeRow(overrides: Partial<EnvironmentRow> = {}): EnvironmentRow {
     projectId: "proj_1",
     hostId: "host_1",
     path: "/tmp/workspace",
+    additionalPaths: [],
+    setupFolderPaths: [],
     isGitRepo: true,
     isWorktree: false,
     branchName: "main",
@@ -38,6 +38,8 @@ function makeRow(overrides: Partial<EnvironmentRow> = {}): EnvironmentRow {
     environmentProviderSelection: null,
     environmentProviderInstanceKey: null,
     providerOwnsPath: false,
+    heldBy: null,
+    createPending: false,
     retireAt: null,
     teardownAttempt: 0,
     teardownStatus: null,

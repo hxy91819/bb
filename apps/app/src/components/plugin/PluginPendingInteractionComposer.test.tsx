@@ -2,11 +2,18 @@
 
 import { resolve } from "node:path";
 import { useEffect, useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultAppSettings, type PluginPendingInteraction } from "@bb/domain";
+import type { PluginPendingInteraction } from "@bb/domain";
 import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk";
+import { experimental_useQuestionFormHost } from "@get-bb/plugin-sdk/app";
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
@@ -27,30 +34,15 @@ import {
 } from "@/lib/plugin-logos";
 import { resetAllCrashedPluginSlotsForTest } from "./PluginSlotMount";
 import { PluginPendingInteractionComposer } from "./PluginPendingInteractionComposer";
+import { InlinePendingInteractionContext } from "@/components/thread/pending-interactions/PendingInteractionShell";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
 import { sdk } from "@/lib/sdk";
 
-vi.mock("@/hooks/queries/system-queries", () => ({
-  useSystemConfig: () => ({
-    data: {
-      generalSettings: { ...defaultAppSettings },
-      keybindings: [1, 2, 3].map((digit) => ({
-        command: `question.select.${digit}`,
-        desktopOnly: false,
-        shortcut: {
-          key: String(digit),
-          mod: false,
-          meta: false,
-          control: false,
-          alt: false,
-          shift: false,
-        },
-        when: { all: ["questionOpen"], none: [] },
-      })),
-    },
-  }),
-}));
+vi.mock(
+  "@/hooks/queries/system-queries",
+  () => import("@/test/question-shortcuts-system-queries-mock"),
+);
 vi.mock("@/lib/bb-desktop", () => ({ getBbDesktopInfo: () => null }));
 const pane = vi.hoisted(() => ({ isFocused: true }));
 vi.mock("@/views/thread-detail/PaneContext", () => ({
@@ -150,6 +142,7 @@ describe("PluginPendingInteractionComposer", () => {
     const title = String.raw`Review /workspace/deep/path\.env.local`;
     renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={{
           pluginId: "secrets",
@@ -188,6 +181,7 @@ describe("PluginPendingInteractionComposer", () => {
     );
     renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={{
           pluginId: "secrets",
@@ -248,6 +242,7 @@ describe("PluginPendingInteractionComposer", () => {
     const composer = (id: string) => (
       <QueryClientProvider client={client}>
         <PluginPendingInteractionComposer
+          collapsedByDefault={false}
           interaction={{ ...interaction, id }}
           request={{
             pluginId: "secrets",
@@ -288,6 +283,7 @@ describe("PluginPendingInteractionComposer", () => {
       .mockRejectedValue(new Error("test response"));
     renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={{
           id: "pint_provider",
           threadId: "thr_test",
@@ -320,6 +316,129 @@ describe("PluginPendingInteractionComposer", () => {
     );
   });
 
+  it.each([
+    ["submit", "respond"],
+    ["cancel", "cancel"],
+  ] as const)(
+    "keeps the plugin form disabled after a successful %s and re-enables it after a failure",
+    async (action, sdkMethod) => {
+      function Renderer({ submit, cancel }: PluginPendingInteractionProps) {
+        return (
+          <button
+            type="button"
+            onClick={() =>
+              void (action === "submit" ? submit("value") : cancel()).catch(
+                () => {},
+              )
+            }
+          >
+            Send
+          </button>
+        );
+      }
+      setPluginSlotRegistrations(
+        "secrets",
+        registrations([{ id: "secret-request", component: Renderer }]),
+      );
+      const call = vi
+        .spyOn(sdk.threads.interactions, sdkMethod)
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce(undefined as never);
+      renderComposer(
+        <PluginPendingInteractionComposer
+          collapsedByDefault={false}
+          interaction={interaction}
+          request={secretsRequest}
+          origin="plugin"
+        />,
+      );
+      const send = () =>
+        screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+      fireEvent.click(send());
+      await vi.waitFor(() => expect(screen.getByText("offline")).toBeDefined());
+      expect(send().matches(":disabled")).toBe(false);
+
+      fireEvent.click(send());
+      await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+      expect(send().matches(":disabled")).toBe(true);
+    },
+  );
+
+  it.each([
+    { origin: "plugin", inline: false, expected: "cancel request" },
+    { origin: "provider", inline: false, expected: "stop turn" },
+    { origin: "plugin", inline: true, expected: "cancel request" },
+    { origin: "provider", inline: true, expected: "stop turn" },
+  ] as const)(
+    "cancel from a $origin request (inline: $inline) does what core's Cancel does: $expected",
+    async ({ origin, inline, expected }) => {
+      installPluginRuntime();
+      function Renderer({ cancel }: PluginPendingInteractionProps) {
+        const host = experimental_useQuestionFormHost();
+        return (
+          <div>
+            <p>
+              {host.density} {host.promptShownAbove ?? "none"}
+            </p>
+            <button type="button" onClick={() => void cancel()}>
+              Dismiss
+            </button>
+          </div>
+        );
+      }
+      setPluginSlotRegistrations(
+        "secrets",
+        registrations([{ id: "secret-request", component: Renderer }]),
+      );
+      const stop = vi
+        .spyOn(sdk.threads, "stop")
+        .mockResolvedValue(undefined as never);
+      const cancelRequest = vi
+        .spyOn(sdk.threads.interactions, "cancel")
+        .mockResolvedValue(undefined as never);
+      const composer = (
+        <PluginPendingInteractionComposer
+          collapsedByDefault={false}
+          interaction={interaction}
+          request={secretsRequest}
+          origin={origin}
+        />
+      );
+      renderComposer(
+        inline ? (
+          <InlinePendingInteractionContext.Provider
+            value={{ promptShownAbove: "Pick a release name" }}
+          >
+            {composer}
+          </InlinePendingInteractionContext.Provider>
+        ) : (
+          composer
+        ),
+      );
+      expect(
+        screen.getByText(
+          inline ? "compact Pick a release name" : "default none",
+        ),
+      ).toBeDefined();
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      await act(async () => {});
+
+      expect({
+        stopped: stop.mock.calls,
+        cancelled: cancelRequest.mock.calls,
+      }).toEqual({
+        stopped: expected === "stop turn" ? [[{ threadId: "thr_test" }]] : [],
+        cancelled:
+          expected === "cancel request"
+            ? [[{ interactionId: "pint_23456789ab", threadId: "thr_test" }]]
+            : [],
+      });
+    },
+  );
+
   it("mounts only the renderer registered by the interaction's plugin", () => {
     function WrongRenderer() {
       return <div>wrong plugin renderer</div>;
@@ -340,6 +459,7 @@ describe("PluginPendingInteractionComposer", () => {
 
     renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={{
           pluginId: "secrets",
@@ -368,6 +488,7 @@ describe("PluginPendingInteractionComposer", () => {
     };
     const { rerender } = renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={request}
         origin="provider"
@@ -382,6 +503,7 @@ describe("PluginPendingInteractionComposer", () => {
     rerender(
       <QueryClientProvider client={new QueryClient()}>
         <PluginPendingInteractionComposer
+          collapsedByDefault={false}
           interaction={interaction}
           request={request}
           origin="provider"
@@ -403,6 +525,7 @@ describe("PluginPendingInteractionComposer", () => {
     };
     const composer = (
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={request}
         origin="plugin"
@@ -438,6 +561,7 @@ describe("PluginPendingInteractionComposer", () => {
     };
     const composer = (
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={request}
         origin="plugin"
@@ -463,6 +587,7 @@ describe("PluginPendingInteractionComposer", () => {
     markPluginFrontendsSettled();
     renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={secretsRequest}
         origin="plugin"
@@ -472,10 +597,29 @@ describe("PluginPendingInteractionComposer", () => {
     expect(screen.queryByText(/\bsecret-request\b/)).toBeNull();
   });
 
+  it("drops the attribution line inside the child threads banner", () => {
+    registerSecretsBranding("Secrets");
+    markPluginFrontendsSettled();
+    renderComposer(
+      <InlinePendingInteractionContext.Provider
+        value={{ promptShownAbove: "Choose a secret" }}
+      >
+        <PluginPendingInteractionComposer
+          collapsedByDefault={false}
+          interaction={interaction}
+          request={secretsRequest}
+          origin="plugin"
+        />
+      </InlinePendingInteractionContext.Provider>,
+    );
+    expect(screen.queryByText("Requested by Secrets")).toBeNull();
+  });
+
   it("falls back to the plugin id when no display name is registered", () => {
     markPluginFrontendsSettled();
     renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={secretsRequest}
         origin="plugin"
@@ -489,6 +633,7 @@ describe("PluginPendingInteractionComposer", () => {
     markPluginFrontendsSettled();
     renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={secretsRequest}
         origin="provider"
@@ -513,6 +658,7 @@ describe("PluginPendingInteractionComposer", () => {
     );
     renderComposer(
       <PluginPendingInteractionComposer
+        collapsedByDefault={false}
         interaction={interaction}
         request={{
           pluginId: "secrets",

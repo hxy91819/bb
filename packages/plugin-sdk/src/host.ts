@@ -36,12 +36,21 @@ export {
   type ExperimentalVendorPluginRootsArgs,
 } from "./vendor-plugin-roots.js";
 
+export { experimental_killProcessesWithCwdUnder } from "./kill-processes.js";
+
 /**
- * Kills every process whose working directory is at or under `directory`,
- * SIGTERM first and SIGKILL after the grace, for a provider tearing down a
- * workspace it made. Experimental: see docs/api_to_audit.md.
+ * Cut text to at most `maxChars` UTF-16 code units from the start or the end
+ * without splitting a surrogate pair. Experimental: see docs/api_to_audit.md.
  */
-export { killProcessesWithCwdUnder as experimental_killProcessesWithCwdUnder } from "@bb/process-utils";
+export {
+  sliceUtf16Head as experimental_sliceUtf16Head,
+  sliceUtf16Tail as experimental_sliceUtf16Tail,
+} from "@bb/text-utils";
+
+export {
+  experimental_readProcessIdentity,
+  type ExperimentalProcessIdentity,
+} from "./process-identity.js";
 
 /**
  * Spawns output-only child processes with a sanitized inherited environment
@@ -53,3 +62,9 @@ export {
   spawnPortableOutputProcess as experimental_spawnPortableOutputProcess,
 } from "@bb/process-utils";
 export type { SanitizeInheritedChildProcessEnvArgs as ExperimentalSanitizeInheritedChildProcessEnvArgs } from "@bb/process-utils";
+
+export { runVcsProcess as experimental_runVcsProcess } from "@bb/process-utils";
+export type {
+  VcsProcessOptions as ExperimentalVcsProcessOptions,
+  VcsProcessPriority as ExperimentalVcsProcessPriority,
+} from "@bb/process-utils";

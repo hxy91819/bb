@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   TASK_PRIORITIES,
   TASK_STATUSES,
+  type Label,
   type Task,
   type TaskPriority,
   type TaskStatus,
@@ -15,7 +16,12 @@ import {
   useStagedAttachmentRetry,
   type StagedAttachment,
 } from "../../components/staged-attachments.js";
-import { useProjects, useTasksQuery, useTasksRpc } from "../../shell/data.js";
+import {
+  selectLabels,
+  useProjects,
+  useTasksQuery,
+  useTasksRpc,
+} from "../../shell/data.js";
 import { useTasksNavigation } from "../../shell/routes.js";
 import { TasksEditor } from "../../editor/tasks-editor.js";
 import {
@@ -50,6 +56,9 @@ import {
   type NewTaskDraft,
 } from "./new-task-draft.js";
 import { PRIORITY_LABELS, STATUS_LABELS } from "../list/lib.js";
+import { isNonImeKey } from "@/lib/ime-keyboard";
+
+const NO_LABELS: Label[] = [];
 
 const CHIP_TRIGGER =
   "h-7 w-auto gap-1.5 rounded-md px-2 text-xs text-muted-foreground";
@@ -222,23 +231,15 @@ export function NewTaskDialog({
   }, [open, draft.projectId, effectiveProjectId]);
 
   const labelsQuery = useTasksQuery(
-    async (rpc) => ({
-      projectId: effectiveProjectId,
-      labels: effectiveProjectId
-        ? (await rpc.call("listLabels", { projectId: effectiveProjectId }))
-            .labels
-        : [],
-    }),
-    ["projects:changed"],
-    [effectiveProjectId],
+    "listLabels",
+    { projectId: effectiveProjectId ?? "" },
+    selectLabels,
+    { enabled: effectiveProjectId !== null },
   );
-  const labels = {
-    ...labelsQuery,
-    data:
-      labelsQuery.data?.projectId === effectiveProjectId
-        ? labelsQuery.data.labels
-        : undefined,
-  };
+  const labels =
+    effectiveProjectId === null
+      ? { ...labelsQuery, data: NO_LABELS, isLoading: false }
+      : labelsQuery;
   const labelIds = draft.labelIds.filter((id) =>
     labels.data?.some((label) => label.id === id),
   );
@@ -271,7 +272,6 @@ export function NewTaskDialog({
         name,
         color: DEFAULT_COLOR,
       });
-      labels.refresh();
       updateDraft((current) => ({
         labelIds: [...current.labelIds, label.id],
       }));
@@ -385,7 +385,7 @@ export function NewTaskDialog({
       <DialogContent
         className="flex max-h-[85dvh] min-h-0 max-w-xl flex-col gap-0 p-0"
         onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          if (isNonImeKey(event, "Enter") && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             void submit();
           }
@@ -455,7 +455,7 @@ export function NewTaskDialog({
               updateDraft(() => ({ title: next }));
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if (isNonImeKey(event, "Enter")) {
                 event.preventDefault();
                 event.stopPropagation();
                 void submit();

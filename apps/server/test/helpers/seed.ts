@@ -13,6 +13,7 @@ import {
   openSession,
   threads,
   upsertHost,
+  threadRunStates,
 } from "@bb/db";
 import {
   HOST_DAEMON_PROTOCOL_VERSION,
@@ -38,6 +39,7 @@ import type {
   ThreadEventType,
   ThreadOriginKind,
   ThreadStatus,
+  ThreadParentNotifications,
   ThreadVisibility,
 } from "@bb/domain";
 import type { AppDeps } from "../../src/types.js";
@@ -212,6 +214,7 @@ export function seedThread(
     originPluginId?: string | null;
     titleFallback?: string | null;
     visibility?: ThreadVisibility;
+    parentNotifications?: ThreadParentNotifications;
   },
 ) {
   return createThread(deps.db, deps.hub, {
@@ -227,6 +230,7 @@ export function seedThread(
     originKind: args.originKind ?? null,
     originPluginId: args.originPluginId ?? null,
     visibility: args.visibility ?? "visible",
+    parentNotifications: args.parentNotifications ?? "auto",
   });
 }
 
@@ -269,7 +273,6 @@ export function seedQueuedMessage(
     permissionMode?: PermissionMode;
     senderThreadId?: string | null;
     serviceTier?: string;
-    /** Defaults to a row with no wait: an ordinary queued message. */
     waitingOn?: QueuedMessageWaitingOn | null;
     sendAt?: number | null;
   },
@@ -356,6 +359,23 @@ export function seedThreadIdentity(
     scope: threadScope(),
     data: {},
   });
+}
+
+export function seedThreadStop(
+  deps: Pick<AppDeps, "db">,
+  args: { acked: boolean; threadId: string },
+): void {
+  const now = Date.now();
+  deps.db
+    .insert(threadRunStates)
+    .values({
+      threadId: args.threadId,
+      stopReason: "manual-stop",
+      stopRequestedAt: now,
+      stopAckedAt: args.acked ? now : null,
+      updatedAt: now,
+    })
+    .run();
 }
 
 export function seedThreadRuntimeState(

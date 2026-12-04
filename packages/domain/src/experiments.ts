@@ -1,8 +1,11 @@
 import { z } from "zod";
 
 export const experimentKeys = [
-  "changelogPreview",
+  "compactExpiredCache",
   "serverMove",
+  "performanceDiagnostics",
+  "pluginUpdates",
+  "serverRoutes",
 ] as const;
 export const experimentKeySchema = z.enum(experimentKeys);
 export type ExperimentKey = z.infer<typeof experimentKeySchema>;
@@ -17,6 +20,17 @@ export const experimentUpdatesSchema = z.partialRecord(
 export type ExperimentUpdates = z.infer<typeof experimentUpdatesSchema>;
 
 export const defaultExperiments: Experiments = {
-  changelogPreview: false,
+  compactExpiredCache: false,
   serverMove: false,
+  performanceDiagnostics: false,
+  pluginUpdates: false,
+  serverRoutes: false,
+};
+
+export const earlyAdopterExperiments: Experiments = {
+  compactExpiredCache: true,
+  serverMove: false,
+  performanceDiagnostics: false,
+  pluginUpdates: true,
+  serverRoutes: true,
 };

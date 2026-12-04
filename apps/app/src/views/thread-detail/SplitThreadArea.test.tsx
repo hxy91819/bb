@@ -10,7 +10,15 @@ import {
   within,
 } from "@testing-library/react";
 import { createStore, Provider as JotaiProvider } from "jotai";
-import { useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { PERSONAL_PROJECT_ID } from "@bb/domain";
@@ -32,32 +40,49 @@ import {
   SPLIT_LAYOUT_STORAGE_KEY,
 } from "@/lib/split-layout";
 import type { LayoutNode, PaneContent, SplitLayout } from "@/lib/split-layout";
-import { usePromptDraftStorage } from "@/hooks/usePromptDraftStorage";
+import {
+  getPromptDraftAccessor,
+  usePromptDraftStorage,
+} from "@/hooks/usePromptDraftStorage";
+import { useRouteState } from "@/hooks/useRouteState";
+import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
 import { createBbDesktopApi } from "@/test/bb-desktop-test-utils";
-import { resourceRouteLabelAtom } from "@/components/layout/resourceRouteLabelAtom";
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
 import {
+  PluginComposerHostScopeProvider,
   usePluginComposerHost,
+  usePublishPluginComposerHost,
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
+import { PluginContext } from "@/components/plugin/plugin-context";
+import { useComposer } from "@/lib/plugin-sdk-hooks";
 import {
   PaneContext,
   usePaneSecondaryPanelRegistration,
   type PaneContextValue,
 } from "./PaneContext";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
+import {
+  getPluginPageSecondaryPanelWidthPercentAtom,
+  secondaryPanelWidthPercentAtom,
+} from "@/components/secondary-panel/threadSecondaryPanelAtoms";
 import { SplitThreadArea } from "./SplitThreadArea";
 import { applyThreadOpenToLayout } from "./splitThreadNavigation";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import { LocationProbe } from "@/test/location-probe";
 
 const threadStore = vi.hoisted(
   () =>
     new Map<string, { archivedAt: number | null; deletedAt: number | null }>(),
 );
-const viewportState = vi.hoisted(() => ({ compact: false }));
+const viewportState = vi.hoisted(() => ({
+  compact: false,
+  listeners: new Set<() => void>(),
+}));
+const paneMounts = vi.hoisted(() => new Map<string, number>());
 const sidebarState = vi.hoisted(() => ({ showing: true }));
 const panelFullScreenState = vi.hoisted(() => ({
   isMainCollapsed: false,
@@ -71,6 +96,91 @@ const timelineProbe = vi.hoisted(() => ({
   active: false,
   calls: new Map<string, number>(),
 }));
+
+const composerScopeProbe = vi.hoisted(() => ({ active: false }));
+const routeCommits = vi.hoisted(
+  (): Array<{ path: string; panes: string[] }> => [],
+);
+
+function ThreadComposerScope({
+  projectId,
+  threadId,
+}: {
+  projectId: string;
+  threadId: string;
+}) {
+  return (
+    <PluginComposerHostScopeProvider>
+      <ThreadComposerHostPublisher projectId={projectId} threadId={threadId} />
+      <PluginContext.Provider value="composer-scope-probe">
+        <PluginComposerScopeConsumer />
+      </PluginContext.Provider>
+    </PluginComposerHostScopeProvider>
+  );
+}
+
+function ThreadComposerHostPublisher({
+  projectId,
+  threadId,
+}: {
+  projectId: string;
+  threadId: string;
+}) {
+  const promptDraft = usePromptDraftStorage({
+    kind: "thread",
+    projectId,
+    threadId,
+  });
+  const host = useMemo<PluginComposerHost>(
+    () => ({
+      scope: {
+        kind: "thread",
+        threadId,
+        projectId: "proj_test",
+        environmentId: null,
+      },
+      textEffectKey: promptDraft.storageKey,
+      getCurrent: promptDraft.getCurrent,
+      subscribeDraft: promptDraft.subscribe,
+      setDraft: promptDraft.setDraft,
+      focus: () => undefined,
+    }),
+    [
+      promptDraft.getCurrent,
+      promptDraft.setDraft,
+      promptDraft.storageKey,
+      promptDraft.subscribe,
+      threadId,
+    ],
+  );
+  usePublishPluginComposerHost(host);
+  return null;
+}
+
+function PluginComposerScopeConsumer() {
+  const composer = useComposer();
+  const scopeThreadId =
+    composer.scope.kind === "thread" ? composer.scope.threadId : "none";
+  return (
+    <div
+      data-testid="plugin-composer"
+      data-scope-thread={scopeThreadId}
+      data-key={composer.key}
+    >
+      <span data-testid="plugin-composer-text">{composer.text}</span>
+      <button
+        type="button"
+        data-testid="plugin-composer-replace"
+        onClick={() =>
+          composer.replace({
+            text: `plugin edit for ${scopeThreadId}`,
+            mentions: [],
+          })
+        }
+      />
+    </div>
+  );
+}
 
 function HostedComposerScopeProbe({ threadId }: { threadId: string }) {
   const composerHost = usePluginComposerHost();
@@ -99,6 +209,7 @@ function RootComposeFixture() {
       panel: <div data-testid="hosted-new-thread-panel" />,
       onToggle: () => setIsPanelOpen((open) => !open),
       transitionsReady: true,
+      widthPercentAtom: secondaryPanelWidthPercentAtom,
     }),
     [isPanelOpen],
   );
@@ -106,12 +217,37 @@ function RootComposeFixture() {
     pane?.secondaryPanelHost ?? null,
     panelModel,
   );
-  return <div data-testid="root-compose-view" />;
+  useEffect(() => {
+    paneMounts.set("new-thread", (paneMounts.get("new-thread") ?? 0) + 1);
+  }, []);
+  return (
+    <div data-testid="root-compose-view">
+      <textarea data-testid="draft-new-thread" />
+    </div>
+  );
 }
 
-vi.mock("@bb/shared-ui/hooks/use-compact-viewport", () => ({
-  useIsCompactViewport: () => viewportState.compact,
-}));
+vi.mock("@bb/shared-ui/hooks/use-compact-viewport", async () => {
+  const React = await import("react");
+  const subscribe = (listener: () => void) => {
+    viewportState.listeners.add(listener);
+    return () => {
+      viewportState.listeners.delete(listener);
+    };
+  };
+  const getSnapshot = () => viewportState.compact;
+  return {
+    useIsCompactViewport: () =>
+      React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot),
+  };
+});
+
+function setCompactViewport(compact: boolean) {
+  act(() => {
+    viewportState.compact = compact;
+    viewportState.listeners.forEach((listener) => listener());
+  });
+}
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
   useThread: (id: string) => {
@@ -198,6 +334,9 @@ vi.mock("react-resizable-panels", async () => {
 
 vi.mock("@/components/ui/sidebar.js", () => ({
   useIsSidebarShowing: () => sidebarState.showing,
+  useOptionalIsSidebarShowing: () => sidebarState.showing,
+  useSidebarKeepsCollapsedRail: () => false,
+  useIsSidebarFramed: () => false,
 }));
 
 vi.mock("@/views/RootComposeView", () => ({
@@ -241,6 +380,10 @@ vi.mock("@/components/plugin/PluginPanelRightPanelHost", () => ({
         ),
         onToggle: () => setIsPanelOpen((open) => !open),
         transitionsReady: true,
+        widthPercentAtom: getPluginPageSecondaryPanelWidthPercentAtom({
+          panelPath,
+          pluginId,
+        }),
       }),
       [isPanelOpen, panelPath, pluginId],
     );
@@ -265,123 +408,172 @@ vi.mock("@/components/plugin/PluginPanelRightPanelHost", () => ({
   },
 }));
 
-vi.mock("./ThreadDetailView", () => ({
-  ThreadDetailView: ({
-    projectId = "proj_personal",
-    threadId = "thr-a",
-    timelineEnabled = true,
-  }: {
-    projectId: string;
-    threadId: string;
+function RoutedThreadPaneFixture() {
+  const route = useRouteState();
+  return (
+    <ThreadPaneFixture
+      projectId={route.projectId ?? "proj_personal"}
+      threadId={route.threadId ?? "thr-a"}
+    />
+  );
+}
+
+vi.mock("./LazyThreadDetailView", () => ({
+  LazyThreadDetailView: (props: {
+    surface: "page" | "pane";
+    projectId?: string;
+    threadId?: string;
     timelineEnabled?: boolean;
-  }) => {
-    useQuery({
-      queryKey: ["timeline-probe", threadId],
-      queryFn: () => {
-        const next = (timelineProbe.calls.get(threadId) ?? 0) + 1;
-        timelineProbe.calls.set(threadId, next);
-        return next;
-      },
-      enabled: timelineProbe.active && timelineEnabled,
-    });
-    const pane = useContext(PaneContext);
-    paneContextRenders.set(threadId, [
-      ...(paneContextRenders.get(threadId) ?? []),
-      pane,
-    ]);
-    const [isPanelOpen, setIsPanelOpen] = useState(threadId === "thr-a");
-    const composerHost = useMemo<PluginComposerHost>(() => {
-      const draft = { attachments: [], mentions: [], text: "" };
-      return {
-        scope: { kind: "thread", threadId },
-        textEffectKey: `test-draft-${threadId}`,
-        getCurrent: () => draft,
-        subscribeDraft: () => () => {},
-        setDraft: () => undefined,
-        focus: () => undefined,
-      };
-    }, [threadId]);
-    const panelModel = useMemo(
-      () => ({
-        composerHost,
-        contentKey: threadId,
-        isMainCollapsed: panelFullScreenState.isMainCollapsed,
-        isOpen: isPanelOpen,
-        panel: (
-          <div data-testid={`hosted-panel-${threadId}`}>
-            <HostedComposerScopeProbe threadId={threadId} />
-          </div>
-        ),
-        onToggle: () => setIsPanelOpen((open) => !open),
-        transitionsReady: true,
-      }),
-      [composerHost, isPanelOpen, threadId],
-    );
-    usePaneSecondaryPanelRegistration(
-      pane?.secondaryPanelHost ?? null,
-      panelModel,
-    );
-    const draft = usePromptDraftStorage({
-      kind: "thread",
-      projectId,
-      threadId,
-    });
-    return (
-      <div
-        data-testid={`pane-${threadId}`}
-        data-focused={pane?.isFocused ? "true" : "false"}
-        data-window-top-left-owner={pane?.ownsWindowTopLeft ? "true" : "false"}
-      >
-        <div
-          data-testid={`drag-${threadId}`}
-          onPointerDown={(event) => pane?.beginPaneDrag?.(event, threadId)}
-        />
-        <div data-promptbox="">
-          <textarea
-            data-testid={`draft-${threadId}`}
-            value={draft.text}
-            onChange={(event) =>
-              draft.setTextAndMentions(event.target.value, [])
-            }
-          />
-        </div>
-        <div
-          data-testid={`scroll-${threadId}`}
-          style={{ height: 20, overflow: "auto" }}
-        >
-          <div style={{ height: 100 }} />
-        </div>
-        {pane?.onRequestClose ? (
-          <button
-            type="button"
-            data-testid={`close-${threadId}`}
-            onClick={pane.onRequestClose}
-          >
-            close
-          </button>
-        ) : null}
-        {pane?.onToggleMaximize ? (
-          <button
-            type="button"
-            data-testid={`maximize-${threadId}`}
-            onClick={pane.onToggleMaximize}
-          >
-            {pane.isMaximized ? "restore" : "maximize"}
-          </button>
-        ) : null}
-        {pane?.onMoveToSide ? (
-          <button
-            type="button"
-            data-testid={`move-right-${threadId}`}
-            onClick={() => pane.onMoveToSide?.("right")}
-          >
-            move right
-          </button>
-        ) : null}
-      </div>
-    );
-  },
+  }) =>
+    props.surface === "page" ? (
+      <RoutedThreadPaneFixture />
+    ) : (
+      <ThreadPaneFixture
+        projectId={props.projectId ?? "proj_personal"}
+        threadId={props.threadId ?? "thr-a"}
+        timelineEnabled={props.timelineEnabled}
+      />
+    ),
 }));
+
+function ThreadPaneFixture({
+  projectId,
+  threadId,
+  timelineEnabled = true,
+}: {
+  projectId: string;
+  threadId: string;
+  timelineEnabled?: boolean;
+}) {
+  useQuery({
+    queryKey: ["timeline-probe", threadId],
+    queryFn: () => {
+      const next = (timelineProbe.calls.get(threadId) ?? 0) + 1;
+      timelineProbe.calls.set(threadId, next);
+      return next;
+    },
+    enabled: timelineProbe.active && timelineEnabled,
+  });
+  const pane = useContext(PaneContext);
+  paneContextRenders.set(threadId, [
+    ...(paneContextRenders.get(threadId) ?? []),
+    pane,
+  ]);
+  const [isPanelOpen, setIsPanelOpen] = useState(threadId === "thr-a");
+  const composerHost = useMemo<PluginComposerHost>(() => {
+    const draft = { attachments: [], mentions: [], text: "" };
+    return {
+      scope: {
+        kind: "thread",
+        threadId,
+        projectId: "proj_test",
+        environmentId: null,
+      },
+      textEffectKey: `test-draft-${threadId}`,
+      getCurrent: () => draft,
+      subscribeDraft: () => () => {},
+      setDraft: () => undefined,
+      focus: () => undefined,
+    };
+  }, [threadId]);
+  const panelModel = useMemo(
+    () => ({
+      composerHost,
+      contentKey: threadId,
+      isMainCollapsed: panelFullScreenState.isMainCollapsed,
+      isOpen: isPanelOpen,
+      panel: (
+        <div data-testid={`hosted-panel-${threadId}`}>
+          <HostedComposerScopeProbe threadId={threadId} />
+        </div>
+      ),
+      onToggle: () => setIsPanelOpen((open) => !open),
+      transitionsReady: true,
+      widthPercentAtom: secondaryPanelWidthPercentAtom,
+    }),
+    [composerHost, isPanelOpen, threadId],
+  );
+  usePaneSecondaryPanelRegistration(
+    pane?.secondaryPanelHost ?? null,
+    panelModel,
+  );
+  const draft = usePromptDraftStorage({
+    kind: "thread",
+    projectId,
+    threadId,
+  });
+  const composerRootRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    paneMounts.set(threadId, (paneMounts.get(threadId) ?? 0) + 1);
+  }, [threadId]);
+  useEffect(() => {
+    const root = composerRootRef.current;
+    if (root === null) return;
+    return registerPaneComposerFocus(root, () => {
+      const textarea = textareaRef.current;
+      if (textarea === null || textarea.disabled) return false;
+      textarea.focus();
+      return true;
+    });
+  }, []);
+  return (
+    <div
+      data-testid={`pane-${threadId}`}
+      data-focused={pane?.isFocused ? "true" : "false"}
+      data-window-top-left-owner={pane?.ownsWindowTopLeft ? "true" : "false"}
+    >
+      <div
+        data-testid={`drag-${threadId}`}
+        onPointerDown={(event) => pane?.beginPaneDrag?.(event, threadId)}
+      />
+      <div ref={composerRootRef}>
+        <textarea
+          ref={textareaRef}
+          data-testid={`draft-${threadId}`}
+          value={draft.text}
+          onChange={(event) => draft.setTextAndMentions(event.target.value, [])}
+        />
+      </div>
+      <div
+        data-testid={`scroll-${threadId}`}
+        style={{ height: 20, overflow: "auto" }}
+      >
+        <div style={{ height: 100 }} />
+      </div>
+      {composerScopeProbe.active ? (
+        <ThreadComposerScope projectId={projectId} threadId={threadId} />
+      ) : null}
+      {pane?.onRequestClose ? (
+        <button
+          type="button"
+          data-testid={`close-${threadId}`}
+          onClick={pane.onRequestClose}
+        >
+          close
+        </button>
+      ) : null}
+      {pane?.onToggleMaximize ? (
+        <button
+          type="button"
+          data-testid={`maximize-${threadId}`}
+          onClick={pane.onToggleMaximize}
+        >
+          {pane.isMaximized ? "restore" : "maximize"}
+        </button>
+      ) : null}
+      {pane?.onMoveToSide ? (
+        <button
+          type="button"
+          data-testid={`move-right-${threadId}`}
+          onClick={() => pane.onMoveToSide?.("right")}
+        >
+          move right
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 const { queryClient } = createQueryClientTestHarness();
 
@@ -641,22 +833,30 @@ function registerDocsPanel() {
   );
 }
 
-function LocationProbe() {
-  const location = useLocation();
-  return <div data-testid="location">{location.pathname}</div>;
-}
-
 function ExternalNav({ to }: { to: string }) {
   const navigate = useNavigate();
   return (
     <button
       type="button"
       data-testid="external-nav"
-      onClick={() => navigate(to)}
+      onClick={() => void navigate(to)}
     >
       go
     </button>
   );
+}
+
+function RouteCommitProbe() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    routeCommits.push({
+      path: pathname,
+      panes: screen
+        .queryAllByTestId(/^pane-thr-/)
+        .map((pane) => pane.getAttribute("data-testid") ?? ""),
+    });
+  }, [pathname]);
+  return null;
 }
 
 function PluginPanelLifecycleHarness() {
@@ -729,6 +929,7 @@ function renderSplitArea(options: {
                 <SplitThreadArea routeContent={options.routeContent} />
               )}
               <LocationProbe />
+              <RouteCommitProbe />
               {options.externalTo !== undefined ? (
                 <ExternalNav to={options.externalTo} />
               ) : null}
@@ -748,14 +949,18 @@ beforeEach(() => {
   panelGroupLayoutState.layout = [100, 0];
   commandHandlers.clear();
   paneContextRenders.clear();
+  paneMounts.clear();
   timelineProbe.active = false;
   timelineProbe.calls.clear();
+  composerScopeProbe.active = false;
+  routeCommits.length = 0;
   threadStore.set("thr-a", { archivedAt: null, deletedAt: null });
   threadStore.set("thr-b", { archivedAt: null, deletedAt: null });
 });
 
 afterEach(() => {
   cleanup();
+  window.dispatchEvent(new Event("pagehide"));
   vi.restoreAllMocks();
   threadStore.clear();
   resetPluginSlotStoreForTest();
@@ -934,7 +1139,7 @@ describe("SplitThreadArea", () => {
     });
 
     expect(screen.queryByTestId("mock-collapsed-thread-rail")).toBeNull();
-    fireEvent.click(screen.getByTestId("maximize-thr-a"));
+    fireEvent.click(await screen.findByTestId("maximize-thr-a"));
 
     expect(screen.getByTestId("maximize-thr-a").textContent).toBe("restore");
     await waitFor(() => {
@@ -978,7 +1183,7 @@ describe("SplitThreadArea", () => {
     await waitFor(() => expect(hiddenScroller.scrollTop).toBe(0));
   });
 
-  it("stops the restore loop once positions settle instead of burning 30 frames", () => {
+  it("stops the restore loop once positions settle instead of burning 30 frames", async () => {
     const frames = new Map<number, FrameRequestCallback>();
     let frameId = 0;
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
@@ -1003,7 +1208,7 @@ describe("SplitThreadArea", () => {
       path: threadPath("thr-a"),
       layout: twoPaneLayout("pane-1"),
     });
-    const hiddenScroller = screen.getByTestId("scroll-thr-b");
+    const hiddenScroller = await screen.findByTestId("scroll-thr-b");
     hiddenScroller.scrollTop = 12;
     fireEvent.scroll(hiddenScroller);
 
@@ -1096,7 +1301,12 @@ describe("SplitThreadArea", () => {
     await screen.findByTestId("pane-thr-a");
 
     expect(commandHandlers.get("pane.focus.right")?.()).toBe(true);
-    await waitFor(() => expect(store.get(maximizedPaneIdAtom)).toBe("pane-2"));
+    await waitFor(() => {
+      expect(store.get(maximizedPaneIdAtom)).toBe("pane-2");
+      expect(screen.getByTestId("location").textContent).toBe(
+        threadPath("thr-b"),
+      );
+    });
 
     const opened = applyThreadOpenToLayout(
       store.get(splitLayoutAtom),
@@ -1675,8 +1885,10 @@ describe("SplitThreadArea", () => {
     });
 
     const toggle = await screen.findByTestId("split-workspace-panel-toggle");
-    expect(toggle.querySelector("button")?.getAttribute("aria-expanded")).toBe(
-      "true",
+    await waitFor(() =>
+      expect(
+        toggle.querySelector("button")?.getAttribute("aria-expanded"),
+      ).toBe("true"),
     );
     expect(
       screen.queryByTestId("split-workspace-empty-panel-state"),
@@ -1946,6 +2158,39 @@ describe("SplitThreadArea", () => {
     ).toEqual([screen.getByTestId("pane-thr-a")]);
   });
 
+  it("shows the destination thread in the commit that changes the route", async () => {
+    renderSplitArea({
+      path: threadPath("thr-a"),
+      externalTo: threadPath("thr-c"),
+    });
+    await screen.findByTestId("pane-thr-a");
+
+    fireEvent.click(screen.getByTestId("external-nav"));
+    await screen.findByTestId("pane-thr-c");
+
+    expect(
+      routeCommits.filter((commit) => commit.path === threadPath("thr-c")),
+    ).toEqual([{ path: threadPath("thr-c"), panes: ["pane-thr-c"] }]);
+  });
+
+  it("shows the destination thread in a split in the commit that changes the route", async () => {
+    renderSplitArea({
+      path: threadPath("thr-b"),
+      layout: twoPaneLayout("pane-2"),
+      externalTo: threadPath("thr-c"),
+    });
+    await screen.findByTestId("pane-thr-b");
+
+    fireEvent.click(screen.getByTestId("external-nav"));
+    await screen.findByTestId("pane-thr-c");
+
+    expect(
+      routeCommits.filter((commit) => commit.path === threadPath("thr-c")),
+    ).toEqual([
+      { path: threadPath("thr-c"), panes: ["pane-thr-a", "pane-thr-c"] },
+    ]);
+  });
+
   it("opens a created thread in the focused composer pane", async () => {
     const store = renderSplitArea({
       path: "/",
@@ -2161,6 +2406,31 @@ describe("SplitThreadArea", () => {
     });
     expect(screen.getByTestId("pane-thr-b").dataset.focused).toBe("false");
     expect(screen.queryAllByTestId(/^pane-/)).toHaveLength(2);
+  });
+
+  it("focuses the pane keyboard focus moves into, but not one hidden by maximize", async () => {
+    const store = renderSplitArea({
+      path: threadPath("thr-a"),
+      layout: twoPaneLayout("pane-1"),
+    });
+    const draftB = await screen.findByTestId("draft-thr-b");
+
+    act(() => draftB.focus());
+    await waitFor(() => {
+      expect(screen.getByTestId("pane-thr-b").dataset.focused).toBe("true");
+      expect(screen.getByTestId("location").textContent).toBe(
+        threadPath("thr-b"),
+      );
+    });
+    expect(screen.getByTestId("pane-thr-a").dataset.focused).toBe("false");
+
+    act(() => screen.getByTestId("draft-thr-a").focus());
+    fireEvent.click(screen.getByTestId("maximize-thr-a"));
+    expect(store.get(maximizedPaneIdAtom)).toBe("pane-1");
+
+    act(() => draftB.focus());
+    expect(store.get(maximizedPaneIdAtom)).toBe("pane-1");
+    expect(store.get(splitLayoutAtom)?.focusedPaneId).toBe("pane-1");
   });
 
   it("leaves uninvolved panes unrendered and pane callbacks stable when focus moves in a four-pane split", async () => {
@@ -2498,6 +2768,47 @@ describe("SplitThreadArea", () => {
     }
   });
 
+  it("gives only bottom-row split panes the shell's bottom inset", async () => {
+    setPluginSlotRegistrations(
+      "test-plugin",
+      makePluginRegistrationSet({
+        navPanels: ["top-left", "bottom-left", "top-right", "bottom-right"].map(
+          (path) => ({
+            id: path,
+            title: path,
+            icon: "FileText",
+            path,
+            component: () => <div>{path} panel</div>,
+          }),
+        ),
+        threadPanelActions: [],
+        pendingInteractions: [],
+        sidebarFooterActions: [],
+        fileOpeners: [],
+      }),
+    );
+
+    renderSplitArea({
+      path: "/plugins/test-plugin/bottom-right",
+      layout: fourPanePluginLayout(),
+      routeContent: pluginContent("bottom-right"),
+    });
+
+    const paneClassName = async (path: string) =>
+      (await screen.findByText(`${path} panel`)).closest("[data-split-pane-id]")
+        ?.className;
+    for (const path of ["top-left", "top-right"]) {
+      expect(await paneClassName(path)).toContain(
+        "[--bb-content-bottom-inset:0px]",
+      );
+    }
+    for (const path of ["bottom-left", "bottom-right"]) {
+      expect(await paneClassName(path)).not.toContain(
+        "--bb-content-bottom-inset",
+      );
+    }
+  });
+
   it("reserves collapsed window-left chrome only for the structural top-left plugin pane", async () => {
     const desktopInfo: BbDesktopInfo = {
       lastCheckedAt: null,
@@ -2539,9 +2850,13 @@ describe("SplitThreadArea", () => {
       (await screen.findByText(path))
         .closest("header")
         ?.querySelector('[data-testid="app-page-header-content-row"]');
-    expect((await contentRow("top-left"))?.className).toContain("pl-[104px]");
+    expect((await contentRow("top-left"))?.className).toContain(
+      "pl-(--bb-macos-collapsed-top-left-reserve)",
+    );
     for (const path of ["top-right", "bottom-left", "bottom-right"]) {
-      expect((await contentRow(path))?.className).not.toContain("pl-[104px]");
+      expect((await contentRow(path))?.className).not.toContain(
+        "pl-(--bb-macos-collapsed-top-left-reserve)",
+      );
     }
 
     expect(screen.getAllByRole("button", { name: /Full Screen/ })).toHaveLength(
@@ -2709,7 +3024,7 @@ describe("SplitThreadArea", () => {
     );
   });
 
-  it("uses automation breadcrumbs in the split-owned plugin header", async () => {
+  it("uses page-owned breadcrumbs in the split-owned plugin header", async () => {
     setPluginSlotRegistrations(
       "automations",
       makePluginRegistrationSet({
@@ -2720,6 +3035,12 @@ describe("SplitThreadArea", () => {
             icon: "Clock",
             path: "automations",
             component: () => <div>Automation detail</div>,
+            experimental_usePageTitle: () => ({
+              breadcrumbs: [
+                { label: "Installed", to: "/plugins/automations/automations" },
+                { label: "Weekly review" },
+              ],
+            }),
           },
         ],
         threadPanelActions: [],
@@ -2734,7 +3055,7 @@ describe("SplitThreadArea", () => {
       panelPath: "automations",
       subPath: "proj_personal/weekly-review",
     };
-    const store = renderSplitArea({
+    renderSplitArea({
       path: "/plugins/automations/automations/proj_personal/weekly-review",
       layout: {
         root: { type: "pane", paneId: "pane-automation", content },
@@ -2746,14 +3067,9 @@ describe("SplitThreadArea", () => {
     const breadcrumb = await screen.findByRole("navigation", {
       name: "Breadcrumb",
     });
-    expect(breadcrumb.textContent).toContain("Automations");
     expect(breadcrumb.textContent).toContain("Installed");
-    expect(breadcrumb.textContent).toContain("weekly-review");
-
-    store.set(resourceRouteLabelAtom, "Weekly review");
-    await waitFor(() =>
-      expect(breadcrumb.textContent).toContain("Weekly review"),
-    );
+    expect(breadcrumb.textContent).toContain("Weekly review");
+    expect(screen.getByText("Automations")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("link", { name: "Installed" }));
     expect(screen.getByTestId("location").textContent).toBe(
@@ -2797,20 +3113,13 @@ describe("SplitThreadArea", () => {
     expect(screen.queryAllByTestId(/^pane-/)).toHaveLength(1);
   });
 
-  it("closes the only thread into the new-thread page", async () => {
-    const store = renderSplitArea({
+  it("offers no close on the only thread", async () => {
+    renderSplitArea({
       path: threadPath("thr-a"),
       routeAwareContent: true,
     });
-    fireEvent.click(await screen.findByTestId("close-thr-a"));
 
-    await waitFor(() =>
-      expect(screen.getByTestId("location").textContent).toBe("/"),
-    );
-    expect(screen.getByTestId("root-compose-view")).toBeTruthy();
-    expect(listPanes(store.get(splitLayoutAtom)!.root)[0]?.content).toEqual(
-      newThreadContent,
-    );
+    await screen.findByTestId("pane-thr-a");
     expect(screen.queryByTestId("close-thr-a")).toBeNull();
   });
 
@@ -2891,7 +3200,7 @@ describe("SplitThreadArea", () => {
       externalTo: threadPath("thr-c"),
     });
 
-    expect(screen.getByTestId("pane-thr-b")).toBeTruthy();
+    expect(await screen.findByTestId("pane-thr-b")).toBeTruthy();
     fireEvent.click(screen.getByTestId("external-nav"));
 
     expect(await screen.findByTestId("pane-thr-c")).toBeTruthy();
@@ -2921,4 +3230,309 @@ describe("SplitThreadArea", () => {
       );
     });
   });
+});
+
+describe("SplitThreadArea compact breakpoint crossings", () => {
+  function singleThreadLayout(threadId = "thr-a"): SplitLayout {
+    return {
+      root: {
+        type: "pane",
+        paneId: "pane-1",
+        content: threadContent(threadId),
+      },
+      focusedPaneId: "pane-1",
+    };
+  }
+
+  function latestPaneContext(threadId: string): PaneContextValue {
+    const pane = paneContextRenders.get(threadId)?.at(-1);
+    if (pane === undefined || pane === null) {
+      throw new Error(`Expected pane context for ${threadId}`);
+    }
+    return pane;
+  }
+
+  function paneChrome(pane: PaneContextValue) {
+    return {
+      paneId: pane.paneId,
+      isFocused: pane.isFocused,
+      isSplitPane: pane.isSplitPane,
+      secondaryPanelHost: pane.secondaryPanelHost,
+      reservesWindowPanelToggle: pane.reservesWindowPanelToggle,
+      canClose: pane.onRequestClose !== null,
+      isMaximized: pane.isMaximized,
+      canMaximize: pane.onToggleMaximize !== null,
+      canMove: pane.onMoveToSide !== undefined,
+      isBoundedPane: pane.isBoundedPane,
+      isTopRow: pane.isTopRow,
+      ownsWindowTopLeft: pane.ownsWindowTopLeft,
+      canDrag: pane.beginPaneDrag !== undefined,
+    };
+  }
+
+  it("keeps one thread pane mounted with draft, focus, selection and scroll across crossings", async () => {
+    const store = renderSplitArea({
+      path: threadPath("thr-a"),
+      layout: singleThreadLayout(),
+    });
+    const pane = await screen.findByTestId("pane-thr-a");
+    const textarea = screen.getByTestId<HTMLTextAreaElement>("draft-thr-a");
+    fireEvent.change(textarea, { target: { value: "unsent draft" } });
+    textarea.focus();
+    textarea.setSelectionRange(2, 7);
+    const scroller = screen.getByTestId("scroll-thr-a");
+    scroller.scrollTop = 40;
+
+    for (const compact of [true, false, true, false]) {
+      setCompactViewport(compact);
+      expect(screen.getByTestId("pane-thr-a")).toBe(pane);
+      expect(screen.getByTestId("draft-thr-a")).toBe(textarea);
+      expect(textarea.value).toBe("unsent draft");
+      expect(document.activeElement).toBe(textarea);
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([2, 7]);
+      expect(scroller.scrollTop).toBe(40);
+    }
+    expect(paneMounts.get("thr-a")).toBe(1);
+    expect(store.get(splitLayoutAtom)).toEqual(singleThreadLayout());
+  });
+
+  it("gives the single thread pane the same chrome on both sides of the breakpoint", async () => {
+    renderSplitArea({
+      path: threadPath("thr-a"),
+      layout: singleThreadLayout(),
+    });
+    await screen.findByTestId("pane-thr-a");
+    const desktop = paneChrome(latestPaneContext("thr-a"));
+    setCompactViewport(true);
+    const compact = paneChrome(latestPaneContext("thr-a"));
+
+    expect(compact).toEqual(desktop);
+    expect(compact).toEqual({
+      paneId: "pane-1",
+      isFocused: true,
+      isSplitPane: false,
+      secondaryPanelHost: null,
+      reservesWindowPanelToggle: false,
+      canClose: false,
+      isMaximized: false,
+      canMaximize: false,
+      canMove: false,
+      isBoundedPane: false,
+      isTopRow: true,
+      ownsWindowTopLeft: true,
+      canDrag: false,
+    });
+    expect(screen.queryByTestId("maximize-thr-a")).toBeNull();
+  });
+
+  it("follows compact route navigation to another thread without a stale frame", async () => {
+    viewportState.compact = true;
+    const store = renderSplitArea({
+      path: threadPath("thr-a"),
+      layout: singleThreadLayout(),
+      externalTo: threadPath("thr-b"),
+    });
+    await screen.findByTestId("pane-thr-a");
+    fireEvent.click(screen.getByTestId("external-nav"));
+
+    expect(screen.getByTestId("pane-thr-b")).toBeTruthy();
+    expect(screen.queryByTestId("pane-thr-a")).toBeNull();
+    await waitFor(() =>
+      expect(paneContents(store.get(splitLayoutAtom))).toEqual([
+        threadContent("thr-b"),
+      ]),
+    );
+  });
+
+  function threadDraft(threadId: string) {
+    return getPromptDraftAccessor({
+      kind: "thread",
+      projectId: PERSONAL_PROJECT_ID,
+      threadId,
+    });
+  }
+
+  function threadDraftKey(threadId: string): string {
+    return threadDraft(threadId).storageKey;
+  }
+
+  function threadDraftText(threadId: string): string {
+    return threadDraft(threadId).getCurrent().text;
+  }
+
+  function pluginComposer() {
+    const element = screen.getByTestId("plugin-composer");
+    return {
+      element,
+      scopeThreadId: element.dataset.scopeThread,
+      key: element.dataset.key,
+      text: screen.getByTestId("plugin-composer-text").textContent,
+    };
+  }
+
+  it("keeps the plugin composer scoped to the thread across crossings", async () => {
+    composerScopeProbe.active = true;
+    renderSplitArea({
+      path: threadPath("thr-a"),
+      layout: singleThreadLayout(),
+    });
+    await screen.findByTestId("pane-thr-a");
+    const consumer = pluginComposer().element;
+    expect(pluginComposer()).toMatchObject({
+      scopeThreadId: "thr-a",
+      key: threadDraftKey("thr-a"),
+      text: "",
+    });
+
+    setCompactViewport(true);
+    expect(pluginComposer().element).toBe(consumer);
+    expect(pluginComposer()).toMatchObject({
+      scopeThreadId: "thr-a",
+      key: threadDraftKey("thr-a"),
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("plugin-composer-replace"));
+    });
+    expect(threadDraftText("thr-a")).toBe("plugin edit for thr-a");
+    expect(screen.getByTestId<HTMLTextAreaElement>("draft-thr-a").value).toBe(
+      "plugin edit for thr-a",
+    );
+    expect(pluginComposer().text).toBe("plugin edit for thr-a");
+
+    setCompactViewport(false);
+    expect(pluginComposer().element).toBe(consumer);
+    expect(pluginComposer()).toMatchObject({
+      scopeThreadId: "thr-a",
+      key: threadDraftKey("thr-a"),
+      text: "plugin edit for thr-a",
+    });
+    expect(threadDraftText("thr-b")).toBe("");
+  });
+
+  it("opens a thread from the compact composer without remounting it", async () => {
+    viewportState.compact = true;
+    const store = renderSplitArea({
+      path: "/",
+      layout: {
+        root: { type: "pane", paneId: "pane-1", content: newThreadContent },
+        focusedPaneId: "pane-1",
+      },
+      routeAwareContent: true,
+      externalTo: threadPath("thr-a"),
+    });
+    await screen.findByTestId("root-compose-view");
+    fireEvent.click(screen.getByTestId("external-nav"));
+
+    expect(await screen.findByTestId("pane-thr-a")).toBeTruthy();
+    await waitFor(() =>
+      expect(paneContents(store.get(splitLayoutAtom))).toEqual([
+        threadContent("thr-a"),
+      ]),
+    );
+    expect(paneMounts.get("thr-a")).toBe(1);
+    expect(latestPaneContext("thr-a").paneId).toBe("pane-1");
+    expect(latestPaneContext("thr-a").onRequestClose).toBeNull();
+  });
+
+  it("keeps one new-thread composer mounted with focus and selection across crossings", async () => {
+    renderSplitArea({ path: "/", routeContent: newThreadContent });
+    const composer = await screen.findByTestId("root-compose-view");
+    const textarea =
+      screen.getByTestId<HTMLTextAreaElement>("draft-new-thread");
+    fireEvent.change(textarea, { target: { value: "new thread draft" } });
+    textarea.focus();
+    textarea.setSelectionRange(4, 10);
+
+    for (const compact of [true, false, true, false]) {
+      setCompactViewport(compact);
+      expect(screen.getByTestId("root-compose-view")).toBe(composer);
+      expect(document.activeElement).toBe(textarea);
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 10]);
+      const pane = await findComposerPane();
+      expect(pane.paneId).toBe("pane-1");
+      expect(pane.onRequestClose).toBeNull();
+    }
+    expect(paneMounts.get("new-thread")).toBe(1);
+  });
+});
+
+function UnsavedPluginForm() {
+  const [value, setValue] = useState("");
+  return (
+    <input
+      data-testid="plugin-form-input"
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+    />
+  );
+}
+
+describe("SplitThreadArea single-pane breakpoint contract", () => {
+  const SINGLE_PANE_SURFACES: ReadonlyArray<{
+    name: string;
+    path: string;
+    content: PaneContent;
+    rootTestId: string;
+  }> = [
+    {
+      name: "thread",
+      path: threadPath("thr-a"),
+      content: threadContent("thr-a"),
+      rootTestId: "pane-thr-a",
+    },
+    {
+      name: "new thread",
+      path: "/",
+      content: newThreadContent,
+      rootTestId: "root-compose-view",
+    },
+    {
+      name: "plugin navigation panel",
+      path: "/plugins/docs/docs",
+      content: docsContent,
+      rootTestId: "plugin-browser-host",
+    },
+  ];
+
+  it.each(SINGLE_PANE_SURFACES)(
+    "keeps a single $name pane mounted across compact breakpoint crossings",
+    async ({ path, content, rootTestId }) => {
+      setPluginSlotRegistrations(
+        "docs",
+        makePluginRegistrationSet({
+          navPanels: [
+            {
+              id: "docs",
+              title: "Docs",
+              icon: "FileText",
+              path: "docs",
+              component: UnsavedPluginForm,
+            },
+          ],
+        }),
+      );
+      renderSplitArea({
+        path,
+        layout: {
+          root: { type: "pane", paneId: "pane-1", content },
+          focusedPaneId: "pane-1",
+        },
+        routeAwareContent: true,
+      });
+      const root = await screen.findByTestId(rootTestId);
+      const input = screen.queryByTestId<HTMLInputElement>("plugin-form-input");
+      expect(input !== null).toBe(content.kind === "plugin-panel");
+      if (input !== null)
+        fireEvent.change(input, { target: { value: "unsaved plugin form" } });
+
+      for (const compact of [true, false, true, false]) {
+        setCompactViewport(compact);
+        expect(screen.getByTestId(rootTestId)).toBe(root);
+        if (input !== null) {
+          expect(screen.getByTestId("plugin-form-input")).toBe(input);
+          expect(input.value).toBe("unsaved plugin form");
+        }
+      }
+    },
+  );
 });

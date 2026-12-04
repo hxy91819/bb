@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  CURATED_PLUGIN_MARKETPLACE_NAME,
-  type InstalledPlugin,
   type PluginCatalogInstallPlan,
   type PluginCatalogResolvedSource,
+  type PluginInstallJob,
 } from "@bb/server-contract";
 import { Button } from "@bb/shared-ui/button";
 import {
@@ -17,19 +16,13 @@ import {
 } from "@bb/shared-ui/dialog";
 import { Icon } from "@bb/shared-ui/icon";
 import { Input } from "@bb/shared-ui/input";
-import { appToast } from "@/components/ui/app-toast.js";
-import { pluginToast } from "@/components/plugin/PluginNotificationDescription";
 import { pluginAdminErrorMessage } from "@/lib/plugin-admin-error";
+import { applyPluginInstallJob } from "@/hooks/cache-owners/plugin-cache-owner";
+import { useCatalogInstallPlan } from "@/hooks/queries/plugin-catalog-queries";
 import {
-  applyInstalledPlugin,
-  invalidatePluginCatalogSearch,
-  invalidatePluginList,
-} from "@/hooks/cache-owners/plugin-cache-owner";
-import {
-  installCatalogPlugin,
-  installPlugin,
-  useCatalogInstallPlan,
-} from "@/hooks/queries/plugin-catalog-queries";
+  startCatalogPluginInstall,
+  startPluginInstall,
+} from "@/hooks/queries/plugin-install-job-queries";
 import { CatalogEntryIcon, FullTrustWarning } from "./plugin-ui";
 
 export type AddPluginInitial = {
@@ -60,14 +53,14 @@ function catalogInstallDescription(
 interface AddPluginDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onInstalled?: (plugin: InstalledPlugin) => void;
+  onInstallStarted?: (job: PluginInstallJob) => void;
   initial?: AddPluginInitial | null;
 }
 
 export function AddPluginDialog({
   open,
   onOpenChange,
-  onInstalled,
+  onInstallStarted,
   initial,
 }: AddPluginDialogProps) {
   return (
@@ -77,7 +70,7 @@ export function AddPluginDialog({
           <AddPluginDialogContent
             initial={initial ?? null}
             onOpenChange={onOpenChange}
-            onInstalled={onInstalled}
+            onInstallStarted={onInstallStarted}
           />
         ) : null}
       </DialogContent>
@@ -146,7 +139,7 @@ function resolvedSourceRows(
   ];
 }
 
-function ThirdPartySourceDisclosure({
+function MarketplaceSourceDisclosure({
   plan,
   pending,
   error,
@@ -208,9 +201,7 @@ function ThirdPartySourceDisclosure({
       </div>
     );
   }
-  if (plan === undefined || plan.kind !== "marketplace" || plan.official) {
-    return null;
-  }
+  if (plan === undefined || plan.kind !== "marketplace") return null;
   const author =
     plan.author.url === null ? null : (
       <a
@@ -226,8 +217,10 @@ function ThirdPartySourceDisclosure({
     <div className="space-y-1.5 rounded-md border border-border bg-muted/30 px-3 py-2">
       <p className="text-2xs text-subtle-foreground">
         Listed by{" "}
-        <span className="text-foreground">{plan.marketplaceDisplayName}</span>,
-        a third-party marketplace that BB does not review.
+        <span className="text-foreground">{plan.marketplaceDisplayName}</span>
+        {plan.official
+          ? ". BB does not review its plugins."
+          : ", a third-party marketplace that BB does not review."}
       </p>
       <dl className="space-y-0.5">
         <div className="flex gap-2">
@@ -267,21 +260,19 @@ function ThirdPartySourceDisclosure({
 function AddPluginDialogContent({
   initial,
   onOpenChange,
-  onInstalled,
+  onInstallStarted,
 }: {
   initial: AddPluginInitial | null;
   onOpenChange: (open: boolean) => void;
-  onInstalled?: (plugin: InstalledPlugin) => void;
+  onInstallStarted?: (job: PluginInstallJob) => void;
 }) {
   const queryClient = useQueryClient();
   const [sourceText, setSourceText] = useState("");
   const request = buildRequest(initial, sourceText);
-  const thirdParty =
-    initial !== null &&
-    initial.marketplace !== CURATED_PLUGIN_MARKETPLACE_NAME &&
-    !initial.source.startsWith("builtin:");
+  const confirmsSource =
+    initial !== null && !initial.source.startsWith("builtin:");
   const planQuery = useCatalogInstallPlan(
-    thirdParty && initial !== null
+    confirmsSource && initial !== null
       ? { entryId: initial.entryId, marketplace: initial.marketplace }
       : null,
   );
@@ -291,34 +282,18 @@ function AddPluginDialogContent({
     meta: { showErrorToast: false },
     mutationFn: (body: NonNullable<typeof request>) =>
       body.kind === "catalog"
-        ? installCatalogPlugin(fetch, {
+        ? startCatalogPluginInstall(fetch, {
             entryId: body.entryId,
             marketplace: body.marketplace,
-            ...(thirdParty && plan?.kind === "marketplace"
+            ...(confirmsSource && plan?.kind === "marketplace"
               ? { confirmedSource: plan.resolvedSource }
               : {}),
           })
-        : installPlugin(fetch, body.source),
-    onSuccess: (plugin) => {
-      applyInstalledPlugin({ queryClient, plugin });
-      invalidatePluginList({ queryClient });
-      invalidatePluginCatalogSearch({ queryClient });
-      pluginToast.success("Plugin installed", plugin, "installed");
+        : startPluginInstall(fetch, body.source),
+    onSuccess: (job) => {
+      applyPluginInstallJob({ queryClient, job });
       onOpenChange(false);
-      onInstalled?.(plugin);
-    },
-    onError: (error) => {
-      const detail = pluginAdminErrorMessage(error);
-      if (initial === null) {
-        appToast.error("Plugin installation failed", { description: detail });
-        return;
-      }
-      pluginToast.error(
-        "Plugin installation failed",
-        { id: initial.pluginId, name: initial.displayName },
-        "catalog",
-        detail,
-      );
+      onInstallStarted?.(job);
     },
   });
 
@@ -331,12 +306,7 @@ function AddPluginDialogContent({
         <DialogDescription>
           {initial === null
             ? "Install from npm, a Git repository, or a local path."
-            : thirdParty
-              ? "Install this plugin from the source its marketplace lists."
-              : catalogInstallDescription(
-                  initial.source,
-                  initial.publisherLabel,
-                )}
+            : catalogInstallDescription(initial.source, initial.publisherLabel)}
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">
@@ -371,8 +341,8 @@ function AddPluginDialogContent({
           </div>
         )}
 
-        {thirdParty ? (
-          <ThirdPartySourceDisclosure
+        {confirmsSource ? (
+          <MarketplaceSourceDisclosure
             plan={plan}
             pending={planQuery.isPending}
             error={planQuery.error}
@@ -389,17 +359,7 @@ function AddPluginDialogContent({
           </p>
         ) : null}
 
-        {install.isPending ? (
-          <div
-            className="h-0.5 overflow-hidden rounded-full bg-border"
-            role="progressbar"
-            aria-label="Installing plugin"
-          >
-            <div className="h-full w-1/3 animate-indeterminate-progress rounded-full bg-muted-foreground" />
-          </div>
-        ) : (
-          <FullTrustWarning />
-        )}
+        <FullTrustWarning />
       </div>
       <DialogFooter className="gap-2">
         <Button
@@ -414,8 +374,8 @@ function AddPluginDialogContent({
           disabled={
             request === null ||
             install.isPending ||
-            (thirdParty && planQuery.isPending) ||
-            (thirdParty && plan === undefined)
+            (confirmsSource && planQuery.isPending) ||
+            (confirmsSource && plan === undefined)
           }
           aria-busy={install.isPending}
           onClick={() => {
@@ -425,9 +385,7 @@ function AddPluginDialogContent({
           {install.isPending ? (
             <Icon name="Spinner" className="animate-spin" />
           ) : null}
-          {install.isPending
-            ? `Installing ${initial?.displayName ?? "plugin"}…`
-            : `Install ${initial?.displayName ?? "plugin"}`}
+          {`Install ${initial?.displayName ?? "plugin"}`}
         </Button>
       </DialogFooter>
     </>

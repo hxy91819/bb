@@ -1,6 +1,6 @@
 import { getEventListeners } from "node:events";
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { z } from "zod";
 import { KNOWN_ACP_AGENTS } from "./src/known-agents.js";
@@ -83,7 +83,7 @@ describe("the ACP plugin's registrations", () => {
       }),
     });
 
-    expect(registeredIds(host)).toContain("acp-cursor");
+    expect(registeredIds(host)).toContain("acp-grok");
     expect(registeredIds(host)).toContain("acp-amp");
   });
 
@@ -102,7 +102,7 @@ describe("the ACP plugin's registrations", () => {
     await vi.waitFor(() =>
       expect(registeredIds(host)).not.toContain("acp-amp"),
     );
-    expect(registeredIds(host)).toContain("acp-cursor");
+    expect(registeredIds(host)).toContain("acp-grok");
   });
 
   it("keeps the rest of the list when one entry is malformed", async () => {
@@ -131,7 +131,7 @@ describe("the ACP plugin's registration bookkeeping", () => {
     host.harness.sdk.stub("hosts.list", () => Promise.resolve([]));
 
     const loading = acpProvidersPlugin(host.bb);
-    expect(registeredIds(host)).toContain("acp-cursor");
+    expect(registeredIds(host)).toContain("acp-grok");
     await loading;
   });
 
@@ -165,7 +165,7 @@ describe("the ACP plugin's registration bookkeeping", () => {
     const host = await loadPlugin({ customAgents: "[]" });
     const idsBefore = registeredIds(host);
     const before = host.harness.registrations.providerRegistrations.find(
-      (declaration) => declaration.id === "acp-cursor",
+      (declaration) => declaration.id === "acp-grok",
     );
 
     await host.harness.setSettings({
@@ -181,15 +181,15 @@ describe("the ACP plugin's registration bookkeeping", () => {
 
     expect(
       host.harness.registrations.providerRegistrations.find(
-        (declaration) => declaration.id === "acp-cursor",
+        (declaration) => declaration.id === "acp-grok",
       ),
     ).toBe(before);
   });
 
   it("serializes overlapping settings changes into one consistent state", async () => {
     const host = await loadPlugin({ customAgents: "[]" });
-    const cursorBefore = host.harness.registrations.providerRegistrations.find(
-      (declaration) => declaration.id === "acp-cursor",
+    const grokBefore = host.harness.registrations.providerRegistrations.find(
+      (declaration) => declaration.id === "acp-grok",
     );
 
     await Promise.all([
@@ -215,9 +215,9 @@ describe("the ACP plugin's registration bookkeeping", () => {
     );
     expect(
       host.harness.registrations.providerRegistrations.find(
-        (declaration) => declaration.id === "acp-cursor",
+        (declaration) => declaration.id === "acp-grok",
       ),
-    ).toBe(cursorBefore);
+    ).toBe(grokBefore);
   });
 });
 
@@ -251,8 +251,8 @@ describe("the ACP plugin's capability probe", () => {
     await run.done;
 
     expect(forkOf(host, "acp-opencode")).toBe("tip");
-    expect(probed).not.toContain("cursor-agent");
-    expect(forkOf(host, "acp-cursor")).toBe("none");
+    expect(probed).not.toContain("grok");
+    expect(forkOf(host, "acp-grok")).toBe("none");
   });
 
   it("only spawns the agents a probe answer could change", async () => {
@@ -275,7 +275,7 @@ describe("the ACP plugin's capability probe", () => {
     run.controller.abort();
     await run.done;
 
-    expect(probed).not.toContain("cursor-agent");
+    expect(probed).not.toContain("grok");
     expect(probed).not.toContain("amp");
     expect(probed.length).toBeGreaterThan(0);
   });
@@ -386,5 +386,147 @@ describe("known agent logos", () => {
         agent.icon.slice(PLUGIN_ID.length + 1),
       );
     }
+  });
+});
+
+describe("the ACP registry", () => {
+  const REGISTRY_DOCUMENT = {
+    version: "1.0.0",
+    agents: [
+      {
+        id: "claude-acp",
+        name: "Claude Agent",
+        version: "0.88.0",
+        description: "ACP wrapper for Anthropic's Claude",
+        distribution: {
+          npx: { package: "@agentclientprotocol/claude-agent-acp@0.88.0" },
+        },
+      },
+      {
+        id: "grok",
+        name: "Grok Build",
+        version: "1.0.0",
+        distribution: { npx: { package: "grok-acp@1.0.0" } },
+      },
+      {
+        id: "native-only",
+        name: "Native Only",
+        version: "2.0.0",
+        distribution: {
+          binary: { "linux-x86_64": { archive: "https://x.test/a", cmd: "a" } },
+        },
+      },
+    ],
+  };
+
+  function stubRegistry(respond: () => Response | Promise<Response>) {
+    const fetchMock = vi.fn(respond);
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function statuses(view: unknown): Record<string, string> {
+    return Object.fromEntries(
+      (view as { agents: { id: string; status: string }[] }).agents.map(
+        (agent) => [agent.id, agent.status],
+      ),
+    );
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("adds a registry agent as a provider and removes it again, through RPC and the CLI", async () => {
+    const fetchMock = stubRegistry(() => Response.json(REGISTRY_DOCUMENT));
+    const host = await loadPlugin({});
+
+    const listed = await host.harness.callRpc("listRegistry", {
+      refresh: false,
+    });
+    expect(statuses(listed)).toEqual({
+      "claude-acp": "available",
+      grok: "built-in",
+      "native-only": "manual-install",
+    });
+
+    const added = await host.harness.callRpc("addRegistryAgent", {
+      id: "claude-acp",
+    });
+    expect(statuses(added)["claude-acp"]).toBe("added");
+    await vi.waitFor(() =>
+      expect(registeredIds(host)).toContain("acp-claude-acp"),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const removed = await host.harness.runCli(["remove", "claude-acp"]);
+    expect(removed).toMatchObject({
+      exitCode: 0,
+      stdout: "Removed claude-acp",
+    });
+    await vi.waitFor(() =>
+      expect(registeredIds(host)).not.toContain("acp-claude-acp"),
+    );
+
+    const readded = await host.harness.runCli(["add", "claude-acp"]);
+    expect(readded.stdout).toBe(
+      "Added Claude Agent 0.88.0 as provider acp-claude-acp\nRuns: npx -y @agentclientprotocol/claude-agent-acp@0.88.0",
+    );
+    const listing = await host.harness.runCli(["registry"]);
+    expect(listing.stdout.split("\n")).toEqual([
+      "claude-acp  Claude Agent 0.88.0  [added]  ACP wrapper for Anthropic's Claude",
+      "grok  Grok Build 1.0.0  [built in]",
+      "native-only  Native Only 2.0.0  [manual install]",
+    ]);
+  });
+
+  it("refuses a built-in, a binary-only and an unknown agent without touching the setting", async () => {
+    stubRegistry(() => Response.json(REGISTRY_DOCUMENT));
+    const host = await loadPlugin({});
+
+    await expect(
+      host.harness.callRpc("addRegistryAgent", { id: "grok" }),
+    ).rejects.toThrow("already built into bb");
+    await expect(
+      host.harness.callRpc("addRegistryAgent", { id: "native-only" }),
+    ).rejects.toThrow("only as a downloadable binary");
+    await expect(
+      host.harness.callRpc("addRegistryAgent", { id: "nope" }),
+    ).rejects.toThrow('The ACP registry has no agent "nope"');
+    const failed = await host.harness.runCli(["add", "nope"]);
+    expect(failed.exitCode).not.toBe(0);
+    expect(
+      await host.harness.callRpc("listRegistry", { refresh: false }),
+    ).toMatchObject({ agents: [{ status: "available" }, {}, {}] });
+  });
+
+  it("serves the saved copy with the reason when the registry cannot be reached, and says so when there is none", async () => {
+    let online = true;
+    const fetchMock = stubRegistry(() =>
+      online
+        ? Response.json(REGISTRY_DOCUMENT)
+        : new Response("down", { status: 503 }),
+    );
+    const host = await loadPlugin({});
+    await host.harness.callRpc("listRegistry", { refresh: false });
+
+    online = false;
+    const stale = (await host.harness.callRpc("listRegistry", {
+      refresh: true,
+    })) as {
+      error: string | null;
+      fetchedAt: number | null;
+      agents: unknown[];
+    };
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(stale.error).toBe("The ACP registry answered 503.");
+    expect(stale.fetchedAt).not.toBeNull();
+    expect(stale.agents).toHaveLength(3);
+
+    const fresh = await loadPlugin({});
+    const empty = await fresh.harness.runCli(["registry"]);
+    expect(empty.stdout).toBe(
+      "Could not load the ACP registry: The ACP registry answered 503.",
+    );
   });
 });

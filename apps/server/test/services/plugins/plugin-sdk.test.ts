@@ -4,14 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createConnection,
   archiveThread,
   createThread,
   getThread,
   insertThreadPluginMetadata,
-  migrate,
   type DbConnection,
 } from "@bb/db";
+import { createMigratedConnection } from "@bb/db/testing";
 import { PERSONAL_PROJECT_ID } from "@bb/domain";
 import type { Logger } from "@bb/logger";
 import { createAiServiceRegistry } from "../../../src/services/ai/ai-service-registry.js";
@@ -34,6 +33,7 @@ import {
 } from "../../helpers/commands.js";
 import { PluginHostArtifactRegistry } from "../../../src/services/plugins/plugin-host-artifact-registry.js";
 import { startTestServer, testLogger } from "../../helpers/test-app.js";
+import { installDefaultEnvironmentProviders } from "../../helpers/environment-provider.js";
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
@@ -170,8 +170,7 @@ describe("plugin bb.sdk bind gate", () => {
   });
 
   beforeEach(async () => {
-    db = createConnection(":memory:");
-    migrate(db);
+    db = createMigratedConnection();
     workDir = await mkdtemp(join(tmpdir(), "bb-plugin-sdk-test-"));
     sharedPorts.declareSharedPorts.mockClear();
     sharedPorts.validateSharedPortDeclaration.mockClear();
@@ -191,6 +190,8 @@ describe("plugin bb.sdk bind gate", () => {
       ensureSharedPortTunnel,
       hub: {
         getDaemonSessionIdForHost: () => null,
+        notifyPluginChanged: () => {},
+        onWatchedTargets: () => () => {},
         notifyPluginSignal: () => 0,
         notifySystem: () => {},
       },
@@ -445,6 +446,7 @@ describe("plugin bb.sdk bind gate", () => {
       authenticatedHostId: "host-1",
       pluginId: "host-client",
       generation: "stale-generation",
+      reason: "host plugin worker exited (1)",
     });
     service.handleHostSignal({
       authenticatedHostId: "host-1",
@@ -464,6 +466,7 @@ describe("plugin bb.sdk bind gate", () => {
       authenticatedHostId: "host-1",
       pluginId: "host-client",
       generation: artifact.generation,
+      reason: "host plugin worker exited (1)",
     });
     await vi.waitFor(() => expect(workerExitHandler).toHaveBeenCalledOnce());
     expect(workerExitHandler).toHaveBeenCalledWith({ hostId: "host-1" });
@@ -657,6 +660,23 @@ describe("plugin bb.sdk against a running server", () => {
       await expect(
         api.sdk.threads.getPluginMetadata({ threadId: thread.id }),
       ).resolves.toEqual({ a: 1, nested: { old: true } });
+      await expect(
+        api.sdk.threads.experimental_listPluginMetadata({
+          threadIds: [thread.id],
+        }),
+      ).resolves.toEqual({
+        threads: [
+          { threadId: thread.id, metadata: { a: 1, nested: { old: true } } },
+        ],
+      });
+      await expect(
+        api.sdk.threads.experimental_listPluginMetadata({
+          threadIds: [thread.id],
+          pluginId: "cross",
+        }),
+      ).resolves.toEqual({
+        threads: [{ threadId: thread.id, metadata: { b: 2 } }],
+      });
       await expect(
         api.sdk.threads.getPluginMetadata({
           threadId: thread.id,
@@ -1084,6 +1104,118 @@ describe("plugin bb.sdk against a running server", () => {
     }
   });
 
+  it("sends a plugin's retired environment pull request calls with its caller token, so they are not served stale viewer rows", async () => {
+    const server = await startTestServer();
+    const workDir = await mkdtemp(join(tmpdir(), "bb-plugin-retired-pr-"));
+    try {
+      server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+      const rootDir = await writePlugin(workDir, {
+        name: "bb-plugin-caller",
+        serverSource: `export default function plugin() {}`,
+      });
+      expect((await server.pluginService.installPath(rootDir)).status).toBe(
+        "running",
+      );
+      const callerTokens: (string | null)[] = [];
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (!url.includes("/api/v1/plugins/bb--github-pr-status/rpc/")) {
+            return realFetch(input, init);
+          }
+          callerTokens.push(
+            new Headers(init?.headers).get("x-bb-plugin-caller"),
+          );
+          return Response.json({
+            ok: true,
+            result: url.endsWith("/pullRequests")
+              ? { env_1: { outcome: "absent" } }
+              : { message: "Pull request marked ready" },
+          });
+        },
+      );
+      const environments: object = requireApi(server.pluginService, "caller")
+        .sdk.environments;
+      const call = (name: string) => {
+        const member: unknown = Reflect.get(environments, name);
+        if (typeof member !== "function") throw new Error(`${name} is missing`);
+        return Reflect.apply(member, environments, [
+          { environmentId: "env_1" },
+        ]);
+      };
+
+      await expect(call("pullRequest")).resolves.toEqual({ outcome: "absent" });
+      await expect(call("markPullRequestReady")).resolves.toMatchObject({
+        action: "pull_request_ready",
+      });
+      expect(callerTokens).toHaveLength(2);
+      expect(
+        callerTokens.every((token) => token !== null && token !== ""),
+      ).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      await server.pluginService.stop();
+      await rm(workDir, { recursive: true, force: true });
+      await server.close();
+    }
+  });
+
+  it('holds environments a plugin creates with hold "plugin" for that plugin, whatever plugin id it passes', async () => {
+    const server = await startTestServer();
+    const workDir = await mkdtemp(join(tmpdir(), "bb-plugin-hold-"));
+    try {
+      server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+      const rootDir = await writePlugin(workDir, {
+        name: "bb-plugin-holder",
+        serverSource: `export default function plugin() {}`,
+      });
+      expect((await server.pluginService.installPath(rootDir)).status).toBe(
+        "running",
+      );
+      const heldBy: string[] = [];
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (
+            !String(input).endsWith("/api/v1/environments") ||
+            init?.method !== "POST"
+          )
+            return realFetch(input, init);
+          heldBy.push(
+            z
+              .object({ heldBy: z.string() })
+              .parse(JSON.parse(String(init.body))).heldBy,
+          );
+          return Response.json({ message: "refused" }, { status: 409 });
+        },
+      );
+      const { sdk } = requireApi(server.pluginService, "holder");
+      await expect(
+        sdk.environments.experimental_create({
+          projectId: PERSONAL_PROJECT_ID,
+          hold: "plugin",
+          // @ts-expect-error a plugin cannot name another plugin as the holder
+          pluginId: "other",
+        }),
+      ).rejects.toThrow();
+      await expect(
+        sdk.environments.experimental_create({
+          projectId: PERSONAL_PROJECT_ID,
+          hold: "plugin",
+        }),
+      ).rejects.toThrow();
+      expect(heldBy).toEqual(["plugin:holder", "plugin:holder"]);
+    } finally {
+      vi.unstubAllGlobals();
+      await server.pluginService.stop();
+      await rm(workDir, { recursive: true, force: true });
+      await server.close();
+    }
+  });
+
   it("keeps hidden plugin threads attributed and directly operable by id", async () => {
     const server = await startTestServer();
     const workDir = await mkdtemp(join(tmpdir(), "bb-plugin-sdk-live-"));
@@ -1100,6 +1232,7 @@ describe("plugin bb.sdk against a running server", () => {
         path: "/tmp/plugin-sdk-live-source",
       });
 
+      installDefaultEnvironmentProviders();
       server.pluginService.bindSdk({ baseUrl: server.baseUrl });
       const rootDir = await writePlugin(workDir, {
         name: "bb-plugin-spawner",
@@ -1183,11 +1316,12 @@ describe("plugin bb.sdk against a running server", () => {
         }),
       ).resolves.toMatchObject({ matched: true, threadId: thread.id });
       await expect(
-        api.sdk.threads.list({ projectId: project.id }),
+        api.sdk.threads.list({ limit: 10, projectId: project.id }),
       ).resolves.not.toContainEqual(expect.objectContaining({ id: thread.id }));
       const allThreads = await api.sdk.threads.list({
         projectId: project.id,
         includeHidden: true,
+        limit: 10,
       });
       expect(allThreads).toContainEqual(
         expect.objectContaining({ id: thread.id }),
@@ -1247,7 +1381,11 @@ describe("plugin bb.sdk against a running server", () => {
           mode: "auto",
           input: [{ type: "text", text: "Continue", mentions: [] }],
         }),
-      ).resolves.toEqual({ ok: true, delivery: "sent" });
+      ).resolves.toEqual({
+        ok: true,
+        delivery: "sent",
+        messageSequence: expect.any(Number),
+      });
       const stopPromise = api.sdk.threads.stop({ threadId: operable.id });
       const stop = await waitForQueuedCommand(
         server,
@@ -1257,7 +1395,11 @@ describe("plugin bb.sdk against a running server", () => {
       await reportQueuedCommandSuccess(server, stop, {
         providerCheckpointId: null,
       });
-      await expect(stopPromise).resolves.toEqual({ ok: true });
+      await expect(stopPromise).resolves.toEqual({
+        ok: true,
+        progress: "complete",
+        status: "idle",
+      });
     } finally {
       await server.pluginService.stop();
       await rm(workDir, { recursive: true, force: true });

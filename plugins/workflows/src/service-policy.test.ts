@@ -1,3 +1,4 @@
+import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
   getRun,
   getRunRequired,
   listExpiredTerminalRuns,
+  markNotificationSent,
   migrations,
   ownWorker,
 } from "./data.js";
@@ -51,6 +53,7 @@ function model() {
     model: "gpt-test",
     displayName: "GPT Test",
     description: "test",
+    reasoningDiscovery: "known" as const,
     supportedReasoningEfforts: [
       { reasoningEffort: "medium", description: "test" },
     ],
@@ -58,6 +61,8 @@ function model() {
     isDefault: true,
   };
 }
+
+type ModelsArgs = { selectedModel?: string; signal?: AbortSignal } | undefined;
 
 interface WorkerState {
   status: "active" | "idle" | "error";
@@ -82,9 +87,11 @@ function setup(
         get: async ({ threadId }) => {
           if (threadId === "origin") {
             if (originDeleted) {
-              throw Object.assign(new Error("Thread not found"), {
+              throw new experimental_BbHttpError({
                 status: 404,
                 code: "thread_not_found",
+                message: "Thread not found",
+                body: null,
               });
             }
             return {
@@ -97,9 +104,11 @@ function setup(
           }
           const worker = workers.get(threadId);
           if (worker?.deleted) {
-            throw Object.assign(new Error("Thread not found"), {
+            throw new experimental_BbHttpError({
               status: 404,
               code: "thread_not_found",
+              message: "Thread not found",
+              body: null,
             });
           }
           return {
@@ -107,6 +116,8 @@ function setup(
             environmentId: "environment-1",
             providerId: "codex",
             status: worker?.status ?? "active",
+            archivedAt: null,
+            deletedAt: null,
           } as never;
         },
         list: async () => [],
@@ -129,6 +140,8 @@ function setup(
         },
         send: async () => ({ ok: true }),
         stop: async () => ({ ok: true }),
+        queue: { list: async () => [] },
+        events: { list: async () => [] },
         archive: async ({ threadId }) => {
           if (archiveFailures.has(threadId)) {
             throw new Error("Host unavailable");
@@ -137,6 +150,7 @@ function setup(
           return { ok: true } as never;
         },
       },
+      plugins: { experimental_discoverRpc: async () => [] },
       providers: {
         list: async () => [
           {
@@ -270,6 +284,248 @@ describe("workflow service policy integration", () => {
   afterEach(async () => {
     await Promise.all(harnesses.map((harness) => harness.dispose()));
     harnesses.length = 0;
+  });
+
+  it.each([
+    {
+      discovery: "known",
+      efforts: [],
+      parent: "medium",
+      requested: null,
+      resolved: "medium",
+    },
+    {
+      discovery: "known",
+      efforts: [],
+      parent: "high",
+      requested: null,
+      resolved: "medium",
+    },
+    {
+      discovery: "unknown",
+      efforts: [],
+      parent: "medium",
+      requested: null,
+      resolved: "medium",
+    },
+    {
+      discovery: "known",
+      efforts: ["low", "medium"],
+      parent: "low",
+      requested: null,
+      resolved: "low",
+    },
+    {
+      discovery: "known",
+      efforts: ["low", "medium"],
+      parent: "xhigh",
+      requested: null,
+      resolved: "medium",
+    },
+    {
+      discovery: "known",
+      efforts: [],
+      parent: "medium",
+      requested: "medium",
+      resolved: "medium",
+    },
+    {
+      discovery: "known",
+      efforts: [],
+      parent: "medium",
+      requested: "high",
+      resolved: null,
+    },
+    {
+      discovery: "unknown",
+      efforts: [],
+      parent: "medium",
+      requested: "medium",
+      resolved: null,
+    },
+    {
+      discovery: "known",
+      efforts: ["low", "medium"],
+      parent: "medium",
+      requested: "xhigh",
+      resolved: null,
+    },
+  ] as const)(
+    "resolves reasoning: $discovery/$efforts parent=$parent requested=$requested",
+    async ({ discovery, efforts, parent, requested, resolved }) => {
+      const test = setup();
+      harnesses.push(test.harness);
+      test.harness.sdk.stub("providers.models", async () => ({
+        providers: [],
+        models: [
+          {
+            ...model(),
+            reasoningDiscovery: discovery,
+            supportedReasoningEfforts: efforts.map((reasoningEffort) => ({
+              reasoningEffort,
+              description: "test",
+            })),
+          },
+        ],
+        selectedOnlyModels: [],
+        modelLoadError: null,
+      }));
+      test.harness.sdk.stub("threads.defaultExecutionOptions", async () => ({
+        model: "gpt-test",
+        reasoningLevel: parent,
+        permissionMode: "full",
+        serviceTier: "default",
+        source: "default",
+      }));
+      const run = await test.start(
+        source(
+          requested === null
+            ? 'return await agent("review");'
+            : `return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "${requested}" });`,
+        ),
+      );
+      const controller = new AbortController();
+      const worker = test.service.runWorker(controller.signal);
+      try {
+        if (resolved === null) {
+          await eventually(() =>
+            expect(getRunRequired(test.db, run.id).status).toBe("failed"),
+          );
+          expect(getRunRequired(test.db, run.id).error).toContain(
+            "not supported",
+          );
+          expect(test.childCount()).toBe(0);
+          expect(getCall(test.db, run.id, 0)).toBeNull();
+          return;
+        }
+        await eventually(() => {
+          expect(getRunRequired(test.db, run.id).error).toBeNull();
+          expect(test.childCount()).toBe(1);
+        });
+        expect(test.harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject(
+          {
+            providerId: "codex",
+            model: "gpt-test",
+            reasoningLevel: resolved,
+          },
+        );
+        expect(getCall(test.db, run.id, 0)).toMatchObject({
+          resolvedReasoningLevel: resolved,
+        });
+        test.service.onThreadIdle("child-1", "completed");
+        await eventually(() =>
+          expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
+        );
+      } finally {
+        controller.abort();
+        await worker;
+      }
+    },
+  );
+
+  it.each([
+    { parent: "medium", requested: "high", resolved: "high" },
+    { parent: "high", requested: null, resolved: "high" },
+  ] as const)(
+    "discovers reasoning for an unknown model: parent=$parent requested=$requested",
+    async ({ parent, requested, resolved }) => {
+      const test = setup();
+      harnesses.push(test.harness);
+      test.harness.sdk.stub("providers.models", async (args: ModelsArgs) => ({
+        providers: [],
+        models: [
+          args?.selectedModel === "gpt-test"
+            ? {
+                ...model(),
+                supportedReasoningEfforts: ["low", "medium", "high"].map(
+                  (reasoningEffort) => ({
+                    reasoningEffort,
+                    description: "test",
+                  }),
+                ),
+              }
+            : {
+                ...model(),
+                reasoningDiscovery: "unknown" as const,
+                supportedReasoningEfforts: [],
+              },
+        ],
+        selectedOnlyModels: [],
+        modelLoadError: null,
+      }));
+      test.harness.sdk.stub("threads.defaultExecutionOptions", async () => ({
+        model: "gpt-test",
+        reasoningLevel: parent,
+        permissionMode: "full",
+        serviceTier: "default",
+        source: "default",
+      }));
+      const run = await test.start(
+        source(
+          requested === null
+            ? 'return await agent("review");'
+            : `return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "${requested}" });`,
+        ),
+      );
+      const controller = new AbortController();
+      const worker = test.service.runWorker(controller.signal);
+      try {
+        await eventually(() => {
+          expect(getRunRequired(test.db, run.id).error).toBeNull();
+          expect(test.childCount()).toBe(1);
+        });
+        expect(test.harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject(
+          { model: "gpt-test", reasoningLevel: resolved },
+        );
+        expect(
+          test.harness.sdk
+            .callsTo("providers.models")
+            .map(([args]) => (args as ModelsArgs)?.selectedModel),
+        ).toEqual(["gpt-test"]);
+        test.service.onThreadIdle("child-1", "completed");
+        await eventually(() =>
+          expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
+        );
+      } finally {
+        controller.abort();
+        await worker;
+      }
+    },
+  );
+
+  it("aborts the model catalog request when the run is stopped", async () => {
+    const test = setup();
+    harnesses.push(test.harness);
+    const discoverySignals: AbortSignal[] = [];
+    test.harness.sdk.stub("providers.models", async (args: ModelsArgs) => {
+      const signal = args?.signal;
+      if (signal === undefined) throw new Error("Missing discovery signal");
+      discoverySignals.push(signal);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    });
+    const run = await test.start(
+      source(
+        'return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "high" });',
+      ),
+    );
+    const controller = new AbortController();
+    const worker = test.service.runWorker(controller.signal);
+    try {
+      await eventually(() => expect(discoverySignals).toHaveLength(1));
+      await expect(test.service.stop(run.id)).resolves.toBe(true);
+      await eventually(() => {
+        expect(discoverySignals[0]?.aborted).toBe(true);
+        expect(getRunRequired(test.db, run.id).status).toBe("cancelled");
+      });
+      expect(test.childCount()).toBe(0);
+    } finally {
+      controller.abort();
+      await worker;
+    }
   });
 
   it("applies live settings to future run snapshots without mutating existing runs", async () => {
@@ -927,59 +1183,55 @@ describe("workflow service policy integration", () => {
     await worker;
   });
 
-  it("publishes a workflow-runs signal for the origin thread on start, claim, and cancel", async () => {
+  it("invalidates workflow reads for the origin thread on start, claim, and cancel", async () => {
     const test = setup();
     harnesses.push(test.harness);
-    const signalsFor = (threadId: string) =>
-      test.harness.realtimeSignals.filter(
-        (signal) =>
-          signal.channel === "workflow-runs" &&
-          (signal.payload as { threadId?: unknown }).threadId === threadId,
+    const invalidationsFor = (threadId: string) =>
+      test.harness.experimental_rpcInvalidations.filter((tags) =>
+        tags?.includes(`runs:${threadId}`),
       );
     const run = await test.start(
-      source(`return await agent("never");`, "signal-run"),
+      source(`return await agent("never");`, "live-run"),
     );
-    expect(signalsFor("origin")).toHaveLength(1);
+    expect(invalidationsFor("origin")).toHaveLength(1);
     const controller = new AbortController();
     const worker = test.service.runWorker(controller.signal);
     await eventually(() => expect(test.childCount()).toBe(1));
-    expect(signalsFor("origin").length).toBeGreaterThanOrEqual(2);
-    const beforeStop = signalsFor("origin").length;
+    expect(invalidationsFor("origin").length).toBeGreaterThanOrEqual(2);
+    const beforeStop = invalidationsFor("origin").length;
     await expect(test.service.stop(run.id)).resolves.toBe(true);
-    expect(signalsFor("origin").length).toBeGreaterThan(beforeStop);
-    const afterStop = signalsFor("origin").length;
+    expect(invalidationsFor("origin").length).toBeGreaterThan(beforeStop);
+    const afterStop = invalidationsFor("origin").length;
     await expect(test.service.stop(run.id)).resolves.toBe(false);
-    expect(signalsFor("origin")).toHaveLength(afterStop);
+    expect(invalidationsFor("origin")).toHaveLength(afterStop);
     controller.abort();
     await worker;
   });
 
-  it("publishes a workflow-runs signal for phase and call progress, not only run lifecycle", async () => {
+  it("invalidates workflow reads for phase and call progress, not only run lifecycle", async () => {
     const test = setup();
     harnesses.push(test.harness);
-    const signalCount = () =>
-      test.harness.realtimeSignals.filter(
-        (signal) =>
-          signal.channel === "workflow-runs" &&
-          (signal.payload as { threadId?: unknown }).threadId === "origin",
+    const invalidationCount = () =>
+      test.harness.experimental_rpcInvalidations.filter((tags) =>
+        tags?.includes("runs:origin"),
       ).length;
     const run = await test.start(
       source(`phase("Review"); return await agent("one");`, "progress-run"),
     );
-    const afterStart = signalCount();
+    const afterStart = invalidationCount();
     const controller = new AbortController();
     const worker = test.service.runWorker(controller.signal);
     await eventually(() =>
       expect(getCall(test.db, run.id, 0)?.childThreadId).toBe("child-1"),
     );
-    expect(signalCount()).toBeGreaterThanOrEqual(afterStart + 4);
+    expect(invalidationCount()).toBeGreaterThanOrEqual(afterStart + 4);
 
-    const beforeSettle = signalCount();
+    const beforeSettle = invalidationCount();
     test.service.onThreadIdle("child-1", "done");
     await eventually(() =>
       expect(getCall(test.db, run.id, 0)?.status).toBe("succeeded"),
     );
-    expect(signalCount()).toBeGreaterThan(beforeSettle);
+    expect(invalidationCount()).toBeGreaterThan(beforeSettle);
     await eventually(() =>
       expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
     );
@@ -1135,8 +1387,74 @@ describe("workflow service policy integration", () => {
     ).rejects.toThrow("different environment or workspace");
   });
 
+  it.each([
+    { valid: true, idle: true },
+    { valid: false, idle: true },
+    { valid: true, idle: false },
+    { valid: false, idle: false },
+  ])(
+    "defers terminal structured cleanup until idle or a deadline: %j",
+    async ({ valid, idle }) => {
+      const test = setup();
+      harnesses.push(test.harness);
+      const run = await test.start(
+        source(
+          `return await agent("compute", { outputSchema: { type: "number" } });`,
+        ),
+      );
+      const controller = new AbortController();
+      vi.useFakeTimers();
+      const worker = test.service.runWorker(controller.signal);
+      try {
+        await vi.waitFor(() =>
+          expect(getCall(test.db, run.id, 0)?.childThreadId).toBe("child-1"),
+        );
+        if (valid) {
+          await expect(
+            test.service.submitStructuredResult("child-1", 42),
+          ).resolves.toEqual({ ok: true });
+          await expect(
+            test.service.submitStructuredResult("child-1", 42),
+          ).resolves.toEqual({ ok: true });
+        } else {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            await expect(
+              test.service.submitStructuredResult("child-1", "invalid"),
+            ).resolves.toMatchObject({ ok: false, terminal: false });
+          }
+          await expect(
+            test.service.submitStructuredResult("child-1", "invalid"),
+          ).resolves.toMatchObject({ ok: false, terminal: true });
+        }
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(getRunRequired(test.db, run.id).status).toBe(
+          valid ? "succeeded" : "failed",
+        );
+        expect(test.harness.sdk.callsTo("threads.stop")).toHaveLength(0);
+        expect(test.archived).toEqual([]);
+        if (idle) {
+          test.service.onThreadIdle("child-1", null);
+          await vi.advanceTimersByTimeAsync(1_200);
+        } else {
+          await vi.advanceTimersByTimeAsync(29_000);
+        }
+        expect(test.archived).toEqual(["child-1"]);
+      } finally {
+        controller.abort();
+        try {
+          await worker;
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+    },
+  );
+
   it("keeps quiet workers alive until the total run timeout", async () => {
-    const test = setup();
+    const test = setup({
+      ...DEFAULT_WORKFLOW_SETTINGS,
+      totalRunTimeoutMs: 90_000,
+    });
     harnesses.push(test.harness);
     const run = await test.start(source(`return await agent("quiet");`));
     const controller = new AbortController();
@@ -1161,18 +1479,14 @@ describe("workflow service policy integration", () => {
         error: null,
       });
 
-      test.db
-        .prepare(`UPDATE workflow_runs SET started_at = ? WHERE id = ?`)
-        .run(Date.now() - 90_000_000, run.id);
-      await vi.waitFor(
-        () => {
-          const timedOutRun = getRunRequired(test.db, run.id);
-          expect(timedOutRun.status).toBe("failed");
-          expect(timedOutRun.error).toContain("run timed out");
-          expect(timedOutRun.error).not.toContain("Cancelled");
-        },
-        { timeout: 4_000 },
-      );
+      const startedAt = getRunRequired(test.db, run.id).startedAt!;
+      await vi.advanceTimersByTimeAsync(startedAt + 89_000 - Date.now());
+      expect(getRunRequired(test.db, run.id).status).toBe("running");
+      await vi.advanceTimersByTimeAsync(1_500);
+      const timedOutRun = getRunRequired(test.db, run.id);
+      expect(timedOutRun.status).toBe("failed");
+      expect(timedOutRun.error).toContain("run timed out");
+      expect(timedOutRun.error).not.toContain("Cancelled");
     } finally {
       controller.abort();
       try {
@@ -1380,6 +1694,97 @@ describe("workflow service policy integration", () => {
     }
   });
 
+  it("waits without claim transactions and wakes immediately for a new run", async () => {
+    const test = setup();
+    harnesses.push(test.harness);
+    const controller = new AbortController();
+    vi.useFakeTimers();
+    const transactions = vi.spyOn(test.db, "transaction");
+    const worker = test.service.runWorker(controller.signal);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      transactions.mockClear();
+      await vi.advanceTimersByTimeAsync(2_200);
+      expect(transactions).not.toHaveBeenCalled();
+      const run = await test.start(source('return "awake";'));
+      await vi.waitFor(
+        () => expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
+        { timeout: 200, interval: 10 },
+      );
+      await vi.waitFor(
+        () =>
+          expect(getRunRequired(test.db, run.id).notificationSent).toBe(true),
+        { timeout: 200, interval: 10 },
+      );
+    } finally {
+      controller.abort();
+      await worker;
+      transactions.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("finds unannounced maintenance work on the slow safety tick, not every second", async () => {
+    const test = setup();
+    harnesses.push(test.harness);
+    const controller = new AbortController();
+    vi.useFakeTimers();
+    const worker = test.service.runWorker(controller.signal);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expiredRunWithWorkers(test.db, "unannounced", ["worker-unannounced"]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(test.archived).toEqual([]);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(test.archived).toEqual(["worker-unannounced"]);
+      expect(getRun(test.db, "unannounced")).toBeNull();
+    } finally {
+      controller.abort();
+      await worker;
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["settings", "completion", "cancellation"] as const)(
+    "wakes queued runs when %s frees capacity",
+    async (change) => {
+      const test = setup({ ...DEFAULT_WORKFLOW_SETTINGS, maxActiveRuns: 1 });
+      harnesses.push(test.harness);
+      const first = await test.start(source('return await agent("held");'));
+      const second = await test.start(source('return "next";'));
+      const controller = new AbortController();
+      vi.useFakeTimers();
+      const worker = test.service.runWorker(controller.signal);
+      try {
+        await vi.waitFor(() => expect(test.childCount()).toBe(1), {
+          timeout: 5_000,
+          interval: 0,
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(getRunRequired(test.db, second.id).status).toBe("queued");
+        if (change === "settings") {
+          test.service.updateSettings({
+            ...DEFAULT_WORKFLOW_SETTINGS,
+            maxActiveRuns: 2,
+          });
+        } else if (change === "completion") {
+          test.service.onThreadIdle("child-1", "done");
+        } else {
+          await test.service.stop(first.id);
+        }
+        await vi.waitFor(
+          () =>
+            expect(getRunRequired(test.db, second.id).status).toBe("succeeded"),
+          { timeout: 5_000, interval: 0 },
+        );
+      } finally {
+        controller.abort();
+        await worker;
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("reconciles origins at startup without polling", async () => {
     const test = setup();
     harnesses.push(test.harness);
@@ -1478,6 +1883,278 @@ describe("workflow service policy integration", () => {
           .prepare(`SELECT thread_id FROM workflow_workers ORDER BY thread_id`)
           .all(),
       ).toEqual([{ thread_id: "child-1" }, { thread_id: "child-2" }]);
+    } finally {
+      controller.abort();
+      await worker;
+    }
+  });
+
+  function stubFailedWorker(
+    test: ReturnType<typeof setup>,
+    state: {
+      status: "error" | "active";
+      queuedRetryReason: string | null;
+      latestRequest: Record<string, unknown>;
+      providerRetry:
+        | "absent"
+        | { decidedRequestId: string | null; declineReason?: string };
+      retryQueuedWithDecision?: boolean;
+    },
+  ) {
+    let decisionRead = false;
+    const worker = test.workers.get("child-1");
+    if (worker === undefined) throw new Error("missing worker child-1");
+    worker.status = state.status;
+    test.harness.sdk.stub(
+      "threads.queue.list",
+      async () =>
+        (state.queuedRetryReason === null &&
+        !(state.retryQueuedWithDecision === true && decisionRead)
+          ? []
+          : [
+              {
+                payload: {
+                  kind: "retry",
+                  retryOfTurnRequestId: "creq_failed",
+                  attempt: 2,
+                  reason: state.queuedRetryReason ?? "Provider unavailable",
+                },
+              },
+            ]) as never,
+    );
+    test.harness.sdk.stub(
+      "threads.events.list",
+      async () =>
+        [
+          {
+            type: "client/turn/requested",
+            data: { ...state.latestRequest, target: { kind: "thread-start" } },
+          },
+        ] as never,
+    );
+    const providerRetry = state.providerRetry;
+    test.harness.sdk.stub("plugins.experimental_discoverRpc", async () =>
+      providerRetry === "absent"
+        ? []
+        : [
+            {
+              pluginId: "provider-retry",
+              displayName: "Provider retry",
+              method: "decision.get",
+            },
+          ],
+    );
+    test.harness.sdk.stub("plugins.callRpc", async () => {
+      decisionRead = true;
+      return providerRetry === "absent" ||
+        providerRetry.decidedRequestId === null
+        ? null
+        : {
+            requestId: providerRetry.decidedRequestId,
+            decision:
+              state.retryQueuedWithDecision === true
+                ? { kind: "retry", reason: "Provider unavailable" }
+                : {
+                    kind: "decline",
+                    reason: providerRetry.declineReason ?? "not-retryable",
+                  },
+          };
+    });
+  }
+
+  it.each([
+    {
+      name: "provider retry queued a retry",
+      thread: {
+        status: "error",
+        queuedRetryReason: "Provider unavailable",
+        latestRequest: { requestId: "creq_failed" },
+        providerRetry: { decidedRequestId: null },
+      },
+      reRuns: false,
+    },
+    {
+      name: "core queued a restart resume",
+      thread: {
+        status: "error",
+        queuedRetryReason: "bb restarted",
+        latestRequest: { requestId: "creq_failed" },
+        providerRetry: "absent",
+      },
+      reRuns: false,
+    },
+    {
+      name: "a retry already ran",
+      thread: {
+        status: "active",
+        queuedRetryReason: null,
+        latestRequest: {
+          requestId: "creq_retry",
+          retryOfRequestId: "creq_failed",
+          retryAttempt: 2,
+        },
+        providerRetry: { decidedRequestId: "creq_failed" },
+      },
+      reRuns: false,
+    },
+    {
+      name: "its retry lands mid-check",
+      thread: {
+        status: "error",
+        queuedRetryReason: null,
+        latestRequest: { requestId: "creq_failed" },
+        providerRetry: { decidedRequestId: "creq_failed" },
+        retryQueuedWithDecision: true,
+      },
+      reRuns: false,
+    },
+    {
+      name: "provider retry declined the failure",
+      thread: {
+        status: "error",
+        queuedRetryReason: null,
+        latestRequest: { requestId: "creq_failed" },
+        providerRetry: { decidedRequestId: "creq_failed" },
+      },
+      reRuns: true,
+    },
+    {
+      name: "provider retry declined a rate limit it has no reset time for",
+      thread: {
+        status: "error",
+        queuedRetryReason: null,
+        latestRequest: { requestId: "creq_failed" },
+        providerRetry: {
+          decidedRequestId: "creq_failed",
+          declineReason: "no-rate-limit-state",
+        },
+      },
+      reRuns: true,
+    },
+    {
+      name: "provider retry is not installed",
+      thread: {
+        status: "error",
+        queuedRetryReason: null,
+        latestRequest: { requestId: "creq_failed" },
+        providerRetry: "absent",
+      },
+      reRuns: true,
+    },
+  ] as const)(
+    "hands a failed worker's retry over when $name",
+    async ({ thread, reRuns }) => {
+      const test = setup();
+      harnesses.push(test.harness);
+      const run = await test.start(source(`return await agent("retry");`));
+      const controller = new AbortController();
+      const worker = test.service.runWorker(controller.signal);
+      try {
+        await eventually(() =>
+          expect(getCall(test.db, run.id, 0)?.childThreadId).toBe("child-1"),
+        );
+        stubFailedWorker(test, thread);
+        test.service.onThreadFailed("child-1", "HTTP 503: Service unavailable");
+
+        const finisher = reRuns ? "child-2" : "child-1";
+        await eventually(() =>
+          expect(getCall(test.db, run.id, 0)).toMatchObject({
+            status: "running",
+            childThreadId: finisher,
+          }),
+        );
+        test.service.onThreadIdle(finisher, "done");
+        await eventually(() =>
+          expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
+        );
+        expect(test.childCount()).toBe(reRuns ? 2 : 1);
+      } finally {
+        controller.abort();
+        await worker;
+      }
+    },
+  );
+
+  it.each(["attempts-exhausted", "beyond-maximum-wait", "pool-unavailable"])(
+    "fails the call without a replacement when provider retry declined it as %s",
+    async (declineReason) => {
+      const test = setup();
+      harnesses.push(test.harness);
+      const run = await test.start(source(`return await agent("retry");`));
+      const controller = new AbortController();
+      const worker = test.service.runWorker(controller.signal);
+      try {
+        await eventually(() =>
+          expect(getCall(test.db, run.id, 0)?.childThreadId).toBe("child-1"),
+        );
+        stubFailedWorker(test, {
+          status: "error",
+          queuedRetryReason: null,
+          latestRequest: { requestId: "creq_failed" },
+          providerRetry: { decidedRequestId: "creq_failed", declineReason },
+        });
+        test.service.onThreadFailed("child-1", "HTTP 429: Too many requests");
+
+        await eventually(() =>
+          expect(getRunRequired(test.db, run.id)).toMatchObject({
+            status: "failed",
+            error: "HTTP 429: Too many requests",
+          }),
+        );
+        expect(getCall(test.db, run.id, 0)).toMatchObject({
+          status: "failed",
+          providerRetryAttempts: 0,
+        });
+        expect(test.childCount()).toBe(1);
+      } finally {
+        controller.abort();
+        await worker;
+      }
+    },
+  );
+
+  it("waits for provider retry to decide on a failed worker before replacing it", async () => {
+    const test = setup();
+    harnesses.push(test.harness);
+    const run = await test.start(source(`return await agent("retry");`));
+    const controller = new AbortController();
+    const worker = test.service.runWorker(controller.signal);
+    try {
+      await eventually(() =>
+        expect(getCall(test.db, run.id, 0)?.childThreadId).toBe("child-1"),
+      );
+      const undecided = {
+        status: "error",
+        queuedRetryReason: null,
+        latestRequest: { requestId: "creq_failed" },
+        providerRetry: { decidedRequestId: null },
+      } as const;
+      stubFailedWorker(test, undecided);
+      test.service.onThreadFailed("child-1", "HTTP 503: Service unavailable");
+      await eventually(() =>
+        expect(
+          test.harness.sdk.callsTo("plugins.callRpc").length,
+        ).toBeGreaterThan(1),
+      );
+      expect(getCall(test.db, run.id, 0)?.status).toBe("failed");
+      expect(test.childCount()).toBe(1);
+      expect(test.archived).not.toContain("child-1");
+
+      stubFailedWorker(test, {
+        ...undecided,
+        queuedRetryReason: "Provider unavailable",
+      });
+      await eventually(() =>
+        expect(getCall(test.db, run.id, 0)).toMatchObject({
+          status: "running",
+          childThreadId: "child-1",
+        }),
+      );
+      test.service.onThreadIdle("child-1", "done");
+      await eventually(() =>
+        expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
+      );
+      expect(test.childCount()).toBe(1);
     } finally {
       controller.abort();
       await worker;
@@ -1808,9 +2485,11 @@ describe("workflow service policy integration", () => {
     const test = setup();
     harnesses.push(test.harness);
     test.harness.sdk.stub("threads.send", (async () => {
-      throw Object.assign(new Error("deleted"), {
+      throw new experimental_BbHttpError({
         status: 404,
         code: "thread_not_found",
+        message: "deleted",
+        body: null,
       });
     }) as never);
     const run = await test.start(source(`return "done";`, "missing-origin"));
@@ -1945,6 +2624,68 @@ describe("workflow service policy integration", () => {
     ).toBe(50);
   });
 
+  it("keeps a resumed run's source while the resumed run's notification is pending", () => {
+    const test = setup();
+    harnesses.push(test.harness);
+    const settingsJson = JSON.stringify({
+      ...DEFAULT_WORKFLOW_SETTINGS,
+      retentionDays: 1,
+    });
+    const old = Date.now() - 3 * 86_400_000;
+    const insertRun = test.db.prepare(
+      `INSERT INTO workflow_runs (
+        id, project_id, origin_thread_id, environment_id, origin_provider,
+        origin_model, origin_reasoning_level, origin_permission_mode,
+        name, source, source_hash, args_json, settings_json, status,
+        resumed_from_run_id, result_json, notification_sent, created_at,
+        started_at, finished_at
+      ) VALUES (?, 'project-test', 'origin', 'environment-1', 'codex',
+        'gpt-test', 'medium', 'full', 'resume', 'source', 'hash', 'null', ?,
+        'succeeded', ?, 'null', ?, ?, ?, ?)`,
+    );
+    const insertCall = test.db.prepare(
+      `INSERT INTO workflow_calls (
+        id, run_id, call_index, cache_key, prompt, options_json,
+        resolved_provider, resolved_model, resolved_reasoning_level,
+        resolved_permission_mode, status, result_json, replayed_from_call_id,
+        created_at
+      ) VALUES (?, ?, 0, 'key', 'work', '{}', 'codex', 'gpt-test', 'medium',
+        'full', 'succeeded', 'null', ?, ?)`,
+    );
+    insertRun.run("source-run", settingsJson, null, 1, old, old, old);
+    insertCall.run("source-call", "source-run", null, old);
+    insertRun.run(
+      "resumed-run",
+      settingsJson,
+      "source-run",
+      0,
+      old + 1,
+      old + 1,
+      old + 1,
+    );
+    insertCall.run("resumed-call", "resumed-run", "source-call", old + 1);
+    insertRun.run("unrelated-run", settingsJson, null, 1, old, old, old);
+    insertCall.run("unrelated-call", "unrelated-run", null, old);
+    const sweep = () =>
+      deleteTerminalRuns(
+        test.db,
+        listExpiredTerminalRuns(test.db, Date.now(), 100).runIds,
+      );
+    const remainingCalls = () =>
+      test.db
+        .prepare(`SELECT id FROM workflow_calls ORDER BY id`)
+        .all()
+        .map((row) => (row as { id: string }).id);
+
+    expect(sweep()).toBe(1);
+    expect(remainingCalls()).toEqual(["resumed-call", "source-call"]);
+
+    markNotificationSent(test.db, "resumed-run");
+    expect(sweep()).toBe(2);
+    expect(remainingCalls()).toEqual([]);
+    expect(test.db.pragma("foreign_key_check")).toEqual([]);
+  });
+
   it("bounds UTF-8 notifications while preserving the stable run marker", async () => {
     const test = setup();
     harnesses.push(test.harness);
@@ -1973,6 +2714,9 @@ describe("provider retry classification", () => {
       ),
     ).toBe(true);
     expect(isRetryableProviderFailure("API error 529")).toBe(true);
+    expect(
+      isRetryableProviderFailure("Provider error (rate-limit, HTTP 429)"),
+    ).toBe(true);
     expect(isRetryableProviderFailure("read ECONNRESET")).toBe(true);
     expect(
       isRetryableProviderFailure(

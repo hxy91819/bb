@@ -1,11 +1,15 @@
-import { execFile } from "node:child_process";
+import { experimental_execHostFileCallback as execFile } from "@get-bb/plugin-sdk/process";
+import {
+  experimental_runVcsProcess as runVcsProcess,
+  type ExperimentalVcsProcessPriority as VcsProcessPriority,
+} from "@get-bb/plugin-sdk/host";
 import {
   defineRpcContract,
   PluginCliError,
   cliCommand,
   defineCli,
   type BbPluginApi,
-  type PluginCliResult,
+  experimental_sliceUtf16Head as sliceUtf16Head,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
@@ -219,6 +223,10 @@ export const githubRpcContract = defineRpcContract({
     input: itemInputSchema.extend({ body: nonBlankStringSchema }).strict(),
     output: okResultSchema,
   },
+  threadRepos: {
+    input: z.object({ threadId: z.string().min(1) }).strict(),
+    output: z.object({ repos: z.array(repoNameSchema) }).strict(),
+  },
   pullForThread: {
     input: z.object({ threadId: z.string().min(1) }).strict(),
     output: z
@@ -345,31 +353,49 @@ function describeIgnoredExtraRepos(ignored: string[]): string {
   );
 }
 
+const environmentPullRequestUrlsSchema = z.record(
+  z.string(),
+  z.union([
+    z.object({
+      outcome: z.literal("available"),
+      pullRequest: z.object({ url: z.string() }),
+    }),
+    z.object({ outcome: z.enum(["absent", "unavailable"]) }),
+  ]),
+);
+
 function run(
   file: string,
   args: string[],
   timeoutMs = 30_000,
+  priority: VcsProcessPriority = "background",
 ): Promise<{ stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      file,
-      args,
-      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (error) {
-          reject(
-            new Error(
-              `${file} ${args.slice(0, 3).join(" ")} failed: ${
-                stderr.trim() || error.message
-              }`,
-            ),
-          );
-        } else {
-          resolve({ stdout, stderr });
-        }
-      },
-    );
-  });
+  return runVcsProcess(
+    file === "git" ? "git" : "gh",
+    args,
+    () =>
+      new Promise((resolve, reject) => {
+        execFile(
+          file,
+          args,
+          { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
+          (error, stdout, stderr) => {
+            if (error) {
+              reject(
+                new Error(
+                  `${file} ${args.slice(0, 3).join(" ")} failed: ${
+                    stderr.trim() || error.message
+                  }`,
+                ),
+              );
+            } else {
+              resolve({ stdout, stderr });
+            }
+          },
+        );
+      }),
+    { priority },
+  );
 }
 
 export function parsePaginatedGhApi(raw: string): Record<string, unknown>[] {
@@ -563,15 +589,23 @@ export default async function plugin(bb: BbPluginApi) {
     throw needsConfiguration(`GitHub CLI not found. ${GH_HINT}`);
   }
 
-  async function gh(args: string[], timeoutMs?: number): Promise<string> {
+  async function gh(
+    args: string[],
+    timeoutMs?: number,
+    priority: VcsProcessPriority = "interactive",
+  ): Promise<string> {
     const file = await resolveGh();
-    const { stdout } = await run(file, args, timeoutMs);
+    const { stdout } = await run(file, args, timeoutMs, priority);
     return stdout;
   }
 
   async function probeAuth(): Promise<void> {
     try {
-      await gh(["auth", "status", "--hostname", GH_HOST, "--active"], 10_000);
+      await gh(
+        ["auth", "status", "--hostname", GH_HOST, "--active"],
+        10_000,
+        "background",
+      );
       ghState = "ready";
       ghAuthError = null;
       return;
@@ -584,7 +618,7 @@ export default async function plugin(bb: BbPluginApi) {
     }
     let hasCredentials = true;
     try {
-      await gh(["auth", "token", "--hostname", GH_HOST], 5_000);
+      await gh(["auth", "token", "--hostname", GH_HOST], 5_000, "background");
     } catch (error) {
       const message = errorMessage(error);
       hasCredentials = !GH_NO_CREDENTIALS.test(message);
@@ -609,20 +643,31 @@ export default async function plugin(bb: BbPluginApi) {
     return authProbe;
   }
 
-  let repoCache: { repos: RepoInfo[]; fetchedAt: number } | null = null;
+  let repoCache: {
+    repos: RepoInfo[];
+    projectRepos: Map<string, string[]>;
+    fetchedAt: number;
+  } | null = null;
 
   let ignoredExtraRepos: string[] = [];
   let lastIgnoredExtraReposKey: string | null = null;
 
   async function discoverRepos(force = false): Promise<RepoInfo[]> {
+    return (await discoverRepoCache(force)).repos;
+  }
+
+  async function discoverRepoCache(
+    force = false,
+  ): Promise<NonNullable<typeof repoCache>> {
     if (
       !force &&
       repoCache !== null &&
       Date.now() - repoCache.fetchedAt < 60_000
     ) {
-      return repoCache.repos;
+      return repoCache;
     }
     const byRepo = new Map<string, RepoInfo>();
+    const projectRepos = new Map<string, string[]>();
     try {
       const projects = await bb.sdk.projects.list();
       for (const project of projects) {
@@ -635,8 +680,13 @@ export default async function plugin(bb: BbPluginApi) {
               5_000,
             );
             const repo = parseGithubRemote(stdout);
-            if (repo !== null && !byRepo.has(repo)) {
+            if (repo === null) continue;
+            if (!byRepo.has(repo)) {
               byRepo.set(repo, { repo, projectId: project.id });
+            }
+            const ownRepos = projectRepos.get(project.id) ?? [];
+            if (!ownRepos.includes(repo)) {
+              projectRepos.set(project.id, [...ownRepos, repo]);
             }
           } catch {}
         }
@@ -659,9 +709,12 @@ export default async function plugin(bb: BbPluginApi) {
       }
     }
     ignoredExtraRepos = parsed.ignored;
-    const repos = [...byRepo.values()];
-    repoCache = { repos, fetchedAt: Date.now() };
-    return repos;
+    repoCache = {
+      repos: [...byRepo.values()],
+      projectRepos,
+      fetchedAt: Date.now(),
+    };
+    return repoCache;
   }
 
   const db = bb.storage.database();
@@ -680,6 +733,7 @@ export default async function plugin(bb: BbPluginApi) {
        PRIMARY KEY (repo, kind, number)
      )`,
     `ALTER TABLE items ADD COLUMN assignees TEXT NOT NULL DEFAULT '[]'`,
+    `CREATE INDEX items_kind_state_updated_number ON items (kind, state, updated_at, number)`,
   ]);
 
   function parseStringArray(raw: unknown): string[] {
@@ -712,6 +766,7 @@ export default async function plugin(bb: BbPluginApi) {
     query?: string;
     state?: "open" | "closed";
     assignee?: string;
+    limit?: number;
   }): CachedItem[] {
     const clauses: string[] = [];
     const params: unknown[] = [];
@@ -741,8 +796,12 @@ export default async function plugin(bb: BbPluginApi) {
       params.push(like, like, like);
     }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = options.limit === undefined ? "" : "LIMIT ?";
+    if (options.limit !== undefined) params.push(options.limit);
     const rows = db
-      .prepare(`SELECT * FROM items ${where} ORDER BY updated_at DESC`)
+      .prepare(
+        `SELECT * FROM items ${where} ORDER BY updated_at DESC, number DESC ${limit}`,
+      )
       .all(...params) as Record<string, unknown>[];
     return rows.map(rowToItem);
   }
@@ -823,7 +882,10 @@ export default async function plugin(bb: BbPluginApi) {
     let lastFailure = "";
     for (const { repo } of repos) {
       try {
-        const items = await fetchRepoItems(gh, repo);
+        const items = await fetchRepoItems(
+          (args) => gh(args, undefined, "background"),
+          repo,
+        );
         replaceRepoRows(repo, items);
         total += items.length;
       } catch (error) {
@@ -976,7 +1038,7 @@ export default async function plugin(bb: BbPluginApi) {
     const thread = await bb.sdk.threads.spawn({
       projectId,
       environment: { type: "project-default" },
-      title: `${ref}: ${title}`.slice(0, 120),
+      title: sliceUtf16Head(`${ref}: ${title}`, 120),
       prompt,
     });
     await addLink({
@@ -1420,17 +1482,27 @@ export default async function plugin(bb: BbPluginApi) {
       return { ok: true };
     },
 
+    async threadRepos({ threadId }) {
+      const thread = await bb.sdk.threads.get({ threadId });
+      const { projectRepos } = await discoverRepoCache();
+      return { repos: projectRepos.get(thread.projectId) ?? [] };
+    },
+
     async pullForThread({ threadId }) {
       let environmentId: string | null = null;
       try {
         const thread = await bb.sdk.threads.get({ threadId });
         if (thread?.environmentId) {
           environmentId = thread.environmentId;
-          const result = await bb.sdk.environments.pullRequest({
-            environmentId: thread.environmentId,
+          const rows = await bb.sdk.plugins.callRpc({
+            pluginId: "bb--github-pr-status",
+            method: "pullRequests",
+            input: { keys: [thread.environmentId] },
+            outputSchema: environmentPullRequestUrlsSchema,
           });
+          const result = rows[thread.environmentId];
           const url =
-            result.outcome === "available" ? result.pullRequest.url : null;
+            result?.outcome === "available" ? result.pullRequest.url : null;
           const match =
             typeof url === "string"
               ? url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/)
@@ -1511,13 +1583,13 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   function mentionItems(kind: "issue" | "pr", query: string) {
-    return listCachedItems({ kind, query, state: "open" })
-      .slice(0, 8)
-      .map((item) => ({
+    return listCachedItems({ kind, query, state: "open", limit: 8 }).map(
+      (item) => ({
         id: `${item.repo}#${item.number}`,
         title: `#${item.number} ${item.title}`,
         subtitle: item.repo,
-      }));
+      }),
+    );
   }
 
   function parseMentionId(itemId: string): { repo: string; number: number } {
@@ -1611,17 +1683,6 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
-  async function guarded(
-    run: () => Promise<PluginCliResult>,
-  ): Promise<PluginCliResult> {
-    try {
-      return await run();
-    } catch (error) {
-      if (error instanceof PluginCliError) throw error;
-      throw new PluginCliError(errorMessage(error));
-    }
-  }
-
   function cachedItemSummary(item: CachedItem) {
     return {
       repo: item.repo,
@@ -1658,39 +1719,37 @@ export default async function plugin(bb: BbPluginApi) {
           description: "Emit the cached rows as JSON instead of a text table",
         },
       },
-      run(input) {
-        return guarded(async () => {
-          const repo = requireRepoName(input.positionals.repo);
-          const items = listCachedItems({
-            kind,
-            ...(repo === undefined ? {} : { repo }),
-            state: "open",
-          });
-          if (input.options.json) {
-            return {
-              exitCode: 0,
-              stdout: JSON.stringify({
-                ok: true,
-                items: items.map(cachedItemSummary),
-              }),
-            };
-          }
-          if (items.length === 0) {
-            return {
-              exitCode: 0,
-              stdout: "Nothing cached. Run `bb github sync` first.",
-            };
-          }
+      async run(input) {
+        const repo = requireRepoName(input.positionals.repo);
+        const items = listCachedItems({
+          kind,
+          ...(repo === undefined ? {} : { repo }),
+          state: "open",
+        });
+        if (input.options.json) {
           return {
             exitCode: 0,
-            stdout: items
-              .map(
-                (item) =>
-                  `${item.repo}#${item.number}\t[${item.state}]\t${item.title}`,
-              )
-              .join("\n"),
+            stdout: JSON.stringify({
+              ok: true,
+              items: items.map(cachedItemSummary),
+            }),
           };
-        });
+        }
+        if (items.length === 0) {
+          return {
+            exitCode: 0,
+            stdout: "Nothing cached. Run `bb github sync` first.",
+          };
+        }
+        return {
+          exitCode: 0,
+          stdout: items
+            .map(
+              (item) =>
+                `${item.repo}#${item.number}\t[${item.state}]\t${item.title}`,
+            )
+            .join("\n"),
+        };
       },
     });
   }
@@ -1711,45 +1770,43 @@ export default async function plugin(bb: BbPluginApi) {
                 "Emit the repositories as JSON, including extraRepos entries that were ignored",
             },
           },
-          run(input) {
-            return guarded(async () => {
-              const repos = await discoverRepos(true);
-              const warning =
-                ignoredExtraRepos.length > 0
-                  ? {
-                      stderr: `${describeIgnoredExtraRepos(ignoredExtraRepos)}\n`,
-                    }
-                  : {};
-              if (input.options.json) {
-                return {
-                  exitCode: 0,
-                  stdout: JSON.stringify({
-                    ok: true,
-                    repos,
-                    ignoredExtraRepos,
-                  }),
-                  ...warning,
-                };
-              }
-              if (repos.length === 0) {
-                return {
-                  exitCode: 0,
-                  stdout:
-                    "No tracked repos. Attach a project with a GitHub remote or set extraRepos.",
-                  ...warning,
-                };
-              }
+          async run(input) {
+            const repos = await discoverRepos(true);
+            const warning =
+              ignoredExtraRepos.length > 0
+                ? {
+                    stderr: `${describeIgnoredExtraRepos(ignoredExtraRepos)}\n`,
+                  }
+                : {};
+            if (input.options.json) {
               return {
                 exitCode: 0,
-                stdout: repos
-                  .map(
-                    (entry) =>
-                      `${entry.repo}${entry.projectId !== null ? `\t(${entry.projectId})` : ""}`,
-                  )
-                  .join("\n"),
+                stdout: JSON.stringify({
+                  ok: true,
+                  repos,
+                  ignoredExtraRepos,
+                }),
                 ...warning,
               };
-            });
+            }
+            if (repos.length === 0) {
+              return {
+                exitCode: 0,
+                stdout:
+                  "No tracked repos. Attach a project with a GitHub remote or set extraRepos.",
+                ...warning,
+              };
+            }
+            return {
+              exitCode: 0,
+              stdout: repos
+                .map(
+                  (entry) =>
+                    `${entry.repo}${entry.projectId !== null ? `\t(${entry.projectId})` : ""}`,
+                )
+                .join("\n"),
+              ...warning,
+            };
           },
         }),
         issues: listCachedItemsCommand("issue"),
@@ -1762,16 +1819,14 @@ export default async function plugin(bb: BbPluginApi) {
               description: "Emit the refreshed repo and item counts as JSON",
             },
           },
-          run(input) {
-            return guarded(async () => {
-              const { repos, items } = await syncAll(true);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? JSON.stringify({ ok: true, repos, items })
-                  : `Synced ${items} item(s) across ${repos} repo(s).`,
-              };
-            });
+          async run(input) {
+            const { repos, items } = await syncAll(true);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify({ ok: true, repos, items })
+                : `Synced ${items} item(s) across ${repos} repo(s).`,
+            };
           },
         }),
       },

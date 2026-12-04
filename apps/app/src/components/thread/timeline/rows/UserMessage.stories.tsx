@@ -1,5 +1,5 @@
 import type { TimelineConversationAttachments } from "@bb/server-contract";
-import type { ThreadTimelinePluginMessageAction } from "@/components/thread/timeline/types";
+import { StoryConversationMessage } from "@/components/thread/timeline/story-message-actions";
 import type { PromptMentionResource, PromptTextMention } from "@bb/domain";
 import { renderTemplate } from "@bb/templates";
 import type { ReactNode } from "react";
@@ -475,6 +475,7 @@ const singleImageAttachments: TimelineConversationAttachments = {
   imageUrls: [],
   localImagePaths: ["https://placecats.com/300/200"],
   localFilePaths: [],
+  localFileDetails: [],
 };
 
 const mixedAttachments: TimelineConversationAttachments = {
@@ -487,6 +488,7 @@ const mixedAttachments: TimelineConversationAttachments = {
     "https://placecats.com/320/200",
   ],
   localFilePaths: ["docs/refactor-notes.md"],
+  localFileDetails: [],
 };
 
 const mentionedMessageText =
@@ -517,7 +519,6 @@ const mentionedMessageMentions: PromptTextMention[] = [
 
 export function Overview() {
   const promptDraft = useStoryPromptDraft();
-  const handleAddToChat = promptDraft.addQuote;
 
   return (
     <StoryCard>
@@ -526,9 +527,8 @@ export function Overview() {
         hint="a short accepted message keeps its bubble width when edit becomes available"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -540,7 +540,7 @@ export function Overview() {
             attachments={null}
             mentions={[]}
             turnRequest={acceptedMessage}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
             onEdit={handleStoryMessageEdit}
           />
         </TimelineStage>
@@ -557,7 +557,6 @@ export function Overview() {
           <TimelineStage>
             <ConversationMessageContent
               role="user"
-              originKind={null}
               initiator="user"
               senderThreadId={null}
               senderThreadTitle={null}
@@ -578,9 +577,8 @@ export function Overview() {
         hint="production behavior — hover or focus the message to reveal actions"
       >
         <TimelineStage>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -592,15 +590,14 @@ export function Overview() {
             attachments={null}
             mentions={[]}
             turnRequest={acceptedMessage}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
           />
         </TimelineStage>
       </StoryRow>
       <StoryRow label="short">
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -612,7 +609,7 @@ export function Overview() {
             attachments={null}
             mentions={[]}
             turnRequest={acceptedMessage}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
           />
         </TimelineStage>
       </StoryRow>
@@ -621,9 +618,8 @@ export function Overview() {
         hint="thread mentions link; file mentions are display-only pills with full-path hover"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -636,7 +632,7 @@ export function Overview() {
             mentions={mentionedMessageMentions}
             projectId="proj_bb"
             turnRequest={acceptedMessage}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
           />
         </TimelineStage>
       </StoryRow>
@@ -645,9 +641,8 @@ export function Overview() {
         hint="multi-line markdown with code fence + bullets"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -659,7 +654,7 @@ export function Overview() {
             attachments={null}
             mentions={[]}
             turnRequest={acceptedMessage}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
           />
         </TimelineStage>
       </StoryRow>
@@ -668,9 +663,8 @@ export function Overview() {
         hint="turnRequest.kind = steer, status = pending — interruption mid-turn"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -682,7 +676,7 @@ export function Overview() {
             attachments={null}
             mentions={[]}
             turnRequest={pendingSteer}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
           />
         </TimelineStage>
       </StoryRow>
@@ -691,9 +685,8 @@ export function Overview() {
         hint="steer that the runtime has acknowledged and folded into the turn"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -705,15 +698,14 @@ export function Overview() {
             attachments={null}
             mentions={[]}
             turnRequest={acceptedSteer}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
           />
         </TimelineStage>
       </StoryRow>
       <StoryRow label="with image" hint="single localImage attachment">
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -726,7 +718,7 @@ export function Overview() {
             mentions={[]}
             turnRequest={acceptedMessage}
             resolveUserAttachmentImageSrc={resolveImageSrc}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
           />
         </TimelineStage>
       </StoryRow>
@@ -735,9 +727,8 @@ export function Overview() {
         hint="2 local images + 1 web image + 1 local file"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -750,8 +741,7 @@ export function Overview() {
             mentions={[]}
             turnRequest={acceptedMessage}
             resolveUserAttachmentImageSrc={resolveImageSrc}
-            onOpenLocalFileLink={() => false}
-            onAddToChat={handleAddToChat}
+            composerHost={promptDraft.composerHost}
           />
         </TimelineStage>
       </StoryRow>
@@ -768,7 +758,6 @@ export function Overview() {
         <TimelineStage>
           <ConversationMessageContent
             role="user"
-            originKind={null}
             initiator="agent"
             senderThreadId="thr_ux3h8sxg65"
             senderThreadTitle="Render Rich Thread Names"
@@ -786,12 +775,11 @@ export function Overview() {
       </StoryRow>
       <StoryRow
         label="from a side chat"
-        hint='a message handed back from a side chat reads "Replying to side chat"'
+        hint='a message handed back from a side chat reads "Message from side chat"'
       >
         <TimelineStage>
           <ConversationMessageContent
             role="user"
-            originKind={null}
             initiator="agent"
             onTitleAction={() => () => undefined}
             senderThreadId="thr_side_chat"
@@ -815,7 +803,6 @@ export function Overview() {
         <div className="flex w-full max-w-[760px] flex-col gap-3">
           <ConversationMessageContent
             role="user"
-            originKind={null}
             initiator="agent"
             senderThreadId="thr_h4u3fgr6be"
             senderThreadTitle="Full QA post-rebase: prompt timeline app data voice"
@@ -831,7 +818,6 @@ export function Overview() {
           />
           <ConversationMessageContent
             role="user"
-            originKind={null}
             initiator="system"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -854,7 +840,6 @@ export function Overview() {
         <TimelineStage>
           <ConversationMessageContent
             role="user"
-            originKind={null}
             initiator="system"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -877,7 +862,6 @@ export function Overview() {
         <TimelineStage>
           <ConversationMessageContent
             role="user"
-            originKind={null}
             initiator="system"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -900,7 +884,6 @@ export function Overview() {
         <TimelineStage>
           <ConversationMessageContent
             role="user"
-            originKind={null}
             initiator="system"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -920,24 +903,21 @@ export function Overview() {
   );
 }
 
-const overflowStoryActions: ThreadTimelinePluginMessageAction[] = [
+const overflowStoryActions = [
   {
     key: "story/summarize",
-    pluginId: null,
     icon: "Sparkles",
     label: "Summarize",
     onSelect: handleStoryMessageEdit,
   },
   {
     key: "story/translate",
-    pluginId: null,
     icon: "Globe",
     label: "Translate",
     onSelect: handleStoryMessageEdit,
   },
   {
     key: "story/save",
-    pluginId: null,
     icon: "Bookmark",
     label: "Save to notes",
     onSelect: handleStoryMessageEdit,
@@ -956,7 +936,6 @@ export function ActionOverflow() {
         <TimelineStage revealMessageActions>
           <ConversationMessageContent
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -976,9 +955,8 @@ export function ActionOverflow() {
         hint="copy + edit + add-to-chat under a two-letter bubble"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -990,7 +968,7 @@ export function ActionOverflow() {
             attachments={null}
             mentions={[]}
             turnRequest={acceptedMessage}
-            onAddToChat={promptDraft.addQuote}
+            composerHost={promptDraft.composerHost}
             onEdit={handleStoryMessageEdit}
           />
         </TimelineStage>
@@ -1000,9 +978,8 @@ export function ActionOverflow() {
         hint="six actions under a two-letter bubble"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -1014,7 +991,7 @@ export function ActionOverflow() {
             attachments={null}
             mentions={[]}
             turnRequest={acceptedMessage}
-            onAddToChat={promptDraft.addQuote}
+            composerHost={promptDraft.composerHost}
             onEdit={handleStoryMessageEdit}
             pluginActions={overflowStoryActions}
           />
@@ -1025,9 +1002,8 @@ export function ActionOverflow() {
         hint="a wide bubble fits every action inline"
       >
         <TimelineStage revealMessageActions>
-          <ConversationMessageContent
+          <StoryConversationMessage
             role="user"
-            originKind={null}
             initiator="user"
             senderThreadId={null}
             senderThreadTitle={null}
@@ -1039,7 +1015,7 @@ export function ActionOverflow() {
             attachments={null}
             mentions={[]}
             turnRequest={acceptedMessage}
-            onAddToChat={promptDraft.addQuote}
+            composerHost={promptDraft.composerHost}
             onEdit={handleStoryMessageEdit}
             pluginActions={overflowStoryActions}
           />
@@ -1060,7 +1036,6 @@ export function ParentChildSystemMessages() {
               initiator="system"
               senderThreadId={null}
               senderThreadTitle={null}
-              originKind={null}
               senderIsPluginSideChat={false}
               systemMessageKind="unlabeled"
               systemMessageSubject={null}

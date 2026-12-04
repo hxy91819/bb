@@ -68,7 +68,16 @@ Each `agent()` call retries transient provider failures twice with bounded
 backoff before surfacing the error to `parallel()`/`pipeline()` or the script.
 Overload, rate-limit, provider 5xx, and recognized network failures retry;
 authentication, configuration, and schema failures do not. The retry count is
-persisted and visible in workflow history.
+persisted and visible in workflow history. When a worker's turn fails, the
+call first waits up to a minute for the provider retry plugin to decide. If
+provider retry, or core after a bb restart, queues or runs a retry in the
+worker's thread, the call keeps that worker and waits for its result instead
+of starting a replacement. Only a failure nobody else retries starts a new
+worker. When provider retry declines because its retries are used up, the
+reset is beyond its maximum wait, or the account pool has no usable account,
+the call fails without a replacement, since a new worker would hit the same
+limit. Other declines, such as a rate limit with no reset time, fall back to
+the call's own retries.
 
 The CLI equivalents are:
 
@@ -105,6 +114,20 @@ lifecycle, and direct operations remain available. Workers are root threads,
 so no parent notification applies; a hidden thread that does have a parent
 still reports its turns and blockers to it. Workflows does not create a
 temporary Workflow folder.
+
+## Settings
+
+Change limits with `bb plugin config workflows set <key> <value>`; no plugin
+reload is needed.
+
+| Key                    | Default  | Range           |
+| ---------------------- | -------- | --------------- |
+| `maxActiveRuns`        | 4        | 1–32            |
+| `maxConcurrentAgents`  | 8        | 1–64            |
+| `maxAgentCalls`        | 100      | 1–1000          |
+| `totalRunTimeoutMs`    | 86400000 | 60000–604800000 |
+| `retentionDays`        | 7        | 1–3650          |
+| `maxNotificationBytes` | 16384    | 1024–262144     |
 
 `maxActiveRuns` is live plugin-global dispatch policy. Shared parent/child agent
 concurrency and call count, total run timeout, retention, and UTF-8

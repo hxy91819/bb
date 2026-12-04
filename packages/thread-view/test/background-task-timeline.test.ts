@@ -37,7 +37,9 @@ function buildTimeline(
     options: {
       completedTurnDisplay: "collapse",
       includeNestedRows: options.includeNestedRows ?? true,
+      omitSettledDelegationChildRows: false,
       includeDiagnosticOperations: false,
+      summarizeShellCommands: true,
       isLatestPage: true,
       threadStatus: "idle",
       threadName: "",
@@ -80,6 +82,7 @@ function taskItem(args: {
     status: args.status,
     taskStatus: args.taskStatus,
     skipTranscript: args.skipTranscript ?? false,
+    foreground: false,
     workflowName: args.workflowName ?? "fixture-mini",
     ...(args.workflow ? { workflow: args.workflow } : {}),
     ...(args.summary ? { summary: args.summary } : {}),
@@ -104,6 +107,7 @@ function bashTaskItem(args: {
     status: args.status,
     taskStatus: args.taskStatus,
     skipTranscript: false,
+    foreground: false,
     ...(args.summary ? { summary: args.summary } : {}),
     ...(args.parentToolCallId
       ? { parentToolCallId: args.parentToolCallId }
@@ -118,6 +122,7 @@ function agentTaskItem(args: {
   familyId?: string;
   description?: string;
   parentToolCallId?: string;
+  foreground?: boolean;
 }): ThreadEventBackgroundTaskItem {
   return {
     type: "backgroundTask",
@@ -128,6 +133,7 @@ function agentTaskItem(args: {
     status: args.status,
     taskStatus: args.taskStatus,
     skipTranscript: false,
+    foreground: args.foreground ?? false,
     ...(args.parentToolCallId
       ? { parentToolCallId: args.parentToolCallId }
       : {}),
@@ -394,7 +400,7 @@ describe("background task timeline projection", () => {
       (row) => row.kind === "turn" && row.turnId === "turn-1",
     );
     expect(spawningTurnRow).toMatchObject({
-      sourceSeqStart: 1,
+      sourceSeqStart: 2,
       sourceSeqEnd: 3,
     });
 
@@ -736,6 +742,52 @@ describe("background task timeline projection", () => {
       "task:cmd-late",
       "task:cmd-early",
     ]);
+  });
+
+  it("lists a foreground agent only once it moves to the background", () => {
+    const started = withMeta(
+      {
+        type: "item/started",
+        threadId: "thread-1",
+        providerThreadId: "provider-1",
+        scope: turnScope("turn-1"),
+        item: agentTaskItem({
+          status: "pending",
+          taskStatus: "running",
+          foreground: true,
+        }),
+      },
+      2,
+    );
+    const whileForeground = buildTimeline([turnStarted("turn-1", 1), started], {
+      includeNestedRows: false,
+    });
+    expect(whileForeground.activeBackgroundCommands).toEqual([]);
+
+    const afterBackgrounding = buildTimeline(
+      [
+        turnStarted("turn-1", 1),
+        started,
+        withMeta(
+          {
+            type: "item/backgroundTask/progress",
+            threadId: "thread-1",
+            providerThreadId: "provider-1",
+            scope: threadScope(),
+            item: agentTaskItem({
+              status: "pending",
+              taskStatus: "running",
+              foreground: false,
+            }),
+          },
+          3,
+        ),
+      ],
+      { includeNestedRows: false },
+    );
+    expect(
+      afterBackgrounding.activeBackgroundCommands.map((row) => row.itemId),
+    ).toEqual(["task:agent-1"]);
   });
 
   it("projects the spawning delegation model onto an active background agent", () => {
@@ -1122,6 +1174,79 @@ describe("background task timeline projection", () => {
     expect(timeline.activeBackgroundCommands.map((row) => row.itemId)).toEqual([
       "task:nested-wait",
     ]);
+  });
+
+  it("keeps a command running while its background task runs past the turn, then settles it with the task", () => {
+    const commandStarted = withMeta(
+      {
+        type: "item/started",
+        threadId: "thread-1",
+        providerThreadId: "provider-1",
+        scope: turnScope("turn-1"),
+        item: {
+          type: "commandExecution",
+          id: "exec-dev-server",
+          command: "npm run dev",
+          cwd: "/tmp",
+          status: "pending",
+          approvalStatus: null,
+        },
+      },
+      2,
+    );
+    const taskStarted = withMeta(
+      {
+        type: "item/started",
+        threadId: "thread-1",
+        providerThreadId: "provider-1",
+        scope: turnScope("turn-1"),
+        item: bashTaskItem({
+          status: "pending",
+          taskStatus: "running",
+          id: "background-exec-dev-server",
+          description: "npm run dev",
+          parentToolCallId: "exec-dev-server",
+        }),
+      },
+      3,
+    );
+    const commandStatus = (events: ThreadEventWithMeta[]) =>
+      buildTimelineRows(events)
+        .flatMap((row) => (row.kind === "turn" ? (row.children ?? []) : [row]))
+        .find((row) => row.kind === "work" && row.workKind === "command");
+
+    expect(
+      commandStatus([
+        turnStarted("turn-1", 1),
+        commandStarted,
+        taskStarted,
+        turnCompleted("turn-1", 4),
+      ]),
+    ).toMatchObject({ status: "pending" });
+    expect(
+      commandStatus([
+        turnStarted("turn-1", 1),
+        commandStarted,
+        taskStarted,
+        turnCompleted("turn-1", 4),
+        withMeta(
+          {
+            type: "item/backgroundTask/completed",
+            threadId: "thread-1",
+            providerThreadId: "provider-1",
+            scope: threadScope(),
+            item: bashTaskItem({
+              status: "interrupted",
+              taskStatus: "stopped",
+              id: "background-exec-dev-server",
+              description: "npm run dev",
+              parentToolCallId: "exec-dev-server",
+            }),
+          },
+          5,
+        ),
+      ]),
+    ).toMatchObject({ status: "interrupted" });
   });
 
   it("hides skip_transcript tasks from the timeline", () => {

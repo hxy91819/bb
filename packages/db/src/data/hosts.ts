@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNull, ne } from "drizzle-orm";
+import { prepareCachedQuery } from "../connection.js";
+import { and, desc, eq, inArray, isNull, ne, placeholder } from "drizzle-orm";
 import {
   resolveEnvironmentHostLifecycle,
   type HostChangeKind,
@@ -6,7 +7,11 @@ import {
   type JsonValue,
   type PermissionMode,
 } from "@bb/domain";
-import type { DbConnection, DbTransaction } from "../connection.js";
+import type {
+  DbConnection,
+  DbTransaction,
+  DbQueryConnection,
+} from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
 import { environments, hosts } from "../schema.js";
 import { createHostId } from "../ids.js";
@@ -45,9 +50,9 @@ export interface UpdateHostInput {
   resource?: JsonValue | null;
   removeRetryAt?: number | null;
   statusMessage?: string | null;
-  suspendRetryAt?: number | null;
   suspendedAt?: number | null;
   teardownAttempt?: number;
+  teardownBlockedByEnvironmentId?: string | null;
   teardownStatus?: "running" | "failed" | "removed" | null;
 }
 
@@ -141,9 +146,9 @@ export function upsertHost(
         phase: "active",
         suspendedAt: null,
         statusMessage: null,
-        suspendRetryAt: null,
         removeRetryAt: null,
         teardownAttempt: 0,
+        teardownBlockedByEnvironmentId: null,
         teardownStatus: null,
         destroyedAt: input.destroyedAt ?? null,
         lastSeenAt: null,
@@ -169,18 +174,26 @@ export function markHostSeen(
     .run();
 }
 
+const prepareGetHost = (db: DbQueryConnection) =>
+  db
+    .select()
+    .from(hosts)
+    .where(eq(hosts.id, placeholder("id")))
+    .prepare();
+
 export function getHost(db: HostWriteConnection, id: string) {
-  return db.select().from(hosts).where(eq(hosts.id, id)).get() ?? null;
+  return prepareCachedQuery(db, prepareGetHost).get({ id }) ?? null;
 }
 
+const prepareGetNonDestroyedHost = (db: DbQueryConnection) =>
+  db
+    .select()
+    .from(hosts)
+    .where(and(eq(hosts.id, placeholder("id")), isNull(hosts.destroyedAt)))
+    .prepare();
+
 export function getNonDestroyedHost(db: DbConnection, id: string) {
-  return (
-    db
-      .select()
-      .from(hosts)
-      .where(and(eq(hosts.id, id), isNull(hosts.destroyedAt)))
-      .get() ?? null
-  );
+  return prepareCachedQuery(db, prepareGetNonDestroyedHost).get({ id }) ?? null;
 }
 
 export function getNonDestroyedHostByLaunchKey(
@@ -288,11 +301,14 @@ export function updateHost(
       ...(input.statusMessage !== undefined
         ? { statusMessage: input.statusMessage }
         : {}),
-      ...(input.suspendRetryAt !== undefined
-        ? { suspendRetryAt: input.suspendRetryAt }
-        : {}),
       ...(input.teardownAttempt !== undefined
         ? { teardownAttempt: input.teardownAttempt }
+        : {}),
+      ...(input.teardownBlockedByEnvironmentId !== undefined
+        ? {
+            teardownBlockedByEnvironmentId:
+              input.teardownBlockedByEnvironmentId,
+          }
         : {}),
       ...(input.teardownStatus !== undefined
         ? { teardownStatus: input.teardownStatus }
@@ -305,4 +321,34 @@ export function updateHost(
   const updated = getHost(db, hostId);
   notifyHostMutation(db, notifier, existing, updated);
   return updated;
+}
+
+export function setHostColumns(
+  db: DbQueryConnection,
+  hostId: string,
+  change: Partial<HostRow>,
+): void {
+  db.update(hosts).set(change).where(eq(hosts.id, hostId)).run();
+}
+
+export function getLatestHostAttemptForLaunchKey(
+  db: DbQueryConnection,
+  launchKey: string,
+): number | null {
+  return (
+    db
+      .select({ attempt: hosts.attempt })
+      .from(hosts)
+      .where(eq(hosts.launchKey, launchKey))
+      .orderBy(desc(hosts.attempt))
+      .limit(1)
+      .get()?.attempt ?? null
+  );
+}
+
+export function insertHost(
+  db: DbQueryConnection,
+  values: typeof hosts.$inferInsert,
+): void {
+  db.insert(hosts).values(values).run();
 }

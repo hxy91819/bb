@@ -10,6 +10,8 @@ import type {
 } from "@bb/domain";
 import {
   THREAD_CONTEXT_CLEAR_OPERATION,
+  THREAD_CONTEXT_CLEARED_DETAIL,
+  WORKSPACE_FOLDERS_MISSING_OPERATION,
   isApprovalInteractionLifecycle,
   isPluginInteractionLifecycle,
   isUserQuestionInteractionLifecycle,
@@ -203,6 +205,9 @@ function threadOperationTitle(
       ) {
         return "Context cleared";
       }
+      if (meta.rawOperation === WORKSPACE_FOLDERS_MISSING_OPERATION) {
+        return "Folders missing on this machine";
+      }
       return `${capitalize(meta.rawOperation.replace(/_/g, " "))} ${
         meta.rawStatus
       }`;
@@ -308,6 +313,7 @@ function buildPermissionGrantLifecycleMessage(
     kind: "permission-grant-lifecycle",
     id: messageId(decoded.threadId, "approval", interaction.id),
     threadId: decoded.threadId,
+    sourceEvent: { seq: meta.seq, part: 0 },
     sourceSeqStart: meta.seq,
     sourceSeqEnd: meta.seq,
     createdAt: meta.createdAt,
@@ -368,6 +374,7 @@ function buildUserQuestionLifecycleMessage(
     kind: "user-question-lifecycle",
     id: messageId(decoded.threadId, "question", interaction.id),
     threadId: decoded.threadId,
+    sourceEvent: { seq: meta.seq, part: 0 },
     sourceSeqStart: meta.seq,
     sourceSeqEnd: meta.seq,
     createdAt: meta.createdAt,
@@ -443,6 +450,7 @@ function buildPluginFormLifecycleMessage(
     kind: "plugin-form-lifecycle",
     id: messageId(decoded.threadId, "form", interaction.id),
     threadId: decoded.threadId,
+    sourceEvent: { seq: meta.seq, part: 0 },
     sourceSeqStart: meta.seq,
     sourceSeqEnd: meta.seq,
     createdAt: meta.createdAt,
@@ -497,6 +505,7 @@ function op(
     kind: "operation",
     id: messageId(decoded.threadId, "op", `${idKey}:${meta.seq}`),
     threadId: decoded.threadId,
+    sourceEvent: { seq: meta.seq, part: 0 },
     sourceSeqStart: meta.seq,
     sourceSeqEnd: meta.seq,
     createdAt: meta.createdAt,
@@ -518,6 +527,7 @@ function isTerminalOperationStatus(
 type ViewOperationFields = Omit<
   EventProjectionOperationMessage,
   | "kind"
+  | "sourceEvent"
   | "id"
   | "threadId"
   | "sourceSeqStart"
@@ -613,6 +623,9 @@ export function parseOperationMessage(
       title,
       detail: detail.length > 0 ? detail : undefined,
       status: "completed",
+      ...(decoded.mcpSignIn !== undefined
+        ? { mcpSignIn: { server: decoded.mcpSignIn.server } }
+        : {}),
     });
   }
 
@@ -673,7 +686,11 @@ export function parseOperationMessage(
       typeof decoded.metadata?.branch === "string"
         ? decoded.metadata.branch
         : undefined;
-    const messageDetail = decoded.message.trim();
+    const messageDetail =
+      decoded.operation === THREAD_CONTEXT_CLEAR_OPERATION &&
+      decoded.status === "completed"
+        ? THREAD_CONTEXT_CLEARED_DETAIL
+        : decoded.message.trim();
     const detailParts = [
       messageDetail.length > 0 && messageDetail !== title
         ? messageDetail

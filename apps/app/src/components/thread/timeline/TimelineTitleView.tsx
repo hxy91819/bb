@@ -1,5 +1,11 @@
-import { Fragment, useRef, useState } from "react";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import {
+  Fragment,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import {
   assertNever,
   durationToCompactString,
@@ -13,7 +19,7 @@ import {
 } from "@bb/thread-view";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { Icon } from "@bb/shared-ui/icon";
-import { DiffStatsTally } from "@/components/ui/diff-stats-tally.js";
+import { DiffStatsTally } from "@bb/shared-ui/diff-stats-tally";
 import { RouteAnchor } from "@/components/ui/app-route-anchor.js";
 import { LiveDurationText } from "./LiveDurationText.js";
 import {
@@ -25,6 +31,7 @@ import {
   ConversationMessageOverflowToggle,
   useIsOverflowing,
 } from "./conversation-message-overflow.js";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
 export type TimelineTitleActionResolver = (
   action: TimelineTitleAction,
@@ -42,6 +49,8 @@ function emToneClass(tone: TimelineTitleTone): string {
       return "font-medium text-foreground opacity-70";
     case "summary":
       return "text-subtle-foreground";
+    case "warning":
+      return "font-medium text-foreground";
     default:
       return assertNever(tone);
   }
@@ -69,6 +78,8 @@ function plainToneClass(tone: TimelineTitleTone): string {
       return "text-muted-foreground";
     case "summary":
       return "text-subtle-foreground";
+    case "warning":
+      return "text-foreground";
     default:
       return assertNever(tone);
   }
@@ -152,7 +163,7 @@ function renderSegment(
           event.stopPropagation();
         }}
         onKeyDown={(event: KeyboardEvent<HTMLAnchorElement>) => {
-          if (event.key === "Enter" || event.key === " ") {
+          if (isNonImeKey(event, "Enter") || event.key === " ") {
             event.stopPropagation();
           }
         }}
@@ -178,7 +189,7 @@ function renderSegment(
           onClick();
         }}
         onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
-          if (event.key === "Enter" || event.key === " ") {
+          if (isNonImeKey(event, "Enter") || event.key === " ") {
             event.preventDefault();
             event.stopPropagation();
             onClick();
@@ -339,7 +350,7 @@ export function TimelineTitleView({
     >
       {title.segments.map((segment, index) => {
         const linkHref = segment.link
-          ? threadRoutePath(segment.link.threadId, undefined)
+          ? threadRoutePath(segment.link.threadId, undefined, null)
           : null;
         return (
           <Fragment key={`segment-${index}`}>
@@ -368,6 +379,7 @@ export function ExpandableTimelineTitle(props: TimelineTitleViewProps) {
   const ref = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
   const overflowing = useIsOverflowing({
+    axis: "vertical",
     elementRef: ref,
     enabled: !expanded,
     measurementKey: props.title.plain,

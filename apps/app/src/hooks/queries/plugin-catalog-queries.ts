@@ -1,10 +1,10 @@
+import type { PluginMarketplaceCategory } from "@bb/domain";
 import type {
-  InstalledPlugin,
   PluginApplyUpdateResult as SdkPluginApplyUpdateResult,
   PluginCatalogAuthor,
   PluginCatalogCollection,
   PluginCatalogCollectionMembership,
-  PluginCatalogResolvedSource,
+  PluginCatalogListing,
   PluginCatalogSearchResult as SdkPluginCatalogSearchResult,
   PluginMarketplace,
   PluginMarketplaceRefreshResult,
@@ -80,24 +80,6 @@ export function usePluginSource(
   });
 }
 
-export async function installPlugin(
-  fetchImpl: FetchLike,
-  source: string,
-): Promise<InstalledPlugin> {
-  return createPluginsClient(fetchImpl).install({ source });
-}
-
-export async function installCatalogPlugin(
-  fetchImpl: FetchLike,
-  args: {
-    entryId: string;
-    marketplace?: string;
-    confirmedSource?: PluginCatalogResolvedSource;
-  },
-): Promise<InstalledPlugin> {
-  return createPluginsClient(fetchImpl).catalog.install(args);
-}
-
 export function useCatalogInstallPlan(
   args: { entryId: string; marketplace?: string } | null,
 ) {
@@ -120,9 +102,12 @@ async function listPluginMarketplaces(
 
 export async function addPluginMarketplace(
   fetchImpl: FetchLike,
-  source: string,
+  args: { source: string; subdirectory: string | null },
 ): Promise<PluginMarketplace> {
-  return createPluginsClient(fetchImpl).marketplaces.add({ source });
+  return createPluginsClient(fetchImpl).marketplaces.add({
+    source: args.source,
+    ...(args.subdirectory === null ? {} : { subdirectory: args.subdirectory }),
+  });
 }
 
 export async function removePluginMarketplace(
@@ -130,6 +115,13 @@ export async function removePluginMarketplace(
   name: string,
 ): Promise<{ convertedPluginIds: string[] }> {
   return createPluginsClient(fetchImpl).marketplaces.remove({ name });
+}
+
+export async function setPluginMarketplaceEnabled(
+  fetchImpl: FetchLike,
+  args: { name: string; enabled: boolean },
+): Promise<PluginMarketplace> {
+  return createPluginsClient(fetchImpl).marketplaces.setEnabled(args);
 }
 
 export async function refreshPluginMarketplaces(
@@ -256,12 +248,22 @@ export interface PluginCatalogSearchEntry {
   publisherKey: string;
   publisherLabel: string;
   official: boolean;
+  listings: PluginCatalogListing[];
   author: PluginCatalogAuthor | null;
   installed: boolean;
+  installedByDefault: boolean;
   conflictingInstallSource: string | null;
   installs: number | null;
   compatible: boolean;
   incompatibleReason: string | null;
+}
+
+export function catalogEntryListings(
+  entry: Pick<PluginCatalogSearchEntry, "entryId" | "marketplace" | "listings">,
+): Pick<PluginCatalogListing, "marketplace" | "entryId">[] {
+  return entry.listings.length === 0
+    ? [{ marketplace: entry.marketplace, entryId: entry.entryId }]
+    : entry.listings;
 }
 
 function toPluginCatalogSearchEntry(
@@ -290,8 +292,10 @@ function toPluginCatalogSearchEntry(
     publisherKey: data.publisherKey,
     publisherLabel: data.publisherLabel,
     official: data.official,
+    listings: data.listings,
     author: data.author,
     installed: data.installed,
+    installedByDefault: data.installedByDefault,
     conflictingInstallSource: data.conflictingInstallSource,
     installs: data.installs,
     compatible: data.compatible,
@@ -302,13 +306,14 @@ function toPluginCatalogSearchEntry(
 export interface PluginCatalogSearchData {
   entries: PluginCatalogSearchEntry[];
   collections: PluginCatalogCollection[];
+  categories: PluginMarketplaceCategory[];
 }
 
 export async function searchPluginCatalog(
   fetchImpl: FetchLike,
   query: string,
 ): Promise<PluginCatalogSearchData> {
-  const { results, collections } = await createPluginsClient(
+  const { results, collections, categories } = await createPluginsClient(
     fetchImpl,
   ).catalog.search({
     query,
@@ -316,20 +321,27 @@ export async function searchPluginCatalog(
   return {
     entries: results.map(toPluginCatalogSearchEntry),
     collections,
+    categories,
   };
 }
 
 const PLUGIN_CATALOG_STALE_TIME_MS = 30 * 60_000;
+
+export function pluginCatalogSearchQueryOptions(query: string) {
+  return {
+    queryKey: pluginCatalogSearchQueryKey(query),
+    queryFn: () => searchPluginCatalog(fetch, query),
+    staleTime: PLUGIN_CATALOG_STALE_TIME_MS,
+  };
+}
 
 export function usePluginCatalogSearch(
   query: string,
   options: { enabled: boolean },
 ) {
   return useQuery({
-    queryKey: pluginCatalogSearchQueryKey(query),
-    queryFn: () => searchPluginCatalog(fetch, query),
+    ...pluginCatalogSearchQueryOptions(query),
     enabled: options.enabled,
     refetchOnWindowFocus: false,
-    staleTime: PLUGIN_CATALOG_STALE_TIME_MS,
   });
 }

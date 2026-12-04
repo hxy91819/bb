@@ -173,6 +173,7 @@ function workspaceConfigForCwd(args: {
   cwd: string;
 }): ReturnType<typeof buildCodexConfig> {
   return buildCodexConfig({
+    supportsAgentsEnabled: true,
     threadId: "bb-thread-1",
     additionalWorkspaceWriteRoots: [],
     gitWritableRoots: gitWritableRootsForWorkspace(args.cwd),
@@ -528,6 +529,7 @@ describe("codex permission settings", () => {
 
 function configFor(options: CodexSessionOptions) {
   return buildCodexConfig({
+    supportsAgentsEnabled: true,
     threadId: "bb-thread-1",
     additionalWorkspaceWriteRoots: [],
     gitWritableRoots: [],
@@ -539,8 +541,7 @@ describe("buildCodexConfig", () => {
   it("disables provider user-input requests without overriding web search", () => {
     const config = configFor(FULL_OPTIONS);
 
-    expect(config).toMatchObject({
-    });
+    expect(config).toMatchObject({});
     expect(JSON.stringify(config)).not.toContain("tools.web_search");
   });
 
@@ -552,33 +553,70 @@ describe("buildCodexConfig", () => {
   });
 
   it("disables Codex native subagents", () => {
-    expect(
-      configFor({ ...FULL_OPTIONS, providerSubagentsEnabled: false }),
-    ).toMatchObject({
-      "features.multi_agent": false,
-      "features.multi_agent_v2.max_concurrent_threads_per_session": 1,
-    });
-  });
-
-  it("injects contributed environment into session params and drops invalid keys", () => {
     const config = configFor({
       ...FULL_OPTIONS,
-      envVars: {
-        "BAD.KEY": "ignored",
-        PLUGIN_API_URL: "http://127.0.0.1:3334/plugins/example/auth",
-        TEST_VAR: "123",
-      },
+      providerSubagentsEnabled: false,
     });
 
     expect(config).toMatchObject({
-      "shell_environment_policy.set.BB_THREAD_ID": "bb-thread-1",
-      "shell_environment_policy.set.PLUGIN_API_URL":
-        "http://127.0.0.1:3334/plugins/example/auth",
-      "shell_environment_policy.set.TEST_VAR": "123",
+      "agents.enabled": false,
+      "features.multi_agent_v2": false,
     });
-    expect(config).not.toMatchObject({
-      "shell_environment_policy.set.BAD.KEY": "ignored",
+    expect(config).not.toHaveProperty("features.multi_agent");
+    expect(config).not.toHaveProperty(
+      "features.multi_agent_v2.max_concurrent_threads_per_session",
+    );
+  });
+
+  it.each([true, undefined])(
+    "preserves native subagent configuration when enabled is %s",
+    (providerSubagentsEnabled) => {
+      const config = configFor({ ...FULL_OPTIONS, providerSubagentsEnabled });
+
+      expect(config).not.toHaveProperty("agents.enabled");
+      expect(config).not.toHaveProperty("features.multi_agent_v2");
+    },
+  );
+
+  it("forces only bb's context variables past Codex's shell_environment_policy", () => {
+    const config = configFor({
+      ...FULL_OPTIONS,
+      envVars: {
+        BB_THREAD_ID: "bb-thread-1",
+        BB_PROJECT_ID: "proj_1",
+        BB_ENVIRONMENT_ID: "env_1",
+        BB_THREAD_STORAGE: "/data/thread-storage/bb-thread-1",
+        BB_CLI: "/data/bin/bb",
+        BB_SERVER_URL: "http://127.0.0.1:3334",
+        BB_HOST_DAEMON_PORT: "3335",
+        QA_PROJECT_VAR: "project-value",
+        CODEX_OPENAI_BASE_URL: "http://127.0.0.1:3334/pool/v1",
+        CODEX_POOL_AUTH_TOKEN: "pool-hub-token",
+        BB_ACCOUNT_POOL_PARENT_TOKEN: "pool-hub-token",
+        GH_TOKEN: "gh-token",
+        PLUGIN_API_URL: "http://127.0.0.1:3334/plugins/example/auth",
+      },
     });
+
+    expect(
+      Object.entries(config ?? {}).filter(([key]) =>
+        key.startsWith("shell_environment_policy."),
+      ),
+    ).toEqual([
+      ["shell_environment_policy.set.BB_PROJECT_ID", "proj_1"],
+      ["shell_environment_policy.set.BB_ENVIRONMENT_ID", "env_1"],
+      [
+        "shell_environment_policy.set.BB_THREAD_STORAGE",
+        "/data/thread-storage/bb-thread-1",
+      ],
+      ["shell_environment_policy.set.BB_CLI", "/data/bin/bb"],
+      ["shell_environment_policy.set.BB_SERVER_URL", "http://127.0.0.1:3334"],
+      ["shell_environment_policy.set.BB_HOST_DAEMON_PORT", "3335"],
+      ["shell_environment_policy.set.BB_THREAD_ID", "bb-thread-1"],
+    ]);
+    expect(JSON.stringify(config)).not.toContain("pool-hub-token");
+    expect(JSON.stringify(config)).not.toContain("gh-token");
+    expect(JSON.stringify(config)).not.toContain("project-value");
   });
 
   it("maps the reasoning level onto model_reasoning_effort", () => {
@@ -596,14 +634,15 @@ describe("buildCodexConfig", () => {
     expect(() =>
       configFor({ ...FULL_OPTIONS, reasoningLevel: "ultracode" }),
     ).toThrow("Codex does not support the ultracode reasoning level.");
-    expect(() =>
+    expect(
       configFor({ ...FULL_OPTIONS, reasoningLevel: "none" }),
-    ).toThrow("Codex does not support the none reasoning level.");
+    ).toMatchObject({ model_reasoning_effort: "none" });
   });
 
   it("omits the writable-roots key for a full-access session", () => {
     expectWorkspaceWriteWritableRootsConfigAbsent(
       buildCodexConfig({
+        supportsAgentsEnabled: true,
         threadId: "bb-thread-1",
         additionalWorkspaceWriteRoots: ["/repo/.git/objects"],
         gitWritableRoots: [],
@@ -683,12 +722,72 @@ describe("toCodexDynamicTools", () => {
 });
 
 describe("toCodexUserInput", () => {
+  it.each(["/", "$"] as const)(
+    "delivers selected %s skills by path without interpreting unselected commands",
+    (trigger) => {
+      const input: PromptInput[] = [
+        {
+          type: "text",
+          text: `${trigger}teach /plan`,
+          mentions: [
+            {
+              start: 0,
+              end: 6,
+              resource: {
+                kind: "command",
+                trigger,
+                name: "teach",
+                source: "skill",
+                origin: "project",
+                label: "teach",
+                argumentHint: null,
+              },
+            },
+          ],
+        },
+      ];
+      expect(
+        toCodexUserInput(input, [
+          { name: "teach", path: "/workspace/.agents/skills/teach/SKILL.md" },
+        ]),
+      ).toEqual([
+        { type: "text", text: `${trigger}teach /plan`, text_elements: [] },
+        {
+          type: "skill",
+          name: "teach",
+          path: "/workspace/.agents/skills/teach/SKILL.md",
+        },
+      ]);
+      expect(
+        toCodexUserInput(input, [
+          {
+            name: "lesson-planner",
+            path: "/workspace/.agents/skills/teach/SKILL.md",
+          },
+        ]),
+      ).toContainEqual({
+        type: "skill",
+        name: "lesson-planner",
+        path: "/workspace/.agents/skills/teach/SKILL.md",
+      });
+      expect(toCodexUserInput(input, [])).toEqual([
+        { type: "text", text: `${trigger}teach /plan`, text_elements: [] },
+      ]);
+      expect(
+        toCodexUserInput([
+          { type: "text", text: "/teach /plan", mentions: [] },
+        ]),
+      ).toEqual([{ type: "text", text: "/teach /plan", text_elements: [] }]);
+    },
+  );
+
   it("maps every prompt input variant, rendering local files as text", () => {
     const input: PromptInput[] = [
       { type: "text", text: "hello", mentions: [] },
       { type: "image", url: "https://example.com/a.png" },
       { type: "localImage", path: "/tmp/shot.png" },
       { type: "localFile", path: "/tmp/notes.md" },
+      { type: "localFile", path: "/tmp/paste.txt", name: "Pasted text 2.txt" },
     ];
 
     expect(toCodexUserInput(input)).toEqual([
@@ -698,6 +797,11 @@ describe("toCodexUserInput", () => {
       {
         type: "text",
         text: "[Attached file: /tmp/notes.md]",
+        text_elements: [],
+      },
+      {
+        type: "text",
+        text: '[Attached file "Pasted text 2.txt": /tmp/paste.txt]',
         text_elements: [],
       },
     ]);

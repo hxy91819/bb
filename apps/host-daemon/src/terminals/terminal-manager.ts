@@ -1,3 +1,9 @@
+import {
+  prepareHostPtyCommand,
+  hostToolchain,
+  killProcessGroup,
+  sanitizeInheritedChildProcessEnv,
+} from "@bb/process-utils";
 import { operationEnvironment } from "../operation-environment.js";
 import { accessSync, chmodSync, constants, existsSync } from "node:fs";
 import { access, stat } from "node:fs/promises";
@@ -8,10 +14,6 @@ import { spawn as spawnPty } from "node-pty";
 import type { TerminalSessionCloseReason } from "@bb/domain";
 import type { HostDaemonDaemonWsMessage } from "@bb/host-daemon-contract";
 import { HOST_DAEMON_TERMINAL_EXIT_RETENTION_MS } from "@bb/host-daemon-contract/protocol";
-import {
-  killProcessGroup,
-  sanitizeInheritedChildProcessEnv,
-} from "@bb/process-utils";
 import { displayWidth, truncateToWidth } from "@bb/text-utils";
 import type { HostDaemonServerTerminalMessage } from "../server-connection-support.js";
 import type { HostDaemonLogger } from "../logger.js";
@@ -29,6 +31,9 @@ const DEFAULT_SCROLLBACK_MAX_BYTES = 4 * 1024 * 1024;
 const DEFAULT_SCROLLBACK_MAX_CHUNKS = 10_000;
 const MAX_OUTPUT_CHUNK_BYTES = 64 * 1024;
 const DEFAULT_OUTPUT_BATCH_DELAY_MS = 4;
+const OUTPUT_STREAM_PAUSE_BYTES = 1024 * 1024;
+const OUTPUT_STREAM_RESUME_BYTES = 512 * 1024;
+const PAUSED_PROCESS_EXIT_POLL_MS = 50;
 const DEFAULT_TERMINAL_CLOSE_GRACE_PERIOD_MS = 2_000;
 const DEFAULT_MAX_EXITED_TERMINALS = 32;
 const DEFAULT_MAX_EXITED_SCROLLBACK_BYTES = 16 * 1024 * 1024;
@@ -56,10 +61,13 @@ export interface TerminalPtyExit {
 
 export interface TerminalPtyProcess {
   dispose(): void;
+  hasExited(): boolean;
   kill(signal?: NodeJS.Signals): void;
   onData(listener: (data: string) => void): TerminalPtyDisposable;
   onExit(listener: (event: TerminalPtyExit) => void): TerminalPtyDisposable;
+  pause(): void;
   resize(cols: number, rows: number): void;
+  resume(): void;
   write(data: Buffer | string): void;
 }
 
@@ -115,16 +123,30 @@ interface ExitedTerminalSession {
   terminalId: string;
 }
 
+interface UnacknowledgedOutputChunk {
+  byteLength: number;
+  seq: number;
+}
+
+interface TerminalOutputStream {
+  acknowledgedNextSeq: number;
+  pausedExitPoll: ReturnType<typeof setInterval> | null;
+  unacknowledgedBytes: number;
+  unacknowledgedChunks: UnacknowledgedOutputChunk[];
+}
+
 interface TerminalSession {
   closeReason: TerminalSessionCloseReason | null;
   closeTimeout: ReturnType<typeof setTimeout> | null;
   cols: number;
   disposables: TerminalPtyDisposable[];
   environmentId: string | null;
+  lastOutputFlushAt: number;
   nextSeq: number;
   outputBuffers: Buffer[];
   outputBytes: number;
-  outputFlushTimeout: ReturnType<typeof setTimeout> | null;
+  outputStream: TerminalOutputStream | null;
+  outputFlushCancel: (() => void) | null;
   pendingPrimaryDeviceAttributesQuery: PendingPrimaryDeviceAttributesQuery;
   pty: TerminalPtyProcess;
   rows: number;
@@ -207,6 +229,15 @@ interface TerminalOperationCompletion {
   resolve: () => void;
 }
 
+function processIsRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+
 function disposeNodePty(pty: ReturnType<typeof spawnPty>): void {
   const destroy = "destroy" in pty ? pty.destroy : undefined;
   if (typeof destroy !== "function") {
@@ -218,13 +249,18 @@ function disposeNodePty(pty: ReturnType<typeof spawnPty>): void {
 const nodePtyAdapter: TerminalPtyAdapter = {
   spawn(args) {
     ensureNodePtySpawnHelperExecutable(args.logger);
-    const pty = spawnPty(args.file, args.args, {
-      cols: args.cols,
+    const launch = prepareHostPtyCommand(args.file, args.args, {
       cwd: args.cwd,
       env: args.env,
+    });
+    const pty = spawnPty(launch.command, launch.args, {
+      cols: args.cols,
+      cwd: args.cwd,
+      env: launch.env,
       name: "xterm-256color",
       rows: args.rows,
     });
+    pty.onExit(({ exitCode }) => hostToolchain.invalidateFailure(exitCode));
     return {
       dispose: () => disposeNodePty(pty),
       kill: (signal) => {
@@ -237,6 +273,7 @@ const nodePtyAdapter: TerminalPtyAdapter = {
           signal: signal ?? "SIGHUP",
         });
       },
+      hasExited: () => !processIsRunning(pty.pid),
       onData: (listener) => pty.onData(listener),
       onExit: (listener) =>
         pty.onExit((event) =>
@@ -244,7 +281,9 @@ const nodePtyAdapter: TerminalPtyAdapter = {
             exitCode: event.exitCode,
           }),
         ),
+      pause: () => pty.pause(),
       resize: (cols, rows) => pty.resize(cols, rows),
+      resume: () => pty.resume(),
       write: (data) => pty.write(data),
     };
   },
@@ -489,8 +528,15 @@ export class TerminalManager {
   }
 
   dispose(): void {
+    this.releaseOutputStreams();
     for (const terminalId of [...this.exitedSessions.keys()]) {
       this.forgetExitedSession(terminalId);
+    }
+  }
+
+  releaseOutputStreams(): void {
+    for (const session of this.sessions.values()) {
+      this.stopOutputStream(session);
     }
   }
 
@@ -526,6 +572,12 @@ export class TerminalManager {
           reason: message.reason,
           terminalId: message.terminalId,
         });
+        return;
+      case "terminal.stream":
+        this.setOutputStream(message.terminalId, message.enabled);
+        return;
+      case "terminal.ack":
+        this.acknowledgeOutput(message.terminalId, message.nextSeq);
         return;
     }
   }
@@ -583,10 +635,12 @@ export class TerminalManager {
         cols: message.cols,
         disposables: [],
         environmentId: target.environmentId,
+        lastOutputFlushAt: 0,
         nextSeq: 0,
         outputBuffers: [],
         outputBytes: 0,
-        outputFlushTimeout: null,
+        outputStream: null,
+        outputFlushCancel: null,
         pendingPrimaryDeviceAttributesQuery: "",
         pty,
         rows: message.rows,
@@ -820,6 +874,7 @@ export class TerminalManager {
     if (!session) {
       return;
     }
+    this.stopOutputStream(session);
     try {
       session.pty.kill();
     } catch (error) {
@@ -870,19 +925,29 @@ export class TerminalManager {
       this.flushTerminalOutput(session);
       return;
     }
-    if (session.outputFlushTimeout !== null) {
+    if (session.outputFlushCancel !== null) {
       return;
     }
-    session.outputFlushTimeout = setTimeout(() => {
-      session.outputFlushTimeout = null;
+    const flush = () => {
+      session.outputFlushCancel = null;
       this.flushTerminalOutput(session);
-    }, DEFAULT_OUTPUT_BATCH_DELAY_MS);
+    };
+    if (
+      performance.now() - session.lastOutputFlushAt >=
+      DEFAULT_OUTPUT_BATCH_DELAY_MS
+    ) {
+      const immediate = setImmediate(flush);
+      session.outputFlushCancel = () => clearImmediate(immediate);
+      return;
+    }
+    const timeout = setTimeout(flush, DEFAULT_OUTPUT_BATCH_DELAY_MS);
+    session.outputFlushCancel = () => clearTimeout(timeout);
   }
 
   private flushTerminalOutput(session: TerminalSession): void {
-    if (session.outputFlushTimeout !== null) {
-      clearTimeout(session.outputFlushTimeout);
-      session.outputFlushTimeout = null;
+    if (session.outputFlushCancel !== null) {
+      session.outputFlushCancel();
+      session.outputFlushCancel = null;
     }
     if (
       this.sessions.get(session.terminalId) !== session ||
@@ -896,6 +961,7 @@ export class TerminalManager {
     const buffer = Buffer.concat(session.outputBuffers, session.outputBytes);
     session.outputBuffers = [];
     session.outputBytes = 0;
+    session.lastOutputFlushAt = performance.now();
     for (
       let offset = 0;
       offset < buffer.byteLength;
@@ -917,12 +983,106 @@ export class TerminalManager {
       session.scrollback.push(entry);
       session.scrollbackBytes += entry.byteLength;
       this.pruneScrollback(session);
+      if (session.outputStream === null) {
+        continue;
+      }
+      this.recordUnacknowledgedOutput(session, session.outputStream, entry);
       this.options.sendMessage({
         type: "terminal.output",
         terminalId: session.terminalId,
         chunk,
       });
     }
+  }
+
+  private setOutputStream(terminalId: string, enabled: boolean): void {
+    const session = this.sessions.get(terminalId);
+    if (!session) {
+      return;
+    }
+    if (!enabled) {
+      this.stopOutputStream(session);
+      return;
+    }
+    if (session.outputStream !== null || session.closeReason !== null) {
+      return;
+    }
+    session.outputStream = {
+      acknowledgedNextSeq: session.nextSeq,
+      pausedExitPoll: null,
+      unacknowledgedBytes: 0,
+      unacknowledgedChunks: [],
+    };
+  }
+
+  private acknowledgeOutput(terminalId: string, nextSeq: number): void {
+    const session = this.sessions.get(terminalId);
+    const flow = session?.outputStream;
+    if (!session || !flow || nextSeq <= flow.acknowledgedNextSeq) {
+      return;
+    }
+    flow.acknowledgedNextSeq = nextSeq;
+    let acknowledgedChunks = 0;
+    for (const chunk of flow.unacknowledgedChunks) {
+      if (chunk.seq >= nextSeq) {
+        break;
+      }
+      flow.unacknowledgedBytes -= chunk.byteLength;
+      acknowledgedChunks += 1;
+    }
+    flow.unacknowledgedChunks.splice(0, acknowledgedChunks);
+    if (
+      flow.pausedExitPoll !== null &&
+      flow.unacknowledgedBytes <= OUTPUT_STREAM_RESUME_BYTES
+    ) {
+      this.resumeOutput(session, flow);
+    }
+  }
+
+  private recordUnacknowledgedOutput(
+    session: TerminalSession,
+    flow: TerminalOutputStream,
+    entry: ScrollbackEntry,
+  ): void {
+    flow.unacknowledgedChunks.push({
+      byteLength: entry.byteLength,
+      seq: entry.chunk.seq,
+    });
+    flow.unacknowledgedBytes += entry.byteLength;
+    if (
+      flow.pausedExitPoll !== null ||
+      flow.unacknowledgedBytes <= OUTPUT_STREAM_PAUSE_BYTES ||
+      session.pty.hasExited()
+    ) {
+      return;
+    }
+    session.pty.pause();
+    flow.pausedExitPoll = setInterval(() => {
+      if (session.pty.hasExited()) {
+        this.resumeOutput(session, flow);
+      }
+    }, PAUSED_PROCESS_EXIT_POLL_MS);
+  }
+
+  private resumeOutput(
+    session: TerminalSession,
+    flow: TerminalOutputStream,
+  ): void {
+    if (flow.pausedExitPoll === null) {
+      return;
+    }
+    clearInterval(flow.pausedExitPoll);
+    flow.pausedExitPoll = null;
+    session.pty.resume();
+  }
+
+  private stopOutputStream(session: TerminalSession): void {
+    const flow = session.outputStream;
+    if (flow === null) {
+      return;
+    }
+    session.outputStream = null;
+    this.resumeOutput(session, flow);
   }
 
   private pruneScrollback(session: TerminalSession): void {
@@ -950,6 +1110,7 @@ export class TerminalManager {
       args.session.pendingPrimaryDeviceAttributesQuery = "";
     }
     this.flushTerminalOutput(args.session);
+    this.stopOutputStream(args.session);
     if (args.session.closeTimeout !== null) {
       clearTimeout(args.session.closeTimeout);
       args.session.closeTimeout = null;

@@ -1,11 +1,12 @@
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import {
+  experimental_resolveHostPath as resolveHostPath,
+  experimental_getHostPathBasename as getHostPathBasename,
   PluginCliError,
   cliCommand,
   defineCli,
   type BbPluginApi,
   type PluginCliContext,
-  type PluginCliResult,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { AutomationService } from "./service.js";
@@ -23,6 +24,7 @@ import type {
   PermissionMode,
   ReasoningLevel,
   ResolvedCreateAutomationInput,
+  ScriptExecutionUpdate,
   UpdateAutomationInput,
 } from "./rpc-types.js";
 import {
@@ -45,15 +47,7 @@ import { interpreterForPath } from "./script-files.js";
 
 const DURATION_PATTERN =
   /^(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)$/iu;
-const hostListSchema = z.array(
-  z
-    .object({
-      id: z.string().optional(),
-      status: z.string().optional(),
-      connected: z.boolean().optional(),
-    })
-    .passthrough(),
-);
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 
 const DESCRIPTION = `Automations run agent prompts or server-side scripts on a schedule.
 
@@ -117,7 +111,7 @@ const AGENT_OPTIONS = {
   provider: {
     type: "string",
     placeholder: "id",
-    description: "Provider id, for example claude or codex",
+    description: "Provider id, for example claude-code or codex",
   },
   model: {
     type: "string",
@@ -125,9 +119,10 @@ const AGENT_OPTIONS = {
     description: "Model id the provider accepts",
   },
   reasoning: {
-    type: "enum",
-    values: reasoningLevelSchema.options,
-    description: "Reasoning level; new automations default to medium",
+    type: "string",
+    placeholder: "level",
+    description:
+      "Reasoning level id the model lists, for example low, medium, or high; new automations default to medium",
   },
   "service-tier": {
     type: "string",
@@ -154,7 +149,7 @@ const AGENT_OPTIONS = {
     type: "string",
     placeholder: "id-or-path",
     description:
-      "Existing environment id, or a workspace path to run in on a connected host",
+      "Existing environment id, or a workspace path on the calling thread's machine, else the primary host",
   },
   "new-environment": {
     type: "enum",
@@ -190,7 +185,7 @@ const SCRIPT_OPTIONS = {
     type: "enum",
     values: automationScriptInterpreterSchema.options,
     description:
-      "Interpreter for the script; inferred from a --script-file extension when omitted",
+      "Interpreter for the script; a new script infers it from the --script-file extension when omitted, and an update keeps the current one",
   },
   timeout: {
     type: "duration",
@@ -256,20 +251,6 @@ function cliError(message: string, code: string): PluginCliError {
   return new PluginCliError(message, { code });
 }
 
-async function attempt(
-  work: () => Promise<PluginCliResult>,
-): Promise<PluginCliResult> {
-  try {
-    return await work();
-  } catch (error) {
-    if (error instanceof PluginCliError) throw error;
-    throw new PluginCliError(
-      error instanceof Error ? error.message : String(error),
-      { code: "automation_failed" },
-    );
-  }
-}
-
 function jsonOutput(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
@@ -300,6 +281,12 @@ function requireOptionValue(name: string, value: string): string {
 }
 
 function parseRunAt(value: string): number {
+  if (DATE_ONLY_PATTERN.test(value.trim())) {
+    throw cliError(
+      "--at needs a time of day, such as 2026-08-25T09:00; a date alone is ambiguous about its time zone.",
+      "invalid_value",
+    );
+  }
   const runAt = Date.parse(value);
   if (!Number.isFinite(runAt)) {
     throw cliError(
@@ -442,26 +429,35 @@ function parseScriptEnv(
 }
 
 function looksLikePath(value: string): boolean {
-  return value.includes("/") || value.startsWith(".") || value.startsWith("~");
+  return (
+    value.includes("/") ||
+    value.includes("\\") ||
+    /^[A-Za-z]:/u.test(value) ||
+    value.startsWith(".") ||
+    value.startsWith("~")
+  );
 }
 
-async function resolveConnectedHostId(
+async function resolveAgentHostId(
   bb: Pick<BbPluginApi, "sdk">,
+  ctx: Pick<PluginCliContext, "threadId">,
 ): Promise<string> {
-  const hosts = hostListSchema.parse(await bb.sdk.hosts.list());
-  const host =
-    hosts.find((candidate) => candidate.connected === true) ??
-    hosts.find((candidate) => candidate.status === "connected") ??
-    hosts[0];
-  if (!host?.id) {
-    throw cliError("No connected host is available.", "no_connected_host");
+  const threadHostId =
+    ctx.threadId === undefined
+      ? null
+      : await readThreadHostId(bb, ctx.threadId);
+  if (threadHostId !== null) return threadHostId;
+  const { primaryHostId } = await bb.sdk.system.config();
+  if (primaryHostId === null) {
+    throw cliError("No primary host is available.", "no_connected_host");
   }
-  return host.id;
+  return primaryHostId;
 }
 
 async function buildAgentEnvironment(
   bb: Pick<BbPluginApi, "sdk">,
   options: AgentOptionValues,
+  ctx: Pick<PluginCliContext, "threadId">,
 ): Promise<AgentEnvironment> {
   const environment = options.environment?.trim();
   const newEnvironment = options["new-environment"];
@@ -475,7 +471,7 @@ async function buildAgentEnvironment(
   if (newEnvironment) {
     return {
       type: "host",
-      hostId: await resolveConnectedHostId(bb),
+      hostId: await resolveAgentHostId(bb, ctx),
       workspace: {
         type: "managed-worktree",
         baseBranch: baseBranch
@@ -488,7 +484,7 @@ async function buildAgentEnvironment(
   if (looksLikePath(environment)) {
     return {
       type: "host",
-      hostId: await resolveConnectedHostId(bb),
+      hostId: await resolveAgentHostId(bb, ctx),
       workspace: { type: "unmanaged", path: environment },
     };
   }
@@ -507,6 +503,16 @@ const threadEnvironmentHostSchema = z
       .optional(),
   })
   .passthrough();
+
+async function readThreadHostId(
+  bb: Pick<BbPluginApi, "sdk">,
+  threadId: string,
+): Promise<string | null> {
+  const thread = threadEnvironmentHostSchema.parse(
+    await bb.sdk.threads.get({ threadId, include: "environment" }),
+  );
+  return thread.environment?.hostId ?? null;
+}
 
 async function resolveScriptFileHostId(
   bb: Pick<BbPluginApi, "sdk">,
@@ -539,23 +545,19 @@ async function resolveScriptFileHostId(
     );
   }
   if (ctx.threadId === undefined) return undefined;
-  const thread = threadEnvironmentHostSchema.parse(
-    await bb.sdk.threads.get({
-      threadId: ctx.threadId,
-      include: "environment",
-    }),
-  );
-  if (!thread.environment) {
+  const hostId = await readThreadHostId(bb, ctx.threadId);
+  if (hostId === null) {
     throw cliError(
       `Thread ${ctx.threadId} has no environment, so the --script-file host cannot be resolved; pass --host <name-or-id>.`,
       "invalid_value",
     );
   }
-  return thread.environment.hostId;
+  return hostId;
 }
 
 type ScriptFileSource = {
   path: string;
+  fileName: string;
   hostId: string | undefined;
   content: string;
 };
@@ -573,17 +575,16 @@ async function loadScriptFileSource(
     }
     return undefined;
   }
-  let path: string;
-  if (isAbsolute(scriptFile)) {
-    path = scriptFile;
-  } else {
-    if (ctx.cwd === undefined || !isAbsolute(ctx.cwd)) {
-      throw cliError(
-        "Relative --script-file paths need the invoking CLI cwd; pass an absolute path.",
-        "invalid_value",
-      );
-    }
-    path = resolve(ctx.cwd, scriptFile);
+  const path = resolveHostPath({ rootPath: ctx.cwd ?? "", path: scriptFile });
+  if (path === null) {
+    throw cliError(
+      "Invalid --script-file path; relative paths need the invoking CLI cwd.",
+      "invalid_value",
+    );
+  }
+  const fileName = getHostPathBasename(path);
+  if (!fileName) {
+    throw cliError(`--script-file must name a file: ${path}`, "invalid_value");
   }
   const hostId = await resolveScriptFileHostId(bb, ctx, hostOverride);
   const file = await bb.sdk.files.read({
@@ -593,7 +594,7 @@ async function loadScriptFileSource(
   if (file.contentEncoding !== "utf8") {
     throw cliError(`--script-file is not UTF-8 text: ${path}`, "invalid_value");
   }
-  return { path, hostId, content: file.content };
+  return { path, fileName, hostId, content: file.content };
 }
 
 type BuiltExecution = {
@@ -645,7 +646,7 @@ async function buildExecution(
       );
     }
     validateAgentTargetOptions(options);
-    const environment = await buildAgentEnvironment(bb, options);
+    const environment = await buildAgentEnvironment(bb, options, ctx);
     const serviceTier = options["service-tier"];
     return {
       execution: {
@@ -708,7 +709,7 @@ async function buildExecution(
     execution: {
       mode: "script",
       script: content,
-      ...(scriptSource ? { scriptFile: scriptSource.path } : {}),
+      ...(scriptSource ? { scriptFile: scriptSource.fileName } : {}),
       ...(interpreter ? { interpreter } : {}),
       ...(workingDirectory ? { workingDirectory } : {}),
       timeoutMs: timeoutMs ?? AUTOMATION_SCRIPT_TIMEOUT_DEFAULT_MS,
@@ -718,19 +719,18 @@ async function buildExecution(
   };
 }
 
-const COMPLETE_EXECUTION_OPTION_NAMES = [
+const SCRIPT_UPDATE_OPTION_NAMES = [
   "script",
   "script-file",
+  "host",
   "interpreter",
   "timeout",
   "env-json",
+  "working-directory",
 ] as const;
 
-async function buildAgentExecutionUpdate(
-  bb: Pick<BbPluginApi, "sdk">,
-  options: AgentOptionValues,
-): Promise<AgentExecutionUpdate | undefined> {
-  const agentOptionNames = [
+function hasAgentOptions(options: AgentOptionValues): boolean {
+  return [
     options.prompt,
     options.provider,
     options.model,
@@ -742,8 +742,52 @@ async function buildAgentExecutionUpdate(
     options.environment,
     options["new-environment"],
     options["base-branch"],
-  ];
-  if (!agentOptionNames.some((value) => value !== undefined)) return undefined;
+  ].some((value) => value !== undefined);
+}
+
+async function buildScriptExecutionUpdate(
+  bb: Pick<BbPluginApi, "sdk">,
+  options: ScriptOptionValues,
+  ctx: Pick<PluginCliContext, "cwd" | "threadId">,
+): Promise<{ update: ScriptExecutionUpdate; scriptSource?: ScriptFileSource }> {
+  if (options.script !== undefined && options["script-file"] !== undefined) {
+    throw cliError(
+      "Provide exactly one of --script or --script-file.",
+      "unexpected_argument",
+    );
+  }
+  const env = parseScriptEnv(options["env-json"]);
+  const workingDirectoryOption = options["working-directory"];
+  const scriptSource = await loadScriptFileSource(bb, options, ctx);
+  const update: ScriptExecutionUpdate = {};
+  if (scriptSource !== undefined) {
+    update.script = scriptSource.content;
+    update.scriptFile = scriptSource.fileName;
+  } else if (options.script !== undefined) {
+    update.script = options.script;
+  }
+  if (update.script === "") {
+    throw cliError("Missing script content.", "invalid_value");
+  }
+  if (options.interpreter !== undefined) {
+    update.interpreter = options.interpreter;
+  }
+  if (options.timeout !== undefined) update.timeoutMs = options.timeout;
+  if (env !== undefined) update.env = env;
+  if (workingDirectoryOption !== undefined) {
+    update.workingDirectory = parseScriptWorkingDirectory(
+      workingDirectoryOption,
+    );
+  }
+  return { update, ...(scriptSource ? { scriptSource } : {}) };
+}
+
+async function buildAgentExecutionUpdate(
+  bb: Pick<BbPluginApi, "sdk">,
+  options: AgentOptionValues,
+  ctx: Pick<PluginCliContext, "threadId">,
+): Promise<AgentExecutionUpdate | undefined> {
+  if (!hasAgentOptions(options)) return undefined;
 
   validateAgentTargetOptions(options);
   const update: AgentExecutionUpdate = {};
@@ -779,7 +823,7 @@ async function buildAgentExecutionUpdate(
   ) {
     update.target = {
       type: "environment",
-      environment: await buildAgentEnvironment(bb, options),
+      environment: await buildAgentEnvironment(bb, options, ctx),
     };
   }
   return update;
@@ -787,6 +831,7 @@ async function buildAgentExecutionUpdate(
 
 async function buildUpdateRequest(
   bb: Pick<BbPluginApi, "sdk">,
+  service: Pick<AutomationService, "get">,
   options: UpdateOptionValues,
   automationId: string,
   ctx: Pick<PluginCliContext, "cwd" | "projectId" | "threadId">,
@@ -810,34 +855,34 @@ async function buildUpdateRequest(
     options.prompt !== undefined &&
     options.provider !== undefined &&
     options.model !== undefined;
-  if (
-    replacesAgentExecution ||
-    COMPLETE_EXECUTION_OPTION_NAMES.some((name) => options[name] !== undefined)
-  ) {
+  const hasScriptOptions = SCRIPT_UPDATE_OPTION_NAMES.some(
+    (name) => options[name] !== undefined,
+  );
+  if (replacesAgentExecution) {
     const built = await buildExecution(bb, options, ctx);
     request.execution = built.execution;
-    scriptSource = built.scriptSource;
+  } else if (hasScriptOptions) {
+    if (hasAgentOptions(options)) {
+      throw cliError(
+        "Cannot combine agent execution flags with script flags.",
+        "unexpected_argument",
+      );
+    }
+    const current = await service.get({ projectId, automationId });
+    if ("execution" in current && current.execution.mode === "agent") {
+      const built = await buildExecution(bb, options, ctx);
+      request.execution = built.execution;
+      scriptSource = built.scriptSource;
+    } else {
+      const built = await buildScriptExecutionUpdate(bb, options, ctx);
+      request.script = built.update;
+      scriptSource = built.scriptSource;
+    }
   } else {
-    const agentUpdate = await buildAgentExecutionUpdate(bb, options);
+    const agentUpdate = await buildAgentExecutionUpdate(bb, options, ctx);
     if (agentUpdate !== undefined) {
       request.agent = agentUpdate;
     }
-  }
-  const workingDirectoryOption = options["working-directory"];
-  if (request.agent !== undefined && workingDirectoryOption !== undefined) {
-    throw cliError(
-      "Cannot combine agent execution flags with --working-directory.",
-      "unexpected_argument",
-    );
-  }
-  if (
-    request.execution === undefined &&
-    request.agent === undefined &&
-    workingDirectoryOption !== undefined
-  ) {
-    request.script = {
-      workingDirectory: parseScriptWorkingDirectory(workingDirectoryOption),
-    };
   }
   if (
     request.name === undefined &&
@@ -921,7 +966,6 @@ function refreshScriptFileCommand(
   automation: AutomationDetailResponse,
   source: ScriptFileSource,
 ): string {
-  if (automation.execution.mode !== "script") return "";
   const argv = [
     "bb",
     "automation",
@@ -933,20 +977,6 @@ function refreshScriptFileCommand(
     source.path,
   ];
   if (source.hostId !== undefined) argv.push("--host", source.hostId);
-  if (automation.execution.interpreter !== undefined) {
-    argv.push("--interpreter", automation.execution.interpreter);
-  }
-  const workingDirectory = automation.execution.workingDirectory;
-  argv.push(
-    "--working-directory",
-    workingDirectory.type === "path"
-      ? workingDirectory.path
-      : workingDirectory.type,
-  );
-  argv.push("--timeout", String(automation.execution.timeoutMs));
-  if (automation.execution.env !== undefined) {
-    argv.push("--env-json", JSON.stringify(automation.execution.env));
-  }
   return argv.map(shellQuote).join(" ");
 }
 
@@ -1067,22 +1097,48 @@ export function registerAutomationCli(args: {
       }),
       commands: {
         list: cliCommand({
-          summary: "List automations for a project",
-          options: { project: PROJECT_OPTION, json: JSON_OPTION },
-          run: (input, ctx) =>
-            attempt(async () => {
-              const result = service.list({
-                projectId: requireProjectId(input.options.project, ctx),
-              });
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? jsonOutput(result)
-                  : result.length === 0
-                    ? "No automations found\n"
-                    : printAutomationTable(result),
-              };
-            }),
+          summary: "List automations for a project or a target thread",
+          options: {
+            project: {
+              type: "string",
+              placeholder: "id",
+              description:
+                "Project whose automations to list; required unless --target-thread is given",
+            },
+            "target-thread": {
+              type: "string",
+              placeholder: "thread-id",
+              description:
+                "List automations in any project that re-prompt this thread",
+            },
+            json: JSON_OPTION,
+          },
+          constraints: [
+            { kind: "at-most-one", options: ["project", "target-thread"] },
+          ],
+          run: async (input, ctx) => {
+            const targetThreadId = input.options["target-thread"];
+            const result = service.list(
+              targetThreadId === undefined
+                ? {
+                    projectId: requireProjectId(input.options.project, ctx),
+                  }
+                : {
+                    targetThreadId: requireOptionValue(
+                      "target-thread",
+                      targetThreadId,
+                    ),
+                  },
+            );
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput(result)
+                : result.length === 0
+                  ? "No automations found\n"
+                  : printAutomationTable(result),
+            };
+          },
         }),
         create: cliCommand({
           summary: "Create an automation",
@@ -1110,56 +1166,54 @@ export function registerAutomationCli(args: {
             { kind: "requires", option: "cron", needs: ["timezone"] },
             { kind: "requires", option: "timezone", needs: ["cron"] },
           ],
-          run: (input, ctx) =>
-            attempt(async () => {
-              const projectId = requireProjectId(input.options.project, ctx);
-              const { execution, scriptSource } = await buildExecution(
-                bb,
-                input.options,
-                ctx,
-              );
-              const request: ResolvedCreateAutomationInput = {
-                projectId,
-                name: input.options.name,
-                enabled: !input.options.disabled,
-                trigger: buildTrigger(input.options),
-                execution,
-                origin: ctx.threadId ? "agent" : "human",
-                ...(ctx.threadId ? { createdByThreadId: ctx.threadId } : {}),
-              };
-              const created = await service.create(request);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? jsonOutput(created)
-                  : `Automation created: ${created.id}\n${printAutomation(created)}${printScriptFileSnapshotNote(created, scriptSource)}`,
-              };
-            }),
+          run: async (input, ctx) => {
+            const projectId = requireProjectId(input.options.project, ctx);
+            const { execution, scriptSource } = await buildExecution(
+              bb,
+              input.options,
+              ctx,
+            );
+            const request: ResolvedCreateAutomationInput = {
+              projectId,
+              name: input.options.name,
+              enabled: !input.options.disabled,
+              trigger: buildTrigger(input.options),
+              execution,
+              origin: ctx.threadId ? "agent" : "human",
+              ...(ctx.threadId ? { createdByThreadId: ctx.threadId } : {}),
+            };
+            const created = await service.create(request);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput(created)
+                : `Automation created: ${created.id}\n${printAutomation(created)}${printScriptFileSnapshotNote(created, scriptSource)}`,
+            };
+          },
         }),
         show: cliCommand({
           summary: "Show automation details",
           positionals: [AUTOMATION_ID_POSITIONAL],
           options: { project: PROJECT_OPTION, json: JSON_OPTION },
-          run: (input, ctx) =>
-            attempt(async () => {
-              const found = await service.get({
-                projectId: requireProjectId(input.options.project, ctx),
-                automationId: input.positionals.automationId,
-              });
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? jsonOutput(found)
-                  : "problem" in found
-                    ? printAutomationProblem(found)
-                    : printAutomation(found),
-              };
-            }),
+          run: async (input, ctx) => {
+            const found = await service.get({
+              projectId: requireProjectId(input.options.project, ctx),
+              automationId: input.positionals.automationId,
+            });
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput(found)
+                : "problem" in found
+                  ? printAutomationProblem(found)
+                  : printAutomation(found),
+            };
+          },
         }),
         update: cliCommand({
           summary: "Update automation configuration",
           description:
-            "Replace the execution with a complete agent (--prompt --provider --model) or script (--script/--script-file), or patch an existing agent with any subset of its flags.",
+            "Patch an existing agent or script with any subset of its flags; omitted settings keep their values. --prompt --provider --model together replace the execution with a new agent, and script flags on an agent automation replace it with a script (--script/--script-file required).",
           positionals: [AUTOMATION_ID_POSITIONAL],
           options: {
             project: PROJECT_OPTION,
@@ -1178,58 +1232,56 @@ export function registerAutomationCli(args: {
             { kind: "requires", option: "cron", needs: ["timezone"] },
             { kind: "requires", option: "timezone", needs: ["cron"] },
           ],
-          run: (input, ctx) =>
-            attempt(async () => {
-              const { request, scriptSource } = await buildUpdateRequest(
-                bb,
-                input.options,
-                input.positionals.automationId,
-                ctx,
-              );
-              const updated = await service.update(request);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? jsonOutput(updated)
-                  : `Automation ${updated.id} updated\n${printAutomation(updated)}${printScriptFileSnapshotNote(updated, scriptSource)}`,
-              };
-            }),
+          run: async (input, ctx) => {
+            const { request, scriptSource } = await buildUpdateRequest(
+              bb,
+              service,
+              input.options,
+              input.positionals.automationId,
+              ctx,
+            );
+            const updated = await service.update(request);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput(updated)
+                : `Automation ${updated.id} updated\n${printAutomation(updated)}${printScriptFileSnapshotNote(updated, scriptSource)}`,
+            };
+          },
         }),
         pause: cliCommand({
           summary: "Pause an automation",
           positionals: [AUTOMATION_ID_POSITIONAL],
           options: { project: PROJECT_OPTION, json: JSON_OPTION },
-          run: (input, ctx) =>
-            attempt(async () => {
-              const updated = service.pause({
-                projectId: requireProjectId(input.options.project, ctx),
-                automationId: input.positionals.automationId,
-              });
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? jsonOutput(updated)
-                  : `Automation ${updated.id} paused\n`,
-              };
-            }),
+          run: async (input, ctx) => {
+            const updated = service.pause({
+              projectId: requireProjectId(input.options.project, ctx),
+              automationId: input.positionals.automationId,
+            });
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput(updated)
+                : `Automation ${updated.id} paused\n`,
+            };
+          },
         }),
         resume: cliCommand({
           summary: "Resume an automation",
           positionals: [AUTOMATION_ID_POSITIONAL],
           options: { project: PROJECT_OPTION, json: JSON_OPTION },
-          run: (input, ctx) =>
-            attempt(async () => {
-              const updated = service.resume({
-                projectId: requireProjectId(input.options.project, ctx),
-                automationId: input.positionals.automationId,
-              });
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? jsonOutput(updated)
-                  : `Automation ${updated.id} resumed\n`,
-              };
-            }),
+          run: async (input, ctx) => {
+            const updated = service.resume({
+              projectId: requireProjectId(input.options.project, ctx),
+              automationId: input.positionals.automationId,
+            });
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput(updated)
+                : `Automation ${updated.id} resumed\n`,
+            };
+          },
         }),
         run: cliCommand({
           summary: "Run an automation now",
@@ -1244,24 +1296,23 @@ export function registerAutomationCli(args: {
             },
             json: JSON_OPTION,
           },
-          run: (input, ctx) =>
-            attempt(async () => {
-              const idempotencyKey = input.options["idempotency-key"];
-              const result = await service.run({
-                projectId: requireProjectId(input.options.project, ctx),
-                automationId: input.positionals.automationId,
-                ...(idempotencyKey ? { idempotencyKey } : {}),
-              });
-              const threadLine = result.run.threadId
-                ? `Thread: ${result.run.threadId}\n`
-                : "";
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? jsonOutput(result)
-                  : `Run started: ${result.run.id}\n${threadLine}`,
-              };
-            }),
+          run: async (input, ctx) => {
+            const idempotencyKey = input.options["idempotency-key"];
+            const result = await service.run({
+              projectId: requireProjectId(input.options.project, ctx),
+              automationId: input.positionals.automationId,
+              ...(idempotencyKey ? { idempotencyKey } : {}),
+            });
+            const threadLine = result.run.threadId
+              ? `Thread: ${result.run.threadId}\n`
+              : "";
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput(result)
+                : `Run started: ${result.run.id}\n${threadLine}`,
+            };
+          },
         }),
         runs: cliCommand({
           summary: "List automation runs",
@@ -1283,40 +1334,39 @@ export function registerAutomationCli(args: {
             },
             json: JSON_OPTION,
           },
-          run: (input, ctx) =>
-            attempt(async () => {
-              const result = service.runs({
-                projectId: requireProjectId(input.options.project, ctx),
-                automationId: input.positionals.automationId,
-                limit: input.options.limit,
-              });
-              const outputRunId = input.options.output;
-              if (outputRunId) {
-                const run = result.runs.find(
-                  (candidate) => candidate.id === outputRunId,
+          run: async (input, ctx) => {
+            const result = service.runs({
+              projectId: requireProjectId(input.options.project, ctx),
+              automationId: input.positionals.automationId,
+              limit: input.options.limit,
+            });
+            const outputRunId = input.options.output;
+            if (outputRunId) {
+              const run = result.runs.find(
+                (candidate) => candidate.id === outputRunId,
+              );
+              if (!run) {
+                throw cliError(
+                  `Run ${outputRunId} not found in returned runs. Increase --limit if it is older.`,
+                  "not_found",
                 );
-                if (!run) {
-                  throw cliError(
-                    `Run ${outputRunId} not found in returned runs. Increase --limit if it is older.`,
-                    "not_found",
-                  );
-                }
-                return {
-                  exitCode: 0,
-                  stdout: input.options.json
-                    ? jsonOutput(run)
-                    : `${run.output ?? ""}\n`,
-                };
               }
               return {
                 exitCode: 0,
                 stdout: input.options.json
-                  ? jsonOutput(result)
-                  : result.runs.length === 0
-                    ? "No runs found\n"
-                    : printRunTable(result.runs),
+                  ? jsonOutput(run)
+                  : `${run.output ?? ""}\n`,
               };
-            }),
+            }
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput(result)
+                : result.runs.length === 0
+                  ? "No runs found\n"
+                  : printRunTable(result.runs),
+            };
+          },
         }),
         delete: cliCommand({
           summary: "Delete an automation",
@@ -1329,24 +1379,23 @@ export function registerAutomationCli(args: {
             },
             json: JSON_OPTION,
           },
-          run: (input, ctx) =>
-            attempt(async () => {
-              if (!input.options.yes) {
-                throw cliError(
-                  "Deletion requires --yes when run through the plugin CLI.",
-                  "missing_required",
-                );
-              }
-              const projectId = requireProjectId(input.options.project, ctx);
-              const automationId = input.positionals.automationId;
-              await service.delete({ projectId, automationId });
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? jsonOutput({ ok: true, id: automationId })
-                  : `Automation ${automationId} deleted\n`,
-              };
-            }),
+          run: async (input, ctx) => {
+            if (!input.options.yes) {
+              throw cliError(
+                "Deletion requires --yes when run through the plugin CLI.",
+                "missing_required",
+              );
+            }
+            const projectId = requireProjectId(input.options.project, ctx);
+            const automationId = input.positionals.automationId;
+            await service.delete({ projectId, automationId });
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? jsonOutput({ ok: true, id: automationId })
+                : `Automation ${automationId} deleted\n`,
+            };
+          },
         }),
       },
     }),

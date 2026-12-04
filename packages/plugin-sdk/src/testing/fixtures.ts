@@ -1,9 +1,14 @@
 import type {
+  BbNavigate,
   BbPluginApi,
+  ExperimentalPanelController,
+  ExperimentalPluginActionContext,
+  PluginBrowserBbSdk,
   MessageDispatchHookContext,
   PluginAgentConfigurationContext,
   PluginThreadEventPayloads,
 } from "@get-bb/plugin-sdk";
+import { testSettingsHref, testThreadHref } from "./navigation-hrefs.js";
 
 type HostResponse = Awaited<
   ReturnType<BbPluginApi["sdk"]["hosts"]["list"]>
@@ -77,6 +82,7 @@ export function makeHostResponse(
       teardown: null,
     },
     maxPermissionMode: "full",
+    route: null,
     lastSeenAt: null,
     lastRejectedProtocolVersion: null,
     createdAt: 0,
@@ -109,6 +115,7 @@ export function makeThreadResponse(
     originKind: null,
     originPluginId: null,
     visibility: "visible",
+    parentNotifications: "auto",
     archivedAt: null,
     pinnedAt: null,
     deletedAt: null,
@@ -116,9 +123,10 @@ export function makeThreadResponse(
     latestAttentionAt: 0,
     createdAt: 0,
     updatedAt: 0,
-    runtime: { displayStatus: "idle" },
+    runtime: { displayStatus: "idle", failure: null },
     activeBackgroundAgentCount: 0,
     canRestoreEnvironment: false,
+    canEditMessages: true,
     canSpawnChild: true,
     queuedMessageCount: 0,
     ...overrides,
@@ -235,6 +243,7 @@ export function makeMessageDispatchHookContext(
     projectId: "project-1",
     hostId: "host-1",
     path: "/tmp/test",
+    additionalPaths: [],
     isGitRepo: true,
     isWorktree: false,
     branchName: "main",
@@ -247,8 +256,10 @@ export function makeMessageDispatchHookContext(
     lifecycle: { phase: "active", retireAt: null, teardown: null },
     hostLifecycle: "active",
     managed: false,
+    heldBy: null,
     workspaceProvisionType: null,
     status: "ready",
+    statusMessage: null,
     createdAt: 0,
     updatedAt: 0,
   };
@@ -323,6 +334,7 @@ export function makeQueueEntry(
     serviceTier: "default",
     groupWithNext: false,
     sendAt: null,
+    state: "waiting",
     waitingOn: {
       kind: "plugin",
       pluginId: "test-plugin",
@@ -330,6 +342,7 @@ export function makeQueueEntry(
     },
     failureReason: null,
     payload: { kind: "inline" },
+    systemNotice: null,
     editable: true,
     createdAt: 0,
     updatedAt: 0,
@@ -355,6 +368,114 @@ export function makeTurnFailedEvent(
     inputAccepted: true,
     rateLimits: null,
     attemptNumber: 1,
+    originPluginId: null,
     ...overrides,
+  };
+}
+
+/**
+ * A side panel controller for tests that call a command, thread action or
+ * message action directly: every call declines and `getTabs()` reports a
+ * closed, empty panel, except the methods in `overrides`.
+ */
+export function makePanelController(
+  overrides: Partial<ExperimentalPanelController> = {},
+): ExperimentalPanelController {
+  return {
+    openTab: () => false,
+    toggleTab: () => false,
+    close: () => false,
+    getTabs: () => ({ open: false, selectedKey: null, tabs: [] }),
+    selectTab: () => false,
+    closeTab: () => false,
+    ...overrides,
+  };
+}
+
+/** One call recorded by {@link makeActionContext}'s default members. */
+export interface ExperimentalActionContextCall {
+  /** `"threadRequests.requestArchive"`, `"threadRequests.requestDelete"`, `"navigate.<method>"` or `"sdk.<area>.<method>"`. */
+  member: string;
+  args: unknown[];
+}
+
+/** A complete callback context plus the log of its default members' calls. */
+export interface ExperimentalActionContextFixture extends ExperimentalPluginActionContext {
+  /** Calls to the members `overrides` did not replace, in order. */
+  readonly calls: ExperimentalActionContextCall[];
+}
+
+/**
+ * A complete callback context for tests that call a command, thread action,
+ * message action or composer callback directly, so a test lists only the
+ * members it uses and keeps compiling when bb adds one. Defaults record each
+ * call in `calls`: `threadRequests` methods resolve, `composer` is null,
+ * `navigate` methods return false except the href builders, which return
+ * `/threads/<id>` and settings paths, `panel` is
+ * {@link makePanelController}'s, and `sdk` methods reject because a test that reads data should stub it. Spread the
+ * result and add a context's own fields, such as a command's `threadId` or a
+ * thread action's `thread`.
+ */
+export function makeActionContext(
+  overrides: Partial<ExperimentalPluginActionContext> = {},
+): ExperimentalActionContextFixture {
+  const calls: ExperimentalActionContextCall[] = [];
+  const record = (member: string, args: unknown[]) => {
+    calls.push({ member, args });
+  };
+  const hrefs: Pick<
+    BbNavigate,
+    "experimental_threadHref" | "experimental_settingsHref"
+  > = {
+    experimental_threadHref: (threadId, options) => {
+      record("navigate.experimental_threadHref", [threadId, options]);
+      return testThreadHref(threadId, options);
+    },
+    experimental_settingsHref: (target) => {
+      record("navigate.experimental_settingsHref", [target]);
+      return testSettingsHref(target, "test-plugin");
+    },
+  };
+  const navigate = new Proxy(hrefs as BbNavigate, {
+    get: (target, method) =>
+      Reflect.get(target, method) ??
+      ((...args: unknown[]) => {
+        record(`navigate.${String(method)}`, args);
+        return false;
+      }),
+  });
+  const sdk = new Proxy({} as PluginBrowserBbSdk, {
+    get: (_target, area) =>
+      new Proxy(
+        {},
+        {
+          get:
+            (_area, method) =>
+            (...args: unknown[]) => {
+              const member = `sdk.${String(area)}.${String(method)}`;
+              record(member, args);
+              return Promise.reject(
+                new Error(
+                  `${member} is not stubbed; pass sdk in the overrides`,
+                ),
+              );
+            },
+        },
+      ),
+  });
+  return {
+    sdk: overrides.sdk ?? sdk,
+    navigate: overrides.navigate ?? navigate,
+    panel: overrides.panel ?? makePanelController(),
+    composer: overrides.composer ?? null,
+    threadRequests: overrides.threadRequests ?? {
+      async requestArchive(threadIds) {
+        record("threadRequests.requestArchive", [threadIds]);
+      },
+      async requestDelete(threadIds) {
+        record("threadRequests.requestDelete", [threadIds]);
+      },
+    },
+    calls,
   };
 }

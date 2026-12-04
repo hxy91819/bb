@@ -45,9 +45,12 @@ import {
   type UsageWindow as UsageWindowValue,
 } from "./usage-schema.js";
 import {
+  currentUsageWindows,
   emptyUsageMessage,
+  emptyWindowsMessage,
   hasReportedUsage,
   offlineUsageMessage,
+  refreshErrorNotice,
   usageFeedbackMessages,
 } from "./usage-feedback.js";
 
@@ -70,6 +73,7 @@ let storeSnapshot: UsageStoreSnapshot = {
   isRefreshing: false,
 };
 let activeRefreshCount = 0;
+let queuedRefresh: Promise<void> = Promise.resolve();
 let lastMachineId: string | null = null;
 let lastProviderIdByMachine = new Map<string, string>();
 
@@ -112,26 +116,26 @@ function refreshUsage({
   force,
   machineIds,
   maxAgeMs,
-  providerId = null,
+  providerIds,
   signal,
 }: {
   pluginId: string;
   force: boolean;
   machineIds: string[] | null;
   maxAgeMs: number;
-  providerId?: string | null;
+  providerIds: string[];
   signal?: AbortSignal;
 }): Promise<void> {
   activeRefreshCount += 1;
   updateStore({ ...storeSnapshot, error: null, isRefreshing: true });
-  return (async () => {
+  queuedRefresh = queuedRefresh.then(async () => {
     try {
       const response = await fetch(
         `/api/v1/plugins/${encodeURIComponent(pluginId)}/rpc/getUsage`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ force, machineIds, maxAgeMs, providerId }),
+          body: JSON.stringify({ force, machineIds, maxAgeMs, providerIds }),
           signal:
             signal === undefined
               ? AbortSignal.timeout(60_000)
@@ -167,7 +171,8 @@ function refreshUsage({
         updateStore({ ...storeSnapshot, isRefreshing: false });
       }
     }
-  })();
+  });
+  return queuedRefresh;
 }
 
 function formatResetCountdown(resetsAt: string | null): string | null {
@@ -324,15 +329,16 @@ function UsageWindow({ window }: { window: UsageWindowValue }) {
   );
 }
 
-function accountStatusMessage(account: UsageProvider): string | null {
+function accountStatusMessage(
+  account: UsageProvider,
+  windows: readonly UsageWindowValue[],
+): string | null {
   const usage = account.usage;
   switch (usage?.status) {
     case undefined:
       return "Usage not reported.";
     case "ok":
-      return usage.windows.length === 0
-        ? "No usage limits reported for this plan."
-        : null;
+      return windows.length === 0 ? emptyWindowsMessage(usage.windows) : null;
     case "not_installed":
       return "Not installed on this machine.";
     case "unauthenticated":
@@ -359,12 +365,14 @@ function AccountUsage({
   const email = usage?.status === "ok" ? usage.accountEmail : null;
   const title = account.accountLabel ?? email ?? account.displayName;
   const plan = usage?.status === "ok" ? usage.planLabel : null;
+  const windows =
+    usage?.status === "ok" ? currentUsageWindows(usage.windows) : [];
   const message =
     usage === null && loading
       ? usageFeedbackMessages.loading
       : usage === null && unavailable
         ? usageFeedbackMessages.unavailable
-        : accountStatusMessage(account);
+        : accountStatusMessage(account, windows);
   return (
     <section
       aria-label={showProvider ? `${account.displayName} ${title}` : title}
@@ -374,14 +382,14 @@ function AccountUsage({
         {showProvider ? (
           <ProviderIcon
             providerKind="agent"
-            provider={account}
+            provider={{ ...account, id: account.providerId }}
             fallback="Bot"
-            className="size-3.5 shrink-0"
+            className="size-3 shrink-0"
           />
         ) : null}
         <h3
           title={title}
-          className="min-w-0 flex-1 truncate text-xs text-sidebar-foreground"
+          className="min-w-0 flex-1 truncate text-2xs font-medium text-sidebar-foreground"
         >
           {title}
         </h3>
@@ -399,15 +407,20 @@ function AccountUsage({
           {email}
         </p>
       ) : null}
+      {account.refreshError ? (
+        <p className="col-span-full text-2xs text-subtle-foreground">
+          {refreshErrorNotice(account.refreshError, windows.length > 0)}
+        </p>
+      ) : null}
       {message !== null ? (
         <p className="col-span-full text-2xs text-subtle-foreground">
           {message}
         </p>
-      ) : usage?.status === "ok" ? (
-        usage.windows.map((window) => (
+      ) : (
+        windows.map((window) => (
           <UsageWindow key={window.label} window={window} />
         ))
-      ) : null}
+      )}
     </section>
   );
 }
@@ -644,15 +657,13 @@ export function ProviderUsageStatusContent({
     if (activeMachineId === null || refreshProviderKey === "") return;
     const refresh = () => {
       if (document.visibilityState === "hidden") return;
-      for (const providerId of refreshProviderKey.split("\n")) {
-        void refreshUsage({
-          pluginId,
-          force: false,
-          machineIds: [activeMachineId],
-          providerId,
-          maxAgeMs: CARD_MAX_AGE_MS,
-        });
-      }
+      void refreshUsage({
+        pluginId,
+        force: false,
+        machineIds: [activeMachineId],
+        providerIds: refreshProviderKey.split("\n"),
+        maxAgeMs: CARD_MAX_AGE_MS,
+      });
     };
     refresh();
     const timer = window.setInterval(refresh, CARD_MAX_AGE_MS);
@@ -690,17 +701,13 @@ export function ProviderUsageStatusContent({
   );
 
   const reload = () => {
-    for (const providerId of refreshProviderIds.length === 0
-      ? [null]
-      : refreshProviderIds) {
-      void refreshUsage({
-        pluginId,
-        force: true,
-        machineIds: activeMachineId === null ? null : [activeMachineId],
-        maxAgeMs: 0,
-        providerId,
-      });
-    }
+    void refreshUsage({
+      pluginId,
+      force: true,
+      machineIds: activeMachineId === null ? null : [activeMachineId],
+      maxAgeMs: 0,
+      providerIds: refreshProviderIds,
+    });
   };
 
   const handleTabKeyDown = (
@@ -730,7 +737,7 @@ export function ProviderUsageStatusContent({
   };
 
   return (
-    <div className="flex max-h-80 flex-col">
+    <div className="flex min-h-0 flex-col">
       <div
         data-provider-usage-header=""
         className="flex h-9 min-w-0 shrink-0 items-center gap-1 border-b border-sidebar-border px-1.5"
@@ -971,6 +978,7 @@ export default definePluginApp((app) => {
           force: false,
           machineIds,
           maxAgeMs,
+          providerIds: [],
           signal,
         });
       };

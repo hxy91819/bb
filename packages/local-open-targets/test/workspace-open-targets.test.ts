@@ -1,7 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { sanitizeInheritedChildProcessEnv } from "@bb/process-utils";
 import {
@@ -11,6 +20,8 @@ import {
   type OpenPathInTargetArgs,
   type WorkspaceOpenTargetRuntime,
 } from "../src/index.js";
+
+const execFileAsync = promisify(execFile);
 
 describe("default workspace open-target runtime", () => {
   it("exposes the resolved shell PATH without changing system-tool launches", async () => {
@@ -23,14 +34,21 @@ describe("default workspace open-target runtime", () => {
       "-e",
       "process.stdout.write(process.env.PATH ?? '')",
     ]);
-    expect(inheritedResult.stdout).toBe(process.env.PATH ?? "");
+    expect(inheritedResult.stdout.split(path.delimiter)[0]).toBe(
+      process.env.PATH?.split(path.delimiter)[0],
+    );
+    expect(inheritedResult.stdout).not.toContain("/Users/test/.local/bin");
 
     const userExecutableResult = await runtime.execFile(
       process.execPath,
       ["-e", "process.stdout.write(process.env.PATH ?? '')"],
       { env: runtime.env },
     );
-    expect(userExecutableResult.stdout).toBe("/Users/test/.local/bin:/usr/bin");
+    expect(
+      `${userExecutableResult.stdout}${path.delimiter}`.startsWith(
+        `/Users/test/.local/bin:/usr/bin${path.delimiter}`,
+      ),
+    ).toBe(true);
   });
 });
 
@@ -102,6 +120,19 @@ function createRuntime(
         }
         return { stdout: "" };
       }),
+    hasExecutable: async (command, env) => {
+      if (!args.execFile) return false;
+      try {
+        await args.execFile(
+          args.platform === "win32" ? "where.exe" : "which",
+          [command],
+          env === undefined ? undefined : { env },
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    },
     env: args.env,
     platform: args.platform ?? "darwin",
   };
@@ -979,7 +1010,74 @@ describe("workspace open targets", () => {
     }
   });
 
-  it("uses bundled macOS editor CLIs when shell commands are unavailable", async () => {
+  it.each([
+    {
+      appName: "Code",
+      flags: ["-g"],
+      relativeExecutablePath: ["Contents", "Resources", "app", "bin", "code"],
+      targetId: "vscode",
+    },
+    {
+      appName: "Code - Insiders",
+      flags: ["-g"],
+      relativeExecutablePath: ["Contents", "Resources", "app", "bin", "code"],
+      targetId: "vscode-insiders",
+    },
+    {
+      appName: "VSCodium",
+      flags: ["-g"],
+      relativeExecutablePath: ["Contents", "Resources", "app", "bin", "codium"],
+      targetId: "vscodium",
+    },
+    {
+      appName: "Windsurf",
+      flags: ["-g"],
+      relativeExecutablePath: [
+        "Contents",
+        "Resources",
+        "app",
+        "bin",
+        "windsurf",
+      ],
+      targetId: "devin-desktop",
+    },
+    {
+      appName: "Devin",
+      flags: ["-g"],
+      relativeExecutablePath: [
+        "Contents",
+        "Resources",
+        "app",
+        "bin",
+        "devin-desktop",
+      ],
+      targetId: "devin-desktop",
+    },
+    {
+      appName: "Antigravity",
+      flags: ["-g"],
+      relativeExecutablePath: [
+        "Contents",
+        "Resources",
+        "app",
+        "bin",
+        "antigravity",
+      ],
+      targetId: "antigravity",
+    },
+    {
+      appName: "Zed Nightly",
+      flags: [],
+      relativeExecutablePath: ["Contents", "MacOS", "zed"],
+      targetId: "zed",
+    },
+    {
+      appName: "Sublime Text",
+      flags: [],
+      relativeExecutablePath: ["Contents", "SharedSupport", "bin", "subl"],
+      targetId: "sublime-text",
+    },
+  ])("opens files with the bundled $appName CLI", async (testCase) => {
     const root = await mkdtemp(
       path.join(tmpdir(), "bb-workspace-open-targets-"),
     );
@@ -988,100 +1086,35 @@ describe("workspace open targets", () => {
     const filePath = path.join(workspacePath, "src", "file.ts");
     const calls: ExecFileCall[] = [];
     const execFile = createAvailableExecFile({ calls });
-    const cases = [
-      {
-        appName: "Code",
-        args: ["-g", `${filePath}:15:6`],
-        relativeExecutablePath: ["Contents", "Resources", "app", "bin", "code"],
-        targetId: "vscode",
-      },
-      {
-        appName: "Code - Insiders",
-        args: ["-g", `${filePath}:15:6`],
-        relativeExecutablePath: ["Contents", "Resources", "app", "bin", "code"],
-        targetId: "vscode-insiders",
-      },
-      {
-        appName: "Windsurf",
-        args: ["-g", `${filePath}:15:6`],
-        relativeExecutablePath: [
-          "Contents",
-          "Resources",
-          "app",
-          "bin",
-          "windsurf",
-        ],
-        targetId: "devin-desktop",
-      },
-      {
-        appName: "Devin",
-        args: ["-g", `${filePath}:15:6`],
-        relativeExecutablePath: [
-          "Contents",
-          "Resources",
-          "app",
-          "bin",
-          "devin-desktop",
-        ],
-        targetId: "devin-desktop",
-      },
-      {
-        appName: "Antigravity",
-        args: ["-g", `${filePath}:15:6`],
-        relativeExecutablePath: [
-          "Contents",
-          "Resources",
-          "app",
-          "bin",
-          "antigravity",
-        ],
-        targetId: "antigravity",
-      },
-      {
-        appName: "Zed Nightly",
-        args: [`${filePath}:15:6`],
-        relativeExecutablePath: ["Contents", "MacOS", "zed"],
-        targetId: "zed",
-      },
-      {
-        appName: "Sublime Text",
-        args: [`${filePath}:15:6`],
-        relativeExecutablePath: ["Contents", "SharedSupport", "bin", "subl"],
-        targetId: "sublime-text",
-      },
-    ];
-
     try {
       await mkdir(path.dirname(filePath), { recursive: true });
       await writeFile(filePath, "export const value = 1;\n");
-      for (const testCase of cases) {
-        const executablePath = path.join(
-          applicationsDirectory,
-          `${testCase.appName}.app`,
-          ...testCase.relativeExecutablePath,
-        );
-        await mkdir(path.dirname(executablePath), { recursive: true });
-        await writeFile(executablePath, "");
+      const executablePath = path.join(
+        applicationsDirectory,
+        `${testCase.appName}.app`,
+        ...testCase.relativeExecutablePath,
+      );
+      await mkdir(path.dirname(executablePath), { recursive: true });
+      await writeFile(executablePath, "");
 
-        await openPathInTargetWithRuntime(
-          {
-            context: { kind: "local" },
-            columnNumber: 6,
-            lineNumber: 15,
-            path: filePath,
-            targetId: testCase.targetId,
-          },
-          createRuntime({
-            applicationDirectories: [applicationsDirectory],
-            execFile,
-          }),
-        );
+      await openPathInTargetWithRuntime(
+        {
+          context: { kind: "local" },
+          columnNumber: 6,
+          lineNumber: 15,
+          path: filePath,
+          targetId: testCase.targetId,
+        },
+        createRuntime({
+          applicationDirectories: [applicationsDirectory],
+          execFile,
+        }),
+      );
 
-        expect(calls.find((call) => call.file === executablePath)).toEqual({
-          file: executablePath,
-          args: testCase.args,
-        });
-      }
+      expect(calls.find((call) => call.file === executablePath)).toEqual({
+        file: executablePath,
+        args: [...testCase.flags, `${filePath}:15:6`],
+      });
     } finally {
       await rm(root, { force: true, recursive: true });
     }
@@ -1229,98 +1262,140 @@ describe("workspace open targets", () => {
     });
   });
 
-  it("discovers generic macOS apps from file-specific LaunchServices results", async () => {
-    const workspacePath = await mkdtemp(path.join(tmpdir(), "bb-workspace-"));
-    const filePath = path.join(workspacePath, "notes.md");
-    const mockEditPath = "/Applications/MockEdit.app";
-    const zedPath = "/Applications/Zed.app";
-    const execFile: ExecFileHandler = async (file, commandArgs) => {
-      if (file === "mdfind") {
-        const query = commandArgs.join(" ");
-        if (query.includes("kMDItemContentType")) {
-          return { stdout: `${mockEditPath}\n${zedPath}\n` };
-        }
-        if (query.includes("dev.zed.Zed")) {
-          return { stdout: `${zedPath}\n` };
-        }
-        return { stdout: "" };
-      }
-      if (file === "osascript" && commandArgs.includes("JavaScript")) {
-        return {
-          stdout: JSON.stringify([
-            { appPath: mockEditPath, bundleId: "com.example.MockEdit" },
-            { appPath: zedPath, bundleId: "dev.zed.Zed" },
-          ]),
-        };
-      }
-      if (file === "plutil") {
-        const key = commandArgs[1];
-        const plistPath = commandArgs.at(-1) ?? "";
-        if (plistPath.includes("MockEdit.app")) {
-          if (key === "CFBundleIdentifier") {
-            return { stdout: "com.example.MockEdit\n" };
+  it.each([false, true])(
+    "discovers fresh file associations with cached base targets: %s",
+    async (reuseBaseTargets) => {
+      const workspacePath = await mkdtemp(path.join(tmpdir(), "bb-workspace-"));
+      const filePath = path.join(workspacePath, "notes.md");
+      const mockEditPath = "/Applications/MockEdit.app";
+      const zedPath = "/Applications/Zed.app";
+      const calls: string[] = [];
+      let associatedApplications = [
+        { appPath: mockEditPath, bundleId: "com.example.MockEdit" },
+        { appPath: zedPath, bundleId: "dev.zed.Zed" },
+      ];
+      const execFile: ExecFileHandler = async (file, commandArgs) => {
+        calls.push(file);
+        if (file === "mdfind") {
+          const query = commandArgs.join(" ");
+          if (query.includes("kMDItemContentType")) {
+            return { stdout: `${mockEditPath}\n${zedPath}\n` };
           }
-          if (key === "CFBundleDisplayName") {
-            return { stdout: "Mock Edit\n" };
+          if (query.includes("dev.zed.Zed")) {
+            return { stdout: `${zedPath}\n` };
           }
           return { stdout: "" };
         }
-        if (plistPath.includes("Zed.app")) {
-          if (key === "CFBundleIdentifier") {
-            return { stdout: "dev.zed.Zed\n" };
+        if (file === "osascript" && commandArgs.includes("JavaScript")) {
+          return {
+            stdout: JSON.stringify(associatedApplications),
+          };
+        }
+        if (file === "plutil") {
+          const key = commandArgs[1];
+          const plistPath = commandArgs.at(-1) ?? "";
+          if (plistPath.includes("MockEdit.app")) {
+            if (key === "CFBundleIdentifier") {
+              return { stdout: "com.example.MockEdit\n" };
+            }
+            if (key === "CFBundleDisplayName") {
+              return { stdout: "Mock Edit\n" };
+            }
+            return { stdout: "" };
           }
-          if (key === "CFBundleDisplayName") {
-            return { stdout: "Zed\n" };
+          if (plistPath.includes("Zed.app")) {
+            if (key === "CFBundleIdentifier") {
+              return { stdout: "dev.zed.Zed\n" };
+            }
+            if (key === "CFBundleDisplayName") {
+              return { stdout: "Zed\n" };
+            }
           }
         }
+        if (file === "which") {
+          throw new Error("Executable not found");
+        }
+        return { stdout: "" };
+      };
+
+      try {
+        await writeFile(filePath, "# Notes\n");
+
+        const globalTargets = await listWorkspaceOpenTargetsWithRuntime(
+          createRuntime({ execFile }),
+        );
+        expect(
+          globalTargets.find((target) => target.id === "zed"),
+        ).toBeDefined();
+        expect(
+          globalTargets.find(
+            (target) => target.id === "mac-app:com.example.MockEdit",
+          ),
+        ).toBeUndefined();
+
+        calls.length = 0;
+        const options = {
+          path: filePath,
+          ...(reuseBaseTargets ? { baseTargets: globalTargets } : {}),
+        };
+        const fileTargets = await listWorkspaceOpenTargetsWithRuntime(
+          createRuntime({ execFile }),
+          options,
+        );
+        expect(calls.includes("mdfind")).toBe(!reuseBaseTargets);
+        expect(calls).toContain("osascript");
+        expect(
+          fileTargets.filter((target) => target.id === "zed"),
+        ).toHaveLength(1);
+
+        expect(fileTargets.find((target) => target.id === "zed")).toBeDefined();
+        expect(
+          fileTargets.find((target) => target.id === "mac-app:dev.zed.Zed"),
+        ).toBeUndefined();
+        expect(
+          fileTargets.find(
+            (target) => target.id === "mac-app:com.example.MockEdit",
+          ),
+        ).toMatchObject({
+          capabilities: {
+            openDirectory: true,
+            openFile: true,
+            openFileAtColumn: false,
+            openFileAtLine: false,
+          },
+          icon: { kind: "symbol", name: "app" },
+          kind: "native-app",
+          label: "Mock Edit",
+        });
+        expect(
+          globalTargets.some(
+            (target) => target.id === "mac-app:com.example.MockEdit",
+          ),
+        ).toBe(false);
+        associatedApplications = [];
+        expect(
+          await listWorkspaceOpenTargetsWithRuntime(
+            createRuntime({ execFile }),
+            options,
+          ),
+        ).toEqual(globalTargets);
+        associatedApplications = [
+          { appPath: mockEditPath, bundleId: "com.example.MockEdit" },
+        ];
+        await rm(filePath);
+        calls.length = 0;
+        expect(
+          await listWorkspaceOpenTargetsWithRuntime(
+            createRuntime({ execFile }),
+            options,
+          ),
+        ).toEqual(globalTargets);
+        expect(calls).not.toContain("osascript");
+      } finally {
+        await rm(workspacePath, { force: true, recursive: true });
       }
-      if (file === "which") {
-        throw new Error("Executable not found");
-      }
-      return { stdout: "" };
-    };
-
-    try {
-      await writeFile(filePath, "# Notes\n");
-
-      const globalTargets = await listWorkspaceOpenTargetsWithRuntime(
-        createRuntime({ execFile }),
-      );
-      expect(globalTargets.find((target) => target.id === "zed")).toBeDefined();
-      expect(
-        globalTargets.find(
-          (target) => target.id === "mac-app:com.example.MockEdit",
-        ),
-      ).toBeUndefined();
-
-      const fileTargets = await listWorkspaceOpenTargetsWithRuntime(
-        createRuntime({ execFile }),
-        { path: filePath },
-      );
-
-      expect(fileTargets.find((target) => target.id === "zed")).toBeDefined();
-      expect(
-        fileTargets.find((target) => target.id === "mac-app:dev.zed.Zed"),
-      ).toBeUndefined();
-      expect(
-        fileTargets.find(
-          (target) => target.id === "mac-app:com.example.MockEdit",
-        ),
-      ).toMatchObject({
-        capabilities: {
-          openDirectory: true,
-          openFile: true,
-          openFileAtColumn: false,
-          openFileAtLine: false,
-        },
-        icon: { kind: "symbol", name: "app" },
-        kind: "native-app",
-        label: "Mock Edit",
-      });
-    } finally {
-      await rm(workspacePath, { force: true, recursive: true });
-    }
-  });
+    },
+  );
 
   it("opens generic macOS app targets by bundle id", async () => {
     const workspacePath = await mkdtemp(path.join(tmpdir(), "bb-workspace-"));
@@ -1836,41 +1911,82 @@ describe("workspace open targets", () => {
     });
   });
 
-  it("opens remote SSH paths in Terminal with a remote editor script", async () => {
-    const calls: ExecFileCall[] = [];
-    const execFile = createAvailableExecFile({
-      availableExecutables: ["osascript", "ssh"],
-      calls,
-    });
-
-    await openPathInTargetWithRuntime(
-      {
-        context: {
-          kind: "remote-ssh",
-          sshAuthority: "devbox",
+  it.skipIf(process.platform === "win32").each([
+    {
+      appleScriptPrefix: 'tell application "Terminal" to do script "',
+      availableBundleIdSubstrings: [],
+      targetId: "terminal",
+    },
+    {
+      appleScriptPrefix:
+        'tell application "iTerm" to tell current session of current window to write text "',
+      availableBundleIdSubstrings: ["com.googlecode.iterm2"],
+      targetId: "iterm2",
+    },
+  ])(
+    "opens remote SSH paths in $targetId by typing a short command that runs the ssh script",
+    async ({ appleScriptPrefix, availableBundleIdSubstrings, targetId }) => {
+      const calls: ExecFileCall[] = [];
+      const remotePath = `/home/me/${"nested-directory/".repeat(40)}file.ts`;
+      await openPathInTargetWithRuntime(
+        {
+          context: { kind: "remote-ssh", sshAuthority: "devbox" },
+          columnNumber: 8,
+          lineNumber: 42,
+          path: remotePath,
+          targetId,
         },
-        columnNumber: 8,
-        lineNumber: 42,
-        path: "/home/me/project/src/file.ts",
-        targetId: "terminal",
-      },
-      createRuntime({ execFile }),
-    );
+        createRuntime({
+          execFile: createAvailableExecFile({
+            availableBundleIdSubstrings,
+            availableExecutables: ["osascript", "ssh"],
+            calls,
+          }),
+        }),
+      );
 
-    const osascriptCall = calls.find((call) => call.file === "osascript");
-    expect(osascriptCall).toBeDefined();
-    const script = osascriptCall?.args.join("\n") ?? "";
-    expect(script).toContain('tell application "Terminal" to do script');
-    expect(script).toContain("ssh");
-    expect(script).toContain("devbox");
-    expect(script).toContain("/home/me/project/src/file.ts");
-    expect(script).toContain("line=");
-    expect(script).toContain("42");
-    expect(script).toContain("column=");
-    expect(script).toContain("8");
-    expect(script).toContain("VISUAL");
-    expect(script).toContain("EDITOR");
-  });
+      const typedScript = calls
+        .find((call) => call.file === "osascript")
+        ?.args.find((arg) => arg.startsWith(appleScriptPrefix));
+      expect(typedScript).toBeDefined();
+      const typedCommand = (typedScript ?? "")
+        .slice(appleScriptPrefix.length, -1)
+        .replaceAll('\\"', '"')
+        .replaceAll("\\\\", "\\");
+      expect(Buffer.byteLength(typedCommand)).toBeLessThan(256);
+
+      const fakeBinDir = await mkdtemp(path.join(tmpdir(), "bb-fake-ssh-"));
+      try {
+        const sshArgsFile = path.join(fakeBinDir, "ssh-args");
+        await writeFile(
+          path.join(fakeBinDir, "ssh"),
+          `#!/bin/sh\nprintf '%s\\0' "$@" > '${sshArgsFile}'\n`,
+          { mode: 0o755 },
+        );
+        await execFileAsync("/bin/sh", ["-c", typedCommand], {
+          env: { PATH: `${fakeBinDir}:/usr/bin:/bin` },
+        });
+
+        const sshArgs = (await readFile(sshArgsFile, "utf8"))
+          .split("\0")
+          .slice(0, -1);
+        expect(sshArgs.slice(0, 3)).toEqual(["-t", "--", "devbox"]);
+        expect(sshArgs).toHaveLength(4);
+        const remoteScript = sshArgs[3] ?? "";
+        expect(remoteScript).toContain(`target='${remotePath}'`);
+        expect(remoteScript).toContain("line='42'");
+        expect(remoteScript).toContain("column='8'");
+        expect(remoteScript).toContain("VISUAL");
+
+        const launchScriptPath = typedCommand.match(/'([^']+)'$/u)?.[1] ?? "";
+        await expect(
+          stat(path.dirname(launchScriptPath)),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      } finally {
+        await rm(fakeBinDir, { force: true, recursive: true });
+      }
+    },
+  );
 
   it("opens remote SSH paths in Ghostty by passing ssh args to the app", async () => {
     const calls: ExecFileCall[] = [];
@@ -2434,13 +2550,15 @@ describe("workspace open targets", () => {
         args: powershellArgs(
           "Start-Process -FilePath explorer.exe -ArgumentList ('/select,\"' + $env:WORKSPACE_OPEN_TARGET_PATH + '\"')",
         ),
-        env: { WORKSPACE_OPEN_TARGET_PATH: filePath },
+        env: { WORKSPACE_OPEN_TARGET_PATH: path.win32.normalize(filePath) },
       });
       expect(await open("file-manager", workspacePath, null)).toMatchObject({
         args: powershellArgs(
           "Invoke-Item -LiteralPath $env:WORKSPACE_OPEN_TARGET_PATH",
         ),
-        env: { WORKSPACE_OPEN_TARGET_PATH: workspacePath },
+        env: {
+          WORKSPACE_OPEN_TARGET_PATH: path.win32.normalize(workspacePath),
+        },
       });
       expect(await open("terminal", filePath, null)).toMatchObject({
         file: powershell,

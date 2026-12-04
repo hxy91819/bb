@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   definePluginApp,
+  Markdown,
   experimental_Diff as Diff,
   experimental_FileLink as FileLink,
+  experimental_copyToClipboard,
   UrlLink,
   useBbNavigate,
   useRealtime,
   useRpc,
   type PluginNavPanelProps,
   type PluginRpcResult,
-  type PluginThreadPanelProps,
+  type ExperimentalThreadActionTabProps,
 } from "@get-bb/plugin-sdk/app";
 import {
   buildSuggestions,
@@ -48,7 +50,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "./components/empty-state.js";
-import { Markdown } from "./components/markdown-lite.js";
+import { isNonImeKey } from "@/lib/ime-keyboard";
 
 type IssueDetail = PluginRpcResult<
   (typeof githubRpcContract)["getIssue"]
@@ -402,7 +404,7 @@ function FilterBar({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
+    if (isNonImeKey(event, "Escape")) {
       setOpen(false);
       return;
     }
@@ -416,7 +418,7 @@ function FilterBar({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlight((active - 1 + suggestions.length) % suggestions.length);
-    } else if (event.key === "Enter" || event.key === "Tab") {
+    } else if (isNonImeKey(event, "Enter") || event.key === "Tab") {
       event.preventDefault();
       accept(suggestions[active]);
     }
@@ -606,13 +608,13 @@ function RowMenu({ item }: { item: Item }) {
         ) : null}
         {item.kind === "issue" ? (
           <DropdownMenuItem
-            onSelect={() =>
-              setIssueState(
+            onSelect={() => {
+              void setIssueState(
                 item.repo,
                 item.number,
                 item.state === "OPEN" ? "closed" : "open",
-              ).catch((error: unknown) => toast.error(errorText(error)))
-            }
+              ).catch((error: unknown) => toast.error(errorText(error)));
+            }}
           >
             {item.state === "OPEN" ? "Close issue" : "Reopen issue"}
           </DropdownMenuItem>
@@ -627,9 +629,11 @@ function RowMenu({ item }: { item: Item }) {
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {
-            navigator.clipboard.writeText(item.url).then(
-              () => toast.success("Link copied"),
-              () => toast.error("Could not copy the link"),
+            void experimental_copyToClipboard({ text: item.url }).then(
+              (copied) => {
+                if (copied) toast.success("Link copied");
+                else toast.error("Could not copy the link");
+              },
             );
           }}
         >
@@ -1065,7 +1069,7 @@ function IssueDetailView({
 
   const issueLinks = links[`issue:${repo}#${number}`];
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container/github-detail flex flex-col gap-4">
       <div className="flex items-center gap-1 text-xs text-muted-foreground">
         <Button size="sm" variant="ghost" className="h-7 px-2" onClick={onBack}>
           ← Issues
@@ -1095,7 +1099,7 @@ function IssueDetailView({
         </Button>
       </div>
 
-      <div className="flex flex-col gap-6 lg:flex-row">
+      <div className="flex flex-col gap-6 @min-[56rem]/github-detail:flex-row">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <div className="overflow-hidden rounded-lg border border-border bg-card">
             <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-4 py-2 text-xs text-muted-foreground">
@@ -1158,7 +1162,7 @@ function IssueDetailView({
           </div>
         </div>
 
-        <aside className="flex w-full shrink-0 flex-col gap-5 lg:w-56">
+        <aside className="flex w-full shrink-0 flex-col gap-5 @min-[56rem]/github-detail:w-56">
           <div className="flex flex-col gap-2">
             <SidebarHeading>Status</SidebarHeading>
             <Select
@@ -1365,11 +1369,12 @@ function FileDiffCard({
   const [open, setOpen] = useState(false);
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
-      <div className="flex w-full items-center gap-2 px-3 py-2 hover:bg-accent/50">
+      <div className="relative flex w-full select-none items-center gap-2 px-3 py-2 hover:bg-accent/50">
         <button
           type="button"
-          className="shrink-0 text-xs text-muted-foreground"
+          className="shrink-0 text-xs text-muted-foreground after:absolute after:inset-0 after:content-['']"
           aria-label={`${open ? "Collapse" : "Expand"} ${file.path} diff`}
+          aria-expanded={open}
           onClick={() => setOpen((prev) => !prev)}
         >
           {open ? "▾" : "▸"}
@@ -1380,7 +1385,7 @@ function FileDiffCard({
           </span>
         ) : (
           <FileLink
-            className="min-w-0 flex-1 truncate font-mono text-xs text-foreground hover:underline"
+            className="relative min-w-0 flex-1 truncate font-mono text-xs text-foreground hover:underline"
             target={{
               kind: "workspace",
               environmentId,
@@ -1687,7 +1692,7 @@ function PullDetailView({
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container/github-detail flex flex-col gap-4">
       <div className="flex items-center gap-1 text-xs text-muted-foreground">
         {onBack !== undefined ? (
           <Button
@@ -1751,9 +1756,9 @@ function PullDetailView({
       {compact ? (
         mainColumn
       ) : (
-        <div className="flex flex-col gap-6 lg:flex-row">
+        <div className="flex flex-col gap-6 @min-[56rem]/github-detail:flex-row">
           {mainColumn}
-          <aside className="flex w-full shrink-0 flex-col gap-5 lg:w-56">
+          <aside className="flex w-full shrink-0 flex-col gap-5 @min-[56rem]/github-detail:w-56">
             <div className="flex flex-col gap-1">
               <SidebarHeading>Reviewers</SidebarHeading>
               <PullReviewersList pull={pull} />
@@ -1795,9 +1800,78 @@ function PullDetailView({
   );
 }
 
+const ALL_REPOS = "all";
+const PROJECT_REPOS = "project";
+
+function defaultPullScope(projectRepos: string[]): string {
+  if (projectRepos.length === 0) return ALL_REPOS;
+  if (projectRepos.length === 1) return projectRepos[0]!;
+  return PROJECT_REPOS;
+}
+
+function scopeIncludes(
+  scope: string,
+  projectRepos: string[],
+  repo: string,
+): boolean {
+  if (scope === ALL_REPOS) return true;
+  if (scope === PROJECT_REPOS) return projectRepos.includes(repo);
+  return scope === repo;
+}
+
+function scopeLabel(scope: string): string {
+  if (scope === ALL_REPOS) return "the tracked repos";
+  if (scope === PROJECT_REPOS) return "this project's repos";
+  return scope;
+}
+
+function PullScopeSelect({
+  scope,
+  projectRepos,
+  onScopeChange,
+}: {
+  scope: string;
+  projectRepos: string[];
+  onScopeChange: (scope: string) => void;
+}) {
+  const { status } = useStatus();
+  const repos = useMemo(() => {
+    const tracked = status?.repos.map((entry) => entry.repo) ?? [];
+    return [
+      ...projectRepos,
+      ...tracked.filter((repo) => !projectRepos.includes(repo)),
+    ];
+  }, [status, projectRepos]);
+  if (repos.length <= 1) return null;
+  return (
+    <Select value={scope} onValueChange={onScopeChange}>
+      <SelectTrigger aria-label="Repository" className="h-8 w-full text-sm">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {projectRepos.length > 1 ? (
+          <SelectItem value={PROJECT_REPOS}>
+            This project ({projectRepos.length} repos)
+          </SelectItem>
+        ) : null}
+        {repos.map((repo) => (
+          <SelectItem key={repo} value={repo}>
+            {repo}
+          </SelectItem>
+        ))}
+        <SelectItem value={ALL_REPOS}>All repositories</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
 function PullPickerList({
+  scope,
+  projectRepos,
   onPick,
 }: {
+  scope: string;
+  projectRepos: string[];
   onPick: (repo: string, number: number) => void;
 }) {
   const { items, error } = useItems("pr");
@@ -1813,12 +1887,17 @@ function PullPickerList({
       </DelayedLoading>
     );
   }
-  const open = items.filter((item) => item.state === "OPEN");
+  const open = items.filter(
+    (item) =>
+      item.state === "OPEN" && scopeIncludes(scope, projectRepos, item.repo),
+  );
   if (open.length === 0) {
-    return <EmptyState message="No open pull requests in the tracked repos." />;
+    return (
+      <EmptyState message={`No open pull requests in ${scopeLabel(scope)}.`} />
+    );
   }
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-card">
+    <div className="@container/github-picker overflow-hidden rounded-lg border border-border bg-card">
       <div className="divide-y divide-border">
         {open.map((item) => (
           <button
@@ -1833,7 +1912,7 @@ function PullPickerList({
             <span className="min-w-0 flex-1 truncate text-sm text-foreground">
               {item.title}
             </span>
-            <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">
+            <span className="hidden shrink-0 text-xs text-muted-foreground @min-[32rem]/github-picker:block">
               {item.repo}
             </span>
           </button>
@@ -1843,9 +1922,11 @@ function PullPickerList({
   );
 }
 
-function PullPanelTab({ threadId }: PluginThreadPanelProps) {
+function PullPanelTab({ threadId }: ExperimentalThreadActionTabProps) {
   const rpc = useRpc<typeof githubRpcContract>();
   const [resolved, setResolved] = useState(false);
+  const [projectRepos, setProjectRepos] = useState<string[] | null>(null);
+  const [chosenScope, setChosenScope] = useState<string | null>(null);
   const [selected, setSelected] = useState<{
     repo: string;
     number: number;
@@ -1864,21 +1945,40 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
         if (!cancelled) setResolved(true);
       },
     );
+    rpc.call("threadRepos", { threadId }).then(
+      (result) => {
+        if (!cancelled) setProjectRepos(result.repos);
+      },
+      () => {
+        if (!cancelled) setProjectRepos([]);
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [rpc, threadId]);
 
-  if (!resolved) {
+  if (!resolved || (selected === null && projectRepos === null)) {
     return <DetailSkeleton />;
   }
   if (selected === null) {
+    const repos = projectRepos ?? [];
+    const scope = chosenScope ?? defaultPullScope(repos);
     return (
-      <div className="flex flex-col gap-3">
-        <p className="text-xs text-muted-foreground">
-          No pull request is linked to this thread yet — pick one:
-        </p>
+      <div className="flex flex-col">
+        <div className="sticky -top-4 z-10 -mt-4 flex flex-col gap-3 bg-sidebar pt-4 pb-3">
+          <p className="text-xs text-muted-foreground">
+            No pull request is linked to this thread yet — pick one:
+          </p>
+          <PullScopeSelect
+            scope={scope}
+            projectRepos={repos}
+            onScopeChange={setChosenScope}
+          />
+        </div>
         <PullPickerList
+          scope={scope}
+          projectRepos={repos}
           onPick={(repo, number) =>
             setSelected({ repo, number, environmentId: null })
           }
@@ -1998,7 +2098,7 @@ function PanelHeader() {
   }, [rpc]);
   return (
     <>
-      <span className="hidden text-xs text-muted-foreground sm:inline">
+      <span className="hidden text-xs text-muted-foreground @min-[40rem]/page-header:inline">
         {failed ? (
           "Sync failed — check `gh auth status`"
         ) : status === null ? (
@@ -2018,13 +2118,13 @@ function PanelHeader() {
       <Button
         size="sm"
         variant="outline"
-        className="size-8 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-3"
+        className="size-8 gap-1.5 px-0 @min-[32rem]/page-header:h-8 @min-[32rem]/page-header:w-auto @min-[32rem]/page-header:px-3"
         disabled={syncing}
         onClick={refresh}
         aria-label={syncing ? "Syncing GitHub data" : "Refresh GitHub data"}
       >
         <RefreshIcon className={syncing ? "animate-spin" : undefined} />
-        <span className="hidden sm:inline">
+        <span className="hidden @min-[32rem]/page-header:inline">
           {syncing ? "Syncing…" : "Refresh"}
         </span>
       </Button>
@@ -2232,7 +2332,9 @@ export default definePluginApp((app) => {
     component: GithubPanel,
     headerContent: PanelHeader,
   });
-  app.slots.threadPanelAction({
+  app.slots.experimental_tab({
+    context: { kind: "thread" },
+    availability: "action",
     id: "pull",
     title: "GitHub PR",
     icon: "Github",

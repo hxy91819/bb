@@ -3,6 +3,7 @@ import {
   dynamicToolSchema,
   instructionModeSchema,
   promptInputSchema,
+  threadProviderCommandsStateSchema,
 } from "@bb/domain";
 import { z } from "zod";
 import { bridgeExecutionOptionsSchema } from "./execution-options.js";
@@ -10,6 +11,7 @@ import { bridgeExecutionOptionsSchema } from "./execution-options.js";
 export const BRIDGE_REQUEST_METHODS = {
   initialize: "initialize",
   modelList: "model/list",
+  commandList: "commands/list",
   providerHealth: "provider/health",
   providerUsage: "provider/usage",
   providerInstallationStatus: "provider/installation/status",
@@ -23,6 +25,7 @@ export const BRIDGE_REQUEST_METHODS = {
   threadArchive: "thread/archive",
   threadUnarchive: "thread/unarchive",
   threadGoalClear: "thread/goal/clear",
+  threadBackgroundTaskStop: "thread/backgroundTask/stop",
   turnStart: "turn/start",
   turnSteer: "turn/steer",
   skillsConfigure: "skills/configure",
@@ -38,8 +41,22 @@ const sessionConstructionFields = {
 };
 
 export const modelListParamsSchema = z
-  .object({ cwd: z.string().min(1).optional() })
+  .object({
+    cwd: z.string().min(1).optional(),
+    envVars: z.record(z.string(), z.string()).optional(),
+    selectedModel: z.string().min(1).optional(),
+  })
   .passthrough();
+
+export const commandListParamsSchema = z
+  .object({
+    cwd: z.string().min(1),
+    envVars: z.record(z.string(), z.string()).optional(),
+  })
+  .passthrough();
+
+export const commandListResultSchema = threadProviderCommandsStateSchema;
+export type CommandListResult = z.infer<typeof commandListResultSchema>;
 
 export const threadStartParamsSchema = z
   .object({
@@ -83,6 +100,14 @@ export const threadDiscardParamsSchema = threadRefParams;
 export const threadArchiveParamsSchema = threadRefParams;
 export const threadUnarchiveParamsSchema = threadRefParams;
 export const threadGoalClearParamsSchema = threadRefParams;
+
+export const threadBackgroundTaskStopParamsSchema = z
+  .object({
+    threadId: z.string().min(1),
+    providerThreadId: z.string().min(1),
+    familyId: z.string().min(1),
+  })
+  .passthrough();
 
 export const threadNameSetParamsSchema = z
   .object({

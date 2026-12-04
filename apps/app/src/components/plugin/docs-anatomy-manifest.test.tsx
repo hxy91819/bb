@@ -139,7 +139,11 @@ function renderAppSidebar() {
                       <AppSidebar
                         onResizeMouseDown={() => {}}
                         isResizing={false}
+                        isBodyHidden={false}
+                        navigation={{ kind: "loading", placement: "rail" }}
                         settingsRoutePath="/settings"
+                        isSettingsActive={false}
+                        alternateBody={null}
                       />
                     </SidebarProvider>
                   </ThreadActionsProvider>
@@ -173,29 +177,12 @@ describe("docs anatomy manifest", () => {
     }
   });
 
-  it("keeps the Info tab before the Diff tab, as the Plugin Guide's right-panel fixture draws them", () => {
-    const source = readFileSync(
-      resolve(
-        import.meta.dirname,
-        "../../views/thread-detail/ThreadDetailView.tsx",
-      ),
-      "utf8",
-    );
-    const info = source.indexOf("createThreadInfoFixedPanelTab()");
-    const diff = source.indexOf("createGitDiffFixedPanelTab()");
-
-    expect(info).toBeGreaterThan(-1);
-    expect(diff).toBeGreaterThan(-1);
-    expect(info).toBeLessThan(diff);
-  });
-
   it("matches AppSidebar's section order", () => {
     registerTestPlugin();
     const { container } = renderAppSidebar();
 
     const sectionSelectors: Record<string, string> = {
       "top-reserve": '[data-testid="app-sidebar-top-reserve-row"]',
-      "sidebar-navigation": '[data-testid="sidebar-navigation-region"]',
       "thread-list": '[data-sidebar="content"]',
       footer: '[data-sidebar="footer"]',
     };
@@ -218,7 +205,6 @@ describe("docs anatomy manifest", () => {
     expect(footer).not.toBeNull();
 
     const footerSelectors: Record<string, () => Element | null> = {
-      settings: () => footer!.querySelector('a[aria-label^="Settings"]'),
       "plugin-footer-items": () =>
         footer!.querySelector('button[aria-label="Anatomy footer action"]'),
       "bug-report": () => footer!.querySelector('[aria-label^="Report a bug"]'),
@@ -236,25 +222,37 @@ describe("docs anatomy manifest", () => {
   });
 
   it("matches the message action bar's order", () => {
+    const anatomyAction = (
+      key: string,
+      label: string,
+      icon: string | null,
+      placement: "inline" | "menu",
+    ) => ({
+      key,
+      pluginId: "bb--core",
+      icon,
+      label,
+      placement,
+      disabled: false,
+      run: async () => {},
+    });
     render(
       <TooltipProvider delayDuration={0}>
         <MessageActionBar
           timestamp={0}
-          messageText="hello"
           alignment="start"
           mobileActionDisplay="inline"
-          onAddToChat={() => {}}
-          onEdit={() => {}}
-          onFork={() => {}}
-          onSendToMain={() => {}}
-          pluginActions={[
-            {
-              key: "anatomy-plugin-action",
-              pluginId: null,
-              icon: null,
-              label: "Anatomy message action",
-              onSelect: () => {},
-            },
+          actions={[
+            anatomyAction("copy", "Copy message", "Copy", "inline"),
+            anatomyAction("edit", "Edit message", "Edit", "inline"),
+            anatomyAction(
+              "anatomy-plugin-action",
+              "Anatomy message action",
+              null,
+              "inline",
+            ),
+            anatomyAction("add", "Add to chat", "MessageSquarePlus", "menu"),
+            anatomyAction("fork", "Fork into new thread", "Fork", "menu"),
           ]}
         />
       </TooltipProvider>,
@@ -263,7 +261,6 @@ describe("docs anatomy manifest", () => {
     const actionLabels: Record<string, string> = {
       copy: "Copy message",
       edit: "Edit message",
-      "send-to-main-thread": "Send to main thread",
       "plugin-actions": "Anatomy message action",
       "message-menu": "Message actions",
     };

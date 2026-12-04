@@ -1,5 +1,6 @@
-import { useSplitPreload } from "@/lib/define-split";
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
+import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
+import { defineSplit } from "@/lib/define-split";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   pluginCommandId,
   pluginCommandIdSchema,
@@ -24,20 +25,26 @@ import {
 } from "@/lib/command-palette/palette-recents";
 import {
   buildPluginComposerCommandActions,
-  buildPluginPaletteActions,
+  buildFocusedSurfacePaletteActions,
 } from "@/lib/command-palette/palette-plugin-actions";
-import { usePluginSlots } from "@/lib/plugin-slots";
-import { getActiveThreadPanelOpener } from "@/components/plugin/plugin-thread-panel-navigation";
+import { usePluginSlotKind } from "@/lib/plugin-slots";
+import { useAppNavigationHost } from "@/lib/app-navigation-host";
+import { useBindPluginActionContext } from "@/lib/plugin-action-context-provider";
 import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries";
 import type { PluginSettingsCandidate } from "@/components/settings/plugin-settings-entries";
 import { appQueryClient } from "@/lib/app-query-client";
 import { LazyCommandPaletteBody } from "./LazyCommandPaletteBody";
+import { ThreadSearchPalettePlaceholder } from "./ThreadSearchPalettePlaceholder";
 
-const ThreadSearchPaletteMode = lazy(() =>
-  import("./ThreadSearchPaletteMode").then((module) => ({
-    default: module.ThreadSearchPaletteMode,
-  })),
-);
+const ThreadSearchPaletteMode = defineSplit({
+  id: "thread-search-palette-mode",
+  load: () =>
+    import("./ThreadSearchPaletteMode").then(
+      (module) => module.ThreadSearchPaletteMode,
+    ),
+  loading: (props) => <ThreadSearchPalettePlaceholder {...props} />,
+  tier: "preload",
+});
 
 const THREAD_SEARCH_ACTION_ID = paletteActionIdForCommand("thread.search");
 
@@ -56,9 +63,11 @@ export interface CommandPaletteProps {
 }
 
 export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
-  useSplitPreload(LazyCommandPaletteBody);
+  const isCompact = useIsCompactViewport();
   const runner = useAppCommandRunner();
   const shortcuts = useAppCommandShortcuts(PALETTE_COMMAND_IDS);
+  const bindPluginActionContext = useBindPluginActionContext();
+  const navigationHost = useAppNavigationHost();
 
   const [open, setOpen] = useState(false);
   const [openCount, setOpenCount] = useState(0);
@@ -71,28 +80,30 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
   const [recents, setRecents] = useState<readonly string[]>(() =>
     readPaletteRecents(),
   );
-  const pluginSlots = usePluginSlots();
+  const pluginSlotsCommandPaletteActions = usePluginSlotKind(
+    "commandPaletteActions",
+  );
   const pluginCommandIds = useMemo(
     () =>
-      pluginSlots.commandPaletteActions.map((command) =>
+      pluginSlotsCommandPaletteActions.map((command) =>
         pluginCommandId(command.pluginId, command.id),
       ),
-    [pluginSlots.commandPaletteActions],
+    [pluginSlotsCommandPaletteActions],
   );
   const pluginShortcuts = useAppCommandShortcuts(pluginCommandIds);
   const appPluginCommands = useMemo(
     () =>
-      pluginSlots.commandPaletteActions.filter(
+      pluginSlotsCommandPaletteActions.filter(
         (command) => command.target === "app",
       ),
-    [pluginSlots.commandPaletteActions],
+    [pluginSlotsCommandPaletteActions],
   );
   const composerPluginCommands = useMemo(
     () =>
-      pluginSlots.commandPaletteActions.filter(
+      pluginSlotsCommandPaletteActions.filter(
         (command) => command.target === "composer",
       ),
-    [pluginSlots.commandPaletteActions],
+    [pluginSlotsCommandPaletteActions],
   );
   const appPluginCommandIds = useMemo(
     () =>
@@ -104,11 +115,12 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
   useIndexedAppCommandHandlers(appPluginCommandIds, (index) => {
     const slot = appPluginCommands[index];
     if (!slot) return false;
-    const action = buildPluginPaletteActions({
+    const action = buildFocusedSurfacePaletteActions({
       slots: [slot],
       threadId,
       projectId,
-      openThreadPanel: getActiveThreadPanelOpener(),
+      bind: bindPluginActionContext,
+      host: navigationHost,
     })[0];
     if (!action) return false;
     action.run();
@@ -126,11 +138,12 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
         shortcuts,
       }),
       ...[
-        ...buildPluginPaletteActions({
+        ...buildFocusedSurfacePaletteActions({
           slots: appPluginCommands,
           threadId,
           projectId,
-          openThreadPanel: getActiveThreadPanelOpener(),
+          bind: bindPluginActionContext,
+          host: navigationHost,
         }),
         ...buildPluginComposerCommandActions({
           slots: composerPluginCommands,
@@ -146,7 +159,9 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
     ],
     [
       appPluginCommands,
+      bindPluginActionContext,
       composerPluginCommands,
+      navigationHost,
       projectId,
       pluginShortcuts,
       runner.dispatch,
@@ -246,7 +261,8 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
       <DialogContent
         hideCloseButton
         aria-describedby={undefined}
-        className="top-[12%] max-w-[640px] translate-y-0 gap-0 p-0 shadow-lg sm:rounded-xl"
+        compactContentClassName="h-[min(32rem,80dvh)]"
+        className={`top-[12%] max-w-[640px] translate-y-0 gap-0 p-0 shadow-lg sm:rounded-xl ${isCompact ? "min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]" : ""}`}
         onAfterCloseAutoFocus={handleAfterCloseAutoFocus}
         onKeyDownCapture={(event) => {
           if (
@@ -290,21 +306,12 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
             onChoose={chooseAction}
           />
         ) : (
-          <Suspense
-            fallback={
-              <p
-                role="status"
-                className="px-3 py-4 text-sm text-muted-foreground"
-              >
-                Loading threads
-              </p>
-            }
-          >
-            <ThreadSearchPaletteMode
-              onExit={exitMode}
-              runAfterClose={runAfterClose}
-            />
-          </Suspense>
+          <ThreadSearchPaletteMode
+            query={query}
+            onQueryChange={setQuery}
+            onExit={exitMode}
+            runAfterClose={runAfterClose}
+          />
         )}
       </DialogContent>
     </Dialog>

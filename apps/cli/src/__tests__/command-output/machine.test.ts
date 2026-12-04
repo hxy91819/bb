@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Host } from "@bb/domain";
 import {
   collectLogPayloads,
@@ -29,6 +29,7 @@ const hosts: Host[] = [
     },
     maxPermissionMode: "full",
     lastSeenAt: 1_700_000_000_000,
+    route: null,
     lastRejectedProtocolVersion: null,
     createdAt: 1,
     updatedAt: 2,
@@ -48,6 +49,7 @@ const hosts: Host[] = [
     },
     maxPermissionMode: "full",
     lastSeenAt: null,
+    route: null,
     lastRejectedProtocolVersion: null,
     createdAt: 1,
     updatedAt: 2,
@@ -70,13 +72,22 @@ describe("bb machine command output", () => {
     registerMachineCommands(program, () => "http://server");
 
   it("polls the creating host until it becomes active", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const get = vi.fn(async () => hosts[1]);
     stubServerApi({
       "v1.hosts.$post": vi.fn(async () => creating),
       "v1.hosts.:id.enrollment-command.$get": vi.fn(async () => null),
       "v1.hosts.:id.$get": get,
     });
-    await runCommand(["machine", "create", "--provider", "ssh"], register);
+    const command = runCommand(
+      ["machine", "create", "--provider", "ssh"],
+      register,
+    );
+    await vi.runAllTimersAsync();
+    await command;
     expect(get).toHaveBeenCalledOnce();
     expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
       "Machine laptop created",
@@ -126,6 +137,10 @@ describe("bb machine command output", () => {
   });
 
   it("prints the manual enrollment command while following", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const command = "curl -fsSL https://machine.example/install.sh | sh";
     stubServerApi({
       "v1.hosts.$post": vi.fn(async () => creating),
@@ -135,11 +150,20 @@ describe("bb machine command output", () => {
       })),
       "v1.hosts.:id.$get": vi.fn(async () => hosts[1]),
     });
-    await runCommand(["machine", "create", "--provider", "manual"], register);
+    const running = runCommand(
+      ["machine", "create", "--provider", "manual"],
+      register,
+    );
+    await vi.runAllTimersAsync();
+    await running;
     expect(collectLogPayloads(vi.mocked(console.error))).toContain(command);
   });
 
   it("waits for delayed manual enrollment readiness and prints the command once", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const command = "curl -fsSL https://machine.example/install.sh | sh";
     const enrollment = vi
       .fn()
@@ -155,7 +179,12 @@ describe("bb machine command output", () => {
       "v1.hosts.:id.enrollment-command.$get": enrollment,
       "v1.hosts.:id.$get": get,
     });
-    await runCommand(["machine", "create", "--provider", "manual"], register);
+    const running = runCommand(
+      ["machine", "create", "--provider", "manual"],
+      register,
+    );
+    await vi.runAllTimersAsync();
+    await running;
     expect(
       collectLogPayloads(vi.mocked(console.error)).filter(
         (value) => value === command,
@@ -205,7 +234,11 @@ describe("bb machine command output", () => {
     async (command) => {
       const pending = { ...creating, id: "host-pending", name: "pending" };
       const get = vi.fn(async () => pending);
-      const remove = vi.fn(async () => undefined);
+      const remove = vi.fn(async () => ({
+        ok: true as const,
+        progress: "complete" as const,
+        warnings: [],
+      }));
       stubServerApi({
         "v1.hosts.$get": vi.fn(
           async ({ query }: { query: { includeCreating?: string } }) =>
@@ -225,7 +258,10 @@ describe("bb machine command output", () => {
       );
 
       if (command === "remove") {
-        expect(remove).toHaveBeenCalledWith({ param: { id: pending.id } });
+        expect(remove).toHaveBeenCalledWith({
+          param: { id: pending.id },
+          query: {},
+        });
       } else {
         expect(
           JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
@@ -239,7 +275,19 @@ describe("bb machine command output", () => {
   it("bb machine list marks the server machine in the table", async () => {
     vi.spyOn(Date, "now").mockReturnValue(1_700_000_120_000);
     stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => hosts),
+      "v1.hosts.$get": vi.fn(async () => [
+        hosts[0],
+        {
+          ...hosts[1],
+          status: "connected",
+          lastSeenAt: 1_700_000_060_000,
+          route: {
+            providerId: "local-network",
+            kind: "local-network",
+            displayName: "Local network",
+          },
+        },
+      ]),
       "v1.system.config.$get": vi.fn(async () => ({
         primaryHostId: "host-primary",
       })),
@@ -249,7 +297,7 @@ describe("bb machine command output", () => {
 
     expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
       "",
-      "Name         Role    ID            Type        Status        Provider       Last seen\n-----------  ------  ------------  ----------  ------------  -------------  ---------\nworkstation  server  host-primary  persistent  connected     user-enrolled  2m ago\n-----------  ------  ------------  ----------  ------------  -------------  ---------\nlaptop               host-remote   persistent  disconnected  ssh            never",
+      "Name         Role    ID            Type        Status     Route          Provider       Last seen\n-----------  ------  ------------  ----------  ---------  -------------  -------------  ---------\nworkstation  server  host-primary  persistent  connected                 user-enrolled  2m ago\n-----------  ------  ------------  ----------  ---------  -------------  -------------  ---------\nlaptop               host-remote   persistent  connected  Local network  ssh            1m ago",
       "",
     ]);
   });
@@ -305,13 +353,13 @@ describe("bb machine command output", () => {
   it.each([
     ["suspend", "v1.hosts.:id.suspend.$post", "suspended"],
     ["resume", "v1.hosts.:id.resume.$post", "resumed"],
-    ["retry-cleanup", "v1.hosts.:id.retry-cleanup.$post", "cleanup retried"],
+    ["retry-cleanup", "v1.hosts.:id.retry-cleanup.$post", "removed"],
   ] as const)(
     "bb machine %s resolves the machine and invokes the lifecycle action",
     async (command, route, message) => {
       const lifecycleAction = vi.fn(async () =>
         command === "retry-cleanup"
-          ? { ok: true as const }
+          ? { ok: true as const, progress: "complete" as const, warnings: [] }
           : {
               ...hosts[1]!,
               lifecycle: {
@@ -341,6 +389,9 @@ describe("bb machine command output", () => {
 
   it("polls the host phase before reporting lifecycle completion", async () => {
     vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const suspend = vi.fn(async () => ({
       ...hosts[1]!,
       lifecycle: { ...hosts[1]!.lifecycle, phase: "suspending" as const },
@@ -367,8 +418,56 @@ describe("bb machine command output", () => {
     ]);
   });
 
+  it("bb machine provider-cli install exits non-zero when the install fails", async () => {
+    const job = {
+      id: "job_1",
+      hostId: "host-primary",
+      provider: "codex",
+      actionKind: "install",
+      startedAt: 1,
+    };
+    const events = [
+      { type: "started", provider: "codex", command: "npm i -g codex" },
+      { type: "error", provider: "codex", message: "npm exited with 1" },
+    ];
+    stubServerApi({
+      "v1.hosts.$get": vi.fn(async () => hosts),
+      "v1.hosts.:id.provider-clis.install-jobs.$post": vi.fn(async () => ({
+        job: { ...job, state: "running" },
+      })),
+      "v1.hosts.:id.provider-clis.install-jobs.:jobId.$get": vi.fn(
+        async () => ({
+          job: { ...job, state: "completed", finishedAt: 2, events },
+        }),
+      ),
+    });
+
+    await expect(
+      runCommand(
+        [
+          "machine",
+          "provider-cli",
+          "install",
+          "workstation",
+          "codex",
+          "--json",
+        ],
+        register,
+      ),
+    ).rejects.toThrow("process.exit:1");
+
+    expect(
+      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
+    ).toEqual(events);
+    expect(console.error).toHaveBeenCalledWith("Error: npm exited with 1");
+  });
+
   it("bb machine remove resolves and removes a provider machine", async () => {
-    const remove = vi.fn(async () => undefined);
+    const remove = vi.fn(async () => ({
+      ok: true as const,
+      progress: "complete" as const,
+      warnings: [],
+    }));
     stubServerApi({
       "v1.hosts.$get": vi.fn(async () => hosts),
       "v1.hosts.:id.$delete": remove,
@@ -376,7 +475,52 @@ describe("bb machine command output", () => {
 
     await runCommand(["machine", "remove", "laptop", "--yes"], register);
 
-    expect(remove).toHaveBeenCalledWith({ param: { id: "host-remote" } });
+    expect(remove).toHaveBeenCalledWith({
+      param: { id: "host-remote" },
+      query: {},
+    });
+    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+      "Machine host-remote removed",
+    ]);
+  });
+
+  it("bb machine remove reports a removal that is still in progress", async () => {
+    stubServerApi({
+      "v1.hosts.$get": vi.fn(async () => hosts),
+      "v1.hosts.:id.$delete": vi.fn(async () => ({
+        ok: true as const,
+        progress: "in-progress" as const,
+        warnings: [],
+      })),
+    });
+
+    await runCommand(["machine", "remove", "laptop", "--yes"], register);
+
+    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+      "Machine host-remote is still being removed; check progress with bb machine show host-remote",
+    ]);
+  });
+
+  it("bb machine remove --force skips cleanup for a stranded machine", async () => {
+    const remove = vi.fn(async () => ({
+      ok: true as const,
+      progress: "complete" as const,
+      warnings: [],
+    }));
+    stubServerApi({
+      "v1.hosts.$get": vi.fn(async () => hosts),
+      "v1.hosts.:id.$delete": remove,
+    });
+
+    await runCommand(
+      ["machine", "remove", "laptop", "--force", "--yes"],
+      register,
+    );
+
+    expect(remove).toHaveBeenCalledWith({
+      param: { id: "host-remote" },
+      query: { force: "true" },
+    });
     expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
       "Machine host-remote removed",
     ]);
