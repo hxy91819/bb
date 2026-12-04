@@ -64,7 +64,7 @@ describe("Claude Code bound-home usage reporting", () => {
     "reports a signed-in bound home without plan limits (%s)",
     async (email, accountEmail) => {
       state.account = { ...state.account, email };
-      await expect(getClaudeProviderUsage()).resolves.toEqual({
+      await expect(getClaudeProviderUsage(process.env)).resolves.toEqual({
         supported: true,
         usage: { status: "ok", accountEmail, planLabel: null, windows: [] },
       });
@@ -75,7 +75,7 @@ describe("Claude Code bound-home usage reporting", () => {
 
   it("reports an unauthenticated bound home when the SDK says signed out", async () => {
     state.account = { apiProvider: "firstParty", tokenSource: "none" };
-    await expect(getClaudeProviderUsage()).resolves.toEqual({
+    await expect(getClaudeProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: { status: "unauthenticated" },
     });
@@ -83,7 +83,7 @@ describe("Claude Code bound-home usage reporting", () => {
 
   it("reports a probe failure and closes the SDK session", async () => {
     state.failure = "cli crashed";
-    await expect(getClaudeProviderUsage()).resolves.toEqual({
+    await expect(getClaudeProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: {
         status: "error",
@@ -107,7 +107,7 @@ describe("Claude Code bound-home usage reporting", () => {
         seven_day: { utilization: 40, resets_at: null },
       },
     };
-    await expect(getClaudeProviderUsage()).resolves.toEqual({
+    await expect(getClaudeProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: {
         status: "ok",

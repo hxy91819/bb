@@ -92,6 +92,7 @@ it("keeps default and two bound Claude workers isolated through concurrent disco
     threadId: `thread-${id}`,
     providerId: providerIds[index]!,
     bridgeLaunch: launches[index]!,
+    additionalWorkspaceWriteRoots: [],
     options: fullRuntimeOptions,
   }));
   try {
@@ -100,6 +101,7 @@ it("keeps default and two bound Claude workers isolated through concurrent disco
         runtime.listModels({
           providerId: arg.providerId,
           bridgeLaunch: arg.bridgeLaunch,
+          contributedEnv: [],
         }),
       ),
     );
@@ -141,6 +143,7 @@ it("keeps default and two bound Claude workers isolated through concurrent disco
           threadId: arg.threadId,
           input: [promptTextInput({ text: "continue" })],
           clientRequestId: `creq_222222222${index + 2}`,
+          additionalWorkspaceWriteRoots: [],
           options: fullRuntimeOptions,
         }),
       ),
