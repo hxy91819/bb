@@ -157,10 +157,10 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary:
           "Add grouping and row information, or replace the sidebar list. With this, a plugin can:",
         bullets: [
-          "Register root grouping; add labels or avatar-only additions before or after row titles",
-          "Read each list's effective grouping key; batch root and visible row data once app-wide",
-          "Keep parent trees, status, actions and saved preferences through loading, errors and reload",
-          "Optionally replace the whole list and consume the same contributions with bb's sidebar hooks",
+          "Register root groups and add labels or avatars beside thread titles",
+          "Read each list's grouping and load visible row data in batches",
+          "Keep parent trees, actions, status and saved preferences",
+          "Replace the whole list while reusing bb's sidebar controls and contributions",
         ],
         apiSymbols: [
           "PluginAppSlots.experimental_threadListGrouping",
