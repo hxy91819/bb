@@ -54,6 +54,7 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
       "Delivery is recorded only for ACP inputs steered, interrupted, or queued during an active turn; ordinary inputs and older events have no delivery classification.",
     fields: [
       "threadTimelineResponseSchema.rows.turnRequest.delivery",
+      "threadTimelineResponseSchema.pendingSteers.turnRequest.delivery",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.turnRequest.delivery",
     ],
   },
