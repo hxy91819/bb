@@ -4,6 +4,7 @@ import { ApplicationUrlDialog } from "@/components/ApplicationUrlDialog";
 import { resolveApplicationUrlConfirmation } from "@/lib/application-url";
 import { LazyMarkdownHtml } from "./lazy-markdown-html";
 import { AppNavigationHostProvider } from "@/lib/app-navigation-host";
+import { stubResizeObserverDeliveries } from "@/test/resize-observer-deliveries";
 import {
   LOCAL_FILE_TEST_HOST_ID,
   createMarkdownLocalFileHostTestWrapper,
@@ -67,9 +68,11 @@ function requireElement(container: ParentNode, selector: string): Element {
 
 describe("MarkdownPreview", () => {
   it("shows a table expand control only when the table overflows its column", () => {
+    const deliverResize = stubResizeObserverDeliveries();
     const narrow = render(
       <MarkdownPreview content={"| A |\n| - |\n| B |"} />,
     );
+    deliverResize();
     expect(
       screen.queryByRole("button", { name: "Expand table" }),
     ).toBeNull();
@@ -82,12 +85,14 @@ describe("MarkdownPreview", () => {
       400,
     );
     render(<MarkdownPreview content={"| A |\n| - |\n| B |"} />);
+    deliverResize();
     expect(
       screen.getByRole("button", { name: "Expand table" }),
     ).not.toBeNull();
   });
 
   it("opens and closes the expanded table dialog", () => {
+    const deliverResize = stubResizeObserverDeliveries();
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(
       800,
     );
@@ -95,6 +100,7 @@ describe("MarkdownPreview", () => {
       400,
     );
     render(<MarkdownPreview content={"| A |\n| - |\n| B |"} />);
+    deliverResize();
 
     fireEvent.click(screen.getByRole("button", { name: "Expand table" }));
     expect(document.querySelectorAll("table")).toHaveLength(2);

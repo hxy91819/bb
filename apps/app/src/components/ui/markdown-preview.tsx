@@ -66,6 +66,7 @@ import {
   DialogTitle,
 } from "@bb/shared-ui/dialog";
 import { Icon } from "@bb/shared-ui/icon";
+import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
 import { LINE_WRAP_LABEL } from "@/lib/code-overflow-mode";
 import {
   Tooltip,
@@ -1132,20 +1133,11 @@ function MarkdownTable({ children }: MarkdownTableProps) {
     if (!scroller) {
       return;
     }
-    const update = () => {
-      setOverflows(scroller.scrollWidth > scroller.clientWidth + 1);
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") {
-      return;
-    }
-    const observer = new ResizeObserver(update);
-    observer.observe(scroller);
     const table = scroller.firstElementChild;
-    if (table) {
-      observer.observe(table);
-    }
-    return () => observer.disconnect();
+    return observeSharedResize(table ? [scroller, table] : scroller, {
+      read: () => scroller.scrollWidth > scroller.clientWidth + 1,
+      write: setOverflows,
+    });
   }, []);
 
   return (
