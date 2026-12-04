@@ -17,10 +17,7 @@ export default {
 function TimelineStage({ children }: { children: React.ReactNode }) {
   return (
     <div className="@container/page w-full">
-      <div
-        className="mx-auto w-full max-w-[760px]"
-        style={PAGE_SHELL_CONTENT_STYLE}
-      >
+      <div className="mx-auto w-full max-w-[760px]">
         {children}
       </div>
     </div>
