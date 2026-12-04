@@ -21,13 +21,13 @@ import {
 } from "../../shared/preferences.js";
 import { useSidebarData } from "../model/use-sidebar-data.js";
 import {
-  collapsedEnvironmentIdsAtom,
-  collapsedProjectIdsAtom,
-  collapsedSidebarSectionIdsAtom,
-  sidebarCollapsedMachinesAtom,
-  sidebarCollapsedThreadSectionsAtom,
+  revealEnvironmentIdsAtom,
+  revealMachineKeysAtom,
+  revealProjectIdsAtom,
+  revealSidebarSectionIdsAtom,
+  revealThreadSectionKeysAtom,
   sidebarOrganizationModeAtom,
-  sidebarCollapsedContributionGroupsAtom,
+  revealContributionGroupKeysAtom,
 } from "../preferences/atoms.js";
 import { usePreferencesReady } from "../preferences/PreferencesSync.js";
 import { useExpandThreadAncestors } from "./useReadStatusGrouping.js";
@@ -45,24 +45,6 @@ interface ThreadSidebarExpansion {
   machineKey?: string;
   projectId?: string;
   sidebarSectionId?: CollapsibleSidebarSectionId;
-}
-
-function removeCollapsedIds<T extends string>(
-  current: T[],
-  idsToRemove: ReadonlySet<string>,
-): T[] {
-  if (idsToRemove.size === 0) {
-    return current;
-  }
-  let removed = false;
-  const next = current.filter((id) => {
-    if (!idsToRemove.has(id)) {
-      return true;
-    }
-    removed = true;
-    return false;
-  });
-  return removed ? next : current;
 }
 
 export function getThreadSidebarExpansion({
@@ -256,19 +238,13 @@ export function useSidebarThreadRevealCore({
     rootThreadIds: candidateRoots.map((thread) => thread.id),
     groupingKey: providerKey,
   });
-  const setCollapsedContributionGroups = useSetAtom(
-    sidebarCollapsedContributionGroupsAtom,
-  );
+  const revealContributionGroupKeys = useSetAtom(revealContributionGroupKeysAtom);
   const expandThreadAncestors = useExpandThreadAncestors();
-  const setCollapsedEnvironmentIdList = useSetAtom(collapsedEnvironmentIdsAtom);
-  const setCollapsedProjectIdList = useSetAtom(collapsedProjectIdsAtom);
-  const setCollapsedMachineKeyList = useSetAtom(sidebarCollapsedMachinesAtom);
-  const setCollapsedSectionList = useSetAtom(
-    sidebarCollapsedThreadSectionsAtom,
-  );
-  const setCollapsedSidebarSectionIdList = useSetAtom(
-    collapsedSidebarSectionIdsAtom,
-  );
+  const revealEnvironmentIds = useSetAtom(revealEnvironmentIdsAtom);
+  const revealProjectIds = useSetAtom(revealProjectIdsAtom);
+  const revealMachineKeys = useSetAtom(revealMachineKeysAtom);
+  const revealThreadSectionKeys = useSetAtom(revealThreadSectionKeysAtom);
+  const revealSidebarSectionIds = useSetAtom(revealSidebarSectionIdsAtom);
   const threadById = useMemo(
     () => new Map(threads.map((thread) => [thread.id, thread])),
     [threads],
@@ -318,10 +294,7 @@ export function useSidebarThreadRevealCore({
         threadIdsToExpand,
         threadId === step.navigationRevealId,
       );
-      setCollapsedEnvironmentIdList((current) =>
-        removeCollapsedIds(current, environmentIdsToExpand),
-      );
-
+      revealEnvironmentIds(environmentIdsToExpand);
       const isPinned = effectivePinnedThreadIds.has(thread.id);
       let awaitingGroup = providerKey !== null && !isPinned;
       if (providerKey && grouping && currentThread && !isPinned) {
@@ -336,9 +309,7 @@ export function useSidebarThreadRevealCore({
                   "group",
                   result.group.key,
                 );
-          setCollapsedContributionGroups((current) =>
-            removeCollapsedIds(current, new Set([key])),
-          );
+          revealContributionGroupKeys(new Set([key]));
         }
       }
       if (awaitingGroup) pendingGroupingReveal.current.add(threadId);
@@ -348,28 +319,16 @@ export function useSidebarThreadRevealCore({
           revealState.current.pendingNavigation = undefined;
       }
       if (expansion.machineKey) {
-        const machineKey = expansion.machineKey;
-        setCollapsedMachineKeyList((current) =>
-          removeCollapsedIds(current, new Set([machineKey])),
-        );
+        revealMachineKeys(new Set([expansion.machineKey]));
       }
       if (expansion.sectionKey) {
-        const sectionKey = expansion.sectionKey;
-        setCollapsedSectionList((current) =>
-          removeCollapsedIds(current, new Set([sectionKey])),
-        );
+        revealThreadSectionKeys(new Set([expansion.sectionKey]));
       }
       if (expansion.projectId) {
-        const projectId = expansion.projectId;
-        setCollapsedProjectIdList((current) =>
-          removeCollapsedIds(current, new Set([projectId])),
-        );
+        revealProjectIds(new Set([expansion.projectId]));
       }
       if (expansion.sidebarSectionId) {
-        const sidebarSectionId = expansion.sidebarSectionId;
-        setCollapsedSidebarSectionIdList((current) =>
-          removeCollapsedIds(current, new Set([sidebarSectionId])),
-        );
+        revealSidebarSectionIds(new Set([expansion.sidebarSectionId]));
       }
     }
   }, [
@@ -380,15 +339,15 @@ export function useSidebarThreadRevealCore({
     organizationMode,
     providerKey,
     grouping,
-    setCollapsedContributionGroups,
+    revealContributionGroupKeys,
     threads,
     threadById,
     effectivePinnedThreadIds,
     expandThreadAncestors,
-    setCollapsedEnvironmentIdList,
-    setCollapsedProjectIdList,
-    setCollapsedMachineKeyList,
-    setCollapsedSectionList,
-    setCollapsedSidebarSectionIdList,
+    revealEnvironmentIds,
+    revealProjectIds,
+    revealMachineKeys,
+    revealThreadSectionKeys,
+    revealSidebarSectionIds,
   ]);
 }

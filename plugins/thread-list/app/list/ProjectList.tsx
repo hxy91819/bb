@@ -38,6 +38,7 @@ import { ThreadRowNavigationProvider } from "../rows/threadRowNavigation.js";
 import { SidebarProvidersContext } from "../rows/ThreadRow.js";
 import {
   buildProjectThreadGroups,
+  buildSectionGroupItem,
   getProjectThreadItemDescendants,
   getCandidateRootThreads,
   projectRootThreadGroups,
@@ -57,11 +58,7 @@ import {
 } from "@/components/ui/confirm-delete-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  SidebarContentElementProvider,
-  SidebarGroupContent,
-  SidebarStickyStack,
-} from "../ui/sidebar.js";
+import { SidebarGroupContent, SidebarStickyStack } from "../ui/sidebar.js";
 import {
   ChronologicalSectionThreadSections,
   ProjectThreadTree,
@@ -133,7 +130,7 @@ import { useSidebarModeSectionOrder } from "./useSidebarModeSectionOrder.js";
 import { useReadStatusGrouping } from "./useReadStatusGrouping.js";
 import { haveSameOrder } from "../model/stored-order.js";
 import {
-  SidebarProjectsContext,
+  SidebarProjectNamesContext,
   useSidebarData,
   useSidebarMachineHosts,
   type SidebarProject,
@@ -328,8 +325,8 @@ export function getSidebarThreadComparator(
     normalizedSort === "created"
       ? compareByCreatedAtDescending
       : compareStandardThreads;
-  return (left, right) => {
-    const comparison = base(left, right);
+  return (left, right, level) => {
+    const comparison = base(left, right, level);
     if (
       normalizedSort === "updated" &&
       (left.status === "active") !== (right.status === "active")
@@ -384,11 +381,9 @@ function ProjectListNavigationLoadingRow({
 export function ProjectListShell({ children }: ProjectListShellProps) {
   return (
     <ThreadRowNavigationProvider>
-      <SidebarContentElementProvider>
-        <SidebarStickyStack data-sidebar-sticky-density="compact-actions">
-          <SidebarGroupContent>{children}</SidebarGroupContent>
-        </SidebarStickyStack>
-      </SidebarContentElementProvider>
+      <SidebarStickyStack data-sidebar-sticky-density="compact-actions">
+        <SidebarGroupContent>{children}</SidebarGroupContent>
+      </SidebarStickyStack>
     </ThreadRowNavigationProvider>
   );
 }
@@ -444,17 +439,14 @@ function buildGroupSectionItem(
     groupThreadsByEnvironment,
   );
   const hiddenThreads = getProjectThreadItemDescendants(items);
-  return {
-    kind: "section",
-    group: {
-      id,
-      key,
-      name,
-      items,
-      threadCount: hiddenThreads.length,
-      hiddenThreads,
-    },
-  };
+  return buildSectionGroupItem({
+    id,
+    key,
+    name,
+    items,
+    threadCount: hiddenThreads.length,
+    hiddenThreads,
+  });
 }
 
 function useGroupedModeThreadDnd({
@@ -516,7 +508,7 @@ interface ProjectModeSectionsProps
   collapsedThreadIds: Set<string>;
   compareThreads: ThreadComparator;
   effectivePinnedThreadIds: ReadonlySet<string>;
-  onCreateProjectThread: (projectId: string) => void;
+  onCreateProjectThread: (projectId: string, split: boolean) => void;
   onProjectSelect?: () => void;
   onToggleEnvironmentCollapsed: ToggleCollapsedId;
   onToggleThreadCollapsed: ToggleCollapsedId;
@@ -720,7 +712,7 @@ function ProjectModeSections({
       onNewThread:
         personalProjectId === null
           ? undefined
-          : () => onCreateProjectThread(personalProjectId),
+          : (split: boolean) => onCreateProjectThread(personalProjectId, split),
       renderContent: (close: () => void) => (
         <ProjectThreadTree
           projectId={personalProjectId ?? undefined}
@@ -749,7 +741,8 @@ function ProjectModeSections({
         id,
         title: row.project.name,
         threads: getProjectThreadItemDescendants(items),
-        onNewThread: () => onCreateProjectThread(row.project.id),
+        onNewThread: (split: boolean) =>
+          onCreateProjectThread(row.project.id, split),
         renderContent: (close: () => void) => (
           <ProjectThreadTree
             projectId={row.project.id}
@@ -837,8 +830,8 @@ interface SectionModeSectionsProps extends BuiltInSectionRenderState {
   compareThreads: ThreadComparator;
   environmentGrouping: boolean;
   sections: readonly SidebarSectionDefinition[];
-  onCreateThread: () => void;
-  onCreateThreadInSection: (sectionId: string) => void;
+  onCreateThread: (split: boolean) => void;
+  onCreateThreadInSection: (sectionId: string, split: boolean) => void;
   onProjectSelect?: () => void;
   onRemoveSection: (section: SidebarSectionDefinition) => void;
   onToggleEnvironmentCollapsed: ToggleCollapsedId;
@@ -945,7 +938,7 @@ interface MachineModeSectionsProps
   collapsedThreadIds: Set<string>;
   compareThreads: ThreadComparator;
   effectivePinnedThreadIds: ReadonlySet<string>;
-  onCreateThread?: () => void;
+  onCreateThread?: (split: boolean) => void;
   onProjectSelect?: () => void;
   onToggleEnvironmentCollapsed: ToggleCollapsedId;
   onToggleThreadCollapsed: ToggleCollapsedId;
@@ -1461,8 +1454,14 @@ function ProjectListComponent({
   const sdk = useSdk();
   const navigate = useBbNavigate();
   const { providers } = experimental_useProviders();
-  const { status, sections, projects, personalProject, archived } =
-    useSidebarData();
+  const {
+    status,
+    sections,
+    projects,
+    personalProject,
+    archived,
+    projectNamesById,
+  } = useSidebarData();
   const personalProjectId = personalProject?.id ?? null;
   const threads = useMemo<SidebarThread[]>(
     () => projects.flatMap((project) => project.threads),
@@ -1507,35 +1506,46 @@ function ProjectListComponent({
     latestComposeTarget.current = { navigate, onProjectSelect };
   });
   const openRootComposeForProject = useCallback(
-    (
-      projectId: string | null,
-      sectionId?: string,
-      hostId?: string,
+    ({
+      projectId,
+      sectionId = null,
+      hostId,
       pinned = false,
-    ) => {
+      split,
+    }: {
+      projectId: string | null;
+      sectionId?: string | null;
+      hostId?: string;
+      pinned?: boolean;
+      split: boolean;
+    }) => {
       const target = latestComposeTarget.current;
       target.onProjectSelect?.();
       target.navigate.toCompose({
         ...(projectId !== null ? { projectId } : {}),
-        placement: { sectionId: sectionId ?? null, pinned },
+        placement: { sectionId, pinned },
         ...(hostId ? { hostId } : {}),
         focusPrompt: true,
+        ...(split ? { split: true } : {}),
       });
     },
     [],
   );
   const handleCreateProjectThread = useCallback(
-    (projectId: string) => {
-      openRootComposeForProject(projectId);
+    (projectId: string, split: boolean) => {
+      openRootComposeForProject({ projectId, split });
     },
     [openRootComposeForProject],
   );
-  const handleCreateProjectlessThread = useCallback(() => {
-    openRootComposeForProject(personalProjectId);
-  }, [openRootComposeForProject, personalProjectId]);
+  const handleCreateProjectlessThread = useCallback(
+    (split: boolean) => {
+      openRootComposeForProject({ projectId: personalProjectId, split });
+    },
+    [openRootComposeForProject, personalProjectId],
+  );
   const handleCreateThreadInSection = useCallback(
-    (sectionId: string) => {
-      openRootComposeForProject(null, sectionId);
+    (sectionId: string, split: boolean) => {
+      openRootComposeForProject({ projectId: null, sectionId, split });
     },
     [openRootComposeForProject],
   );
@@ -1667,17 +1677,16 @@ function ProjectListComponent({
         label={label}
         sectionId={sectionId}
         showNewThread={!sectionId.startsWith("contribution:")}
-        onNewThread={
-          hostId
-            ? () =>
-                openRootComposeForProject(personalProjectId, undefined, hostId)
-            : () =>
-                openRootComposeForProject(
-                  sectionId === "pinned" ? null : personalProjectId,
-                  undefined,
-                  undefined,
-                  sectionId === "pinned",
-                )
+        onNewThread={(split) =>
+          openRootComposeForProject(
+            hostId
+              ? { projectId: personalProjectId, hostId, split }
+              : {
+                  projectId: sectionId === "pinned" ? null : personalProjectId,
+                  pinned: sectionId === "pinned",
+                  split,
+                },
+          )
         }
         open={openSidebarMenu === menuId}
         onOpenChange={(open) => setSidebarMenuOpen(menuId, open)}
@@ -2075,11 +2084,11 @@ function ProjectListComponent({
     </ThreadListRowContext.Provider>
   );
   return (
-    <SidebarProjectsContext.Provider value={projects}>
+    <SidebarProjectNamesContext.Provider value={projectNamesById}>
       <SidebarProvidersContext.Provider value={providers}>
         {content}
       </SidebarProvidersContext.Provider>
-    </SidebarProjectsContext.Provider>
+    </SidebarProjectNamesContext.Provider>
   );
 }
 

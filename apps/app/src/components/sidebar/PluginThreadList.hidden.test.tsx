@@ -16,9 +16,11 @@ import {
   SidebarThreadListHarness,
   stubPluginRpcFetch,
 } from "@/test/fixtures/sidebar-thread-list";
-import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
-import { ThreadListContributions } from "@/components/plugin/ThreadListContributions";
-import { PluginThreadList } from "./PluginThreadList";
+import { SidebarThreadListContent } from "./PluginThreadList";
+
+const replacement = await loadPluginThreadListReplacement({
+  withNotifications: false,
+});
 
 afterEach(() => {
   cleanup();
@@ -42,9 +44,6 @@ it("a hidden plugin thread list mounts no rows and subscribes no thread ids", as
   }));
   vi.stubGlobal("IntersectionObserver", InertObserver);
   vi.stubGlobal("ResizeObserver", InertObserver);
-  const replacement = await loadPluginThreadListReplacement({
-    withNotifications: false,
-  });
   const seen: (readonly string[])[] = [];
   setPluginSlotRegistrations(
     "recorder",
@@ -66,17 +65,16 @@ it("a hidden plugin thread list mounts no rows and subscribes no thread ids", as
   );
   const rendered = render(
     <SidebarThreadListHarness queryClient={seedSidebarQueryClient(250)}>
-      <ThreadActionsProvider>
-        <ThreadListContributions>
-          <ThreadActionCollectors
-            coreRegistrations={CORE_THREAD_ACTIONS}
-            requestRename={() => {}}
-          />
-          <ThreadActionSurfaceVisibility visible={false}>
-            <PluginThreadList replacement={replacement} onNavigate={() => {}} />
-          </ThreadActionSurfaceVisibility>
-        </ThreadListContributions>
-      </ThreadActionsProvider>
+      <ThreadActionCollectors
+        coreRegistrations={CORE_THREAD_ACTIONS}
+        requestRename={() => {}}
+      />
+      <ThreadActionSurfaceVisibility visible={false}>
+        <SidebarThreadListContent
+          replacement={replacement}
+          onNavigate={() => {}}
+        />
+      </ThreadActionSurfaceVisibility>
     </SidebarThreadListHarness>,
   );
   await act(async () => {
