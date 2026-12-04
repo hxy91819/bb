@@ -84,7 +84,7 @@ git merge-base --is-ancestor security/baseline fork-base/<tag>
 
 ```bash
 scripts/run-resource-isolated --profile package -- pnpm exec turbo run test --filter=@bb/host-daemon-contract --concurrency=1 --output-logs=errors-only
-scripts/run-resource-isolated --profile package -- pnpm exec turbo run test --filter=@bb/server --concurrency=1 --output-logs=errors-only -- test/services/plugins/plugin-authoring-docs.test.ts
+scripts/run-resource-isolated --profile package -- pnpm exec turbo run test --filter=bb-plugin-plugin-api-docs --concurrency=1 --output-logs=errors-only -- test/api-symbols.test.ts
 ```
 
 旧基线没有 resource runner 时，使用已发布 fork 中的 runner 显式执行该 worktree 的命令。已有 fixture 设置自己的 Git 签名开关和模拟用户身份；不修改宿主全局 Git 配置或生产 systemd 来让测试通过。
