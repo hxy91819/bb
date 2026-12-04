@@ -65,6 +65,27 @@ export function parsePromptEditorMentionAttrs(
   return parsed;
 }
 
+const WORD_CHARACTER_AT_START = /^[\p{L}\p{N}]/u;
+const WORD_CHARACTER_AT_END = /[\p{L}\p{N}]$/u;
+
+function needsMentionSeparator(
+  previous: ProseMirrorNode | null,
+  next: ProseMirrorNode,
+): boolean {
+  if (previous === null) return false;
+  if (next.type.name === "mention") {
+    return (
+      previous.type.name === "mention" ||
+      (previous.isText && WORD_CHARACTER_AT_END.test(previous.text ?? ""))
+    );
+  }
+  return (
+    previous.type.name === "mention" &&
+    next.isText &&
+    WORD_CHARACTER_AT_START.test(next.text ?? "")
+  );
+}
+
 function splitTextContent(text: string): JSONContent[] {
   if (text.length === 0) {
     return [];
@@ -307,6 +328,7 @@ function serializePromptEditorNode(
   let previousSerializedBlockWasBlockquote: boolean | null = null;
   const mentions: ComposerMention[] = [];
   const offsetMapping: PromptEditorOffsetSegment[] = [];
+  let previousInline: ProseMirrorNode | null = null;
 
   const appendInlineText = (
     value: string,
@@ -327,6 +349,7 @@ function serializePromptEditorNode(
   };
 
   const appendBlockBoundary = (blockIsBlockquote: boolean) => {
+    previousInline = null;
     if (previousSerializedBlockWasBlockquote !== null) {
       text +=
         previousSerializedBlockWasBlockquote && !blockIsBlockquote
@@ -342,6 +365,10 @@ function serializePromptEditorNode(
       if (value.length === 0) {
         return;
       }
+      if (needsMentionSeparator(previousInline, node)) {
+        text += " ";
+      }
+      previousInline = node;
       appendInlineText(
         value,
         nodePosition,
@@ -352,11 +379,16 @@ function serializePromptEditorNode(
     }
     if (node.type.name === "hardBreak") {
       text += "\n";
+      previousInline = null;
       return;
     }
     if (node.type.name === "mention") {
       const attrs = parsePromptEditorMentionAttrs(node.attrs);
       if (attrs) {
+        if (needsMentionSeparator(previousInline, node)) {
+          text += " ";
+        }
+        previousInline = node;
         const span = appendInlineText(
           attrs.serializedText,
           nodePosition,
@@ -373,35 +405,35 @@ function serializePromptEditorNode(
   const appendBlockquote = (node: ProseMirrorNode, nodePosition: number) => {
     const inner = serializePromptEditorNode(node, nodePosition);
     const lines = inner.text.split("\n");
-    const lineGlobalStarts: number[] = [];
-    let innerOffset = 0;
+    const prefixedLines: string[] = [];
+    const lineEnds: number[] = [];
+    const prefixDeltas: number[] = [];
+    let lineStart = 0;
+    let prefixDelta = 0;
     for (const line of lines) {
-      lineGlobalStarts.push(innerOffset);
-      innerOffset += line.length + 1;
+      const prefixedLine = line.length > 0 ? `> ${line}` : ">";
+      prefixedLines.push(prefixedLine);
+      lineEnds.push(lineStart + line.length);
+      prefixDelta += prefixedLine.length - line.length;
+      prefixDeltas.push(prefixDelta);
+      lineStart += line.length + 1;
     }
 
     const blockStart = text.length;
-    const prefixedLines = lines.map((line) =>
-      line.length > 0 ? `> ${line}` : ">",
-    );
     text += prefixedLines.join("\n");
 
     const prefixedOffset = (offset: number): number => {
-      let lineIndex = lines.length - 1;
-      for (let index = 0; index < lines.length; index += 1) {
-        if (offset <= lineGlobalStarts[index]! + lines[index]!.length) {
-          lineIndex = index;
-          break;
+      let low = 0;
+      let high = lines.length - 1;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (offset <= lineEnds[middle]!) {
+          high = middle;
+        } else {
+          low = middle + 1;
         }
       }
-      const prefixDelta = prefixedLines
-        .slice(0, lineIndex + 1)
-        .reduce(
-          (sum, prefixedLine, index) =>
-            sum + (prefixedLine.length - lines[index]!.length),
-          0,
-        );
-      return offset + prefixDelta;
+      return offset + prefixDeltas[low]!;
     };
 
     for (const segment of inner.offsetMapping) {

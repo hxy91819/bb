@@ -1,6 +1,6 @@
+import { HOST_TAILWIND_VERSION } from "@bb/plugin-build/host-tailwind-version";
 import type { PluginUpdateJobs } from "../services/plugins/plugin-update-jobs.js";
 import { timingSafeEqual } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import type { Context, Hono } from "hono";
@@ -21,6 +21,8 @@ import type {
   PluginService,
   PluginWireLookup,
 } from "../services/plugins/plugin-service.js";
+import type { LoadedPlugin } from "../services/plugins/plugin-service-internal.js";
+import type { PluginCssScope } from "../services/plugins/app-bundle.js";
 import type {
   PluginMentionTrigger,
   PluginWebSocketRouteRecord,
@@ -37,6 +39,7 @@ import {
   type AppAssetCompressionCache,
 } from "../services/plugins/app-asset-compression-cache.js";
 import { rankAcceptedAssetEncodings } from "../asset-content-encoding.js";
+import { declineWebSocketCompression } from "../ws/compression.js";
 import {
   hashedAssetCacheControl,
   pluginImageResponse,
@@ -117,6 +120,12 @@ export async function pluginCliResponse(
       "x-accel-buffering": "no",
     },
   });
+}
+
+function pluginCssScope(requested: string | undefined): PluginCssScope {
+  if (requested === "plugin-attribute-v1") return "plugin-attribute";
+  if (requested === "owned-root-v1") return "owned-root";
+  return "legacy";
 }
 
 const compressBrotli = promisify(brotliCompress);
@@ -200,7 +209,7 @@ function parsePluginMentionTrigger(
 function localAuthProblem(
   context: Context,
   deps: PluginRoutesDeps,
-): WireAuthProblem | null {
+): BrowserRequestProblem | null {
   return browserRequestProblem(context, deps, {
     requireJsonForMutation: true,
   });
@@ -293,7 +302,7 @@ function pluginWebSocketError(event: Event): Error {
 
 function pluginWebSocketEvents(args: {
   handlers: ExperimentalPluginWebSocketHandlers;
-  id: string;
+  owner: LoadedPlugin;
   plugins: PluginService;
   route: PluginWebSocketRouteRecord;
 }): WSEvents {
@@ -313,7 +322,7 @@ function pluginWebSocketEvents(args: {
   ): void => {
     const previous = eventQueues.get(socket) ?? Promise.resolve();
     const current = args.plugins.invokeWebSocketEvent(
-      args.id,
+      args.owner,
       args.route,
       event,
       async () => {
@@ -388,7 +397,11 @@ export function registerPluginRoutes(
     MAX_CACHED_APP_ASSETS,
   );
   const upgradePluginWebSocket = upgradeWebSocket?.(async (context) => {
-    const id = context.req.param("id") ?? "";
+    declineWebSocketCompression(context);
+    const id = context.req.param("id");
+    if (id === undefined) {
+      throw new ApiError(404, "unknown_plugin", "missing plugin id");
+    }
     const subPath = pluginHttpSubPath(context, id);
     const lookup = plugins.getWebSocketRoute(id, subPath);
     if (lookup.outcome === "unknown-plugin") {
@@ -430,11 +443,15 @@ export function registerPluginRoutes(
         `plugin "${id}" reloaded during the request — retry`,
       );
     }
-    const result = await plugins.invokeWebSocketRoute(id, fresh.value, {
-      request: context.req.raw,
-      url: new URL(context.req.url),
-      headers: context.req.raw.headers,
-    });
+    const result = await plugins.invokeWebSocketRoute(
+      fresh.owner,
+      fresh.value,
+      {
+        request: context.req.raw,
+        url: new URL(context.req.url),
+        headers: context.req.raw.headers,
+      },
+    );
     if (!result.ok) {
       throw new ApiError(
         500,
@@ -444,7 +461,7 @@ export function registerPluginRoutes(
     }
     return pluginWebSocketEvents({
       handlers: result.handlers,
-      id,
+      owner: fresh.owner,
       plugins,
       route: fresh.value,
     });
@@ -492,6 +509,7 @@ export function registerPluginRoutes(
       query,
       projectId: projectId !== null && projectId.length > 0 ? projectId : null,
       threadId: threadId !== null && threadId.length > 0 ? threadId : null,
+      signal: context.req.raw.signal,
     });
     return context.json({ ok: true, groups });
   });
@@ -558,16 +576,47 @@ export function registerPluginRoutes(
         404,
       );
     }
+    const hostTailwind =
+      spec.kind === "css" &&
+      context.req.query("host-tailwind") === HOST_TAILWIND_VERSION;
+    const scope =
+      spec.kind === "css"
+        ? pluginCssScope(context.req.query("css-scope"))
+        : "legacy";
     let bytes: Buffer;
     try {
-      bytes = await readFile(asset.path);
+      bytes = await asset.read({ hostTailwind, scope });
     } catch {
       return context.json({ ok: false, error: "bundle file missing" }, 404);
     }
     return appAssetResponse(context, bytes, {
-      assetKey: `${hash}:${spec.kind}`,
+      assetKey: `${hash}:${spec.kind}:${hostTailwind}:${scope}`,
       cache: appAssetCompressionCache,
       contentType: spec.contentType,
+      cacheControl: "public, max-age=31536000, immutable",
+      contentHash: asset.hash,
+    });
+  });
+
+  app.get("/plugin-app-assets/:hash/chunks/:file", async (context) => {
+    const hash = context.req.param("hash");
+    const file = context.req.param("file");
+    const asset = /^[a-f0-9]{16}$/u.test(hash)
+      ? plugins.getAppChunkByHash(hash, file)
+      : undefined;
+    if (!asset) {
+      return context.json({ ok: false, error: "unknown plugin asset" }, 404);
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await asset.read({ hostTailwind: false, scope: "legacy" });
+    } catch {
+      return context.json({ ok: false, error: "bundle file missing" }, 404);
+    }
+    return appAssetResponse(context, bytes, {
+      assetKey: `${hash}:chunk:${file}`,
+      cache: appAssetCompressionCache,
+      contentType: APP_ASSET_CONTENT_TYPES["app.js"].contentType,
       cacheControl: "public, max-age=31536000, immutable",
       contentHash: asset.hash,
     });
@@ -620,9 +669,16 @@ export function registerPluginRoutes(
         404,
       );
     }
+    const hostTailwind =
+      spec.kind === "css" &&
+      context.req.query("host-tailwind") === HOST_TAILWIND_VERSION;
+    const scope =
+      spec.kind === "css"
+        ? pluginCssScope(context.req.query("css-scope"))
+        : "legacy";
     let bytes: Buffer;
     try {
-      bytes = await readFile(asset.path);
+      bytes = await asset.read({ hostTailwind, scope });
     } catch {
       return context.json({ ok: false, error: "bundle file missing" }, 404);
     }
@@ -631,7 +687,7 @@ export function registerPluginRoutes(
       asset.hash,
     );
     return appAssetResponse(context, bytes, {
-      assetKey: `${context.req.param("id")}:${spec.kind}`,
+      assetKey: `${context.req.param("id")}:${spec.kind}:${hostTailwind}:${scope}`,
       cache: appAssetCompressionCache,
       contentType: spec.contentType,
       cacheControl,
@@ -692,14 +748,17 @@ export function registerPluginRoutes(
     const json: unknown = await context.req.json().catch(() => null);
     const body = pluginApplyUpdateRequestSchema.safeParse(json);
     if (!body.success) {
-      return context.json({ error: "expected an empty JSON object" }, 400);
+      return context.json(
+        { error: 'expected { "range"?: string, "expectedVersion"?: string }' },
+        400,
+      );
     }
     const pluginId = context.req.param("id");
     const job = updateJobs.start({
       pluginId,
       displayName: plugins.getDisplayName(pluginId),
       run: async () => {
-        const outcome = await plugins.applyUpdate(pluginId);
+        const outcome = await plugins.applyUpdate(pluginId, body.data);
         if (!outcome.ok) throw new Error(outcome.error);
         return outcome.result;
       },
@@ -780,17 +839,19 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/:id/enable", async (context) => {
-    const plugin = await plugins.setEnabled(context.req.param("id"), true);
-    if (!plugin)
+    const outcome = await plugins.setEnabled(context.req.param("id"), true);
+    if (!outcome)
       return context.json({ ok: false, error: "unknown plugin" }, 404);
-    return context.json({ ok: true, plugin });
+    if (!outcome.ok) return context.json(outcome, 422);
+    return context.json(outcome);
   });
 
   app.post("/plugins/:id/disable", async (context) => {
-    const plugin = await plugins.setEnabled(context.req.param("id"), false);
-    if (!plugin)
+    const outcome = await plugins.setEnabled(context.req.param("id"), false);
+    if (!outcome)
       return context.json({ ok: false, error: "unknown plugin" }, 404);
-    return context.json({ ok: true, plugin });
+    if (!outcome.ok) return context.json(outcome, 422);
+    return context.json(outcome);
   });
 
   const NOT_RUNNING = {
@@ -815,12 +876,18 @@ export function registerPluginRoutes(
       );
     }
     try {
-      const view = await plugins.updateSettings(
+      const outcome = await plugins.updateSettings(
         context.req.param("id"),
         body.data.values,
       );
-      if (!view) return context.json(NOT_RUNNING, 404);
-      return context.json({ ok: true, ...view });
+      if (!outcome) return context.json(NOT_RUNNING, 404);
+      if (!outcome.ok) {
+        return context.json(
+          { ok: false, error: outcome.error, ...outcome.view },
+          422,
+        );
+      }
+      return context.json({ ok: true, ...outcome.view });
     } catch (error) {
       if (error instanceof PluginSettingsValidationError) {
         return context.json({ ok: false, error: error.message }, 400);
@@ -922,7 +989,7 @@ export function registerPluginRoutes(
         503,
       );
     }
-    return plugins.invokeHttpRoute(id, fresh.value, context);
+    return plugins.invokeHttpRoute(fresh.owner, fresh.value, context);
   });
 
   app.post("/plugins/:id/rpc/:method", async (context) => {
@@ -931,7 +998,10 @@ export function registerPluginRoutes(
     context.header("Cache-Control", "no-store");
     const problem = localAuthProblem(context, deps);
     if (problem) {
-      return context.json({ ok: false, error: problem.error }, problem.status);
+      return context.json(
+        { ok: false, error: { code: problem.code, message: problem.error } },
+        problem.status,
+      );
     }
     const callerResolution = plugins.resolveRpcCaller(
       context.req.header(PLUGIN_RPC_CALLER_HEADER),
@@ -940,7 +1010,10 @@ export function registerPluginRoutes(
       return context.json(
         {
           ok: false,
-          error: `the ${PLUGIN_RPC_CALLER_HEADER} token isn't a running plugin's caller token`,
+          error: {
+            code: "invalid_caller",
+            message: `the ${PLUGIN_RPC_CALLER_HEADER} token isn't a running plugin's caller token`,
+          },
         },
         403,
       );
@@ -965,11 +1038,26 @@ export function registerPluginRoutes(
     }
     const lookup = plugins.getRpcHandler(id, method);
     if (lookup.outcome === "unknown-plugin") {
-      return context.json({ ok: false, error: `unknown plugin "${id}"` }, 404);
+      return context.json(
+        {
+          ok: false,
+          error: {
+            code: "plugin_not_found",
+            message: `unknown plugin "${id}"`,
+          },
+        },
+        404,
+      );
     }
     if (lookup.outcome === "not-running") {
       return context.json(
-        { ok: false, error: notRunningError(id, lookup) },
+        {
+          ok: false,
+          error: {
+            code: "plugin_not_running",
+            message: notRunningError(id, lookup),
+          },
+        },
         503,
       );
     }
@@ -986,11 +1074,12 @@ export function registerPluginRoutes(
       );
     }
     const outcome = await plugins.invokeRpcHandler(
-      id,
+      lookup.owner,
       method,
       lookup.value,
       input,
       callerResolution.caller,
+      context.req.raw.signal,
     );
     if (!outcome.ok) {
       return context.json(
@@ -1007,6 +1096,11 @@ export function registerPluginRoutes(
             invalid_output: 500,
             non_json_result: 500,
             unknown_method: 404,
+            plugin_not_found: 404,
+            plugin_not_running: 503,
+            invalid_caller: 403,
+            forbidden_origin: 403,
+            unsupported_media_type: 415,
             transport_error: 500,
             invalid_response: 500,
             unknown_error: 500,

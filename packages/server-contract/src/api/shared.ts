@@ -2,13 +2,13 @@ import { z } from "zod";
 import {
   canonicalizeHostPath,
   contextSnapshotSchema,
-  BRANCH_LIST_QUERY_MAX_LENGTH,
   changedMessageLenientSchema,
   changedMessageSchema,
-  gitBranchNameSchema,
   threadUsageCostSchema,
-  gitBranchSelectionSchema,
   jsonValueSchema,
+  BRANCH_LIST_QUERY_MAX_LENGTH,
+  gitBranchNameSchema,
+  gitBranchSelectionSchema,
 } from "@bb/domain";
 
 export {
@@ -213,6 +213,26 @@ export const workspacePathEntrySchema = z.object({
   positions: z.array(z.number().int().nonnegative()),
 });
 export type WorkspacePathEntry = z.infer<typeof workspacePathEntrySchema>;
+
+export const workspacePathSearchFoldersSchema = z.enum(["main", "extra"]);
+export type WorkspacePathSearchFolders = z.infer<
+  typeof workspacePathSearchFoldersSchema
+>;
+
+export const workspaceSearchPathEntrySchema = workspacePathEntrySchema.extend({
+  folderPath: z.string().nullable(),
+});
+export type WorkspaceSearchPathEntry = z.infer<
+  typeof workspaceSearchPathEntrySchema
+>;
+
+export const workspaceSearchPathListResponseSchema = z.object({
+  paths: z.array(workspaceSearchPathEntrySchema),
+  truncated: z.boolean(),
+});
+export type WorkspaceSearchPathListResponse = z.infer<
+  typeof workspaceSearchPathListResponseSchema
+>;
 
 export const workspaceFileListResponseSchema = z.object({
   files: z.array(workspaceFileSchema),

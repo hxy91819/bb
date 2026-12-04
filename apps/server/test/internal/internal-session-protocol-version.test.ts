@@ -48,6 +48,8 @@ describe("internal session protocol version", () => {
               localApiPort: 38_888,
               protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
               activeThreads: [],
+              openThreadWork: [],
+              turnCommandThreadIds: [],
               undeliveredEventThreadIds: [],
               loadedEnvironments: [],
             }),
@@ -94,6 +96,8 @@ describe("internal session protocol version", () => {
           localApiPort: 38_888,
           protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
           activeThreads: [],
+          openThreadWork: [],
+          turnCommandThreadIds: [],
           undeliveredEventThreadIds: [],
           loadedEnvironments: [],
         }),
@@ -139,6 +143,8 @@ describe("internal session protocol version", () => {
             localApiPort: 38_888,
             protocolVersion: 188,
             activeThreads: [],
+            openThreadWork: [],
+            turnCommandThreadIds: [],
             undeliveredEventThreadIds: [],
             loadedEnvironments: [],
           }),
@@ -175,6 +181,8 @@ describe("internal session protocol version", () => {
             dataDir: "/tmp/host-protocol-data",
             protocolVersion: preLocalApiPortProtocolVersion,
             activeThreads: [],
+            openThreadWork: [],
+            turnCommandThreadIds: [],
             undeliveredEventThreadIds: [],
             loadedEnvironments: [],
           }),
@@ -204,8 +212,11 @@ describe("internal session protocol version", () => {
           localApiPort: 38_888,
           protocolVersion: staleProtocolVersion,
           activeThreads: [],
+          openThreadWork: [],
+          turnCommandThreadIds: [],
           undeliveredEventThreadIds: [],
           loadedEnvironments: [],
+          route: null,
         },
       });
 
@@ -241,8 +252,11 @@ describe("internal session protocol version", () => {
           localApiPort: 38_888,
           protocolVersion: staleProtocolVersion,
           activeThreads: [],
+          openThreadWork: [],
+          turnCommandThreadIds: [],
           undeliveredEventThreadIds: [],
           loadedEnvironments: [],
+          route: null,
         },
       });
       expect(await forcedRetry.json()).toMatchObject({
@@ -260,8 +274,11 @@ describe("internal session protocol version", () => {
           localApiPort: 38_888,
           protocolVersion: staleProtocolVersion,
           activeThreads: [],
+          openThreadWork: [],
+          turnCommandThreadIds: [],
           undeliveredEventThreadIds: [],
           loadedEnvironments: [],
+          route: null,
         },
       });
       expect(await consumedRetry.json()).toMatchObject({
@@ -279,8 +296,11 @@ describe("internal session protocol version", () => {
           localApiPort: 38_888,
           protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
           activeThreads: [],
+          openThreadWork: [],
+          turnCommandThreadIds: [],
           undeliveredEventThreadIds: [],
           loadedEnvironments: [],
+          route: null,
         },
       });
       expect(accepted.status).toBe(201);

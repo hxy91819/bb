@@ -30,7 +30,7 @@
     "category": "cloud-and-remote",
     "screenshots": []
   },
-  "connect-next": {
+  "tailscale": {
     "category": "cloud-and-remote",
     "screenshots": []
   },
@@ -72,6 +72,14 @@
   },
   "keep-awake": {
     "category": "utilities",
+    "screenshots": []
+  },
+  "github-star": {
+    "category": "utilities",
+    "screenshots": []
+  },
+  "server-switcher": {
+    "category": "cloud-and-remote",
     "screenshots": []
   },
   "plugin-api-docs": {
@@ -127,6 +135,10 @@
     "screenshots": []
   },
   "github": {
+    "category": "code-and-reviews",
+    "screenshots": []
+  },
+  "git": {
     "category": "code-and-reviews",
     "screenshots": []
   },

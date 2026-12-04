@@ -1,11 +1,13 @@
-import path from "node:path";
 import {
+  experimental_BbHttpError,
+  experimental_resolveHostPath as resolveHostPath,
   PluginCliError,
   cliCommand,
   defineCli,
   type BbPluginApi,
   type PluginCliContext,
   type PluginCliResult,
+  experimental_sliceUtf16Head as sliceUtf16Head,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
@@ -159,26 +161,11 @@ function parseRequest(input: {
   };
 }
 
-function resolveHostPath(cwd: string, candidate: string): string {
-  if (path.posix.isAbsolute(candidate)) return path.posix.normalize(candidate);
-  if (path.win32.isAbsolute(candidate)) return path.win32.normalize(candidate);
-  return path.posix.isAbsolute(cwd)
-    ? path.posix.resolve(cwd, candidate)
-    : path.win32.resolve(cwd, candidate);
-}
-
 const ROW_LABEL_MAX_LENGTH = 80;
 const ROW_TITLE_MAX_LENGTH = 160;
 
 function clampToLength(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}\u2026`;
-}
-
-function httpStatus(error: unknown): number | null {
-  if (typeof error !== "object" || error === null || !("status" in error))
-    return null;
-  const status = error.status;
-  return typeof status === "number" ? status : null;
+  return text.length <= max ? text : `${sliceUtf16Head(text, max - 1)}\u2026`;
 }
 
 async function readSnapshot(
@@ -191,7 +178,8 @@ async function readSnapshot(
       throw new Error("Dotenv file is not valid UTF-8 text.");
     return { content: result.content, sha256: result.sha256 };
   } catch (error) {
-    if (httpStatus(error) === 404) return { content: "", sha256: null };
+    if (error instanceof experimental_BbHttpError && error.status === 404)
+      return { content: "", sha256: null };
     throw error;
   }
 }
@@ -217,7 +205,12 @@ async function runRequest(
   );
   const host = thread.host;
   if (!host?.id) cliError("The thread needs a live host.", "missing_host");
-  const destinationPath = resolveHostPath(ctx.cwd, parsed.writeEnv);
+  const destinationPath = resolveHostPath({
+    rootPath: ctx.cwd,
+    path: parsed.writeEnv,
+  });
+  if (destinationPath === null)
+    cliError("Invalid host path for --write-env.", "invalid_write_env");
   const fileArgs = { hostId: host.id, path: destinationPath };
   let snapshot = await readSnapshot(bb, fileArgs);
   assertNoDuplicateAssignments(snapshot.content, parsed.names);
@@ -370,14 +363,7 @@ export default function plugin(bb: BbPluginApi) {
             describe: input.options.describe,
             writeEnv: input.options["write-env"],
           });
-          try {
-            return await runRequest(bb, parsed, ctx);
-          } catch (error) {
-            if (error instanceof PluginCliError) throw error;
-            throw new PluginCliError(
-              error instanceof Error ? error.message : String(error),
-            );
-          }
+          return runRequest(bb, parsed, ctx);
         },
       }),
     },

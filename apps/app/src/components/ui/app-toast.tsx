@@ -8,12 +8,13 @@ import {
 import type { Action, ExternalToast } from "sonner";
 import { Button } from "@bb/shared-ui/button";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
+import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   openNotificationCenter,
   recordNotification,
 } from "@/lib/notifications/notification-store";
-import { withSonnerToast } from "./app-toast-runtime";
+import { dismissSonnerToast, withSonnerToast } from "./app-toast-runtime";
 
 export type AppToastTone =
   | "message"
@@ -103,7 +104,7 @@ function dismissToast(id: number | string | undefined): void {
   if (id === undefined) {
     return;
   }
-  withSonnerToast((sonnerToast) => sonnerToast.dismiss(id));
+  dismissSonnerToast(id);
 }
 
 function AppToastActionButton({
@@ -147,16 +148,11 @@ function AppToastOverflowText({
     if (body === null) {
       return;
     }
-    const measure = () => {
-      setTruncated(
-        body.scrollHeight - body.clientHeight > 1 ||
-          body.scrollWidth - body.clientWidth > 1,
-      );
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(body);
-    return () => observer.disconnect();
+    const measure = () =>
+      body.scrollHeight - body.clientHeight > 1 ||
+      body.scrollWidth - body.clientWidth > 1;
+    setTruncated(measure());
+    return observeSharedResize(body, { read: measure, write: setTruncated });
   }, [content]);
 
   return (
@@ -302,28 +298,30 @@ function showAppToast({
         });
 
   const toastId = sonnerOptions.id ?? `app-toast-${(nextToastId += 1)}`;
-  withSonnerToast((sonnerToast) =>
-    sonnerToast.custom(
-      (id) => (
-        <AppToastContent
-          action={action}
-          cancel={cancel}
-          description={description}
-          dismissible={dismissible}
-          id={id}
-          notificationId={notificationId}
-          title={title}
-          tone={tone}
-        />
+  withSonnerToast(
+    (sonnerToast) =>
+      sonnerToast.custom(
+        (id) => (
+          <AppToastContent
+            action={action}
+            cancel={cancel}
+            description={description}
+            dismissible={dismissible}
+            id={id}
+            notificationId={notificationId}
+            title={title}
+            tone={tone}
+          />
+        ),
+        {
+          ...sonnerOptions,
+          id: toastId,
+          className: cn("bb-app-toast", className),
+          dismissible,
+          duration: nextDuration,
+        },
       ),
-      {
-        ...sonnerOptions,
-        id: toastId,
-        className: cn("bb-app-toast", className),
-        dismissible,
-        duration: nextDuration,
-      },
-    ),
+    toastId,
   );
   return toastId;
 }
@@ -344,7 +342,7 @@ const showLoadingToast: AppToastMethod = (title, options) =>
   showAppToast({ options, title, tone: "loading" });
 
 function dismissAppToast(id?: number | string): void {
-  withSonnerToast((sonnerToast) => sonnerToast.dismiss(id));
+  dismissSonnerToast(id);
 }
 
 export const appToast = {

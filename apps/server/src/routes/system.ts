@@ -1,3 +1,6 @@
+import { operationComplete } from "../services/lib/operation-response.js";
+import { withReportedProviderId } from "../services/system/provider-telemetry.js";
+import { rememberPluginRecommendation } from "../services/plugins/plugin-use-telemetry.js";
 import { createMobileAppReleaseService } from "../services/install/mobile-app-releases.js";
 import {
   setMachineEnvironmentVariable,
@@ -8,9 +11,10 @@ import {
   replaceMachineEnvironment,
 } from "../services/machines/environment-settings.js";
 import { getGateAuthKind } from "../request-context.js";
-import { serverAccessStatus } from "../services/machines/server-access.js";
+import { serverAccessOverview } from "../services/machines/server-access.js";
 import {
   getAppSettings,
+  listRunningThreads,
   getAppKeybindingOverrides,
   getExperiments,
   getStoredFaviconColor,
@@ -55,6 +59,7 @@ import {
 import type { ServerAppDeps, ServerRuntimeConfig } from "../types.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { ApiError } from "../errors.js";
+import { readMultipartFormData } from "./multipart-form-data.js";
 import {
   buildAiServicesView,
   testAiService,
@@ -207,9 +212,12 @@ export function registerSystemRoutes(
         ...deps.hub.listDaemonLocalApiPorts(),
       ]),
     ];
+    const access = await serverAccessOverview(deps);
     return {
+      serverId: access.serverId,
+      routes: access.routes,
       generalSettings: compatibleGeneralSettings(),
-      serverAccess: await serverAccessStatus(deps),
+      serverAccess: access.status,
       keybindings: applyAppKeybindingOverrides(
         DEFAULT_APP_KEYBINDINGS,
         keybindingOverrides,
@@ -298,6 +306,14 @@ export function registerSystemRoutes(
     return context.json(await machineEnvironmentView(deps.db));
   });
 
+  get(routes.quitStatus, (context) => {
+    context.header("cache-control", "no-store");
+    return context.json({
+      confirmDesktopQuit: getAppSettings(deps.db).confirmDesktopQuit,
+      runningAgentCount: listRunningThreads(deps.db).length,
+    });
+  });
+
   put(routes.generalSettings, (context, payload) => {
     const { showUnhandledProviderEvents, ...settings } = payload;
     const current = getAppSettings(deps.db);
@@ -316,7 +332,6 @@ export function registerSystemRoutes(
       telemetryEnabled: settings.telemetryEnabled ?? current.telemetryEnabled,
       terminalCopyOnSelect:
         settings.terminalCopyOnSelect ?? current.terminalCopyOnSelect,
-      showGitChanges: settings.showGitChanges ?? current.showGitChanges,
       keepHistoryAfterContextClear:
         settings.keepHistoryAfterContextClear ??
         current.keepHistoryAfterContextClear,
@@ -324,6 +339,8 @@ export function registerSystemRoutes(
         settings.summarizeShellCommands ?? current.summarizeShellCommands,
       confirmThreadArchive:
         settings.confirmThreadArchive ?? current.confirmThreadArchive,
+      confirmDesktopQuit:
+        settings.confirmDesktopQuit ?? current.confirmDesktopQuit,
       earlyAdopter: settings.earlyAdopter ?? current.earlyAdopter,
       onboardingCompletedAt:
         settings.onboardingCompletedAt === undefined
@@ -345,9 +362,21 @@ export function registerSystemRoutes(
     return context.json(compatibleGeneralSettings());
   });
 
-  post(routes.recordTelemetryEvent, (context, payload) => {
-    deps.telemetry.capture(payload);
-    return context.json({ ok: true });
+  get(routes.setupGuide, (context) => context.json({ variant: "new" }));
+
+  post(routes.recordTelemetryEvent, async (context, payload) => {
+    if (
+      payload.name === "recommendation" &&
+      payload.properties.action === "selected"
+    ) {
+      rememberPluginRecommendation(
+        deps,
+        payload.properties.resource_id,
+        payload.properties.recommendation_id,
+      );
+    }
+    deps.telemetry.capture(withReportedProviderId(payload));
+    return context.json(operationComplete());
   });
 
   put(routes.keyboardSettings, (context, payload) => {
@@ -416,7 +445,7 @@ export function registerSystemRoutes(
       const message = error instanceof Error ? error.message : String(error);
       throw new ApiError(422, "invalid_config", message);
     }
-    return context.json({ ok: true });
+    return context.json(operationComplete());
   });
 
   get(routes.cliSkillsStatus, async (context, query) =>
@@ -679,7 +708,7 @@ export function registerSystemRoutes(
   );
 
   post(routes.voiceTranscription, async (context) => {
-    const formData = await context.req.formData();
+    const formData = await readMultipartFormData(context.req);
     const file = formData.get("file");
     if (!(file instanceof File)) {
       throw new ApiError(400, "invalid_request", "Audio file is required");
@@ -720,6 +749,21 @@ export function registerSystemRoutes(
         confirmInterruptingThreads: body.confirmInterruptingThreads,
       }),
     );
+  });
+
+  post(routes.scheduleAppUpdate, async (context) => {
+    assertAppUpdateAllowed(context);
+    return context.json(await deps.appUpdate.schedule());
+  });
+
+  post(routes.cancelScheduledAppUpdate, async (context) => {
+    assertAppUpdateAllowed(context);
+    return context.json(await deps.appUpdate.cancelScheduled());
+  });
+
+  post(routes.setAppUpdateAuto, async (context, body) => {
+    assertAppUpdateAllowed(context);
+    return context.json(await deps.appUpdate.setAutoUpdate(body.enabled));
   });
 
   post(routes.acknowledgeAppUpdate, async (context, body) => {

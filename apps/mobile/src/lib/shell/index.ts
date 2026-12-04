@@ -6,6 +6,7 @@ export {
 } from "./shell-url";
 export {
   resolveShellLoadPath,
+  resolveShellOpen,
   resolveShellScreenState,
   revealsShellFailure,
   shouldReloadForSession,
@@ -19,5 +20,7 @@ export {
   isServerApiUrl,
   resolveOpenWindowAction,
   resolveServerFileUrl,
+  SHELL_ORIGIN_WHITELIST,
   supportsNativeDownloads,
 } from "./shell-save-file";
+export { bridgeServersForProfiles, canSwitchToProfile } from "./shell-servers";

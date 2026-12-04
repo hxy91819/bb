@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   discoveredCommandSuggestions,
-  isCommandSuggestionsActive,
   promptActionCommandSuggestions,
-  shouldPrefetchCommandCatalog,
   threadProviderCommandSuggestions,
 } from "./useCommandSuggestions";
 
@@ -37,6 +35,7 @@ describe("promptActionCommandSuggestions", () => {
         origin: "user",
         description: null,
         argumentHint: null,
+        submitOnSelect: false,
       },
       {
         kind: "command",
@@ -45,6 +44,7 @@ describe("promptActionCommandSuggestions", () => {
         origin: "user",
         description: null,
         argumentHint: null,
+        submitOnSelect: false,
       },
     ]);
   });
@@ -68,6 +68,7 @@ describe("threadProviderCommandSuggestions", () => {
       origin: "builtin",
       description: "Review the diff",
       argumentHint: null,
+      submitOnSelect: false,
     },
     {
       name: "web",
@@ -75,6 +76,7 @@ describe("threadProviderCommandSuggestions", () => {
       origin: "builtin",
       description: null,
       argumentHint: "query",
+      submitOnSelect: false,
     },
   ] as const;
 
@@ -94,6 +96,7 @@ describe("threadProviderCommandSuggestions", () => {
         origin: "builtin",
         description: "Review the diff",
         argumentHint: null,
+        submitOnSelect: false,
       },
       {
         kind: "command",
@@ -102,6 +105,7 @@ describe("threadProviderCommandSuggestions", () => {
         origin: "builtin",
         description: null,
         argumentHint: "query",
+        submitOnSelect: false,
       },
     ]);
     expect(
@@ -144,6 +148,7 @@ describe("threadProviderCommandSuggestions", () => {
             origin: "user",
             description: "Review from the user's skill",
             argumentHint: null,
+            submitOnSelect: false,
           },
         ],
         query: "",
@@ -153,54 +158,7 @@ describe("threadProviderCommandSuggestions", () => {
   });
 });
 
-const BASE_ARGS = {
-  projectId: "project-1",
-  providerId: "codex",
-  skillsTriggers: ["/"] as const,
-  activeTrigger: null,
-  query: null,
-};
-
-describe("useCommandSuggestions catalog prefetch", () => {
-  it("warms the command catalog when a coarse-pointer composer gains focus", () => {
-    expect(
-      shouldPrefetchCommandCatalog({
-        ...BASE_ARGS,
-        composerFocused: false,
-        isPointerCoarse: true,
-      }),
-    ).toBe(false);
-    expect(
-      shouldPrefetchCommandCatalog({
-        ...BASE_ARGS,
-        composerFocused: true,
-        isPointerCoarse: true,
-      }),
-    ).toBe(true);
-    expect(isCommandSuggestionsActive(BASE_ARGS)).toBe(false);
-  });
-
-  it("does not add a request for fine-pointer composers, which autofocus on mount", () => {
-    expect(
-      shouldPrefetchCommandCatalog({
-        ...BASE_ARGS,
-        composerFocused: true,
-        isPointerCoarse: false,
-      }),
-    ).toBe(false);
-    expect(isCommandSuggestionsActive(BASE_ARGS)).toBe(false);
-  });
-
-  it("still fetches on the first trigger without any focus signal", () => {
-    expect(
-      isCommandSuggestionsActive({
-        ...BASE_ARGS,
-        activeTrigger: "/",
-        query: "",
-      }),
-    ).toBe(true);
-  });
-
+describe("discoveredCommandSuggestions", () => {
   it("offers only skills for the explicit dollar trigger", () => {
     expect(
       discoveredCommandSuggestions({
@@ -211,6 +169,7 @@ describe("useCommandSuggestions catalog prefetch", () => {
             origin: "user",
             description: "Write agent instructions",
             argumentHint: null,
+            submitOnSelect: false,
           },
           {
             name: "plan",
@@ -218,6 +177,7 @@ describe("useCommandSuggestions catalog prefetch", () => {
             origin: "builtin",
             description: "Plan work",
             argumentHint: null,
+            submitOnSelect: false,
           },
         ],
         trigger: "$",

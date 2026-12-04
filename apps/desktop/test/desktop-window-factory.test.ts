@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserWindowConstructorOptions } from "electron";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MACOS_TRAFFIC_LIGHT_INSET_PX,
   MACOS_TRAFFIC_LIGHT_TOP_INSET_PX,
@@ -116,6 +116,10 @@ class FakeDesktopWindowWebContents implements DesktopWindowWebContents {
     }
   }
 
+  copyImageAt(): void {}
+
+  downloadURL(): void {}
+
   replaceMisspelling(text: string): void {
     this.replacedMisspellings.push(text);
   }
@@ -149,6 +153,9 @@ class FakeDesktopWindow implements DesktopBrowserWindow {
   public bounds: WindowBounds;
   public normalBounds: WindowBounds | null = null;
   private readonly listeners = new Map<string, Array<() => void>>();
+  private readonly closeListeners: Array<
+    (event: { preventDefault(): void }) => void
+  > = [];
   private readonly closedListeners: Array<() => void> = [];
   private readyToShowListener: (() => void) | null = null;
 
@@ -177,7 +184,14 @@ class FakeDesktopWindow implements DesktopBrowserWindow {
   }
 
   emitClosed(): void {
-    this.emit("close");
+    let prevented = false;
+    const event = {
+      preventDefault() {
+        prevented = true;
+      },
+    };
+    for (const listener of this.closeListeners) listener(event);
+    if (prevented) return;
     this.destroyed = true;
     for (const listener of this.closedListeners) {
       listener();
@@ -225,8 +239,11 @@ class FakeDesktopWindow implements DesktopBrowserWindow {
   }
 
   on(
+    eventName: "close",
+    listener: (event: { preventDefault(): void }) => void,
+  ): void;
+  on(
     eventName:
-      | "close"
       | "closed"
       | "enter-full-screen"
       | "leave-full-screen"
@@ -235,12 +252,21 @@ class FakeDesktopWindow implements DesktopBrowserWindow {
       | "maximize"
       | "unmaximize",
     listener: () => void,
+  ): void;
+  on(
+    eventName: string,
+    listener: (event: { preventDefault(): void }) => void,
   ): void {
+    if (eventName === "close") {
+      this.closeListeners.push(listener);
+      return;
+    }
+    const run = () => listener({ preventDefault() {} });
     const listeners = this.listeners.get(eventName) ?? [];
-    listeners.push(listener);
+    listeners.push(run);
     this.listeners.set(eventName, listeners);
     if (eventName === "closed") {
-      this.closedListeners.push(listener);
+      this.closedListeners.push(run);
     }
   }
 
@@ -306,6 +332,8 @@ async function createFactoryHarness(
       return false;
     },
     openExternalUrl() {},
+    onWindowCreated() {},
+    shouldCloseWindow: () => true,
     preloadPath: "/tmp/preload.cjs",
     userDataPath: tempDir.path,
     ...overrides,
@@ -318,6 +346,77 @@ async function createFactoryHarness(
 }
 
 describe("desktop window factory", () => {
+  it("keeps saving a window's state after its close is held", async () => {
+    const { factory, createdWindows, userDataPath } =
+      await createFactoryHarness({ shouldCloseWindow: () => false });
+    await factory.createWindow({ initialUrl: null, stateKey: null });
+    const window = createdWindows[0]!;
+    window.emitClosed();
+    expect(window.isDestroyed()).toBe(false);
+    window.bounds = { x: 100, y: 100, width: 1100, height: 750 };
+    window.emit("resize");
+    await expect
+      .poll(
+        async () =>
+          (await readPersistedWindowStateFile({ userDataPath })).windows[0]
+            ?.bounds,
+      )
+      .toEqual(window.bounds);
+  });
+
+  it("starts every saved page before any finishes and returns saved order", async () => {
+    const original = await createFactoryHarness();
+    for (const stateKey of ["primary", "window-second", "window-third"]) {
+      const browserWindow = await original.factory.createWindow({
+        initialUrl: null,
+        stateKey,
+      });
+      if (!(browserWindow instanceof FakeDesktopWindow))
+        throw new Error("Expected a fake window");
+      browserWindow.bounds.x = original.createdWindows.length * 100;
+    }
+    await original.factory.persistOpenWindows();
+    const releases: Array<() => void> = [];
+    const loads = Array.from(
+      { length: 3 },
+      () => new Promise<void>((resolve) => releases.push(resolve)),
+    );
+    const started: DesktopBrowserWindow[] = [];
+    const completed: DesktopBrowserWindow[] = [];
+    let releaseAll = false;
+    const restarted = await createFactoryHarness({
+      userDataPath: original.userDataPath,
+      onWindowCreated(browserWindow) {
+        const load = loads[started.length];
+        browserWindow.loadURL = async () => {
+          started.push(browserWindow);
+          if (!releaseAll) await load;
+          completed.push(browserWindow);
+        };
+      },
+    });
+    const restoring = restarted.factory.restoreSavedWindows({
+      initialUrl: "http://127.0.0.1:41234",
+    });
+    try {
+      await vi.waitFor(() => expect(started).toHaveLength(3));
+      expect(completed).toHaveLength(0);
+      releases[2]?.();
+      await vi.waitFor(() => expect(completed).toEqual([started[2]]));
+      releases[1]?.();
+      releases[0]?.();
+      expect(
+        (await restoring).map((window) => window.getNormalBounds()),
+      ).toEqual(
+        original.createdWindows.map((window) => window.getNormalBounds()),
+      );
+    } finally {
+      releaseAll = true;
+      for (const release of releases) release();
+      await restoring;
+    }
+  });
+
   it.each([
     [0.5, 4],
     [1.5, 26],
@@ -335,6 +434,49 @@ describe("desktop window factory", () => {
       { x: MACOS_TRAFFIC_LIGHT_INSET_PX, y },
     ]);
   });
+
+  it("hands each window over before its first page loads, so the page's IPC is accepted", async () => {
+    const loadedWhenCreated: string[][] = [];
+    const { factory } = await createFactoryHarness({
+      onWindowCreated(browserWindow) {
+        if (!(browserWindow instanceof FakeDesktopWindow))
+          throw new Error("Expected a fake window");
+        loadedWhenCreated.push([...browserWindow.loadedUrls]);
+      },
+    });
+    await factory.createWindow({
+      initialUrl: "http://127.0.0.1:38886",
+      stateKey: null,
+    });
+    expect(loadedWhenCreated).toEqual([[]]);
+  });
+
+  it.each([
+    { code: "ERR_ABORTED", errno: -3, rejects: false },
+    { code: "", errno: -3, rejects: false },
+    { code: "ERR_CONNECTION_REFUSED", errno: -102, rejects: true },
+  ])(
+    "ignores only aborted loads (errno $errno, code $code) when loading every window",
+    async ({ code, errno, rejects }) => {
+      const { createdWindows, factory } = await createFactoryHarness();
+      await factory.createWindow({ initialUrl: null, stateKey: null });
+      const window = createdWindows[0];
+      if (!window) throw new Error("Expected a window");
+      window.loadURL = async (url: string) => {
+        throw Object.assign(new Error(`${code} (${errno}) loading '${url}'`), {
+          code,
+          errno,
+          url,
+        });
+      };
+      const loading = factory.loadUrl({ url: "data:text/html,loading" });
+      if (rejects) {
+        await expect(loading).rejects.toThrow(`(${errno})`);
+      } else {
+        await expect(loading).resolves.toBeUndefined();
+      }
+    },
+  );
 
   it("does not register the zoom event for non-Mac windows", async () => {
     const { createdWindows, factory } = await createFactoryHarness({

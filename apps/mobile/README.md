@@ -1,19 +1,24 @@
 # @bb/mobile
 
-Native iOS/Android client for bb (Expo SDK 57, React Native 0.86, Expo
+Native iOS/Android client for bb (Expo SDK 58, React Native 0.88, Expo
 Router, NativeWind v5).
 
 Status: a native shell around the web interface (#2515). `app/webview.tsx`
 loads the active server's web app in `react-native-webview` and talks to it
 over `@bb/mobile-bridge` (handshake, haptics, app-icon badge, share, open
-external links, open native screens, save files on iOS). Threads, projects, plugins and server
+external links, open native screens, save files on iOS). The shell locks
+page zoom so a pinch or double-tap cannot scale the UI. Threads, projects, plugins and server
 settings run in the page. The native screens cover what the page cannot
 own: first-run pairing (Direct URL and bb connect QR / code enrollment),
 saved servers, This device settings (appearance, haptics, notifications,
 reload the page, clear website data), push registration and notification
 taps, deep links, quick actions, share intents and the connection banner.
 External links use the web app's `shellOpenExternal` helper and the native
-bridge to open through the OS URL handler. The `Mobile E2E` GitHub workflow
+bridge to open through the OS URL handler. Application links use the version-3
+`open-application` request: the shared web UI handles confirmation and saved
+approvals in site-local localStorage; the native client validates the destination,
+launches it, and reports opening errors back to the page. Older web pages keep the existing bridge
+capabilities; no new capability enum value is advertised. The `Mobile E2E` GitHub workflow
 drives the shell flows.
 
 ## Structure
@@ -258,7 +263,7 @@ coverage. Test those separately once Firebase/signing are configured.
 
 ### iOS prerequisites
 
-- Xcode 26.2 with an iOS 26 simulator runtime (`xcodebuild -downloadPlatform iOS`).
+- Xcode 27.1 with an iOS 27.1 simulator runtime (`xcodebuild -downloadPlatform iOS`).
 - CocoaPods (`brew install cocoapods`), `export LANG=en_US.UTF-8`.
 - For Maestro e2e: `brew install --cask temurin@17` or `brew install openjdk@17`
   plus `brew install mobile-dev-inc/tap/maestro`; the `e2e:ios` script sets
@@ -267,7 +272,7 @@ coverage. Test those separately once Firebase/signing are configured.
 ## Develop
 
 ```bash
-pnpm install                                   # applies patches/expo-modules-jsi@57.0.4.patch
+pnpm install                                   # applies patches/react-native-webview@14.0.1.patch
 cd apps/mobile
 pnpm ios                                       # prebuild + build the dev-client, opens the simulator
 EXPO_PUBLIC_BB_SERVER_URL=http://127.0.0.1:<port> pnpm dev   # Metro (dev-client)
@@ -307,24 +312,27 @@ server the phone cannot reach, so the shell never loads a dead origin; it
 does not use the harness backend.
 `shell-connect.yaml` drives bb connect end to end against the stub apex +
 gate (`pnpm --filter @bb/integration-tests e2e:mobile-connect-stub`, see
-"bb connect" below): manual code entry with the handle and the self-hosted
-apex → enrolled screen (session signed in, account servers listed) → Done →
-the shell through the gate (cookie on fetch and on `/ws`) → the stub expires
-the session (the app re-mints and reconnects by itself) → the stub revokes
-the machine ("needs to be paired again" banner) → "Sign in again" re-pairs
-the same profile with a new code. The flow needs the stub started with
+"bb connect" below). It enters the self-hosted apex and server handle in the
+first-run form, submits an expired code with the server field's Go key, and
+corrects the code in place. It checks the saved profiles in native Servers
+settings, opens a thread after the stub expires the session, and verifies that
+the same machine received a replacement session.
+After the stub revokes the machine, **Pair again** re-pairs the saved profile.
+The flow needs the stub started with
 `BB_MOBILE_E2E_SIMULATOR=<udid>` once (it installs its root certificate in
 that simulator) and drives the stub through `e2e/scripts/connect-stub-control.js`
 (plain-HTTP control port 42997).
 Flows open `bb://` links through `subflows/open-bb-link.yaml` and pair through
 `subflows/pair-direct-server.yaml`; `src/lib/e2e/mobile-e2e-flows.test.ts`
 enforces both.
-Flows dismiss the keyboard by tapping a static label ("Server URL",
-"Pairing code"): Maestro's `hideKeyboard` looks for a Return/Done key and the
-Add server and connect fields use "next".
+The direct pairing and re-pairing steps tap a static label to dismiss the
+keyboard.
 Flows cold-start the dev client (`stopApp`) because a warm reload keeps the
 last deep link as the initial URL. Without `EXPO_PUBLIC_BB_E2E=1`, open `bb://e2e/reset`
 (dev builds) to return the simulator to first run.
+Both send flows also use Maestro's `clearState` before launch to clear the
+WebView draft that survives `stopApp`. They wait for the software keyboard
+and its animation to settle before tapping the enabled Submit button.
 
 ### Flows against a Release build (no Metro)
 
@@ -361,17 +369,18 @@ as the first argument drives a dev client through Metro instead.
   (`pnpm exec turbo run build typecheck lint` in `Checks`, the `packages`
   test shard for `vitest`), like every workspace package.
 - `.github/workflows/mobile-e2e.yml` (`Mobile E2E`) runs the flows above on
-  the `blacksmith-6vcpu-macos-15` runner: label a pull request `mobile-e2e`,
+  the `blacksmith-6vcpu-macos-27` runner: label a pull request `mobile-e2e`,
   dispatch it by hand (optional `flows` input), or wait for the nightly run.
-  It selects Xcode 26.2 (`DEVELOPER_DIR`, falling back to the newest 26.x),
-  boots the simulator `pick-simulator.mjs` chooses, installs Maestro 2.8.0
+  It selects Xcode 27.1 (`DEVELOPER_DIR`; the job fails without it), boots
+  the simulator `pick-simulator.mjs` chooses (an iPhone 17 on iOS 27.0),
+  installs Maestro 2.8.0
   (Java 17 from `actions/setup-java` only when the image has no JDK 17+),
   restores `ios/Pods` + `Podfile.lock` and (behind the workflow's
   `CACHE_DERIVED_DATA` knob — DerivedData is ~7 GB raw and the Actions cache
   quota is shared with the Turbo caches) the Xcode DerivedData `Build/`
   directory from `actions/cache` keyed on `pnpm-lock.yaml` + `app.json` +
-  `package.json` + `patches/**`, prebuilds, builds the Release app onto the
-  simulator, starts the harness backend (`turbo run e2e:mobile-backend`,
+  `package.json` + `patches/**` and the Xcode build, prebuilds, builds the
+  Release app onto the simulator, starts the harness backend (`turbo run e2e:mobile-backend`,
   waits for `/health`), runs `ci-run-flows.sh`, and uploads
   `e2e-artifacts/` (per-flow Maestro output, backend log, simulator log).
 
@@ -442,7 +451,7 @@ as the first argument drives a dev client through Metro instead.
   Servers offers "Sign in again" from the long-press menu for connect
   profiles and shows a mode pill (`bb connect` / `direct`) plus `@handle`.
   "Remove" only forgets the profile locally: the phone stays listed under
-  Machines in the getbb.app dashboard until revoked there (the copy says so).
+  Devices in the getbb.app dashboard until removed there (the copy says so).
 - Stub for e2e (`tests/integration/mobile-e2e/connect-stub.ts`,
   `pnpm --filter @bb/integration-tests e2e:mobile-connect-stub`): plays the
   apex and the gate on one TLS port (`https://localhost:42998` /
@@ -519,6 +528,18 @@ iOS keeps its existing APNs registration behavior.
   when no hint matches. The shell accepts a bridge `badge` message
   (`useShellBridge` → `updateAppBadgeCount`), and `AppBadgeSync` writes that
   count on background; the web app does not send it yet.
+- Read elsewhere: once a thread the
+  server notified about is read on any client, the server sends each device a
+  silent push (`_contentAvailable` on iOS, a data-only message on Android;
+  data `{"kind":"dismiss","threadId":"…"}`).
+  `src/notifications/dismiss-read-threads-task.ts`, loaded from `index.ts`
+  before expo-router, runs as an `expo-task-manager` background notification
+  task and removes the delivered notifications whose `threadId` matches. The
+  foreground handler never lists a dismiss push. iOS delays or drops silent
+  pushes under load and skips apps the user force-quit, and Android may defer
+  them in Doze; the notifications then stay until cleared. The iOS Simulator
+  turns `simctl push` silent payloads into a background fetch, so the task
+  only runs from a real APNs delivery on a device.
 - Simulator check without APNs: `xcrun simctl push <udid> app.getbb.mobile
 payload.apns` with `{"aps":{"alert":{…}},"body":{"kind":"turn-finished",
 "threadId":"…","projectId":"…","serverUrl":"https://…"}}`
@@ -672,9 +693,9 @@ push key); nobody needs a local Xcode signing setup to ship.
   review, for example for a store release. Repo
   secrets: `EXPO_TOKEN` (a robot token from the `bb-team` Expo org) and
   `ASC_API_KEY_P8` (the `.p8` contents).
-- The `expo-modules-jsi` pnpm patch and the `lightningcss` override ship
-  with the repo and apply on EAS; the default build image provides
-  Xcode 26.x.
+- The `react-native-webview` pnpm patch and the `lightningcss` override ship
+  with the repo and apply on EAS; builds need an EAS image with Xcode 27.x
+  (the iOS 27 SDK) for iPhone Duo.
 - Universal links need the signed app's team id in the AASA the connect gate
   serves (`packages/connect-db/src/app-links.ts`) and a physical-device
   check against `https://<handle>.getbb.app/threads/…`. Android signing
