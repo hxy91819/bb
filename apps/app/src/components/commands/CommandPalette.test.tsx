@@ -2352,27 +2352,7 @@ describe("CommandPalette", () => {
     },
   );
 
-  it("opens a specific settings page", async () => {
-    renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    fireEvent.change(searchField(), {
-      target: { value: "keyboard settings" },
-    });
-    await waitFor(() =>
-      expect(selectedOption()?.textContent).toContain("Keyboard settings"),
-    );
-    fireEvent.keyDown(searchField(), { key: "Enter" });
-
-    await waitFor(() =>
-      expect(screen.getByTestId("location").textContent).toBe(
-        "/settings/keyboard",
-      ),
-    );
-  });
-
-  it("includes Files settings without local helper access", async () => {
+  it("opens Files settings without local helper access", async () => {
     renderPalette();
     await openPalette();
     await waitFor(() => expect(searchField()).toBeTruthy());
@@ -2382,6 +2362,10 @@ describe("CommandPalette", () => {
     });
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Files settings"),
+    );
+    fireEvent.keyDown(searchField(), { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe("/settings/files"),
     );
   });
 
