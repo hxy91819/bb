@@ -1,23 +1,27 @@
 import type { IconName } from "@bb/shared-ui/icon";
-import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
 import type { PluginSettingsEntry } from "./plugin-settings-entries";
 import {
-  getSettingsSectionRoutePath,
   type SettingsNavSection,
   type SettingsSectionId,
+  getSettingsTargetPath,
 } from "./settings-sections";
 
 export type SettingsSearchCondition =
+  | "markdownRendererChoices"
   | "cliCommand"
   | "composers"
   | "desktopBrowser"
+  | "desktopQuitConfirmation"
   | "diffRenderers"
   | "fileOpeners"
   | "filePreferences"
   | "localhostLinkRewrite"
   | "performanceDiagnostics"
+  | "pluginUpdates"
   | "sidebarNavigations"
   | "sourceCodeRenderers"
+  | "threadHeaderTitles"
+  | "threadRailOutlines"
   | "threadLists";
 
 interface SettingsSearchSetting {
@@ -43,12 +47,13 @@ export const SETTINGS_SEARCH_INDEX: Record<
         keywords: ["new thread", "open", "background"],
       },
       {
-        title: "Show Git changes and Commit button",
-        keywords: ["pull request", "pr", "diff", "composer"],
-      },
-      {
         title: "Default thread followup behavior",
         keywords: ["enter", "steer", "queue", "follow-up"],
+      },
+      {
+        title: "Ask before quitting",
+        keywords: ["quit", "agents", "confirmation", "desktop"],
+        when: "desktopQuitConfirmation",
       },
       {
         title: "Thread archive confirmation",
@@ -61,6 +66,21 @@ export const SETTINGS_SEARCH_INDEX: Record<
       {
         title: "Setup guide",
         keywords: ["onboarding", "getting started", "welcome"],
+      },
+      {
+        title: "App links",
+        keywords: [
+          "always allow",
+          "native apps",
+          "linear",
+          "reflect",
+          "slack",
+          "application links",
+          "deep links",
+          "URL schemes",
+          "approvals",
+          "permissions",
+        ],
       },
       {
         title: "Open links in the in-app browser",
@@ -166,8 +186,29 @@ export const SETTINGS_SEARCH_INDEX: Record<
         when: "composers",
       },
       {
+        title: "Thread header title",
+        keywords: ["thread title", "header", "plugin"],
+        when: "threadHeaderTitles",
+      },
+      {
+        title: "Thread outline",
+        keywords: ["table of contents", "outline", "rail", "plugin"],
+        when: "threadRailOutlines",
+      },
+      {
         title: "Sidebar footer",
         keywords: ["reorder", "buttons", "navigation"],
+      },
+      {
+        title: "Markdown",
+        keywords: [
+          "code blocks",
+          "code fences",
+          "directives",
+          "renderer",
+          "plugin",
+        ],
+        when: "markdownRendererChoices",
       },
     ],
   },
@@ -223,7 +264,14 @@ export const SETTINGS_SEARCH_INDEX: Record<
   },
   updates: {
     keywords: ["upgrade", "version", "release notes", "changelog"],
-    settings: [{ title: "Provider CLIs", keywords: ["agents", "upgrade"] }],
+    settings: [
+      { title: "Provider CLIs", keywords: ["agents", "upgrade"] },
+      {
+        title: "Plugins",
+        keywords: ["plugin updates", "outdated", "upgrade"],
+        when: "pluginUpdates",
+      },
+    ],
   },
   plugins: {
     keywords: ["extensions", "manage", "uninstall"],
@@ -237,7 +285,6 @@ export const SETTINGS_SEARCH_INDEX: Record<
     keywords: ["beta", "preview", "labs", "feature flags"],
     settings: [
       { title: "Early adopter", keywords: ["beta", "opt in", "preview"] },
-      { title: "Changelog preview", keywords: ["release notes", "updates"] },
       {
         title: "Server performance diagnostics",
         keywords: ["cpu profile", "logs"],
@@ -300,7 +347,7 @@ export function buildSettingsSearchItems(
     ...args.sections.flatMap((section) => {
       const indexed = SETTINGS_SEARCH_INDEX[section.id];
       const icon = { kind: "section" as const, name: section.icon };
-      const to = getSettingsSectionRoutePath(section.id);
+      const to = getSettingsTargetPath({ section: section.id });
       return [
         {
           anchor: null,
@@ -333,7 +380,7 @@ export function buildSettingsSearchItems(
         icon: plugin.icon,
         pluginId: plugin.id,
       };
-      const to = getPluginConfigurationRoutePath({ pluginId: plugin.id });
+      const to = getSettingsTargetPath({ pluginId: plugin.id });
       return [
         {
           anchor: null,

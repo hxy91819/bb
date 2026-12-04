@@ -1,5 +1,12 @@
-import { useTaggedQuery } from "@bb/query-tags";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
+import {
+  hashKey,
+  partialMatchKey,
+  queryOptions,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
   PermissionMode,
@@ -12,7 +19,9 @@ import type {
   SystemCliCommandStatus,
   SystemCliSkillsStatusResponse,
   SystemExecutionOptionsResponse,
+  SystemProviderCatalogEntry,
   SystemProvidersQuery,
+  SystemProviderState,
   SystemProviderStatesResponse,
   SystemVersionResponse,
 } from "@bb/server-contract";
@@ -30,6 +39,10 @@ import {
   writeCachedProviderList,
 } from "@/lib/provider-list-cache";
 import {
+  readCachedProviderCatalog,
+  writeCachedProviderCatalog,
+} from "@/lib/provider-catalog-cache";
+import {
   useHostListRealtimeSubscription,
   useSystemRealtimeSubscription,
 } from "@/hooks/useRealtimeSubscription";
@@ -45,12 +58,11 @@ import {
   systemProvidersQueryKey,
   systemProviderCatalogQueryKey,
   systemProviderStatesQueryKey,
+  hostProviderStateQueryKey,
   systemThemeQueryKey,
   systemVersionQueryKey,
   uiPreferencesQueryKey,
 } from "./query-keys";
-import { uiPreferencesRoute } from "@bb/server-contract";
-import { routeTaggedRead } from "./route-tags";
 import { requireEnabledQueryArg, type QueryOptions } from "./query-helpers";
 import {
   SERVER_SESSION_QUERY_POLICY,
@@ -58,6 +70,7 @@ import {
 } from "./query-policies";
 
 interface UseSystemExecutionOptionsArgs {
+  selectedModel?: string;
   enabled?: boolean;
   environmentId?: string;
   hostId?: string;
@@ -66,6 +79,7 @@ interface UseSystemExecutionOptionsArgs {
 }
 
 interface SystemExecutionOptionsQueryArgs {
+  selectedModel?: string;
   environmentId: string | null;
   hostId: string | null;
   providerId: string | null;
@@ -192,10 +206,10 @@ function shouldRetrySystemExecutionOptions(
   return true;
 }
 
-export function useKnownProviderModelCatalogScope(
+export function findKnownProviderModelCatalogScope(
+  queryClient: QueryClient,
   providerId: string,
 ): ProviderModelCatalogScope | undefined {
-  const queryClient = useQueryClient();
   if (providerId.length === 0) {
     return undefined;
   }
@@ -212,15 +226,53 @@ export function useKnownProviderModelCatalogScope(
       return scope;
     }
   }
+  const catalogQueryHash = hashKey(systemProviderCatalogQueryKey());
   for (const [, providers] of queryClient.getQueriesData<ProviderInfo[]>({
     queryKey: allSystemProvidersQueryKeyPrefix(),
+    predicate: (query) => query.queryHash !== catalogQueryHash,
   })) {
     const scope = scopeIn(providers);
     if (scope !== undefined) {
       return scope;
     }
   }
-  return undefined;
+  const catalog = queryClient.getQueryData<SystemProviderCatalogEntry[]>(
+    systemProviderCatalogQueryKey(),
+  );
+  return scopeIn(
+    catalog === undefined ? undefined : selectProviderDirectory(catalog),
+  );
+}
+
+function subscribeToProviderCatalogQueries(
+  queryClient: QueryClient,
+  onChange: () => void,
+): () => void {
+  const executionOptionsPrefix = allSystemExecutionOptionsQueryKeyPrefix();
+  const providersPrefix = allSystemProvidersQueryKeyPrefix();
+  return queryClient.getQueryCache().subscribe((event) => {
+    const { queryKey } = event.query;
+    if (
+      partialMatchKey(queryKey, executionOptionsPrefix) ||
+      partialMatchKey(queryKey, providersPrefix)
+    ) {
+      onChange();
+    }
+  });
+}
+
+export function useKnownProviderModelCatalogScope(
+  providerId: string,
+): ProviderModelCatalogScope | undefined {
+  const queryClient = useQueryClient();
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      subscribeToProviderCatalogQueries(queryClient, onChange),
+    [queryClient],
+  );
+  return useSyncExternalStore(subscribe, () =>
+    findKnownProviderModelCatalogScope(queryClient, providerId),
+  );
 }
 
 export function systemProvidersQueryOptions(args: UseSystemProvidersArgs = {}) {
@@ -308,6 +360,7 @@ async function requestOfferedProviderExecutionOptions({
   hostId,
   providerId,
   projectId,
+  selectedModel,
   signal,
 }: Omit<SystemExecutionOptionsQueryArgs, "writeLastKnown"> & {
   signal: AbortSignal;
@@ -321,6 +374,9 @@ async function requestOfferedProviderExecutionOptions({
       hostId: hostId ?? undefined,
       providerId: requestedProviderId ?? undefined,
       projectId: projectId ?? undefined,
+      selectedModel:
+        requestedProviderId === providerId ? selectedModel : undefined,
+      preferCached: true,
       signal,
     });
   const response = await request(providerId);
@@ -344,6 +400,7 @@ function systemExecutionOptionsQueryOptions({
   providerId,
   projectId,
   writeLastKnown,
+  selectedModel,
 }: SystemExecutionOptionsQueryArgs) {
   return queryOptions<SystemExecutionOptionsResponse>({
     queryKey: systemExecutionOptionsQueryKey({
@@ -351,6 +408,7 @@ function systemExecutionOptionsQueryOptions({
       hostId,
       providerId,
       projectId,
+      selectedModel,
     }),
     queryFn: async ({ signal }) => {
       const { response, loadedProviderId } =
@@ -360,6 +418,7 @@ function systemExecutionOptionsQueryOptions({
           providerId,
           projectId,
           signal,
+          selectedModel,
         });
       const modelsProviderId =
         loadedProviderId ?? response.providers[0]?.id ?? null;
@@ -428,23 +487,28 @@ function systemExecutionOptionsQueryOptions({
 
 export function prefetchSystemExecutionOptions(
   queryClient: QueryClient,
-  args: { routing: SystemProvidersQuery; providerIds: readonly string[] },
+  args: { routing: SystemProvidersQuery; providerId: string },
 ): void {
-  for (const providerId of args.providerIds) {
-    void queryClient.prefetchQuery(
-      systemExecutionOptionsQueryOptions({
-        environmentId: args.routing.environmentId ?? null,
-        hostId: args.routing.hostId ?? null,
-        providerId,
-        projectId: null,
-        writeLastKnown: false,
-      }),
-    );
-  }
+  void queryClient.prefetchQuery(
+    systemExecutionOptionsQueryOptions({
+      environmentId: args.routing.environmentId ?? null,
+      hostId: args.routing.hostId ?? null,
+      providerId: args.providerId,
+      projectId: null,
+      writeLastKnown: false,
+    }),
+  );
 }
 
 export function liveSystemExecutionOptionsQueryOptions(
   args: UseSystemExecutionOptionsArgs = {},
+) {
+  return executionOptionsWithPlaceholderQueryOptions(args, true);
+}
+
+function executionOptionsWithPlaceholderQueryOptions(
+  args: UseSystemExecutionOptionsArgs,
+  writeLastKnown: boolean,
 ) {
   const environmentId = args.environmentId ?? null;
   const hostId = args.hostId ?? null;
@@ -468,7 +532,8 @@ export function liveSystemExecutionOptionsQueryOptions(
       hostId,
       providerId,
       projectId,
-      writeLastKnown: true,
+      writeLastKnown,
+      selectedModel: args.selectedModel,
     }),
     enabled: args.enabled ?? true,
     placeholderData: (previousData, previousQuery) =>
@@ -492,6 +557,15 @@ export function useSystemExecutionOptions(
   useSystemRealtimeSubscription({ enabled });
   useHostListRealtimeSubscription({ enabled });
   return useQuery(liveSystemExecutionOptionsQueryOptions(args));
+}
+
+export function useProviderPreviewExecutionOptions(
+  args: UseSystemExecutionOptionsArgs,
+) {
+  const enabled = args.enabled ?? true;
+  useSystemRealtimeSubscription({ enabled });
+  useHostListRealtimeSubscription({ enabled });
+  return useQuery(executionOptionsWithPlaceholderQueryOptions(args, false));
 }
 
 export function systemConfigQueryOptions() {
@@ -520,28 +594,20 @@ export function useSystemAiServices(options?: QueryOptions) {
   });
 }
 
-export function uiPreferencesQueryOptions(client: QueryClient) {
-  const queryKey = uiPreferencesQueryKey();
+export function uiPreferencesQueryOptions() {
   return queryOptions({
-    queryKey,
-    ...routeTaggedRead(
-      client,
-      queryKey,
-      uiPreferencesRoute,
-      { params: {}, input: undefined },
-      (signal) => sdk.system.uiPreferences.list({ signal }),
-    ),
+    queryKey: uiPreferencesQueryKey(),
+    queryFn: ({ signal }) => sdk.system.uiPreferences.list({ signal }),
     staleTime: 60_000,
   });
 }
 
 export function useUiPreferences(options?: QueryOptions) {
-  const client = useQueryClient();
   const enabled = options?.enabled ?? true;
   useSystemRealtimeSubscription({ enabled });
 
-  return useTaggedQuery({
-    ...uiPreferencesQueryOptions(client),
+  return useQuery({
+    ...uiPreferencesQueryOptions(),
     enabled,
   });
 }
@@ -646,10 +712,129 @@ export function useSystemProviderStates(
   return useQuery(systemProviderStatesQueryOptions(options));
 }
 
+function hostProviderStateQueryOptions(args: {
+  hostId: string | null;
+  providerId: string;
+}) {
+  const { hostId, providerId } = args;
+  return queryOptions({
+    queryKey: hostProviderStateQueryKey({ hostId: hostId ?? "", providerId }),
+    queryFn: ({ signal }) =>
+      sdk.system.providerStates({
+        hostId: requireEnabledQueryArg({
+          value: hostId,
+          hookName: "useHostProviderStatesAsTheyLoad",
+          argName: "hostId",
+        }),
+        providerId,
+        signal,
+      }),
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+export type HostProviderCheck =
+  | { providerId: string; kind: "pending" }
+  | { providerId: string; kind: "unchecked" }
+  | {
+      providerId: string;
+      kind: "answered";
+      state: SystemProviderState;
+      settledAt: number;
+    }
+  | { providerId: string; kind: "absent"; settledAt: number }
+  | { providerId: string; kind: "failed"; error: unknown; settledAt: number };
+
+export function useHostProviderStatesAsTheyLoad(args: {
+  hostId: string | null;
+  providerIds: readonly string[];
+  enabled: boolean;
+}): HostProviderCheck[] {
+  const { hostId } = args;
+  return useQueries({
+    queries: args.providerIds.map((providerId) => ({
+      ...hostProviderStateQueryOptions({ hostId, providerId }),
+      enabled: args.enabled && hostId !== null,
+    })),
+    combine: (results) =>
+      results.map((result, index): HostProviderCheck => {
+        const providerId = args.providerIds[index] ?? "";
+        if (result.isFetching) return { providerId, kind: "pending" };
+        if (result.isPending) return { providerId, kind: "unchecked" };
+        if (result.isError) {
+          return {
+            providerId,
+            kind: "failed",
+            error: result.error,
+            settledAt: result.errorUpdatedAt,
+          };
+        }
+        const state = result.data.providers[0];
+        return state === undefined
+          ? { providerId, kind: "absent", settledAt: result.dataUpdatedAt }
+          : {
+              providerId,
+              kind: "answered",
+              state,
+              settledAt: result.dataUpdatedAt,
+            };
+      }),
+  });
+}
+
+export async function recheckHostProviderStates(args: {
+  queryClient: QueryClient;
+  hostId: string;
+  providerIds: readonly string[];
+}): Promise<void> {
+  await Promise.all(
+    args.providerIds.map((providerId) =>
+      args.queryClient
+        .fetchQuery({
+          ...hostProviderStateQueryOptions({ hostId: args.hostId, providerId }),
+          staleTime: 0,
+        })
+        .catch(() => undefined),
+    ),
+  );
+}
+
+async function fetchSystemProviderCatalog(): Promise<
+  SystemProviderCatalogEntry[]
+> {
+  const catalog = await sdk.providers.catalog();
+  writeCachedProviderCatalog(catalog);
+  return catalog;
+}
+
+function systemProviderCatalogQueryOptions() {
+  return queryOptions({
+    queryKey: systemProviderCatalogQueryKey(),
+    queryFn: fetchSystemProviderCatalog,
+  });
+}
+
 export function useSystemProviderCatalog() {
   useSystemRealtimeSubscription({ enabled: true });
-  return useQuery({
-    queryKey: systemProviderCatalogQueryKey(),
-    queryFn: () => sdk.providers.catalog(),
+  return useQuery(systemProviderCatalogQueryOptions());
+}
+
+function selectProviderDirectory(
+  catalog: SystemProviderCatalogEntry[],
+): ProviderInfo[] {
+  return catalog.flatMap((entry) => (entry.info === null ? [] : [entry.info]));
+}
+
+export function providerDirectoryQueryOptions() {
+  return queryOptions({
+    ...systemProviderCatalogQueryOptions(),
+    placeholderData: () => readCachedProviderCatalog() ?? undefined,
+    select: selectProviderDirectory,
   });
+}
+
+export function useProviderDirectory() {
+  useSystemRealtimeSubscription({ enabled: true });
+  return useQuery(providerDirectoryQueryOptions());
 }

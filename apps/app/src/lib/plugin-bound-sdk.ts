@@ -13,6 +13,7 @@ import type {
 } from "@bb/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import type { PluginBrowserBbSdk } from "@get-bb/plugin-sdk";
+import { invalidateEnvironmentActionQueries } from "@/hooks/cache-owners/environment-cache-effects";
 import {
   beginEnvironmentNameUpdateTransaction,
   completeEnvironmentNameUpdateTransaction,
@@ -56,6 +57,14 @@ export function bindSdkToPlugin(
     ...sdk,
     environments: {
       ...sdk.environments,
+      async commit(args) {
+        const response = await sdk.environments.commit(args);
+        invalidateEnvironmentActionQueries({
+          environmentId: args.environmentId,
+          queryClient,
+        });
+        return response;
+      },
       async archiveThreads(args) {
         const transaction = await beginArchiveEnvironmentThreadsTransaction({
           environmentId: args.environmentId,
@@ -277,8 +286,23 @@ export function bindSdkToPlugin(
           pluginId: args.pluginId ?? pluginId,
         });
       },
-      fork(args: ThreadForkArgs) {
-        return sdk.threads.fork(withPluginThreadAttribution(args, pluginId));
+      async fork(args: ThreadForkArgs) {
+        const { applyCreateThreadResult, beginCreateThreadTransaction } =
+          await import("@/hooks/cache-owners/thread-runtime-cache-owner");
+        await beginCreateThreadTransaction({ queryClient });
+        const thread = await sdk.threads.fork(
+          withPluginThreadAttribution(args, pluginId),
+        );
+        applyCreateThreadResult({
+          queryClient,
+          request: {
+            environment: args.environment ?? null,
+            input: args.input ?? [],
+            projectId: thread.projectId,
+          },
+          thread,
+        });
+        return thread;
       },
       spawn(args: ThreadSpawnArgs) {
         return sdk.threads.spawn(withPluginThreadAttribution(args, pluginId));

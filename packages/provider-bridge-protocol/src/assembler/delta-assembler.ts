@@ -570,6 +570,9 @@ export function createDeltaAssembler(
         ...(shape.outputFile === undefined
           ? {}
           : { outputFile: shape.outputFile }),
+        ...(shape.stoppable === undefined
+          ? {}
+          : { stoppable: shape.stoppable }),
       },
       parentToolCallId,
     );
@@ -731,6 +734,9 @@ export function createDeltaAssembler(
             id: bbItemId,
             command: shape.command,
             cwd: shape.cwd,
+            ...(shape.description === undefined
+              ? {}
+              : { description: shape.description }),
             ...(shape.aggregatedOutput === undefined
               ? {}
               : { aggregatedOutput: shape.aggregatedOutput }),
@@ -1006,6 +1012,9 @@ export function createDeltaAssembler(
             id: bbItemId,
             command: shape.command,
             cwd: shape.cwd,
+            ...(shape.description === undefined
+              ? {}
+              : { description: shape.description }),
             ...(aggregatedOutput === undefined ? {} : { aggregatedOutput }),
             ...(exitCode === undefined ? {} : { exitCode }),
             ...(shape.durationMs === undefined
@@ -1985,6 +1994,9 @@ export function createDeltaAssembler(
           category: delta.category ?? "general",
           ...(delta.summary === undefined ? {} : { summary: delta.summary }),
           ...(delta.details === undefined ? {} : { details: delta.details }),
+          ...(delta.mcpSignIn === undefined
+            ? {}
+            : { mcpSignIn: delta.mcpSignIn }),
         });
         return;
       }

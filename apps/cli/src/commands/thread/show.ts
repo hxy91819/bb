@@ -1,41 +1,42 @@
+import { outputJson, printJsonResult } from "../../command-result.js";
+import {
+  GIT_PLUGIN_ID,
+  type WorkspaceDiffTarget,
+  resolveEnvironmentMergeBaseBranch,
+  type Environment,
+  type ResolvedThreadExecutionOptions,
+  type Thread,
+  type ThreadEventRow,
+  type ThreadTimelinePendingTodos,
+} from "@bb/domain";
+import {
+  type ThreadGitDiffResponse,
+  type WorkspaceStatus,
+  gitDiffResultSchema,
+  gitStatusResultSchema,
+} from "bb-plugin-bb--git/contract";
 import { prependOlderTimelineRows } from "@bb/client-core";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import {
   formatThreadTimelineText,
   type ThreadTimelineTextFormat,
 } from "@bb/thread-view";
-import {
-  resolveEnvironmentMergeBaseBranch,
-  type Environment,
-  type Thread,
-  type ThreadEventRow,
-  type ThreadGitDiffResponse,
-  type ThreadTimelinePendingTodos,
-  type WorkspaceStatus,
-} from "@bb/domain";
 import { BbHttpError, type BbSdk } from "@bb/sdk";
 import {
   environmentPullRequestSchema,
-  GITHUB_PR_STATUS_PLUGIN_ID,
   type PullRequest,
 } from "bb-plugin-bb--github-pr-status/contract";
+import { GITHUB_PR_STATUS_PLUGIN_ID } from "bb-plugin-bb--github-pr-status/read-contract";
 import { z } from "zod";
-import type {
-  EnvironmentDiffQuery,
-  ThreadTimelineResponse,
-  TimelineConversationRow,
-} from "@bb/server-contract";
 import {
+  type ThreadTimelineResponse,
+  type TimelineConversationRow,
   THREAD_EVENT_LIST_PAGE_SIZE,
   THREAD_MESSAGE_CONTEXT_LIMIT,
 } from "@bb/server-contract";
 import { action } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
-import {
-  getErrorMessage,
-  outputJson,
-  requireThreadIdOrSelf,
-} from "../helpers.js";
+import { getErrorMessage, requireThreadIdOrSelf } from "../helpers.js";
 import {
   type ThreadEnvironmentInfo,
   fetchEnvironmentInfo,
@@ -74,6 +75,7 @@ interface ThreadOutputCommandOptions {
 
 interface ThreadStatusPayload {
   thread: Thread;
+  executionOptions: ResolvedThreadExecutionOptions | null;
 }
 
 type ThreadShowEnvironmentJsonPayload = Environment & {
@@ -114,9 +116,14 @@ async function fetchWorkStatus(args: {
   mergeBaseBranch: string;
   sdk: BbSdk;
 }): Promise<FetchedWorkStatus> {
-  const environmentStatus = await args.sdk.environments.status({
-    environmentId: args.environmentId,
-    mergeBaseBranch: args.mergeBaseBranch,
+  const environmentStatus = await args.sdk.plugins.callRpc({
+    pluginId: GIT_PLUGIN_ID,
+    method: "workspaceStatus",
+    input: {
+      environmentId: args.environmentId,
+      mergeBaseBranch: args.mergeBaseBranch,
+    },
+    outputSchema: gitStatusResultSchema,
   });
   if (environmentStatus.outcome === "available") {
     return { available: true, status: environmentStatus.workspace };
@@ -129,12 +136,14 @@ async function fetchWorkStatus(args: {
 
 async function fetchGitDiff(args: {
   environmentId: string;
-  query: EnvironmentDiffQuery;
+  target: WorkspaceDiffTarget;
   sdk: BbSdk;
 }): Promise<FetchedGitDiff> {
-  const environmentDiff = await args.sdk.environments.diff({
-    environmentId: args.environmentId,
-    ...args.query,
+  const environmentDiff = await args.sdk.plugins.callRpc({
+    pluginId: GIT_PLUGIN_ID,
+    method: "diff",
+    input: { environmentId: args.environmentId, target: args.target },
+    outputSchema: gitDiffResultSchema,
   });
   if (environmentDiff.outcome === "available") {
     return { available: true, diff: environmentDiff.diff };
@@ -200,6 +209,49 @@ function threadShowEnvironmentJson(
   };
 }
 
+function usedDeprecatedGitFlags(opts: ThreadShowCommandOptions): string[] {
+  return [
+    opts.workStatus && "--work-status",
+    opts.gitDiff && "--git-diff",
+    opts.diffTarget !== undefined && "--diff-target",
+    opts.diffSha !== undefined && "--diff-sha",
+    opts.diffMergeBase !== undefined && "--diff-merge-base",
+  ].filter((flag): flag is string => typeof flag === "string");
+}
+
+function deprecatedGitFlagsNotice(args: {
+  opts: ThreadShowCommandOptions;
+  usedFlags: string[];
+  environmentId: string | null;
+  environmentMergeBaseBranch: string | undefined;
+}): string {
+  const { opts, usedFlags } = args;
+  const environmentId = args.environmentId ?? "<environment-id>";
+  const json = opts.json ? " --json" : "";
+  const commands: string[] = [];
+  if (opts.workStatus) {
+    commands.push(
+      `bb git status ${environmentId} --merge-base-branch ${args.environmentMergeBaseBranch ?? "<branch>"}${json}`,
+    );
+  }
+  if (usedFlags.some((flag) => flag !== "--work-status")) {
+    const target = (opts.diffTarget ?? "all").trim();
+    const targetArgs =
+      target === "commit"
+        ? ` --sha ${opts.diffSha ?? "<sha>"}`
+        : target === "uncommitted"
+          ? ""
+          : ` --merge-base-branch ${opts.diffMergeBase ?? args.environmentMergeBaseBranch ?? "<branch>"}`;
+    commands.push(
+      `bb git diff ${environmentId} --target ${target}${targetArgs}${json}`,
+    );
+  }
+  return [
+    `bb thread show ${usedFlags.join(", ")} ${usedFlags.length === 1 ? "is" : "are"} deprecated and will be removed. Use:`,
+    ...commands.map((command) => `  ${command}`),
+  ].join("\n");
+}
+
 export function registerShowCommand(
   parent: Command,
   getUrl: () => string,
@@ -210,25 +262,24 @@ export function registerShowCommand(
     .description("Show thread details and pull request status")
     .option("--self", "Target the current thread (from BB_THREAD_ID)")
     .option("--json", "Print machine-readable JSON output")
-    .option("--work-status", "Include work status (git state) in output")
-    .option("--git-diff", "Include git diff in output")
-    .option(
-      "--diff-target <type>",
-      "Diff target: uncommitted, branch_committed, all, or commit (used with --git-diff)",
-      "all",
-    )
-    .option("--diff-sha <sha>", "Commit SHA for --diff-target commit")
-    .option(
-      "--diff-merge-base <branch>",
-      "Merge base branch for --diff-target branch_committed or all",
-    )
+    .addOption(new Option("--work-status").hideHelp())
+    .addOption(new Option("--git-diff").hideHelp())
+    .addOption(new Option("--diff-target <type>").hideHelp())
+    .addOption(new Option("--diff-sha <sha>").hideHelp())
+    .addOption(new Option("--diff-merge-base <branch>").hideHelp())
     .action(
       action(async (id: string | undefined, opts: ThreadShowCommandOptions) => {
         const threadId = requireThreadIdOrSelf(id, opts);
         const sdk = createCliBbSdk(getUrl());
-        const thread = await sdk.threads.get({ threadId });
+        const [thread, executionOptions] = await Promise.all([
+          sdk.threads.get({ threadId }),
+          sdk.threads.defaultExecutionOptions({ threadId }),
+        ]);
 
-        const statusPayload: ThreadStatusPayload = { thread };
+        const statusPayload: ThreadStatusPayload = {
+          thread,
+          executionOptions,
+        };
         let environment: Environment | null | undefined;
         const getEnvironment = async () => {
           if (!thread.environmentId) {
@@ -242,6 +293,19 @@ export function registerShowCommand(
           });
           return environment;
         };
+        const deprecatedFlags = usedDeprecatedGitFlags(opts);
+        if (deprecatedFlags.length > 0) {
+          console.error(
+            deprecatedGitFlagsNotice({
+              opts,
+              usedFlags: deprecatedFlags,
+              environmentId: thread.environmentId,
+              environmentMergeBaseBranch: resolveEnvironmentMergeBaseBranch(
+                await getEnvironment(),
+              ),
+            }),
+          );
+        }
         const requireMergeBaseBranch = async (override?: string) => {
           const environment = await getEnvironment();
           const mergeBaseBranch =
@@ -297,43 +361,36 @@ export function registerShowCommand(
                 );
             }
           })();
-          const resolvedQuery: EnvironmentDiffQuery =
+          const target: WorkspaceDiffTarget =
             query.target === "branch_committed" || query.target === "all"
               ? {
-                  target: query.target,
+                  type: query.target,
                   mergeBaseBranch: await requireMergeBaseBranch(
                     query.mergeBaseBranch,
                   ),
                 }
-              : query;
+              : query.target === "commit"
+                ? { type: "commit", sha: query.sha }
+                : { type: "uncommitted" };
           fetchedGitDiff = await fetchGitDiff({
             environmentId: thread.environmentId,
-            query: resolvedQuery,
+            target,
             sdk,
           });
         }
 
-        const fetchedPullRequest = thread.environmentId
-          ? await fetchPullRequest({
-              environmentId: thread.environmentId,
-              sdk,
-            })
-          : null;
-
-        const environmentInfo = thread.environmentId
-          ? await fetchEnvironmentInfo({
-              environmentId: thread.environmentId,
-              sdk,
-            })
-          : null;
-
-        const pendingTodos = await fetchThreadPendingTodos({
-          sdk,
-          threadId,
-        });
+        const pullRequestRead = thread.environmentId
+          ? fetchPullRequest({ environmentId: thread.environmentId, sdk })
+          : Promise.resolve(null);
+        const pendingTodosRead = fetchThreadPendingTodos({ sdk, threadId });
 
         if (opts.json) {
-          const environment = await getEnvironment();
+          const [environment, fetchedPullRequest, pendingTodos] =
+            await Promise.all([
+              getEnvironment(),
+              pullRequestRead,
+              pendingTodosRead,
+            ]);
           const jsonPayload: ThreadShowJsonPayload = {
             ...statusPayload,
             environment: threadShowEnvironmentJson(
@@ -355,6 +412,19 @@ export function registerShowCommand(
           outputJson(opts, jsonPayload);
           return;
         }
+
+        const [environmentInfo, fetchedPullRequest, pendingTodos] =
+          await Promise.all([
+            getEnvironment().then(
+              (environment) =>
+                environment === null
+                  ? null
+                  : fetchEnvironmentInfo({ environment, sdk }),
+              () => null,
+            ),
+            pullRequestRead,
+            pendingTodosRead,
+          ]);
 
         printThreadStatus(statusPayload, environmentInfo, fetchedPullRequest);
 
@@ -479,7 +549,7 @@ export function registerShowCommand(
                 ),
                 afterSeq: opts.afterSeq,
               });
-          console.log(JSON.stringify(events.rows, null, 2));
+          printJsonResult(events.rows);
           if (events.hasMore) {
             const lastSeq = events.rows[events.rows.length - 1]?.seq;
             console.error(
@@ -528,10 +598,13 @@ export function registerShowCommand(
           page = older.timelinePage;
         }
         const color = process.stdout.isTTY === true && !process.env.NO_COLOR;
-        const text = formatThreadTimelineText(rows, {
-          verbose: format === "verbose",
-          color,
-        });
+        const text = formatThreadTimelineText(
+          [...rows, ...timeline.pendingSteers],
+          {
+            verbose: format === "verbose",
+            color,
+          },
+        );
         const notice =
           page.olderCursor !== null
             ? `(Showing the newest ${page.returnedSegmentCount} user-message turns; older history omitted. Use --limit <n> (max ${THREAD_LOG_TIMELINE_SEGMENT_LIMIT_MAX}) or --all to see more.)`
@@ -567,19 +640,25 @@ function printThreadStatus(
   environmentInfo: ThreadEnvironmentInfo | null,
   pullRequest: FetchedPullRequest | null,
 ): void {
-  const { thread } = payload;
+  const { thread, executionOptions } = payload;
   console.log(`Thread: ${thread.id}`);
-  console.log(`  Status: ${thread.status}`);
+  console.log(
+    thread.archivedAt === null
+      ? `  Status: ${thread.status}`
+      : `  Status: ${thread.status} (archived ${new Date(thread.archivedAt).toLocaleString()})`,
+  );
   if (thread.title) {
     console.log(`  Title: ${thread.title}`);
   }
   console.log(`  Project: ${thread.projectId}`);
+  console.log(`  Provider: ${thread.providerId}`);
+  if (executionOptions !== null) {
+    console.log(`  Model: ${executionOptions.model}`);
+    console.log(`  Reasoning level: ${executionOptions.reasoningLevel}`);
+  }
   if (thread.parentThreadId) {
     console.log(`  Parent: ${thread.parentThreadId}`);
     console.log(`  Parent notifications: ${thread.parentNotifications}`);
-  }
-  if (thread.archivedAt !== null) {
-    console.log(`  Archived: ${new Date(thread.archivedAt).toLocaleString()}`);
   }
   if (thread.pinnedAt !== null) {
     console.log(`  Pinned: ${new Date(thread.pinnedAt).toLocaleString()}`);
@@ -668,7 +747,7 @@ async function printThreadLogMessage(
     after: context,
   });
   if (format === "json") {
-    console.log(JSON.stringify(result, null, 2));
+    printJsonResult(result);
     return;
   }
   const color = process.stdout.isTTY === true && !process.env.NO_COLOR;

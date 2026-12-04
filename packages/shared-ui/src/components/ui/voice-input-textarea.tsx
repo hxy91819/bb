@@ -21,16 +21,26 @@ const VoiceInputTextareaContext =
 
 export const VoiceInputTextareaProvider = VoiceInputTextareaContext.Provider;
 
+function HostedVoiceInputTextarea({
+  host: Host,
+  ...props
+}: VoiceInputTextareaProps & {
+  host: ComponentType<VoiceInputTextareaProps>;
+}) {
+  return <Host {...props} />;
+}
+
 export function VoiceInputTextarea({
   onValueChange,
   onVoiceInputActiveChange,
   ...props
 }: VoiceInputTextareaProps) {
-  const HostTextarea = useContext(VoiceInputTextareaContext);
-  if (HostTextarea) {
+  const hostTextarea = useContext(VoiceInputTextareaContext);
+  if (hostTextarea) {
     return (
-      <HostTextarea
+      <HostedVoiceInputTextarea
         {...props}
+        host={hostTextarea}
         onValueChange={onValueChange}
         onVoiceInputActiveChange={onVoiceInputActiveChange}
       />

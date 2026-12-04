@@ -1,5 +1,9 @@
+import { resolveBbAppRuntimeState } from "../../../packages/bb-app/src/launcher.js";
+import { pathToFileURL } from "node:url";
+import { spawnHostProcess as spawn, hostToolchain } from "@bb/process-utils";
+import { openApplicationUrl } from "./application-url.js";
 import { createDesktopLogger } from "./desktop-logger.js";
-import { spawn } from "node:child_process";
+import { createDesktopQuitController } from "./desktop-quit.js";
 import { attachServerUpdateControl } from "./server-update-control.js";
 import { registerServerChoiceIpc } from "./server-choice-ipc.js";
 import { randomUUID } from "node:crypto";
@@ -16,12 +20,12 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   net,
   safeStorage,
   session,
   shell,
   webContents as electronWebContents,
-  type Event,
   type IpcMainInvokeEvent,
   type MessageBoxOptions,
   type WebContents,
@@ -42,6 +46,7 @@ import {
 } from "@bb/connect-client";
 import {
   appCommandIdSchema,
+  appSettingsSchema,
   type AppCommandId,
   type AppKeybindings,
 } from "@bb/domain";
@@ -49,14 +54,17 @@ import {
   bbDesktopBrowserImportCookiesRequestSchema,
   bbDesktopThemeSchema,
   type BbDesktopInfo,
+  type BbDesktopServerList,
   type BbDesktopWindowState,
 } from "@bb/desktop-contract";
 import {
+  desktopQuitStatusSchema,
   serverMessageLenientSchema,
   type ClientMessage,
 } from "@bb/server-contract";
 import { z } from "zod";
 import { registerDesktopClipboardIpc } from "./desktop-clipboard.js";
+import { registerDesktopAttentionIpc } from "./desktop-attention.js";
 import { registerDesktopWindowFocusIpc } from "./desktop-window-focus.js";
 import {
   assertPathExists,
@@ -208,6 +216,7 @@ import {
   BB_DESKTOP_INFO_CHANGED_CHANNEL,
   BB_DESKTOP_INSTALL_UPDATE_CHANNEL,
   BB_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
+  BB_DESKTOP_OPEN_APPLICATION_URL_CHANNEL,
   BB_DESKTOP_SET_THEME_CHANNEL,
   BB_DESKTOP_ZOOM_COMMAND_CHANNEL,
 } from "./desktop-update-ipc.js";
@@ -262,8 +271,15 @@ import {
   BB_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
 } from "./desktop-browser-ipc.js";
 import { parseDesktopSystemConfig } from "./desktop-system-config.js";
-import { ensurePackagedUserShellPath } from "./desktop-shell-path.js";
-import { resolveDesktopReloadShortcut } from "./desktop-reload-shortcut.js";
+import {
+  STARTUP_RELOAD_KEYBINDINGS,
+  resolveDesktopReloadShortcut,
+} from "./desktop-reload-shortcut.js";
+import { guardMenuBarAgainstShiftAlt } from "./menu-bar-alt-guard.js";
+import {
+  type RendererCrashRecovery,
+  watchRendererCrashes,
+} from "./desktop-renderer-recovery.js";
 import {
   createLogTailer,
   createLogLineBuffer,
@@ -292,11 +308,16 @@ import {
   type RuntimeOwnership,
   type WindowStateKey,
 } from "./types.js";
+import {
+  createWindowsInstallerWaitCommand,
+  waitForWindowsInstaller,
+} from "./windows-installer.js";
 
 const OWNED_RUNTIME_STOP_TIMEOUT_MS = 6_000;
 const OWNED_RUNTIME_KILL_TIMEOUT_MS = 1_000;
 const FOREIGN_RUNTIME_STOP_TIMEOUT_MS = 15_000;
 const FOREIGN_RUNTIME_KILL_TIMEOUT_MS = 3_000;
+const WINDOWS_INSTALLER_WAIT_TIMEOUT_MS = 10 * 60 * 1000;
 const REMOTE_SYSTEM_CONFIG_POLL_INTERVAL_MS = 5 * 60 * 1000;
 const CONNECT_ACCOUNT_API_HANDLE = "connect";
 
@@ -369,10 +390,6 @@ interface ResolveDataDirFromEnvArgs {
   homeDir: string;
 }
 
-interface ResolveDesktopServerUrlArgs {
-  env: NodeJS.ProcessEnv;
-}
-
 interface ResolveDesktopWindowUrlArgs {
   env: NodeJS.ProcessEnv;
   serverUrl: string;
@@ -405,7 +422,7 @@ let desktopBrowserBroker: DesktopBrowserBroker | null = null;
 let desktopBrowserBrokerClient: ReturnType<
   typeof createDesktopBrowserBrokerClient
 > | null = null;
-let currentAppKeybindings: AppKeybindings = [];
+let currentAppKeybindings: AppKeybindings = STARTUP_RELOAD_KEYBINDINGS;
 let currentApplicationMenuAccelerators = DEFAULT_APPLICATION_MENU_ACCELERATORS;
 let desktopUpdateService: DesktopUpdateService | null = null;
 let desktopAutoUpdateService: DesktopAutoUpdateService | null = null;
@@ -419,6 +436,7 @@ let systemConfigSync: SystemConfigSync | null = null;
 let systemConfigRefreshToken = 0;
 let refreshRemoteSystemConfig: (() => void) | null = null;
 const applicationWindowWebContentsIds = new Set<number>();
+const windowCrashRecoveries = new Map<number, RendererCrashRecovery>();
 const splitNavigationEnabledWebContentsIds = new Set<number>();
 const splitNavigationCommandsByWebContentsId = new Map<
   number,
@@ -428,7 +446,6 @@ let bbAppLoaded = false;
 let startupErrorPage: StartupErrorPage | null = null;
 let startupActionPending = false;
 let connectSignInWindow: BrowserWindow | null = null;
-let stoppingForQuit = false;
 let appImageRelaunchPath: string | null = null;
 let quitting = false;
 let serverTargetStore: ServerTargetStore | null = null;
@@ -451,20 +468,6 @@ let localServerMove: DesktopServerMove | null = null;
 let serverMovedWatcher: ServerMovedWatcher | null = null;
 let serverUrlDialogPreloadPath: string | null = null;
 let existingServerDialogPreloadPath: string | null = null;
-
-function resolveDesktopServerUrl(args: ResolveDesktopServerUrlArgs): string {
-  const rawPort = args.env.BB_SERVER_PORT?.trim();
-  if (rawPort === undefined || rawPort.length === 0) {
-    return DEFAULT_BB_SERVER_URL;
-  }
-
-  const port = Number(rawPort);
-  if (Number.isInteger(port) && port >= 1 && port <= 65_535) {
-    return `http://127.0.0.1:${port}`;
-  }
-
-  throw new Error("BB_SERVER_PORT must be a valid TCP port");
-}
 
 function resolveDesktopWindowUrl(args: ResolveDesktopWindowUrlArgs): string {
   const rawAppUrl = args.env.BB_DESKTOP_APP_URL?.trim();
@@ -589,7 +592,11 @@ function registerApplicationRendererReloadShortcut(
   webContents: WebContents,
 ): void {
   webContents.on("before-input-event", (event, input) => {
-    const shortcut = resolveDesktopReloadShortcut(input);
+    const shortcut = resolveDesktopReloadShortcut(
+      input,
+      currentAppKeybindings,
+      process.platform,
+    );
     if (shortcut === null) {
       return;
     }
@@ -606,6 +613,11 @@ function reloadApplicationWindow(
   ignoreCache: boolean,
 ): void {
   desktopBrowserViewManager?.prepareWindowReload(browserWindow);
+  if (
+    windowCrashRecoveries.get(browserWindow.webContents.id)?.restoreCrashPage()
+  ) {
+    return;
+  }
   if (ignoreCache) {
     browserWindow.webContents.reloadIgnoringCache();
   } else {
@@ -768,13 +780,26 @@ function listMenuConnectServers(): ConnectServerRef[] {
 }
 
 function listServerChoices() {
-  return buildDesktopServerChoices(serverTargetStore, listMenuConnectServers());
+  return buildDesktopServerChoices(
+    serverTargetStore,
+    listMenuConnectServers(),
+    builtinServerUrl,
+  );
+}
+
+function getServerList(): BbDesktopServerList {
+  return {
+    servers: listServerChoices(),
+    connectServersSkipReason: connectServerSyncSkipReason,
+  };
 }
 
 function buildMenuServerItems(connectServers: ConnectServerRef[]) {
-  return buildDesktopServerChoices(serverTargetStore, connectServers).map(
-    ({ active, id, name }) => ({ checked: active, id, name }),
-  );
+  return buildDesktopServerChoices(
+    serverTargetStore,
+    connectServers,
+    builtinServerUrl,
+  ).map(({ active, id, name }) => ({ checked: active, id, name }));
 }
 
 function buildServerMenuArgs(): ServerMenuArgs {
@@ -819,13 +844,13 @@ function popupServerMenu(browserWindow: BrowserWindow | null): void {
 }
 
 function refreshApplicationMenu(): void {
-  const choices = listServerChoices();
+  const serverList = getServerList();
   for (const browserWindow of BrowserWindow.getAllWindows()) {
     if (applicationWindowWebContentsIds.has(browserWindow.webContents.id)) {
       sendToApplicationRenderer(
         browserWindow,
         BB_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
-        choices,
+        serverList,
       );
     }
   }
@@ -1049,6 +1074,7 @@ async function refreshSystemConfig(
     currentAppKeybindings = config.keybindings;
     currentApplicationMenuAccelerators = resolveApplicationMenuAccelerators(
       currentAppKeybindings,
+      process.platform,
     );
     refreshApplicationMenu();
   } catch (error) {
@@ -1282,7 +1308,7 @@ async function authenticateConnectTarget(
     remoteServerUrl,
   });
   if (localResult.ok) {
-    void ensureDesktopMachineEnrolled();
+    ensureDesktopMachineEnrolled();
   }
   return localResult;
 }
@@ -1493,11 +1519,13 @@ function connectMovedMachine(args: {
         desktopLogger.info(message);
       },
       async startLocalRuntime() {
-        await spawnOwnedRuntime({
-          bridgePath: args.bridgePath,
-          serverUrl: builtinServerUrl,
-          userDataPath: args.userDataPath,
-        });
+        reportOwnedRuntimeExit(
+          await spawnOwnedRuntime({
+            bridgePath: args.bridgePath,
+            serverUrl: builtinServerUrl,
+            userDataPath: args.userDataPath,
+          }),
+        );
       },
     });
     refreshApplicationMenu();
@@ -1630,6 +1658,7 @@ async function handleWatchedServerMove(move: DesktopServerMove): Promise<void> {
       fetchImpl: (input, init) => net.fetch(input, init),
       intervalMs: SERVER_MOVE_DESTINATION_INTERVAL_MS,
       isCancelled: () => quitting || serverTargetGeneration !== generation,
+      moveId: move.moveId,
       serverUrl: move.target.url,
       timeoutMs: SERVER_MOVE_DESTINATION_TIMEOUT_MS,
     });
@@ -2157,12 +2186,14 @@ async function loadLogViewerWindow(
     lineBuffer.stop();
   });
 
-  await browserWindow.loadURL(createLogViewerViewUrl({ logDir: args.logDir }));
-  sendLogViewerSnapshot({
-    browserWindow,
-    lines: lineBuffer.lines(),
-    logDir: args.logDir,
+  browserWindow.webContents.on("did-finish-load", () => {
+    sendLogViewerSnapshot({
+      browserWindow,
+      lines: lineBuffer.lines(),
+      logDir: args.logDir,
+    });
   });
+  await browserWindow.loadURL(createLogViewerViewUrl({ logDir: args.logDir }));
   await tailer.start();
 }
 
@@ -2213,6 +2244,19 @@ async function loadLoadingView(): Promise<void> {
         kind: "loading",
         message: "Starting local services and opening the bb workspace.",
         title: "Opening bb",
+      },
+    }),
+  });
+}
+
+async function loadWindowsInstallerWaitView(): Promise<void> {
+  bbAppLoaded = false;
+  await loadWindowUrl({
+    url: createLocalViewUrl({
+      viewModel: {
+        kind: "loading",
+        message: "bb opens when the installer is done.",
+        title: "Finishing the bb update",
       },
     }),
   });
@@ -2275,7 +2319,6 @@ async function createApplicationWindow(
     initialUrl: args.initialUrl,
     stateKey: args.stateKey,
   });
-  registerApplicationWindow(browserWindow);
   if (bbAppLoaded && shouldOpenDevTools()) {
     browserWindow.webContents.openDevTools({ mode: "detach" });
   }
@@ -2304,15 +2347,84 @@ async function stopOwnedRuntime(): Promise<void> {
   }
 }
 
-function handleBeforeQuit(event: Event): void {
-  quitting = true;
-  if (stoppingForQuit) {
-    return;
-  }
-
-  event.preventDefault();
-  stoppingForQuit = true;
-  void finishQuit().finally(() => {
+const quitController = createDesktopQuitController({
+  async readStatus() {
+    const runtime = currentRuntime;
+    if (runtime === null || runtime.ownership !== "spawned") {
+      return { confirmDesktopQuit: false, runningAgentCount: 0 };
+    }
+    const response = await fetch(
+      new URL("/api/v1/system/quit-status", runtime.serverUrl),
+      {
+        signal: AbortSignal.timeout(3000),
+      },
+    );
+    if (!response.ok)
+      throw new Error(`Quit status request failed: ${response.status}`);
+    return desktopQuitStatusSchema.parse(await response.json());
+  },
+  async confirm(count) {
+    const localServerLabel =
+      process.platform === "darwin"
+        ? "this Mac's bb server"
+        : "this computer's bb server";
+    const options: MessageBoxOptions = {
+      type: "warning",
+      title: "Quit bb?",
+      message:
+        count === null
+          ? `Agents may be working on ${localServerLabel}`
+          : `${count} agent${count === 1 ? " is" : "s are"} working on ${localServerLabel}`,
+      detail: `Quitting bb stops ${count === 1 ? "it" : "them"}.`,
+      buttons: ["Quit anyway", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      checkboxLabel: "Don't ask again",
+      checkboxChecked: false,
+      noLink: true,
+    };
+    const parentWindow = getFocusedApplicationWindow();
+    if (parentWindow !== null) {
+      app.focus({ steal: true });
+      parentWindow.show();
+    }
+    const result =
+      parentWindow === null
+        ? await dialog.showMessageBox(options)
+        : await dialog.showMessageBox(parentWindow, options);
+    return {
+      quit: result.response === 0,
+      dontAskAgain: result.checkboxChecked,
+    };
+  },
+  async disableConfirmation() {
+    const runtime = currentRuntime;
+    if (runtime === null) return;
+    const configResponse = await fetch(formatApiUrl(runtime.serverUrl), {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!configResponse.ok)
+      throw new Error(
+        `Could not read general settings: ${configResponse.status}`,
+      );
+    const { generalSettings } = z
+      .object({ generalSettings: appSettingsSchema.strip() })
+      .parse(await configResponse.json());
+    const response = await fetch(
+      new URL("/api/v1/settings/general", runtime.serverUrl),
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...generalSettings, confirmDesktopQuit: false }),
+        signal: AbortSignal.timeout(3000),
+      },
+    );
+    if (!response.ok)
+      throw new Error(`Could not save quit preference: ${response.status}`);
+  },
+  finishQuit,
+  requestQuit: () => app.quit(),
+  quitApplication() {
     if (appImageRelaunchPath !== null) {
       app.releaseSingleInstanceLock();
       const replacement = spawn(appImageRelaunchPath, process.argv.slice(1), {
@@ -2321,12 +2433,16 @@ function handleBeforeQuit(event: Event): void {
       });
       replacement.on("error", (error) => desktopLogger.error(error.message));
       replacement.unref();
+      appImageRelaunchPath = null;
     }
     app.quit();
-  });
-}
+  },
+  onError: (error) =>
+    desktopLogger.error(`Could not quit bb: ${String(error)}`),
+});
 
 async function finishQuit(): Promise<void> {
+  quitting = true;
   stopServerMovedWatcher();
   desktopBrowserBrokerClient?.stop();
   desktopBrowserBroker?.dispose();
@@ -2343,6 +2459,9 @@ async function finishQuit(): Promise<void> {
         `Could not save desktop window state: ${String(error)}`,
       ),
     );
+  for (const browserWindow of BrowserWindow.getAllWindows()) {
+    browserWindow.hide();
+  }
   await stopOwnedRuntime();
 }
 
@@ -2367,19 +2486,32 @@ async function installDesktopUpdate(): Promise<void> {
     throw new Error("This AppImage cannot be replaced in place.");
   }
   await desktopWindowFactory?.persistOpenWindows();
-  await desktopAutoUpdateService.installUpdate();
+  quitController.bypassConfirmation();
+  try {
+    await desktopAutoUpdateService.installUpdate();
+  } catch (error) {
+    quitController.restoreConfirmation();
+    throw error;
+  }
 }
 
 function registerDesktopUpdateIpc(): void {
   registerServerChoiceIpc({
     applicationWindowWebContentsIds,
     onListRequested: () => connectServerSync?.onListRequested(),
-    list: listServerChoices,
+    list: getServerList,
     select: setActiveServerTarget,
+    addServer() {
+      void openSetServerUrlDialog(true);
+    },
+    signInToConnect() {
+      openConnectSignIn(getFocusedApplicationWindow());
+    },
     onError: (error) =>
       desktopLogger.error(`Could not switch server: ${String(error)}`),
   });
   registerDesktopWindowFocusIpc(applicationWindowWebContentsIds);
+  registerDesktopAttentionIpc(applicationWindowWebContentsIds);
   registerDesktopClipboardIpc(applicationWindowWebContentsIds);
   ipcMain.on(BB_DESKTOP_ZOOM_COMMAND_CHANNEL, (event, payload: unknown) => {
     const parsed = bbDesktopZoomCommandSchema.safeParse(payload);
@@ -2469,6 +2601,20 @@ function registerDesktopUpdateIpc(): void {
       resolveApplicationWindow(event.sender)?.close();
     }
   });
+  ipcMain.handle(
+    BB_DESKTOP_OPEN_APPLICATION_URL_CHANNEL,
+    async (event, value: unknown) => {
+      const owner = resolveApplicationWindow(event.sender);
+      if (
+        owner === null ||
+        owner.webContents !== event.sender ||
+        event.senderFrame !== event.sender.mainFrame
+      )
+        throw new Error("Application window is unavailable.");
+      await openApplicationUrl(value);
+    },
+  );
+
   ipcMain.on(
     BB_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
     (_event, payload: unknown) => {
@@ -2573,9 +2719,14 @@ async function spawnOwnedRuntime(
     userDataPath: args.userDataPath,
   });
   setCurrentRuntime(runtime);
-
-  void bbProcess.exit.then((exit) => {
+  void bbProcess.exit.then(() => {
     void clearOwnedRuntimePidFile({ userDataPath: args.userDataPath });
+  });
+  return { bbProcess, runtime };
+}
+
+function reportOwnedRuntimeExit({ bbProcess, runtime }: OwnedRuntime): void {
+  void bbProcess.exit.then((exit) => {
     if (quitting || currentRuntime !== runtime) {
       return;
     }
@@ -2595,23 +2746,67 @@ async function spawnOwnedRuntime(
       title: "bb stopped",
     });
   });
-  return { bbProcess, runtime };
+}
+
+async function waitForWindowsInstallerToFinish(): Promise<boolean> {
+  if (!app.isPackaged || process.platform !== "win32") {
+    return false;
+  }
+  const result = await waitForWindowsInstaller({
+    command: createWindowsInstallerWaitCommand({
+      appId: DESKTOP_RELEASE_INFO.appId,
+      systemRoot: process.env.SystemRoot,
+      timeoutMs: WINDOWS_INSTALLER_WAIT_TIMEOUT_MS,
+    }),
+    onWaiting: () => {
+      desktopLogger.info(
+        "[desktop] bb-app exited while a bb installer is running; waiting for it to finish",
+      );
+      void loadWindowsInstallerWaitView();
+    },
+    timeoutMs: WINDOWS_INSTALLER_WAIT_TIMEOUT_MS,
+  });
+  if (result !== "not-running") {
+    desktopLogger.info(`[desktop] bb installer wait ended: ${result}`);
+  }
+  return result === "finished" && !quitting;
+}
+
+async function waitForOwnedRuntimeReady(
+  bbProcess: BbAppProcess,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const result = await Promise.race([
+    bbProcess.ready.then(() => "ready" as const),
+    new Promise<"timed-out">((resolveTimeout) => {
+      timer = setTimeout(() => resolveTimeout("timed-out"), STARTUP_TIMEOUT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (result === "timed-out") {
+    desktopLogger.warn(
+      `[desktop] bb-app did not report this computer connected within ${STARTUP_TIMEOUT_MS}ms; opening bb anyway`,
+    );
+  }
 }
 
 async function startOwnedRuntime(
   args: StartOwnedRuntimeArgs,
 ): Promise<DesktopRuntime | null> {
-  const { bbProcess, runtime } = await spawnOwnedRuntime(args);
+  const ownedRuntime = await spawnOwnedRuntime(args);
+  const { bbProcess, runtime } = ownedRuntime;
 
   const raceResult = await Promise.race<StartupRaceResult>([
     waitForCompatibleServer({
       intervalMs: STARTUP_POLL_INTERVAL_MS,
       serverUrl: args.serverUrl,
       timeoutMs: STARTUP_TIMEOUT_MS,
-    }).then((result) => ({
-      kind: "server-probe",
-      result,
-    })),
+    }).then(async (result) => {
+      if (result.kind === "compatible") {
+        await waitForOwnedRuntimeReady(bbProcess);
+      }
+      return { kind: "server-probe", result };
+    }),
     bbProcess.exit.then((exit) => ({
       exit,
       kind: "process-exited",
@@ -2619,6 +2814,10 @@ async function startOwnedRuntime(
   ]);
 
   if (raceResult.kind === "process-exited") {
+    setCurrentRuntime(null);
+    if (await waitForWindowsInstallerToFinish()) {
+      return startOwnedRuntime(args);
+    }
     await loadStartupError({
       details: `bb-app exited before the server was ready with ${formatExitResult(
         raceResult.exit,
@@ -2627,11 +2826,11 @@ async function startOwnedRuntime(
       actions: [],
       title: "Could not start bb",
     });
-    setCurrentRuntime(null);
     return null;
   }
 
   if (raceResult.result.kind === "compatible") {
+    reportOwnedRuntimeExit(ownedRuntime);
     return runtime;
   }
 
@@ -2828,13 +3027,6 @@ async function initializeRuntime(args: InitializeRuntimeArgs): Promise<void> {
 }
 
 async function runDesktopApp(): Promise<void> {
-  ensurePackagedUserShellPath({
-    env: process.env,
-    isPackaged: app.isPackaged,
-    logger: desktopLogger,
-    platform: process.platform,
-  });
-
   const applicationName = app.isPackaged
     ? DESKTOP_RELEASE_INFO.applicationName
     : "bb-dev";
@@ -2855,7 +3047,10 @@ async function runDesktopApp(): Promise<void> {
       stateKey: null,
     });
   });
-  app.on("before-quit", handleBeforeQuit);
+  app.on("before-quit", (event) => quitController.beforeQuit(event));
+  nativeAutoUpdater.on("before-quit-for-update", () =>
+    quitController.bypassConfirmation(),
+  );
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") {
       app.quit();
@@ -2875,7 +3070,30 @@ async function runDesktopApp(): Promise<void> {
     refreshRemoteSystemConfig?.();
     connectSessionRenewal?.renewIfDue();
   });
+  if (process.platform !== "darwin") {
+    app.on("web-contents-created", (_event, webContents) => {
+      guardMenuBarAgainstShiftAlt(webContents);
+    });
+  }
   app.on("browser-window-created", (_event, browserWindow) => {
+    const webContentsId = browserWindow.webContents.id;
+    windowCrashRecoveries.set(
+      webContentsId,
+      watchRendererCrashes({
+        describeWindow: () => `window "${browserWindow.getTitle()}"`,
+        logger: desktopLogger,
+        onRendererGone() {
+          if (applicationWindowWebContentsIds.has(webContentsId)) {
+            desktopBrowserViewManager?.prepareWindowReload(browserWindow);
+          }
+        },
+        webContents: browserWindow.webContents,
+      }),
+    );
+    browserWindow.once("closed", () => {
+      windowCrashRecoveries.delete(webContentsId);
+    });
+    browserWindow.on("session-end", () => quitController.bypassConfirmation());
     if (desktopBrowserViewManager === null) {
       return;
     }
@@ -2894,18 +3112,31 @@ async function runDesktopApp(): Promise<void> {
     },
     async stopOwnedRuntime() {
       quitting = true;
+      quitController.bypassConfirmation();
       await stopOwnedRuntime();
     },
   });
 
+  app.setAppUserModelId(
+    DESKTOP_RELEASE_CHANNEL === "nightly"
+      ? "dev.bb.desktop.nightly"
+      : "dev.bb.desktop",
+  );
+  if (app.isPackaged) {
+    await hostToolchain.refresh();
+    Object.assign(process.env, hostToolchain.environment());
+  }
   await app.whenReady();
+  powerMonitor.on("shutdown", () => {
+    quitController.bypassConfirmation();
+    app.quit();
+  });
   if (app.isPackaged) {
     await session.defaultSession.clearCache();
   }
 
   const paths = createDesktopPathContext();
-  const devIcon =
-    !paths.isPackaged || process.env.BB_DESKTOP_DEV_ICON === "1";
+  const devIcon = !paths.isPackaged || process.env.BB_DESKTOP_DEV_ICON === "1";
   const iconPath = resolveDesktopIconPath({
     devIcon,
     packagedIconFileName: DESKTOP_RELEASE_INFO.iconFileName,
@@ -2938,7 +3169,15 @@ async function runDesktopApp(): Promise<void> {
     "dist",
     "server-url-dialog-preload.cjs",
   );
-  const serverUrl = resolveDesktopServerUrl({ env: process.env });
+  const {
+    context: { serverUrl },
+  } = await resolveBbAppRuntimeState({
+    entrypointUrl: pathToFileURL(bridgePath).href,
+    env: process.env,
+    homeDir: homedir(),
+    options: { help: false },
+    serverUrlMode: "local",
+  });
   builtinServerUrl = serverUrl;
   desktopBridgePath = bridgePath;
   const desktopVersion = getDesktopVersion(process.env.BB_DESKTOP_VERSION);
@@ -3105,6 +3344,7 @@ async function runDesktopApp(): Promise<void> {
   });
   registerDesktopUpdateIpc();
   desktopFindViewManager = createDesktopFindViewManager({
+    logger: desktopLogger,
     preloadPath: findBarPreloadPath,
   });
   ipcMain.on(BB_DESKTOP_OPEN_WINDOW_FIND_CHANNEL, (event, payload: unknown) => {
@@ -3318,6 +3558,12 @@ async function runDesktopApp(): Promise<void> {
     openExternalUrl(openArgs) {
       void shell.openExternal(openArgs.url);
     },
+    onWindowCreated: registerApplicationWindow,
+    shouldCloseWindow: () =>
+      quitController.shouldCloseWindow(
+        process.platform,
+        BrowserWindow.getAllWindows().length === 1,
+      ),
     preloadPath,
     userDataPath,
   });
@@ -3325,12 +3571,9 @@ async function runDesktopApp(): Promise<void> {
 
   refreshApplicationMenu();
   await loadLoadingView();
-  const restoredWindows = await desktopWindowFactory.restoreSavedWindows({
+  await desktopWindowFactory.restoreSavedWindows({
     initialUrl: currentWindowUrl,
   });
-  for (const browserWindow of restoredWindows) {
-    registerApplicationWindow(browserWindow);
-  }
   await activateLocalServerMoveIfLocked();
   if (
     serverTargetStore.getTarget().kind === "builtin" &&

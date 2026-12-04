@@ -18,11 +18,12 @@ import {
   type ComponentProps,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import { useRouteState } from "@/hooks/useRouteState";
 import {
-  getThreadRoutePath,
+  getThreadLocationPath,
   type ThreadRoutePathArgs,
 } from "@/lib/route-paths";
 import { useIsMutating } from "@tanstack/react-query";
@@ -98,7 +99,6 @@ import {
 import { getAdjacentPaneId, getDirectionalPaneId } from "./splitPaneCommands";
 import {
   applyThreadPaneActionToLayout,
-  createSinglePaneLayout,
   focusedPaneRoute,
   paneContentRoute,
   reconcileLayoutForContent,
@@ -187,6 +187,50 @@ interface PreservedScrollPosition {
   top: number;
 }
 
+function restorePreservedScrollPositionsUntilSettled(
+  workspaceRef: RefObject<HTMLDivElement | null>,
+  positions: Map<HTMLElement, PreservedScrollPosition>,
+): () => void {
+  const restore = (): boolean => {
+    const workspace = workspaceRef.current;
+    let corrected = false;
+    for (const [element, position] of positions) {
+      if (workspace === null || !workspace.contains(element)) {
+        positions.delete(element);
+        continue;
+      }
+      if (
+        element.scrollLeft === position.left &&
+        element.scrollTop === position.top
+      ) {
+        continue;
+      }
+      element.scrollLeft = position.left;
+      element.scrollTop = position.top;
+      corrected = true;
+    }
+    return corrected;
+  };
+
+  restore();
+  let frame: number | null = null;
+  let framesRemaining = 5;
+  const restoreUntilSettled = () => {
+    const corrected = restore();
+    framesRemaining -= 1;
+    frame =
+      corrected && framesRemaining > 0
+        ? window.requestAnimationFrame(restoreUntilSettled)
+        : null;
+  };
+  frame = window.requestAnimationFrame(restoreUntilSettled);
+  return () => {
+    if (frame !== null) {
+      window.cancelAnimationFrame(frame);
+    }
+  };
+}
+
 function usePreservedSplitScrollPositions(maximizedPaneId: string | null) {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const positionsRef = useRef(new Map<HTMLElement, PreservedScrollPosition>());
@@ -219,47 +263,76 @@ function usePreservedSplitScrollPositions(maximizedPaneId: string | null) {
     }
     previousMaximizedPaneIdRef.current = maximizedPaneId;
 
-    const restore = (): boolean => {
-      const workspace = workspaceRef.current;
-      let corrected = false;
-      for (const [element, position] of positionsRef.current) {
-        if (workspace === null || !workspace.contains(element)) {
-          positionsRef.current.delete(element);
-          continue;
-        }
-        if (
-          element.scrollLeft === position.left &&
-          element.scrollTop === position.top
-        ) {
-          continue;
-        }
-        element.scrollLeft = position.left;
-        element.scrollTop = position.top;
-        corrected = true;
-      }
-      return corrected;
-    };
-
-    restore();
-    let frame: number | null = null;
-    let framesRemaining = 5;
-    const restoreUntilSettled = () => {
-      const corrected = restore();
-      framesRemaining -= 1;
-      frame =
-        corrected && framesRemaining > 0
-          ? window.requestAnimationFrame(restoreUntilSettled)
-          : null;
-    };
-    frame = window.requestAnimationFrame(restoreUntilSettled);
-    return () => {
-      if (frame !== null) {
-        window.cancelAnimationFrame(frame);
-      }
-    };
+    return restorePreservedScrollPositionsUntilSettled(
+      workspaceRef,
+      positionsRef.current,
+    );
   }, [maximizedPaneId]);
 
   return { captureVisibleScrollPositions, workspaceRef };
+}
+
+function focusPaneUntilSettled({
+  focusFirstControl,
+  onFinish,
+  root,
+}: {
+  focusFirstControl: boolean;
+  onFinish: () => void;
+  root: HTMLElement;
+}): () => void {
+  let observer: MutationObserver | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    observer?.disconnect();
+    clearTimeout(timeout);
+  };
+  const finish = () => {
+    cancelAnimationFrame(frame);
+    cancel();
+    onFinish();
+  };
+  const focus = () => {
+    if (!root.isConnected || root.getAttribute("aria-hidden") === "true")
+      return false;
+    return focusPaneComposer(root) && root.contains(document.activeElement);
+  };
+  const frame = requestAnimationFrame(() => {
+    if (focus()) {
+      finish();
+      return;
+    }
+    const content =
+      root.querySelector<HTMLElement>("[data-pane-content]") ?? root;
+    const control = !focusFirstControl
+      ? null
+      : content.querySelector<HTMLElement>(
+          "input:not(:disabled), textarea:not(:disabled), [contenteditable='true'], button:not(:disabled), a[href], [tabindex='0']",
+        );
+    (control ?? root).focus({ preventScroll: true });
+    observer = new MutationObserver(() => {
+      if (document.activeElement !== root) {
+        finish();
+        return;
+      }
+      if (focus()) finish();
+    });
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["contenteditable", "disabled"],
+    });
+    timeout = setTimeout(finish, 1000);
+  });
+  document.addEventListener("pointerdown", finish, true);
+  document.addEventListener("keydown", finish, true);
+  return () => {
+    cancelAnimationFrame(frame);
+    cancel();
+    document.removeEventListener("pointerdown", finish, true);
+    document.removeEventListener("keydown", finish, true);
+  };
 }
 
 export function SplitThreadArea(props: SplitThreadAreaProps = {}) {
@@ -293,22 +366,34 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
     [routeContent, routeThread],
   );
 
+  const [reconciliation, setReconciliation] = useState<{
+    content: PaneContent;
+    from: SplitLayout | null;
+    layout: SplitLayout;
+  } | null>(null);
+  let layout = storedLayout;
+  if (currentContent !== null) {
+    if (reconciliation?.content !== currentContent) {
+      const next = {
+        content: currentContent,
+        from: storedLayout,
+        layout: reconcileLayoutForContent(storedLayout, currentContent),
+      };
+      setReconciliation(next);
+      layout = next.layout;
+    } else if (storedLayout === reconciliation.from) {
+      layout = reconciliation.layout;
+    }
+  }
+
   useEffect(() => {
-    if (currentContent === null) {
+    if (reconciliation === null) {
       return;
     }
     setLayout((previous) =>
-      reconcileLayoutForContent(previous, currentContent),
+      reconcileLayoutForContent(previous, reconciliation.content),
     );
-  }, [currentContent, setLayout]);
-
-  const layout: SplitLayout | null =
-    storedLayout ??
-    (currentContent?.kind === "thread" && routeThread
-      ? createSinglePaneLayout(routeThread)
-      : currentContent
-        ? reconcileLayoutForContent(null, currentContent)
-        : null);
+  }, [reconciliation, setLayout]);
   const panes = layout === null ? [] : listPanes(layout.root);
   const isSplitActive = splitWorkspaceActive && panes.length > 1;
   const maximizedPane =
@@ -401,7 +486,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       if (next === null) return;
       store.set(splitLayoutAtom, next);
       if (workspaceMountedRef.current && next.focusedPaneId === paneId) {
-        navigate(getThreadRoutePath(thread));
+        navigate(getThreadLocationPath(thread));
       }
     },
     [navigate, store],
@@ -419,61 +504,14 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       workspace?.querySelectorAll<HTMLElement>("[data-split-pane-id]") ?? [],
     ).find((element) => element.dataset.splitPaneId === paneId);
     if (!root || !pane || layout?.focusedPaneId !== paneId) return;
-    let observer: MutationObserver | undefined;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const cancel = () => {
-      observer?.disconnect();
-      clearTimeout(timeout);
-    };
-    const finish = () => {
-      cancelAnimationFrame(frame);
-      cancel();
-      setKeyboardFocusRequest((current) =>
-        current === keyboardFocusRequest ? null : current,
-      );
-    };
-    const focus = () => {
-      if (!root.isConnected || root.getAttribute("aria-hidden") === "true")
-        return false;
-      return focusPaneComposer(root) && root.contains(document.activeElement);
-    };
-    const frame = requestAnimationFrame(() => {
-      if (focus()) {
-        finish();
-        return;
-      }
-      const content =
-        root.querySelector<HTMLElement>("[data-pane-content]") ?? root;
-      const control =
-        pane.content.kind === "thread"
-          ? null
-          : content.querySelector<HTMLElement>(
-              "input:not(:disabled), textarea:not(:disabled), [contenteditable='true'], button:not(:disabled), a[href], [tabindex='0']",
-            );
-      (control ?? root).focus({ preventScroll: true });
-      observer = new MutationObserver(() => {
-        if (document.activeElement !== root) {
-          finish();
-          return;
-        }
-        if (focus()) finish();
-      });
-      observer.observe(root, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["contenteditable", "disabled"],
-      });
-      timeout = setTimeout(finish, 1000);
+    return focusPaneUntilSettled({
+      focusFirstControl: pane.content.kind !== "thread",
+      onFinish: () =>
+        setKeyboardFocusRequest((current) =>
+          current === keyboardFocusRequest ? null : current,
+        ),
+      root,
     });
-    document.addEventListener("pointerdown", finish, true);
-    document.addEventListener("keydown", finish, true);
-    return () => {
-      cancelAnimationFrame(frame);
-      cancel();
-      document.removeEventListener("pointerdown", finish, true);
-      document.removeEventListener("keydown", finish, true);
-    };
   }, [keyboardFocusRequest, layout, preservedScrollWorkspaceRef]);
 
   const focusPane = useCallback(
@@ -681,12 +719,16 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   );
 
   if (layout === null || currentContent === null) return null;
-  if (!splitWorkspaceActive) {
+  const firstPane = panes[0];
+  const singlePane =
+    panes.length === 1 && firstPane !== undefined ? firstPane : null;
+  if (!splitWorkspaceActive && singlePane === null) {
     return (
       <StandalonePaneContent
         content={currentContent}
         paneId={layout.focusedPaneId}
         onRequestClose={
+          currentContent.kind === "thread" ||
           currentContent.kind === "new-thread"
             ? null
             : () => closePane(layout.focusedPaneId)
@@ -696,7 +738,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
     );
   }
 
-  const commandHandlers = (
+  const commandHandlers = splitWorkspaceActive ? (
     <SplitPaneCommandHandlers
       closePane={closePane}
       focusPane={(paneId) => {
@@ -709,23 +751,28 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       panes={panes}
       toggleMaximizePane={toggleMaximizePane}
     />
-  );
+  ) : null;
 
-  const firstPane = panes[0];
-  if (panes.length === 1 && firstPane !== undefined) {
+  if (singlePane !== null) {
+    const singlePaneContent = splitWorkspaceActive
+      ? singlePane.content
+      : currentContent;
     return (
       <>
         {commandHandlers}
         <WorkspacePaneContent
-          content={firstPane.content}
-          paneId={firstPane.paneId}
+          content={singlePaneContent}
+          paneId={singlePane.paneId}
           isFocused
           isSplitPane={false}
           timelineEnabled
           secondaryPanelRegistry={null}
           reservesWindowPanelToggle={false}
           onClosePane={
-            firstPane.content.kind === "new-thread" ? null : closePane
+            singlePaneContent.kind === "thread" ||
+            singlePaneContent.kind === "new-thread"
+              ? null
+              : closePane
           }
           isMaximized={false}
           onToggleMaximizePane={null}
@@ -754,6 +801,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
             node={layout.root}
             path={EMPTY_PATH}
             isTopRow
+            isBottomRow
             isLeftEdge
             isRightEdge
             dimsInactiveSplits={dimsInactiveSplits}
@@ -764,6 +812,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
               setKeyboardFocusRequest(null);
               focusPane(paneId);
             }}
+            onFocusWithinPane={focusPane}
             onClosePane={closePane}
             onToggleMaximizePane={toggleMaximizePane}
             onMovePaneToSide={movePaneToSide}
@@ -857,12 +906,14 @@ interface SplitTreeProps {
   path: SplitPath;
   dimsInactiveSplits: boolean;
   isTopRow: boolean;
+  isBottomRow: boolean;
   isLeftEdge: boolean;
   isRightEdge: boolean;
   focusedPaneId: string;
   maximizedPaneId: string | null;
   secondaryPanelRegistry: PaneSecondaryPanelRegistry;
   onFocusPane: (paneId: string) => void;
+  onFocusWithinPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
   onToggleMaximizePane: (paneId: string) => void;
   onMovePaneToSide: (paneId: string, side: SplitSide) => void;
@@ -877,8 +928,15 @@ interface SplitTreeProps {
 }
 
 function SplitTree(props: SplitTreeProps) {
-  const { node, path, isTopRow, isLeftEdge, isRightEdge, focusedPaneId } =
-    props;
+  const {
+    node,
+    path,
+    isTopRow,
+    isBottomRow,
+    isLeftEdge,
+    isRightEdge,
+    focusedPaneId,
+  } = props;
   const isSidebarFramed = useIsSidebarFramed();
 
   if (node.type === "pane") {
@@ -888,12 +946,18 @@ function SplitTree(props: SplitTreeProps) {
     return (
       <div
         onPointerDown={() => props.onFocusPane(node.paneId)}
+        onFocusCapture={
+          isHiddenByMaximize
+            ? undefined
+            : () => props.onFocusWithinPane(node.paneId)
+        }
         aria-hidden={isHiddenByMaximize || undefined}
         style={isHiddenByMaximize ? { contentVisibility: "hidden" } : undefined}
         className={cn(
           "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
           isHiddenByMaximize && "invisible pointer-events-none",
           isMaximized && "absolute inset-0 z-30",
+          !isMaximized && !isBottomRow && "[--bb-content-bottom-inset:0px]",
         )}
         tabIndex={-1}
         data-split-pane-id={node.paneId}
@@ -974,6 +1038,10 @@ function SplitTree(props: SplitTreeProps) {
               node={child}
               path={[...path, index]}
               isTopRow={isTopRow && (node.dir === "row" || index === 0)}
+              isBottomRow={
+                isBottomRow &&
+                (node.dir === "row" || index === node.children.length - 1)
+              }
               isLeftEdge={isLeftEdge && (node.dir === "col" || index === 0)}
               isRightEdge={
                 isRightEdge &&
@@ -1143,6 +1211,7 @@ function StandalonePaneContent({
   if (content.kind === "thread" || content.kind === "new-thread") {
     return (
       <DefaultPaneContextProvider
+        paneId={paneId}
         onRequestClose={onRequestClose}
         navigateInPane={navigateInPane}
       >
@@ -1202,7 +1271,13 @@ function StandalonePaneContent({
         {panelChrome ? (
           <div className="flex h-full min-h-0 flex-col">
             <AppPageHeader
-              center={<PluginPanelHeaderCenter chrome={panelChrome} />}
+              center={
+                <PluginPanelHeaderCenter
+                  chrome={panelChrome}
+                  panel={panel}
+                  subPath={content.subPath}
+                />
+              }
               actions={
                 panel ? (
                   <PluginPanelHeaderActions
@@ -1352,7 +1427,13 @@ function NonThreadPaneContent({
               onPointerDown={beginPaneDrag ? handlePointerDown : undefined}
             >
               {panelChrome ? (
-                <PluginPanelHeaderCenter chrome={panelChrome} />
+                <PluginPanelHeaderCenter
+                  chrome={panelChrome}
+                  panel={panel}
+                  subPath={
+                    content.kind === "plugin-panel" ? content.subPath : ""
+                  }
+                />
               ) : (
                 <p
                   className={cn(

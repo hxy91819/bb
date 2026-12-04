@@ -1,20 +1,17 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { SetStateAction, WritableAtom } from "jotai";
 import { getDefaultStore } from "jotai";
-import type {
-  UiPreferenceEntry,
-  UiPreferenceKey,
-  UiPreferenceValue,
-} from "@bb/domain";
 import {
-  updateUiPreferenceRoute,
-  UI_PREFERENCES_TAG,
-  type UiPreferencesResponse,
-} from "@bb/server-contract";
-import { CORE_TAG_SCOPE, invalidateTags } from "@bb/query-tags";
+  getUiPreferenceDefault,
+  type UiPreferenceEntry,
+  type UiPreferenceKey,
+  type UiPreferenceValue,
+} from "@bb/domain";
+import type { UiPreferencesResponse } from "@bb/server-contract";
 import { appToast } from "@/components/ui/app-toast";
+import { invalidateUiPreferences } from "@/hooks/cache-owners/system-cache-effects";
 import { uiPreferencesQueryOptions } from "@/hooks/queries/system-queries";
-import { runRouteMutation } from "@/hooks/queries/route-tags";
+import { getMutationErrorMessage } from "@/lib/mutation-errors";
 import { BbHttpError, sdk } from "../sdk";
 
 type JotaiStore = ReturnType<typeof getDefaultStore>;
@@ -27,6 +24,10 @@ type ValueAtom<Key extends UiPreferenceKey> = WritableAtom<
 
 interface RegisteredPreference<Key extends UiPreferenceKey> {
   valueAtom: ValueAtom<Key>;
+  legacy?: {
+    read(): UiPreferenceValue<Key> | null;
+    clear(): void;
+  };
 }
 
 interface PreferenceSyncState<Key extends UiPreferenceKey> {
@@ -67,7 +68,7 @@ function getSyncState<Key extends UiPreferenceKey>(
 function getCachedUiPreferences(
   client: QueryClient,
 ): UiPreferencesResponse | undefined {
-  return client.getQueryData(uiPreferencesQueryOptions(client).queryKey);
+  return client.getQueryData(uiPreferencesQueryOptions().queryKey);
 }
 
 function latestEntry<Key extends UiPreferenceKey>(
@@ -110,7 +111,7 @@ export function registerSyncedUiPreference<Key extends UiPreferenceKey>(
   if (context === null) return;
   const cached = getCachedUiPreferences(context.queryClient);
   if (cached !== undefined) {
-    reconcileUiPreference(context, key, registration.valueAtom, cached);
+    reconcileUiPreference(context, key, registration, cached);
   }
 }
 
@@ -134,21 +135,35 @@ export function hasPendingUiPreferenceWrite(key: UiPreferenceKey): boolean {
 
 export function reconcileUiPreferences(response: UiPreferencesResponse): void {
   if (context === null) return;
-  for (const [key, { valueAtom }] of registry) {
-    reconcileUiPreference(context, key, valueAtom, response);
+  for (const [key, registration] of registry) {
+    reconcileUiPreference(context, key, registration, response);
   }
 }
 
 function reconcileUiPreference<Key extends UiPreferenceKey>(
   activeContext: UiPreferencesSyncContext,
   key: Key,
-  valueAtom: ValueAtom<Key>,
+  { valueAtom, legacy }: RegisteredPreference<Key>,
   response: UiPreferencesResponse,
 ): void {
   const state = getSyncState(key);
   if (state.pending !== null || state.inFlight !== null) return;
   const entry = latestEntry(response.preferences[key], state.saved);
   if (entry === undefined) return;
+  const legacyValue = legacy?.read() ?? null;
+  if (legacy !== undefined && legacyValue !== null) {
+    legacy.clear();
+    const defaultValue = getUiPreferenceDefault(key);
+    if (areUiPreferenceValuesEqual(entry.value, defaultValue)) {
+      activeContext.store.set(valueAtom, legacyValue);
+      scheduleUiPreferenceWrite<Key>(key, (current) =>
+        areUiPreferenceValuesEqual(current, defaultValue)
+          ? legacyValue
+          : current,
+      );
+      return;
+    }
+  }
   const cachedEntry = latestEntry(
     getCachedUiPreferences(activeContext.queryClient)?.preferences[key],
     state.saved,
@@ -185,7 +200,7 @@ function refetchUiPreferences(
   queryClient: QueryClient,
 ): Promise<UiPreferencesResponse> {
   return queryClient.fetchQuery({
-    ...uiPreferencesQueryOptions(queryClient),
+    ...uiPreferencesQueryOptions(),
     staleTime: 0,
   });
 }
@@ -211,13 +226,11 @@ async function writeUiPreference<Key extends UiPreferenceKey>(
       return;
     }
     try {
-      const request = { expectedRevision: base.revision, value };
-      const response = await runRouteMutation(
-        queryClient,
-        updateUiPreferenceRoute,
-        { params: { key }, input: request },
-        () => sdk.system.uiPreferences.set({ ...request, key }),
-      );
+      const response = await sdk.system.uiPreferences.set({
+        expectedRevision: base.revision,
+        key,
+        value,
+      });
       state.saved = { revision: response.revision, value: response.value };
       return;
     } catch (error) {
@@ -233,9 +246,11 @@ async function writeUiPreference<Key extends UiPreferenceKey>(
 function notifySyncFailure(error: unknown): void {
   if (syncFailureNotified) return;
   syncFailureNotified = true;
-  appToast.error("Couldn’t sync sidebar preferences", {
-    description:
-      error instanceof Error ? error.message : "Changes stay on this device.",
+  appToast.error("Couldn’t sync UI preferences", {
+    description: getMutationErrorMessage({
+      error,
+      fallbackMessage: "Changes stay on this device.",
+    }),
   });
 }
 
@@ -258,9 +273,7 @@ async function flushUiPreference<Key extends UiPreferenceKey>(
     .catch((error: unknown) => {
       failed = true;
       notifySyncFailure(error);
-      void invalidateTags(activeContext.queryClient, CORE_TAG_SCOPE, [
-        UI_PREFERENCES_TAG,
-      ]);
+      invalidateUiPreferences({ queryClient: activeContext.queryClient });
     })
     .finally(() => {
       state.inFlight = null;

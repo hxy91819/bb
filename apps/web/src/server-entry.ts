@@ -3,12 +3,14 @@ import {
   defaultStreamHandler,
 } from "@tanstack/react-start/server";
 
+import { proxyPostHogRequest } from "./landing/posthog-proxy";
+import { finalizeDocumentResponse } from "./server/document-response";
 import {
   marketplaceHtmlCacheControl,
   marketplaceResponseStatus,
 } from "./marketplace/marketplace-response-status.js";
 
-const fetch = createStartHandler(async (context) => {
+const handleRequest = createStartHandler(async (context) => {
   const pathname = new URL(context.request.url).pathname;
   const status = marketplaceResponseStatus(
     pathname,
@@ -16,19 +18,36 @@ const fetch = createStartHandler(async (context) => {
   );
   const result = await defaultStreamHandler(context);
   const response = "response" in result ? result.response : result;
-  const responseStatus = status ?? response.status;
-  const cacheControl = marketplaceHtmlCacheControl(pathname, responseStatus);
-  if (cacheControl === null) return result;
-  const headers = new Headers(response.headers);
-  headers.set("cache-control", cacheControl);
-  const updatedResponse = new Response(response.body, {
-    status: responseStatus,
-    statusText: responseStatus === response.status ? response.statusText : "",
-    headers,
+  const updatedResponse = finalizeDocumentResponse(response, {
+    status,
+    cacheControl: marketplaceHtmlCacheControl(
+      pathname,
+      status ?? response.status,
+    ),
   });
   return "response" in result
     ? { ...result, response: updatedResponse }
     : updatedResponse;
 });
 
-export default { fetch };
+const PROXY_CACHE = "posthog-proxy-assets";
+
+export default {
+  async fetch(
+    request: Request,
+    _env: unknown,
+    ctx: ExecutionContext,
+  ): Promise<Response> {
+    const proxied = await proxyPostHogRequest(request, {
+      fetch: (input, init) => fetch(input, init),
+      cache: {
+        match: async (key) => (await caches.open(PROXY_CACHE)).match(key),
+        put: async (key, response) =>
+          (await caches.open(PROXY_CACHE)).put(key, response),
+      },
+      waitUntil: (promise) => ctx.waitUntil(promise),
+    });
+    if (proxied) return proxied;
+    return handleRequest(request);
+  },
+};

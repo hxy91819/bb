@@ -18,16 +18,19 @@ import {
 import { PluginComposerCommands } from "@/components/plugin/PluginComposerCommands";
 import {
   APP_COMPOSER_SELECTOR,
-  composerOwnsCommand,
-  resolveComposerCommandScope,
-} from "@/lib/composer-command-ownership";
+  isActiveComposerShell,
+  registerActiveComposerCandidate,
+} from "@/lib/active-composer";
+import { activeComposerHandle } from "@/lib/active-composer-handle";
+import { useAppNavigationSurfaceId } from "@/lib/app-navigation-host";
+import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
+import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
 import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
 import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
 import {
   ComposerCommand,
   ComposerCommandOwnerProvider,
 } from "./composer-commands";
-import { useComposerCommandPrefetch } from "./composer-search";
 
 type PublishedEditor = Pick<
   ExperimentalComposerEditor,
@@ -43,7 +46,7 @@ export interface ComposerRootHost {
     | ((layout: { height: number; isOpen: boolean }) => void)
     | null;
   runsPluginCommands: boolean;
-  isFocusedPane: boolean;
+  composerHost: PluginComposerHost | null;
 }
 
 export const ComposerRootHostContext = createContext<ComposerRootHost | null>(
@@ -100,14 +103,14 @@ export function ComposerRoot({
     );
   }
   const { key, registerEditor, attachEditor, onFocusCommand } = host;
-  const { runsPluginCommands } = host;
-  const { isFocusedPane } = host;
+  const { runsPluginCommands, composerHost } = host;
+  const surface = useAppNavigationSurfaceId();
   const editorRef = useRef(editor);
   useLayoutEffect(() => {
     editorRef.current = editor;
   });
 
-  const stateKey = JSON.stringify(editor.state);
+  const layout = editor.state.layout;
   const publishedRef = useRef<{ key: string; unregister: () => void } | null>(
     null,
   );
@@ -126,7 +129,7 @@ export function ComposerRoot({
         isPopupOpen: () => editorRef.current.isPopupOpen(),
       }),
     };
-  }, [key, registerEditor, stateKey]);
+  }, [key, registerEditor, layout]);
   useEffect(() => () => publishedRef.current?.unregister(), []);
   useLayoutEffect(() => attachEditor(() => editorRef.current), [attachEditor]);
 
@@ -137,39 +140,30 @@ export function ComposerRoot({
       reportMenuLayout({ height: 0, isOpen: false });
       return;
     }
-    let active = true;
-    let resizeObserver: ResizeObserver | null = null;
+    const subscription: {
+      active: boolean;
+      unobserveMenu: (() => void) | null;
+    } = { active: true, unobserveMenu: null };
     queueMicrotask(() => {
       const menu = menuRef?.current ?? null;
-      if (!active || menu === null) return;
-      const reportOpenLayout = () => {
-        reportMenuLayout({
-          height: menu.getBoundingClientRect().height,
-          isOpen: true,
-        });
+      if (!subscription.active || menu === null) return;
+      const readHeight = () => menu.getBoundingClientRect().height;
+      const reportOpenLayout = (height: number) => {
+        reportMenuLayout({ height, isOpen: true });
       };
-      reportOpenLayout();
+      reportOpenLayout(readHeight());
       if (typeof ResizeObserver === "undefined") return;
-      resizeObserver = new ResizeObserver(reportOpenLayout);
-      resizeObserver.observe(menu);
+      subscription.unobserveMenu = observeSharedResize(menu, {
+        read: readHeight,
+        write: reportOpenLayout,
+      });
     });
     return () => {
-      active = false;
-      resizeObserver?.disconnect();
+      subscription.active = false;
+      subscription.unobserveMenu?.();
       reportMenuLayout({ height: 0, isOpen: false });
     };
   }, [menuOpen, menuRef, reportMenuLayout]);
-
-  const prefetchCommands = useComposerCommandPrefetch();
-  useEffect(() => {
-    const element = rootRef.current;
-    if (element === null) return;
-    if (element.contains(element.ownerDocument.activeElement)) {
-      prefetchCommands();
-    }
-    element.addEventListener("focusin", prefetchCommands);
-    return () => element.removeEventListener("focusin", prefetchCommands);
-  }, [prefetchCommands, rootRef]);
 
   useEffect(() => {
     const element = rootRef.current;
@@ -181,8 +175,8 @@ export function ComposerRoot({
       element.closest<HTMLElement>("[data-promptbox-shell]") ?? element;
     const unregisterDrop = registerThreadMentionDropTarget(dropTarget, {
       accepts: () => editorRef.current.acceptsThreadDrop(),
-      insert: (thread, x, y) =>
-        editorRef.current.insertDroppedThread(thread, x, y),
+      insert: (threads, x, y) =>
+        editorRef.current.insertDroppedThreads(threads, x, y),
     });
     return () => {
       unregisterFocus();
@@ -190,17 +184,24 @@ export function ComposerRoot({
     };
   }, [rootRef]);
 
-  const ownsTarget = (target: EventTarget | null) =>
-    composerOwnsCommand(
-      resolveComposerCommandScope({
-        composer: rootRef.current?.closest(APP_COMPOSER_SELECTOR) ?? null,
-        target,
-        isFocusedPane,
+  useLayoutEffect(
+    () =>
+      registerActiveComposerCandidate({
+        shell: () => rootRef.current?.closest(APP_COMPOSER_SELECTOR) ?? null,
+        surface,
+        host: composerHost,
+        handle: (pluginId) => activeComposerHandle(pluginId, composerHost),
       }),
+    [composerHost, rootRef, surface],
+  );
+  const ownsCommand = (target: EventTarget | null) =>
+    isActiveComposerShell(
+      rootRef.current?.closest(APP_COMPOSER_SELECTOR) ?? null,
+      target,
     );
 
   return (
-    <ComposerCommandOwnerProvider value={ownsTarget}>
+    <ComposerCommandOwnerProvider value={ownsCommand}>
       {onFocusCommand !== undefined ? (
         <ComposerCommand command="composer.focus" run={onFocusCommand} />
       ) : null}

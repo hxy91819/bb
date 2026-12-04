@@ -1,6 +1,9 @@
-import type { WorkspaceDiffTarget } from "@bb/domain";
-import type { ThreadListFilters, ThreadSearchFilters } from "@bb/client-core";
-import type { EnvironmentFilePreviewSource } from "@bb/client-core";
+import type {
+  ThreadListFilters,
+  ThreadSearchFilters,
+  EnvironmentFilePreviewSource,
+} from "@bb/client-core";
+import type { WorkspacePathSearchFolders } from "@bb/server-contract";
 import {
   DEFAULT_THREAD_STORAGE_FILE_LIST_OPTIONS,
   type ThreadStorageFileListOptions,
@@ -23,6 +26,7 @@ export const PROJECT_SOURCE_BRANCHES_QUERY_KEY = "projectSourceBranches";
 const PROJECT_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY =
   "projectDefaultExecutionOptions";
 const PROJECT_PROMPT_HISTORY_QUERY_KEY = "projectPromptHistory";
+const PROJECT_SOURCE_FOLDERS_QUERY_KEY = "projectSourceFolders";
 export const SIDEBAR_NAVIGATION_QUERY_KEY = "sidebarNavigation";
 export const THREADS_QUERY_KEY = "threads";
 const THREAD_SEARCH_QUERY_KEY = "threadSearch";
@@ -44,13 +48,6 @@ const THREAD_STORAGE_FILE_PREVIEW_QUERY_KEY = "threadStorageFilePreview";
 const THREAD_HOST_FILE_PREVIEW_QUERY_KEY = "threadHostFilePreview";
 const HOST_FILE_PREVIEW_QUERY_KEY = "hostFilePreview";
 const ENVIRONMENT_QUERY_KEY = "environment";
-export const ENVIRONMENT_WORK_STATUS_QUERY_KEY = "environmentWorkStatus";
-export const ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY =
-  "environmentMergeBaseBranches";
-export const ENVIRONMENT_DIFF_FILES_QUERY_KEY = "environmentDiffFiles";
-const ENVIRONMENT_DIFF_PATCH_QUERY_KEY = "environmentDiffPatch";
-const ENVIRONMENT_DIFF_FILE_QUERY_KEY = "environmentDiffFile";
-const ENVIRONMENT_DIFF_VIEWED_QUERY_KEY = "environmentDiffViewed";
 const ENVIRONMENT_FILE_PREVIEW_QUERY_KEY = "environmentFilePreview";
 const ENVIRONMENT_PATHS_QUERY_KEY = "environmentPaths";
 export const THREAD_TIMELINE_QUERY_KEY = "threadTimeline";
@@ -71,7 +68,9 @@ const SYSTEM_VERSION_QUERY_KEY = "systemVersion";
 const SYSTEM_APP_UPDATE_QUERY_KEY = "systemAppUpdate";
 const SERVER_MOVE_STATUS_QUERY_KEY = "serverMoveStatus";
 const HOST_PROVIDER_CLI_STATUS_QUERY_KEY = "hostProviderCliStatus";
+const HOST_PROVIDER_CLI_INSTALL_JOBS_QUERY_KEY = "hostProviderCliInstallJobs";
 const SYSTEM_PROVIDER_STATES_QUERY_KEY = "systemProviderStates";
+const HOST_PROVIDER_STATE_QUERY_KEY = "hostProviderState";
 const HOST_PATH_EXISTENCE_QUERY_KEY = "hostPathExistence";
 const PROJECT_SKILLS_QUERY_KEY = "projectSkills";
 export const SKILL_CONTENT_QUERY_KEY = "skillContent";
@@ -136,6 +135,18 @@ type ProjectSourceBranchesQueryKeyPrefix = readonly [
   typeof PROJECT_SOURCE_BRANCHES_QUERY_KEY,
   string,
 ];
+type ProjectSourceFoldersQueryKey = readonly [
+  typeof PROJECT_SOURCE_FOLDERS_QUERY_KEY,
+  string,
+  string,
+];
+type ProjectSourceFoldersQueryKeyPrefix = readonly [
+  typeof PROJECT_SOURCE_FOLDERS_QUERY_KEY,
+  string,
+];
+type AllProjectSourceFoldersQueryKeyPrefix = readonly [
+  typeof PROJECT_SOURCE_FOLDERS_QUERY_KEY,
+];
 type ProjectDefaultExecutionOptionsQueryKey = readonly [
   typeof PROJECT_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY,
   string,
@@ -156,6 +167,7 @@ type ProjectPathsQueryKey = readonly [
   number,
   boolean,
   boolean,
+  WorkspacePathSearchFolders,
 ];
 type ProjectPathsQueryKeyPrefix = readonly [
   typeof PROJECT_PATHS_QUERY_KEY,
@@ -322,32 +334,6 @@ type EnvironmentQueryKey = readonly [
   typeof ENVIRONMENT_QUERY_KEY,
   string | null | undefined,
 ];
-type EnvironmentWorkStatusQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_WORK_STATUS_QUERY_KEY,
-];
-export type EnvironmentWorkStatusQueryKey = readonly [
-  typeof ENVIRONMENT_WORK_STATUS_QUERY_KEY,
-  string | null | undefined,
-  string | null,
-];
-type EnvironmentWorkStatusQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_WORK_STATUS_QUERY_KEY,
-  string,
-];
-type EnvironmentMergeBaseBranchesQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY,
-];
-type EnvironmentMergeBaseBranchesQueryKey = readonly [
-  typeof ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY,
-  string,
-  string,
-  number,
-  string,
-];
-type EnvironmentMergeBaseBranchesQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY,
-  string,
-];
 type ThreadTimelineQueryKey = readonly [
   typeof THREAD_TIMELINE_QUERY_KEY,
   string,
@@ -393,54 +379,6 @@ type ThreadTimelineTurnSummaryDetailsQueryKeyPrefix = readonly [
 type AllThreadTimelineTurnSummaryDetailsQueryKeyPrefix = readonly [
   typeof THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY,
 ];
-type EnvironmentDiffFilesQueryKey = readonly [
-  typeof ENVIRONMENT_DIFF_FILES_QUERY_KEY,
-  string,
-  string | null,
-  string | null,
-  boolean,
-];
-type EnvironmentDiffFilesQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_FILES_QUERY_KEY,
-];
-type EnvironmentDiffFilesQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_FILES_QUERY_KEY,
-  string,
-];
-type EnvironmentDiffPatchQueryKey = readonly [
-  typeof ENVIRONMENT_DIFF_PATCH_QUERY_KEY,
-  string,
-  string | null,
-  string | null,
-  boolean,
-  string,
-];
-type EnvironmentDiffPatchQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_PATCH_QUERY_KEY,
-];
-type EnvironmentDiffPatchQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_PATCH_QUERY_KEY,
-  string,
-];
-type EnvironmentDiffViewedQueryKey = readonly [
-  typeof ENVIRONMENT_DIFF_VIEWED_QUERY_KEY,
-  string,
-  string | null,
-  string | null,
-  (readonly string[])?,
-];
-type EnvironmentDiffViewedQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_VIEWED_QUERY_KEY,
-  string,
-];
-type EnvironmentDiffFileQueryKey = readonly [
-  typeof ENVIRONMENT_DIFF_FILE_QUERY_KEY,
-  string,
-  string,
-  string | null,
-  string,
-  "old" | "new",
-];
 type EnvironmentFilePreviewQueryKey = readonly [
   typeof ENVIRONMENT_FILE_PREVIEW_QUERY_KEY,
   string | null | undefined,
@@ -461,6 +399,7 @@ type EnvironmentPathsQueryKey = readonly [
   number,
   boolean,
   boolean,
+  WorkspacePathSearchFolders,
 ];
 type EnvironmentPathsQueryKeyPrefix = readonly [
   typeof ENVIRONMENT_PATHS_QUERY_KEY,
@@ -502,6 +441,21 @@ type HostProviderCliStatusQueryKey = readonly [
   typeof HOST_PROVIDER_CLI_STATUS_QUERY_KEY,
   string | null,
 ];
+type AllHostProviderCliStatusQueryKeyPrefix = readonly [
+  typeof HOST_PROVIDER_CLI_STATUS_QUERY_KEY,
+];
+type HostProviderCliInstallJobsQueryKey = readonly [
+  typeof HOST_PROVIDER_CLI_INSTALL_JOBS_QUERY_KEY,
+  string,
+];
+type AllHostProviderCliInstallJobsQueryKeyPrefix = readonly [
+  typeof HOST_PROVIDER_CLI_INSTALL_JOBS_QUERY_KEY,
+];
+type HostProviderStateQueryKey = readonly [
+  typeof HOST_PROVIDER_STATE_QUERY_KEY,
+  string,
+  string,
+];
 type SystemProviderStatesQueryKey = readonly [
   typeof SYSTEM_PROVIDER_STATES_QUERY_KEY,
   string | null,
@@ -513,6 +467,7 @@ type SystemExecutionOptionsQueryKey = readonly [
   string | null,
   string | null,
   string | null,
+  selectedModel?: string,
 ];
 type AllSystemExecutionOptionsQueryKeyPrefix = readonly [
   typeof SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
@@ -525,6 +480,11 @@ type HostPathExistenceQueryKey = readonly [
   typeof HOST_PATH_EXISTENCE_QUERY_KEY,
   string | null,
   readonly string[],
+];
+type HostPathExistsQueryKey = readonly [
+  typeof HOST_PATH_EXISTENCE_QUERY_KEY,
+  string,
+  string,
 ];
 type HostPathExistenceQueryKeyPrefix = readonly [
   typeof HOST_PATH_EXISTENCE_QUERY_KEY,
@@ -539,6 +499,14 @@ export function hostsQueryKey(includeCreating = false): HostsQueryKey {
 
 export function hostQueryKey(hostId: HostQueryId): HostQueryKey {
   return [HOST_QUERY_KEY, hostId];
+}
+
+const REMOVED_HOST_QUERY_KEY = "removedHost";
+
+export function removedHostQueryKey(
+  hostId: string,
+): readonly [typeof REMOVED_HOST_QUERY_KEY, string] {
+  return [REMOVED_HOST_QUERY_KEY, hostId];
 }
 
 export function allHostQueryKeyPrefix(): AllHostQueryKeyPrefix {
@@ -595,6 +563,7 @@ export function projectPathsQueryKey(
   limit: number,
   includeFiles: boolean,
   includeDirectories: boolean,
+  folders: WorkspacePathSearchFolders,
 ): ProjectPathsQueryKey {
   return [
     PROJECT_PATHS_QUERY_KEY,
@@ -605,6 +574,7 @@ export function projectPathsQueryKey(
     limit,
     includeFiles,
     includeDirectories,
+    folders,
   ];
 }
 
@@ -640,6 +610,7 @@ export function environmentPathsQueryKey(
   limit: number,
   includeFiles: boolean,
   includeDirectories: boolean,
+  folders: WorkspacePathSearchFolders,
 ): EnvironmentPathsQueryKey {
   return [
     ENVIRONMENT_PATHS_QUERY_KEY,
@@ -648,6 +619,7 @@ export function environmentPathsQueryKey(
     limit,
     includeFiles,
     includeDirectories,
+    folders,
   ];
 }
 
@@ -667,6 +639,23 @@ export function projectDefaultExecutionOptionsQueryKey({
   projectId,
 }: ProjectDefaultExecutionOptionsQueryKeyArgs): ProjectDefaultExecutionOptionsQueryKey {
   return [PROJECT_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY, projectId];
+}
+
+export function projectSourceFoldersQueryKey(
+  projectId: string,
+  sourceId: string,
+): ProjectSourceFoldersQueryKey {
+  return [PROJECT_SOURCE_FOLDERS_QUERY_KEY, projectId, sourceId];
+}
+
+export function projectSourceFoldersQueryKeyPrefix(
+  projectId: string,
+): ProjectSourceFoldersQueryKeyPrefix {
+  return [PROJECT_SOURCE_FOLDERS_QUERY_KEY, projectId];
+}
+
+export function allProjectSourceFoldersQueryKeyPrefix(): AllProjectSourceFoldersQueryKeyPrefix {
+  return [PROJECT_SOURCE_FOLDERS_QUERY_KEY];
 }
 
 export function projectPromptHistoryQueryKeyPrefix(): ProjectPromptHistoryQueryKeyPrefix {
@@ -925,48 +914,6 @@ export function environmentQueryKey(
   return [ENVIRONMENT_QUERY_KEY, environmentId];
 }
 
-export function environmentWorkStatusQueryKey(
-  environmentId: string | null | undefined,
-  mergeBaseBranch: string | null,
-): EnvironmentWorkStatusQueryKey {
-  return [ENVIRONMENT_WORK_STATUS_QUERY_KEY, environmentId, mergeBaseBranch];
-}
-
-export function allEnvironmentWorkStatusQueryKeyPrefix(): EnvironmentWorkStatusQueryKeyRootPrefix {
-  return [ENVIRONMENT_WORK_STATUS_QUERY_KEY];
-}
-
-export function environmentWorkStatusQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentWorkStatusQueryKeyPrefix {
-  return [ENVIRONMENT_WORK_STATUS_QUERY_KEY, environmentId];
-}
-
-export function environmentMergeBaseBranchesQueryKey(
-  environmentId: string,
-  query = "",
-  limit = 50,
-  selectedBranch = "",
-): EnvironmentMergeBaseBranchesQueryKey {
-  return [
-    ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY,
-    environmentId,
-    query,
-    limit,
-    selectedBranch,
-  ];
-}
-
-export function allEnvironmentMergeBaseBranchesQueryKeyPrefix(): EnvironmentMergeBaseBranchesQueryKeyRootPrefix {
-  return [ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY];
-}
-
-export function environmentMergeBaseBranchesQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentMergeBaseBranchesQueryKeyPrefix {
-  return [ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY, environmentId];
-}
-
 export function threadTimelineQueryKey(
   threadId: string,
 ): ThreadTimelineQueryKey {
@@ -1027,110 +974,6 @@ export function threadTimelineTurnSummaryDetailsQueryKeyPrefix(
 
 export function allThreadTimelineTurnSummaryDetailsQueryKeyPrefix(): AllThreadTimelineTurnSummaryDetailsQueryKeyPrefix {
   return [THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY];
-}
-
-export function environmentDiffTargetKey(
-  target: WorkspaceDiffTarget | null | undefined,
-): string | null {
-  switch (target?.type) {
-    case "commit":
-      return target.sha;
-    case "branch_committed":
-    case "all":
-      return target.mergeBaseBranch;
-    default:
-      return null;
-  }
-}
-
-export function environmentDiffFilesQueryKey(
-  environmentId: string,
-  targetType: string | null,
-  targetKey: string | null,
-  ignoreWhitespace: boolean,
-): EnvironmentDiffFilesQueryKey {
-  return [
-    ENVIRONMENT_DIFF_FILES_QUERY_KEY,
-    environmentId,
-    targetType,
-    targetKey,
-    ignoreWhitespace,
-  ];
-}
-
-export function allEnvironmentDiffFilesQueryKeyPrefix(): EnvironmentDiffFilesQueryKeyRootPrefix {
-  return [ENVIRONMENT_DIFF_FILES_QUERY_KEY];
-}
-
-export function environmentDiffFilesQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentDiffFilesQueryKeyPrefix {
-  return [ENVIRONMENT_DIFF_FILES_QUERY_KEY, environmentId];
-}
-
-export function environmentDiffPatchQueryKey(
-  environmentId: string,
-  targetType: string | null,
-  targetKey: string | null,
-  ignoreWhitespace: boolean,
-  path: string,
-): EnvironmentDiffPatchQueryKey {
-  return [
-    ENVIRONMENT_DIFF_PATCH_QUERY_KEY,
-    environmentId,
-    targetType,
-    targetKey,
-    ignoreWhitespace,
-    path,
-  ];
-}
-
-export function allEnvironmentDiffPatchQueryKeyPrefix(): EnvironmentDiffPatchQueryKeyRootPrefix {
-  return [ENVIRONMENT_DIFF_PATCH_QUERY_KEY];
-}
-
-export function environmentDiffPatchQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentDiffPatchQueryKeyPrefix {
-  return [ENVIRONMENT_DIFF_PATCH_QUERY_KEY, environmentId];
-}
-
-export function environmentDiffViewedQueryKey(
-  environmentId: string,
-  targetType: string | null,
-  targetKey: string | null,
-  paths?: readonly string[],
-): EnvironmentDiffViewedQueryKey {
-  const prefix = [
-    ENVIRONMENT_DIFF_VIEWED_QUERY_KEY,
-    environmentId,
-    targetType,
-    targetKey,
-  ] as const;
-  return paths === undefined ? prefix : [...prefix, paths];
-}
-
-export function environmentDiffViewedQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentDiffViewedQueryKeyPrefix {
-  return [ENVIRONMENT_DIFF_VIEWED_QUERY_KEY, environmentId];
-}
-
-export function environmentDiffFileQueryKey(
-  environmentId: string,
-  targetType: string,
-  targetKey: string | null,
-  path: string,
-  side: "old" | "new",
-): EnvironmentDiffFileQueryKey {
-  return [
-    ENVIRONMENT_DIFF_FILE_QUERY_KEY,
-    environmentId,
-    targetType,
-    targetKey,
-    path,
-    side,
-  ];
 }
 
 export function environmentFilePreviewQueryKey(
@@ -1236,6 +1079,27 @@ export function hostProviderCliStatusQueryKey(
   return [HOST_PROVIDER_CLI_STATUS_QUERY_KEY, hostId];
 }
 
+export function allHostProviderCliStatusQueryKeyPrefix(): AllHostProviderCliStatusQueryKeyPrefix {
+  return [HOST_PROVIDER_CLI_STATUS_QUERY_KEY];
+}
+
+export function hostProviderCliInstallJobsQueryKey(
+  hostId: string,
+): HostProviderCliInstallJobsQueryKey {
+  return [HOST_PROVIDER_CLI_INSTALL_JOBS_QUERY_KEY, hostId];
+}
+
+export function allHostProviderCliInstallJobsQueryKeyPrefix(): AllHostProviderCliInstallJobsQueryKeyPrefix {
+  return [HOST_PROVIDER_CLI_INSTALL_JOBS_QUERY_KEY];
+}
+
+export function hostProviderStateQueryKey(args: {
+  hostId: string;
+  providerId: string;
+}): HostProviderStateQueryKey {
+  return [HOST_PROVIDER_STATE_QUERY_KEY, args.hostId, args.providerId];
+}
+
 export function systemProviderStatesQueryKey(
   args: Pick<SystemExecutionOptionsQueryKeyArgs, "environmentId" | "hostId">,
 ): SystemProviderStatesQueryKey {
@@ -1247,6 +1111,7 @@ interface SystemExecutionOptionsQueryKeyArgs {
   hostId: string | null;
   providerId: string | null;
   projectId?: string | null;
+  selectedModel?: string;
 }
 
 export function systemExecutionOptionsQueryKey({
@@ -1254,6 +1119,7 @@ export function systemExecutionOptionsQueryKey({
   hostId,
   providerId,
   projectId = null,
+  selectedModel,
 }: SystemExecutionOptionsQueryKeyArgs): SystemExecutionOptionsQueryKey {
   return [
     SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
@@ -1261,6 +1127,9 @@ export function systemExecutionOptionsQueryKey({
     hostId,
     providerId,
     projectId,
+    ...(selectedModel === undefined
+      ? ([] as const)
+      : ([selectedModel] as const)),
   ];
 }
 
@@ -1279,6 +1148,13 @@ export function hostPathExistenceQueryKey(
   paths: readonly string[],
 ): HostPathExistenceQueryKey {
   return [HOST_PATH_EXISTENCE_QUERY_KEY, hostId, paths];
+}
+
+export function hostPathExistsQueryKey(
+  hostId: string,
+  path: string,
+): HostPathExistsQueryKey {
+  return [HOST_PATH_EXISTENCE_QUERY_KEY, hostId, path];
 }
 
 export function hostPathExistenceQueryKeyPrefix(): HostPathExistenceQueryKeyPrefix {

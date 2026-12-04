@@ -1,3 +1,7 @@
+import {
+  experimental_makeActionContext,
+  experimental_makePanelController,
+} from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 
@@ -22,6 +26,12 @@ function stubRpcFetch(handler: (method: string, input: unknown) => unknown) {
   return fetchMock;
 }
 
+function panelStub() {
+  return experimental_makePanelController({
+    openTab: vi.fn(() => true),
+  });
+}
+
 const message = {
   id: "msg_1",
   threadId: "thr_src",
@@ -29,7 +39,25 @@ const message = {
   text: "whole message text",
   sourceSeqEnd: 42,
   experimental_messageSeq: 42,
+  experimental_settled: true,
+  experimental_attachments: [],
+  experimental_imageUrls: [],
 };
+
+function itemInput(panel: ReturnType<typeof panelStub>) {
+  return {
+    ...experimental_makeActionContext({ panel }),
+    composer: null,
+    message,
+    requestEdit: null,
+    data: undefined,
+  };
+}
+
+function reply(panel: ReturnType<typeof panelStub>) {
+  const action = app.messageActions[0]!.experimental_item!(itemInput(panel));
+  return action!.run({ invokedFrom: "button", confirm: () => {} });
+}
 
 describe("parsePanelParams", () => {
   it("narrows persisted params and rejects malformed values", () => {
@@ -67,14 +95,9 @@ describe("reply-in-side-chat message action", () => {
       inputs.push(input);
       return { threadId: "thr_fork" };
     });
-    const openPanel = vi.fn(() => true);
+    const panel = panelStub();
 
-    await app.messageActions[0]!.run({
-      threadId: "thr_src",
-      message,
-      openPanel,
-      composer: null,
-    });
+    await reply(panel);
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/plugins/side-chat/rpc/createSideChat",
@@ -87,8 +110,12 @@ describe("reply-in-side-chat message action", () => {
         anchorText: "whole message text",
       },
     ]);
-    expect(openPanel).toHaveBeenCalledWith({
-      actionId: "side-chat",
+    expect(panel.openTab).toHaveBeenCalledWith({
+      tab: {
+        id: "side-chat",
+        context: { kind: "thread" },
+        availability: "action",
+      },
       title: "Side chat",
       params: {
         threadId: "thr_fork",
@@ -109,41 +136,32 @@ describe("reply-in-side-chat message action", () => {
       return rpcResponse({ threadId: "thr_fork" });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const openPanel = vi.fn(() => true);
-    const context = {
-      threadId: "thr_src",
-      message,
-      openPanel,
-      composer: null,
-    };
-
-    const first = app.messageActions[0]!.run(context);
-    const second = app.messageActions[0]!.run(context);
+    const panel = panelStub();
+    const first = reply(panel);
+    const second = reply(panel);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     resolveRpc();
     await Promise.all([first, second]);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(openPanel).toHaveBeenCalledTimes(1);
+    expect(panel.openTab).toHaveBeenCalledTimes(1);
 
-    await app.messageActions[0]!.run(context);
+    await reply(panel);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("anchors on the selection when invoked from the selection menu", async () => {
     stubRpcFetch(() => ({ threadId: "thr_fork" }));
-    const openPanel = vi.fn(() => true);
+    const panel = panelStub();
 
-    await app.messageActions[0]!.run({
-      threadId: "thr_src",
-      message,
-      selectedText: "just this part",
-      openPanel,
-      composer: null,
+    const action = app.messageActions[0]!.experimental_selectionItem!({
+      ...itemInput(panel),
+      selection: { text: "just this part", markdown: "just *this* part" },
     });
+    await action!.run({ invokedFrom: "selection", confirm: () => {} });
 
-    expect(openPanel).toHaveBeenCalledWith(
+    expect(panel.openTab).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Side chat",
         params: expect.objectContaining({

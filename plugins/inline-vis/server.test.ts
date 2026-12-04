@@ -1,3 +1,4 @@
+import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
 import { posix as path } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
@@ -83,14 +84,20 @@ describe("resolveContainedPreviewPath", () => {
       "reports/summary.html",
       String.raw`\\fixture-host\bb-data\thread-storage\thr_test\reports\summary.html`,
     ],
+    [
+      "//server/share/repo",
+      "chart.html",
+      "\\\\server\\share\\repo\\chart.html",
+    ],
+    ["C:", "chart.html", "C:\\chart.html"],
   ])("resolves Windows host paths under %s", (root, file, expected) => {
     expect(resolveContainedPreviewPath(root, file)).toBe(expected);
   });
 
   it("rejects resolved paths outside the root", () => {
-    expect(() =>
-      resolveContainedPreviewPath(ROOT, "../outside.html"),
-    ).toThrow(/escape/);
+    expect(() => resolveContainedPreviewPath(ROOT, "../outside.html")).toThrow(
+      /escape/,
+    );
     expect(() =>
       resolveContainedPreviewPath(
         String.raw`C:\Users\fixture\project`,
@@ -475,7 +482,12 @@ describe("preparePreview rpc", () => {
       threads: { get: () => threadWithEnv() },
       files: {
         read: () => {
-          throw Object.assign(new Error("not found"), { status: 404 });
+          throw new experimental_BbHttpError({
+            status: 404,
+            code: null,
+            message: "not found",
+            body: null,
+          });
         },
       },
     });

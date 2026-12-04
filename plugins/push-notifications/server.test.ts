@@ -7,6 +7,7 @@ import { EnvHttpProxyAgent } from "undici";
 import { describe, expect, it, vi } from "vitest";
 import {
   CLIENT_NOTIFICATION_CHANNEL,
+  clientNotificationSchema,
   listPushSubscriptionsOutputSchema,
 } from "./contract.js";
 import {
@@ -14,13 +15,19 @@ import {
   type NotificationLevel,
 } from "./preferences.js";
 import { createPushNotificationsPlugin } from "./server.js";
-import type { ExpoPushMessage, PushSenderFetch } from "./sender.js";
+import type {
+  ExpoAlertPushMessage,
+  ExpoPushMessage,
+  PushSenderFetch,
+} from "./sender.js";
 
 type ThreadResponse = PluginThreadEventPayloads["thread.idle"]["thread"];
 type PendingInteraction =
   PluginThreadEventPayloads["interaction.pending"]["interaction"];
 
 const COALESCE_MS = 10;
+const HANDOFF_MS = 200;
+const RECEIPT_MS = 100;
 const EXPO_URL = "http://expo.test/push";
 
 interface FakeExpo {
@@ -56,6 +63,15 @@ function createFakeExpo(): FakeExpo {
   return { fetch, requests, ticketErrors, urls };
 }
 
+function alertMessage(
+  message: ExpoPushMessage | undefined,
+): ExpoAlertPushMessage {
+  if (message === undefined || !("title" in message)) {
+    throw new Error("Expected an alert push message");
+  }
+  return message;
+}
+
 function pendingQuestion(threadId: string, prompt: string): PendingInteraction {
   return {
     id: `interaction-${threadId}`,
@@ -83,6 +99,7 @@ function pendingQuestion(threadId: string, prompt: string): PendingInteraction {
           prompt,
           multiSelect: false,
           allowFreeText: true,
+          required: true,
         },
       ],
     },
@@ -179,6 +196,8 @@ async function setup(options: SetupOptions = {}) {
   });
   await createPushNotificationsPlugin({
     coalesceMs: COALESCE_MS,
+    handoffMs: HANDOFF_MS,
+    receiptMs: RECEIPT_MS,
     createId: () => `subscription-${nextId++}`,
     fetch: options.fetch ?? expo.fetch,
     ...(options.now === undefined ? {} : { now: options.now }),
@@ -187,10 +206,11 @@ async function setup(options: SetupOptions = {}) {
   async function addSubscription(
     expoPushToken = "ExponentPushToken[phone]",
     deviceLabel = "Phone",
+    platform: "ios" | "android" = "ios",
   ) {
     return fake.harness.behavior.callRpc("pushSubscriptions.add", {
       expoPushToken,
-      platform: "ios",
+      platform,
       deviceLabel,
     });
   }
@@ -210,9 +230,13 @@ async function setup(options: SetupOptions = {}) {
 
   const service = fake.harness.behavior.runService("push-sender");
 
-  async function cleanup() {
+  async function stopService() {
     service.controller.abort();
     await service.done;
+  }
+
+  async function cleanup() {
+    await stopService();
     await fake.harness.lifecycle.dispose();
   }
 
@@ -268,6 +292,7 @@ async function setup(options: SetupOptions = {}) {
     listLevels,
     setLevel,
     setThread,
+    stopService,
     storedLevel,
     moveThread,
     threads,
@@ -276,6 +301,10 @@ async function setup(options: SetupOptions = {}) {
 
 async function waitForCoalesce(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, COALESCE_MS * 4));
+}
+
+async function waitForHandoff(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, HANDOFF_MS * 3));
 }
 
 describe("push subscription RPC and CLI", () => {
@@ -363,6 +392,8 @@ describe("push subscription RPC and CLI", () => {
         mobileEnabled: true,
         webEnabled: true,
         desktopEnabled: true,
+        activeDeviceFirst: false,
+        activeChannels: [],
         defaultLevel: "all",
         childLevel: "input-only",
         subscriptionCount: 1,
@@ -474,6 +505,9 @@ describe("push sender", () => {
         priority: "high",
       });
       expect(host.expo.requests[0]?.[0]?.data).not.toHaveProperty("serverUrl");
+      expect(
+        host.expo.requests[0]?.map((message) => message.data.subscriptionId),
+      ).toEqual(["subscription-1", "subscription-2"]);
       await vi.waitFor(async () => {
         const result = await host.harness.behavior.runCli(["status", "--json"]);
         expect(JSON.parse(result.stdout).lastSendOutcome).toMatchObject({
@@ -559,8 +593,8 @@ describe("push sender", () => {
       await vi.waitFor(() => expect(host.expo.requests).toHaveLength(4));
       const bodies = Object.fromEntries(
         host.expo.requests.map((request) => [
-          request[0]?.title,
-          request[0]?.body,
+          alertMessage(request[0]).title,
+          alertMessage(request[0]).body,
         ]),
       );
       expect(bodies).toEqual({
@@ -587,6 +621,7 @@ describe("push sender", () => {
 
       await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
       expect(host.expo.requests[0]?.[0]?.data).toEqual({
+        subscriptionId: "subscription-1",
         kind: "turn-finished",
         projectId: "project-1",
         serverUrl: "https://bb.example.test",
@@ -695,6 +730,98 @@ describe("push sender", () => {
       host.interactions.set(answered.id, []);
       await waitForCoalesce();
       expect(host.expo.requests).toHaveLength(1);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("tells every device and client to remove a notified thread's notifications once it is read", async () => {
+    const host = await setup({
+      appUrl: "https://bb.example.com",
+    });
+    try {
+      await host.addSubscription();
+      await host.addSubscription(
+        "ExponentPushToken[pixel]",
+        "Pixel",
+        "android",
+      );
+      const notified = host.setThread();
+      const quiet = host.setThread();
+      const dismissals = () =>
+        host.harness.realtimeSignals.filter(
+          (signal) => signal.channel === "notification-dismiss",
+        );
+
+      await host.harness.behavior.emitThreadEvent("experimental_thread.read", {
+        thread: notified,
+      });
+      await host.harness.behavior.emitThreadEvent("thread.idle", {
+        thread: notified,
+        lastAssistantText: "Done",
+      });
+      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+
+      const read = { ...notified, lastReadAt: 200 };
+      await host.harness.behavior.emitThreadEvent("experimental_thread.read", {
+        thread: read,
+      });
+      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(2));
+      expect(host.expo.requests[1]).toEqual(
+        [
+          ["ExponentPushToken[phone]", "subscription-1"],
+          ["ExponentPushToken[pixel]", "subscription-2"],
+        ].map(([to, subscriptionId]) => ({
+          to,
+          data: {
+            kind: "dismiss",
+            threadId: notified.id,
+            subscriptionId,
+            serverUrl: "https://bb.example.com",
+          },
+          _contentAvailable: true,
+          priority: "normal",
+        })),
+      );
+      expect(dismissals().map((signal) => signal.payload)).toEqual([
+        { threadId: notified.id },
+      ]);
+
+      await host.harness.behavior.emitThreadEvent("experimental_thread.read", {
+        thread: read,
+      });
+      await host.harness.behavior.emitThreadEvent("experimental_thread.read", {
+        thread: { ...quiet, lastReadAt: 200 },
+      });
+      await waitForCoalesce();
+      expect(host.expo.requests).toHaveLength(2);
+      expect(dismissals()).toHaveLength(1);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("dismisses a thread notified only on web and desktop", async () => {
+    const host = await setup();
+    try {
+      const thread = host.setThread();
+      await host.harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "Done",
+      });
+      await vi.waitFor(() => expect(host.clientSignals()).toHaveLength(1));
+
+      await host.harness.behavior.emitThreadEvent("experimental_thread.read", {
+        thread: { ...thread, lastReadAt: 200 },
+      });
+      await vi.waitFor(() =>
+        expect(
+          host.harness.realtimeSignals
+            .filter((signal) => signal.channel === "notification-dismiss")
+            .map((signal) => signal.payload),
+        ).toEqual([{ threadId: thread.id }]),
+      );
+      expect(host.expo.requests).toHaveLength(0);
     } finally {
       await host.cleanup();
     }
@@ -852,6 +979,397 @@ describe("web and desktop delivery", () => {
         host.harness.behavior.callRpc("notifications.test", { channel: "ios" }),
       ).rejects.toMatchObject({ code: "invalid_input" });
       expect(host.clientSignals()).toHaveLength(2);
+    } finally {
+      await host.cleanup();
+    }
+  });
+});
+
+describe("active device first", () => {
+  type Host = Awaited<ReturnType<typeof setup>>;
+
+  async function setupActive(options: SetupOptions = {}) {
+    const host = await setup(options);
+    await host.harness.behavior.setSettings({ activeDeviceFirst: true });
+    await host.addSubscription();
+    return host;
+  }
+
+  async function touch(host: Host, channel: string) {
+    await host.harness.behavior.callRpc("presence.touch", { channel });
+  }
+
+  async function finishTurn(host: Host, thread: ThreadResponse, text: string) {
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: text,
+    });
+    await waitForCoalesce();
+  }
+
+  async function confirmLatest(host: Host) {
+    const { id } = clientNotificationSchema.parse(
+      host.clientSignals().at(-1)?.payload,
+    );
+    await host.harness.behavior.callRpc("notifications.received", { id });
+  }
+
+  function phoneAlerts(host: Host) {
+    return host.expo.requests
+      .flat()
+      .filter((message) => "title" in message)
+      .map((message) => alertMessage(message).body);
+  }
+
+  function clientDeliveries(host: Host) {
+    return host.clientSignals().map((signal) => {
+      const { body, channels } = clientNotificationSchema.parse(
+        signal.payload,
+      );
+      return [body, channels];
+    });
+  }
+
+  it("notifies the device in use now and the others later only while unread", async () => {
+    const host = await setupActive();
+    try {
+      const thread = host.setThread();
+      await touch(host, "desktop");
+      await finishTurn(host, thread, "Done");
+      await confirmLatest(host);
+      expect(clientDeliveries(host)).toEqual([["Done", ["desktop"]]]);
+      expect(phoneAlerts(host)).toEqual([]);
+      await waitForHandoff();
+      expect(clientDeliveries(host)).toEqual([
+        ["Done", ["desktop"]],
+        ["Done", ["web"]],
+      ]);
+      expect(phoneAlerts(host)).toEqual(["Done"]);
+
+      await finishTurn(host, thread, "Read on desktop");
+      await confirmLatest(host);
+      host.threads.set(thread.id, { ...thread, lastReadAt: Date.now() });
+      await waitForHandoff();
+      expect(clientDeliveries(host)).toHaveLength(3);
+      expect(phoneAlerts(host)).toEqual(["Done"]);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("notifies the other devices at once when no open client confirms delivery", async () => {
+    const host = await setupActive();
+    try {
+      const thread = host.setThread();
+      await touch(host, "desktop");
+      await finishTurn(host, thread, "Window closed");
+      await new Promise((resolve) => setTimeout(resolve, RECEIPT_MS * 2));
+      expect(clientDeliveries(host)).toEqual([
+        ["Window closed", ["desktop"]],
+        ["Window closed", ["web"]],
+      ]);
+      expect(phoneAlerts(host)).toEqual(["Window closed"]);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("skips the fallback for a thread read or muted while waiting for a receipt", async () => {
+    const host = await setupActive();
+    try {
+      const thread = host.setThread();
+      await touch(host, "desktop");
+      await finishTurn(host, thread, "Muted while waiting");
+      await host.setLevel(thread.id, "muted");
+      await new Promise((resolve) => setTimeout(resolve, RECEIPT_MS * 2));
+      await host.setLevel(thread.id, "inherit");
+      await finishTurn(host, thread, "Read while waiting");
+      await host.harness.behavior.emitThreadEvent("experimental_thread.read", {
+        thread,
+      });
+      await new Promise((resolve) => setTimeout(resolve, RECEIPT_MS * 2));
+      expect(clientDeliveries(host)).toEqual([
+        ["Muted while waiting", ["desktop"]],
+        ["Read while waiting", ["desktop"]],
+      ]);
+      expect(phoneAlerts(host)).toEqual([]);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("sends a held notification only while it is current, unread, and allowed", async () => {
+    const host = await setupActive();
+    try {
+      const thread = host.setThread();
+      await touch(host, "web");
+      await finishTurn(host, thread, "First");
+      await confirmLatest(host);
+      await finishTurn(host, thread, "Second");
+      await confirmLatest(host);
+      await waitForHandoff();
+      expect(phoneAlerts(host)).toEqual(["Second"]);
+
+      await finishTurn(host, thread, "Read");
+      await confirmLatest(host);
+      await host.harness.behavior.emitThreadEvent("experimental_thread.read", {
+        thread,
+      });
+      await finishTurn(host, thread, "Muted");
+      await confirmLatest(host);
+      await host.setLevel(thread.id, "muted");
+      await waitForHandoff();
+      expect(phoneAlerts(host)).toEqual(["Second"]);
+      expect(clientDeliveries(host).map(([body]) => body)).toEqual([
+        "First",
+        "Second",
+        "Second",
+        "Read",
+        "Muted",
+      ]);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("notifies everywhere at once when the device in use goes quiet, can't be reached, or the setting is off", async () => {
+    let clock = 1_000_000;
+    const host = await setup({ now: () => clock });
+    try {
+      await host.harness.behavior.setSettings({ activeDeviceFirst: true });
+      const thread = host.setThread();
+      await touch(host, "desktop");
+      clock += 121_000;
+      await expect(
+        host.harness.behavior.runCli(["status", "--json"]),
+      ).resolves.toMatchObject({
+        stdout: expect.stringContaining('"activeChannels":[]'),
+      });
+      await finishTurn(host, thread, "Stale presence");
+      await touch(host, "mobile");
+      await finishTurn(host, thread, "No phone registered");
+      await host.addSubscription();
+      await touch(host, "desktop");
+      await host.harness.behavior.setSettings({ activeDeviceFirst: false });
+      await finishTurn(host, thread, "Setting off");
+      expect(clientDeliveries(host)).toEqual([
+        ["Stale presence", ["web", "desktop"]],
+        ["No phone registered", ["web", "desktop"]],
+        ["Setting off", ["web", "desktop"]],
+      ]);
+      expect(phoneAlerts(host)).toEqual(["Setting off"]);
+    } finally {
+      await host.cleanup();
+    }
+  });
+});
+
+describe("sending notifications", () => {
+  it("publishes only notifications.send for other plugins to discover", async () => {
+    const host = await setup();
+    try {
+      const published =
+        host.harness.registrations.experimental_publishedRpcMethods;
+      expect(published.map((entry) => entry.method)).toEqual([
+        "notifications.send",
+      ]);
+      expect(published[0]?.inputSchema).toMatchObject({
+        required: ["title"],
+        additionalProperties: false,
+      });
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("delivers a threadless message from another plugin to every channel", async () => {
+    const host = await setup({ appUrl: "https://bb.example.test" });
+    try {
+      await host.addSubscription();
+      const result = await host.harness.behavior.callRpc(
+        "notifications.send",
+        { title: `  ${"Urgent ".repeat(20)}`, body: "Production is down" },
+        { experimental_caller: { kind: "plugin", pluginId: "attention" } },
+      );
+
+      expect(result).toEqual({
+        ok: true,
+        channels: ["web", "desktop", "mobile"],
+      });
+      expect(host.clientSignals()).toEqual([
+        {
+          channel: "notification",
+          payload: expect.objectContaining({
+            title: expect.stringMatching(/^Urgent .*…$/u),
+            body: "Production is down",
+            threadId: null,
+            channels: ["web", "desktop"],
+          }),
+        },
+      ]);
+      expect(host.expo.requests).toHaveLength(1);
+      const message = alertMessage(host.expo.requests[0]?.[0]);
+      expect(message.title).toHaveLength(80);
+      expect(message).toMatchObject({
+        to: "ExponentPushToken[phone]",
+        body: "Production is down",
+        channelId: "threads",
+      });
+      expect(message?.data).toEqual({
+        subscriptionId: "subscription-1",
+        kind: "message",
+        serverUrl: "https://bb.example.test",
+      });
+      expect(
+        host.harness.logEntries.some((entry) =>
+          entry.message.includes("from plugin attention"),
+        ),
+      ).toBe(true);
+      const status = await host.harness.behavior.runCli(["status", "--json"]);
+      expect(JSON.parse(status.stdout).lastSendOutcome).toMatchObject({
+        status: "sent",
+        sentCount: 1,
+      });
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("reports only the channels that are on and the relay accepted", async () => {
+    const host = await setup();
+    try {
+      await host.addSubscription();
+      await host.harness.behavior.setSettings({ webEnabled: false });
+      host.expo.ticketErrors.set(
+        "ExponentPushToken[phone]",
+        "MessageRateExceeded",
+      );
+      await expect(
+        host.harness.behavior.callRpc("notifications.send", { title: "One" }),
+      ).resolves.toEqual({ ok: true, channels: ["desktop"] });
+      expect(host.expo.requests).toHaveLength(1);
+      expect(host.clientSignals().at(-1)?.payload).toMatchObject({
+        body: "",
+        channels: ["desktop"],
+      });
+
+      host.expo.ticketErrors.clear();
+      await host.harness.behavior.setSettings({
+        desktopEnabled: false,
+        mobileEnabled: false,
+      });
+      await expect(
+        host.harness.behavior.callRpc("notifications.send", { title: "Two" }),
+      ).resolves.toEqual({ ok: true, channels: [] });
+      expect(host.expo.requests).toHaveLength(1);
+      expect(host.clientSignals()).toHaveLength(1);
+
+      const cli = await host.harness.behavior.runCli([
+        "send",
+        "--title",
+        "Three",
+        "--json",
+      ]);
+      expect(cli.exitCode).toBe(1);
+      expect(JSON.parse(cli.stdout)).toMatchObject({
+        ok: false,
+        error: { code: "not_delivered" },
+      });
+
+      await host.harness.behavior.setSettings({ mobileEnabled: true });
+      await expect(
+        host.harness.behavior.runCli(["send", "--title", "Four", "--json"]),
+      ).resolves.toMatchObject({
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, channels: ["mobile"] }),
+      });
+      expect(host.expo.requests.at(-1)?.[0]?.data).toEqual({
+        subscriptionId: "subscription-1",
+        kind: "message",
+      });
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("opens the given thread and rejects unknown or deleted ones", async () => {
+    const host = await setup();
+    try {
+      await host.addSubscription();
+      const thread = host.setThread({ projectId: "project-7" });
+      const deleted = host.setThread({ deletedAt: 5 });
+
+      const cli = await host.harness.behavior.runCli([
+        "send",
+        "--title",
+        "Review ready",
+        "--body",
+        "PR #12 needs you",
+        "--thread",
+        thread.id,
+      ]);
+      expect(cli).toMatchObject({
+        exitCode: 0,
+        stdout: "Sent to web, desktop, mobile",
+      });
+      expect(host.clientSignals().at(-1)?.payload).toMatchObject({
+        title: "Review ready",
+        threadId: thread.id,
+      });
+      expect(host.expo.requests[0]?.[0]?.data).toEqual({
+        subscriptionId: "subscription-1",
+        kind: "message",
+        projectId: "project-7",
+        threadId: thread.id,
+      });
+
+      for (const threadId of ["thread-missing", deleted.id]) {
+        await expect(
+          host.harness.behavior.callRpc("notifications.send", {
+            title: "Lost",
+            threadId,
+          }),
+        ).rejects.toMatchObject({
+          code: "handler_error",
+          message: `Thread not found: ${threadId}`,
+        });
+      }
+      const missing = await host.harness.behavior.runCli([
+        "send",
+        "--title",
+        "Lost",
+        "--thread",
+        "thread-missing",
+        "--json",
+      ]);
+      expect(JSON.parse(missing.stdout)).toMatchObject({
+        error: { code: "thread_not_found" },
+      });
+      expect(host.clientSignals()).toHaveLength(1);
+      expect(host.expo.requests).toHaveLength(1);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("rejects blank titles and sends nothing once the sender stops", async () => {
+    const host = await setup();
+    try {
+      await expect(
+        host.harness.behavior.callRpc("notifications.send", { title: "   " }),
+      ).rejects.toMatchObject({ code: "invalid_input" });
+      const blank = await host.harness.behavior.runCli([
+        "send",
+        "--title",
+        " ",
+      ]);
+      expect(blank.exitCode).toBe(1);
+
+      await host.stopService();
+      await expect(
+        host.harness.behavior.callRpc("notifications.send", { title: "Late" }),
+      ).rejects.toThrow("Push notifications are not running");
+      expect(host.clientSignals()).toHaveLength(0);
     } finally {
       await host.cleanup();
     }

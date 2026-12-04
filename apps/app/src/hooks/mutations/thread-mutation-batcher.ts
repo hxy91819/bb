@@ -6,6 +6,7 @@ import type {
 } from "@bb/sdk";
 import { sdk } from "@/lib/sdk";
 import { registerThreadEntityViews } from "../cache-owners/thread-entity-store";
+import { readThreadBack } from "../cache-owners/thread-read-back";
 import {
   applyThreadMetadataBatchResult,
   beginThreadMetadataBatchTransaction,
@@ -68,10 +69,10 @@ export function createThreadMutationBatcher(
           : undefined;
     } catch (error) {
       await Promise.all(
-        batch.map((request) =>
+        batch.flatMap((request) =>
           request.operation === "update"
-            ? undefined
-            : request.acknowledge(Promise.reject(error)),
+            ? []
+            : [request.acknowledge(Promise.reject(error))],
         ),
       );
       for (const request of batch) request.reject(error);
@@ -93,14 +94,16 @@ export function createThreadMutationBatcher(
       }),
     );
     const failure = results.find((result) => result.status === "rejected");
-    const acknowledged = batch.map((request, index) => {
-      if (request.operation === "update") return undefined;
+    const acknowledged = batch.flatMap((request, index) => {
+      if (request.operation === "update") return [];
       const result = results[index]!;
-      return request.acknowledge(
-        failure === undefined && result.status === "fulfilled"
-          ? Promise.resolve(result.value)
-          : Promise.reject(failure?.reason),
-      );
+      return [
+        request.acknowledge(
+          result.status === "fulfilled"
+            ? Promise.resolve(result.value)
+            : Promise.reject(result.reason),
+        ),
+      ];
     });
     if (failure === undefined) {
       applyThreadMetadataBatchResult({
@@ -146,7 +149,7 @@ export function createThreadMutationBatcher(
         });
         const acknowledge = async (outcome: Promise<ThreadMutationResult>) => {
           try {
-            prediction.succeed(await outcome);
+            prediction.confirm([await outcome], readThreadBack(queryClient));
           } catch {
             prediction.fail();
           }

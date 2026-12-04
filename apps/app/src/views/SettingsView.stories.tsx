@@ -20,7 +20,7 @@ import { VoiceInputSettingsSectionContent } from "@/components/settings/VoiceInp
 import { AiServicesSettingsSection } from "@/components/settings/AiServicesSettingsSection";
 import { ArchivedThreadsSettingsSection } from "@/components/settings/ArchivedThreadsSettingsSection";
 import { CommunitySettingsSection } from "@/components/settings/CommunitySettingsSection";
-import { FileOpenersSettingsSection } from "@/components/settings/FileOpenersSettingsSection";
+import { FileOpenerChoicesSection } from "@/components/settings/PluginChoiceSettings";
 import { KeyboardSettingsSection } from "@/components/settings/KeyboardSettingsSection";
 import { MarketplacesSettingsSection } from "@/components/settings/MarketplacesSettingsSection";
 import { MachineEnvironmentSettings } from "@/components/settings/MachineEnvironmentSettings";
@@ -126,10 +126,10 @@ function useSettingsStoryState() {
   const [steerActiveThreadOnEnter, setSteerActiveThreadOnEnter] =
     useState(false);
   const [confirmThreadArchive, setConfirmThreadArchive] = useState(true);
+  const [confirmDesktopQuit, setConfirmDesktopQuit] = useState(true);
   const [keepHistoryAfterContextClear, setKeepHistoryAfterContextClear] =
     useState(false);
   const [summarizeShellCommands, setSummarizeShellCommands] = useState(true);
-  const [showGitChanges, setShowGitChanges] = useState(true);
   const [streamerMode, setStreamerMode] = useState(false);
   const [telemetryEnabled, setTelemetryEnabled] = useState(true);
   const [managedBranchPrefix, setManagedBranchPrefix] = useState(
@@ -150,10 +150,10 @@ function useSettingsStoryState() {
     openLinksInAppBrowser,
     rewriteLocalhostLinks,
     steerActiveThreadOnEnter,
-    showGitChanges,
-    setShowGitChanges,
     confirmThreadArchive,
     setConfirmThreadArchive,
+    confirmDesktopQuit,
+    setConfirmDesktopQuit,
     keepHistoryAfterContextClear,
     setKeepHistoryAfterContextClear,
     summarizeShellCommands,
@@ -198,13 +198,18 @@ function GeneralSettingsStory({
   desktopBrowserAvailable?: boolean;
 }) {
   const state = useSettingsStoryState();
+  const [resumeThreadsAfterRestart, setResumeThreadsAfterRestart] =
+    useState(false);
   const [terminalCopyOnSelect, setTerminalCopyOnSelect] = useState(true);
 
   return (
     <>
       <GeneralSettingsSection
-        showGitChanges={state.showGitChanges}
-        onShowGitChangesChange={state.setShowGitChanges}
+        resumeThreadsAfterRestart={resumeThreadsAfterRestart}
+        onResumeThreadsAfterRestartChange={setResumeThreadsAfterRestart}
+        confirmDesktopQuit={state.confirmDesktopQuit}
+        desktopQuitConfirmationAvailable={desktopBrowserAvailable}
+        onConfirmDesktopQuitChange={state.setConfirmDesktopQuit}
         confirmThreadArchive={state.confirmThreadArchive}
         onConfirmThreadArchiveChange={state.setConfirmThreadArchive}
         keepHistoryAfterContextClear={state.keepHistoryAfterContextClear}
@@ -309,7 +314,7 @@ function FilePreferencesStory() {
         onRequestAccess={async () => true}
         targets={connectedTargets}
       />
-      <FileOpenersSettingsSection />
+      <FileOpenerChoicesSection />
     </>
   );
 }
@@ -420,7 +425,7 @@ export function FullPage() {
       new URLSearchParams(window.location.hash.slice(1)).get("settingsPath") ??
       new URLSearchParams(window.location.search).get("settingsPath");
     if (storyPath?.startsWith("/settings") === true) {
-      navigate(storyPath, { replace: true });
+      void navigate(storyPath, { replace: true });
     }
   }, [navigate]);
 

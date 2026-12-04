@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
+  experimental_BbHttpError,
+  experimental_normalizeHostPath as normalizeHostPath,
+  experimental_resolveHostPath as resolveHostPath,
+  experimental_isHostPathWithin as isHostPathWithin,
   defineRpcContract,
   type BbPluginApi,
   type MarkdownProps,
@@ -25,10 +29,6 @@ function requireNonEmptyString(value: unknown, field: string): string {
   return value.trim();
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function previewKind(file: string): PreviewKind {
   const extension = path.posix.extname(file).toLowerCase();
   const kind = PREVIEW_KIND_BY_EXTENSION.get(extension);
@@ -42,10 +42,10 @@ function previewKind(file: string): PreviewKind {
 
 export function requireRelativePreviewFile(value: unknown): string {
   const file = requireNonEmptyString(value, "file");
-  if (path.isAbsolute(file)) {
-    throw new Error(`"file" must be source-relative, not absolute: ${file}`);
-  }
-  if (/^[a-zA-Z]:[\\/]/.test(file) || file.startsWith("\\\\")) {
+  if (
+    normalizeHostPath(file) !== null ||
+    resolveHostPath({ rootPath: "/", path: file }) === null
+  ) {
     throw new Error(`"file" must be source-relative, not absolute: ${file}`);
   }
   const slashNormalized = file.replace(/\\/g, "/");
@@ -70,29 +70,14 @@ export function resolveContainedPreviewPath(
   rootPath: string,
   relativeFile: string,
 ): string {
-  const pathApi =
-    path.win32.isAbsolute(rootPath) && !path.posix.isAbsolute(rootPath)
-      ? path.win32
-      : path.posix;
-  const root = pathApi.resolve(rootPath);
-  const absolute = pathApi.resolve(root, relativeFile);
-  const relative = pathApi.relative(root, absolute);
+  const absolute = resolveHostPath({ rootPath, path: relativeFile });
   if (
-    relative === ".." ||
-    relative.startsWith(`..${pathApi.sep}`) ||
-    pathApi.isAbsolute(relative)
+    absolute === null ||
+    !isHostPathWithin({ rootPath, candidatePath: absolute })
   ) {
     throw new Error(`"file" must not escape its source: ${relativeFile}`);
   }
   return absolute;
-}
-
-function httpStatus(error: unknown): number | null {
-  if (!isRecord(error)) {
-    return null;
-  }
-  const status = error.status;
-  return typeof status === "number" ? status : null;
 }
 
 const previewTargetSchema = z.discriminatedUnion("kind", [
@@ -208,7 +193,7 @@ export default async function plugin(bb: BbPluginApi) {
           hostId,
         });
       } catch (error) {
-        if (httpStatus(error) === 404) {
+        if (error instanceof experimental_BbHttpError && error.status === 404) {
           return { kind: "not-found" as const, file };
         }
         throw error;

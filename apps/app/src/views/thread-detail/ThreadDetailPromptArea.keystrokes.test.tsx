@@ -19,8 +19,8 @@ import {
   within,
 } from "@testing-library/react";
 import {
+  afterAll,
   afterEach,
-  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -35,6 +35,11 @@ import {
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { ThreadDetailPromptArea } from "./ThreadDetailPromptArea";
+
+const renderRecorder = await vi.hoisted(async () => {
+  const { installRenderRecorder } = await import("@/test/render-recorder");
+  return installRenderRecorder();
+});
 
 const shellProbeRenders = vi.fn();
 
@@ -81,6 +86,7 @@ function makePendingInteraction(threadId: string): PendingInteraction {
           prompt: "Continue?",
           multiSelect: false,
           allowFreeText: true,
+          required: true,
         },
       ],
     },
@@ -125,22 +131,19 @@ function buildPromptArea({
       <ShellProbe />
       <PublishedHostDraftProbe />
       <ThreadDetailPromptArea
-        showGitChanges={true}
         activeBackgroundCommands={[]}
         activePromptMode={null}
         activeWorkflows={[]}
-        canUseGitUi={false}
         childThreadsSection={null}
-        composerFocusRequestNonce={0}
-        contextBannerMergeBase={null}
+        composerFocusRequestKey={0}
+        composerId="thread-detail-follow-up-composer"
+        isPrimaryComposer
+        permissionPolicy="editable"
         canRestoreEnvironment={false}
         environmentGoneStatus={null}
-        goal={null}
         providerCommands={null}
         sessionOptions={null}
         modelFallback={null}
-        onChangedFileClick={vi.fn()}
-        parentThreadSection={null}
         pendingInteractions={pendingInteractions}
         queuedMessageCount={0}
         pendingTodos={null}
@@ -153,8 +156,6 @@ function buildPromptArea({
         }}
         steerActiveThreadOnEnter={false}
         thread={thread}
-        workspaceChangedFilesSection={null}
-        workspaceStatusPending={false}
       />
     </PluginComposerHostScopeProvider>
   );
@@ -173,7 +174,7 @@ function getBottomComposerInput(): HTMLInputElement {
 let threadCounter = 0;
 let threadId = "";
 
-beforeAll(() => LazyQueuedMessagesList.preload());
+await LazyQueuedMessagesList.preload();
 
 beforeEach(() => {
   threadCounter += 1;
@@ -185,8 +186,13 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  renderRecorder.reset();
   window.localStorage.clear();
   vi.clearAllMocks();
+});
+
+afterAll(() => {
+  renderRecorder.uninstall();
 });
 
 describe("ThreadDetailPromptArea published composer host", () => {
@@ -206,6 +212,24 @@ describe("ThreadDetailPromptArea published composer host", () => {
     expect(screen.getByTestId("published-host-draft").textContent).toBe(typed);
     expect(shellRenderCount()).toBe(rendersAfterMount);
     expect(observedShellHosts().at(-1)).toBe(hostAfterMount);
+  });
+
+  it("renders nothing outside the composer input once the draft has text", () => {
+    renderPromptArea({ thread: makeThread(threadId) });
+    const input = getBottomComposerInput();
+    fireEvent.change(input, { target: { value: "a" } });
+    renderRecorder.reset();
+
+    for (const text of ["ab", "abc", "abcd"]) {
+      fireEvent.change(input, { target: { value: text } });
+    }
+
+    expect(input.value).toBe("abcd");
+    expect(
+      renderRecorder
+        .renderedOutside("MockComposerInput")
+        .filter((name) => name !== "PublishedHostDraftProbe"),
+    ).toEqual([]);
   });
 
   it("submits the draft as typed, read imperatively at event time", async () => {
