@@ -16,7 +16,6 @@ import { groupHostDaemonEvents } from "@bb/host-daemon-contract";
 import { internalAuthHeaders } from "../../helpers/commands.js";
 import { queueChildThreadTurnNotificationBestEffort } from "../../../src/services/threads/child-thread-notifications.js";
 import { runQueuedMessageDispatch } from "../../../src/services/threads/queued-message-dispatch.js";
-import { applyLoggedThreadLifecycleEvent } from "../../../src/services/threads/lifecycle-outcome.js";
 import { moveThreadStatus } from "../../helpers/thread-status.js";
 import { beginProjectDeletion } from "../../../src/services/projects/project-deletion.js";
 import { createThreadRecord } from "../../../src/services/threads/thread-create-helpers.js";
@@ -1263,9 +1262,9 @@ it.each(["absent", "declined", "threw", "timed-out", "retry-rejected"])(
         providerThreadId: "child-provider",
       });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      applyLoggedThreadLifecycleEvent(lifecycleDeps(harness), {
+      moveThreadStatus(lifecycleDeps(harness), {
         threadId: child.id,
-        event: { type: "run.failed" },
+        move: "run.failed",
       });
       await queueChildThreadTurnNotificationBestEffort(harness.deps, {
         childThread: child,
@@ -1330,9 +1329,9 @@ it("keeps the original failure deadline when another child joins the batch", asy
       status: "idle",
     });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    applyLoggedThreadLifecycleEvent(lifecycleDeps(harness), {
+    moveThreadStatus(lifecycleDeps(harness), {
       threadId: child.id,
-      event: { type: "run.failed" },
+      move: "run.failed",
     });
     await queueChildThreadTurnNotificationBestEffort(harness.deps, {
       childThread: child,

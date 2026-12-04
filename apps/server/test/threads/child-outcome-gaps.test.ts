@@ -1,3 +1,4 @@
+import { moveThreadStatus } from "../helpers/thread-status.js";
 import {
   getQueuedThreadMessage,
   getThread,
@@ -7,7 +8,6 @@ import { threadScope, turnScope, turnRequestEventDataSchema } from "@bb/domain";
 import { groupHostDaemonEvents } from "@bb/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { retryFailedTurn } from "../../src/services/threads/turn-retry.js";
-import { applyLoggedThreadLifecycleEvent } from "../../src/services/threads/lifecycle-outcome.js";
 import {
   finalizeStoppedThread,
   requestThreadStopForCurrentState,
@@ -362,9 +362,9 @@ describe("child outcomes without provider completion", () => {
             environmentId: environment.id,
             providerThreadId: "child-provider",
           });
-          applyLoggedThreadLifecycleEvent(harness.deps, {
+          moveThreadStatus(harness.deps, {
             threadId: child.id,
-            event: { type: "run.failed" },
+            move: "run.failed",
           });
           await retryFailedTurn(harness.deps, {
             thread: getThread(harness.db, child.id)!,
