@@ -30,16 +30,20 @@ import {
 import { useBbNavigate, useEnvironmentProviders } from "./plugin-sdk-hooks";
 import { SidebarThreadShortcutKeysContext } from "@/components/sidebar/sidebarThreadShortcuts";
 import { PluginContext } from "@/components/plugin/plugin-context";
-import { SidebarThreadEntriesTestProvider } from "@/test/sidebarThreadEntriesTestProvider";
+import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
 
 const renderHook: typeof renderHookBase = (callback, options) => {
-  const Wrapper = options?.wrapper;
+  const Wrapper = options?.wrapper ?? Router;
+  const queryClient = new QueryClient();
+  if (state.data !== undefined) {
+    queryClient.setQueryData(sidebarNavigationQueryKey(), state.data);
+  }
   return renderHookBase(callback, {
     ...options,
     wrapper: ({ children }) => (
-      <SidebarThreadEntriesTestProvider>
-        {Wrapper ? <Wrapper>{children}</Wrapper> : <Router>{children}</Router>}
-      </SidebarThreadEntriesTestProvider>
+      <QueryClientProvider client={queryClient}>
+        <Wrapper>{children}</Wrapper>
+      </QueryClientProvider>
     ),
   });
 };
