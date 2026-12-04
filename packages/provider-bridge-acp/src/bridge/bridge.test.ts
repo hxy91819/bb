@@ -1397,6 +1397,104 @@ describe("acp bridge", () => {
     });
   });
 
+  it("probes per-model reasoning across large catalogs instead of falling back", async () => {
+    const modelListId = sendModelList({
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_THOUGHT_LEVEL_CONFIG: "1",
+        FAKE_ACP_MODEL_COUNT: "60",
+      },
+    });
+
+    const result = (await waitForResponse(modelListId)).result as {
+      models: {
+        id: string;
+        supportedReasoningEfforts: { reasoningEffort: string }[];
+      }[];
+    };
+    expect(result.models).toHaveLength(60);
+    const lastGenerated = result.models.find(
+      (model) => model.id === "fake/gen-59",
+    );
+    expect(lastGenerated?.supportedReasoningEfforts).toEqual([
+      { reasoningEffort: "low", description: "low" },
+      { reasoningEffort: "medium", description: "medium" },
+      { reasoningEffort: "high", description: "high" },
+    ]);
+  });
+
+  it("keeps ACP-native discovered models when per-model reasoning discovery errors", async () => {
+    const modelListId = sendModelList({
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_THOUGHT_LEVEL_CONFIG: "1",
+        FAKE_ACP_SET_CONFIG_MODEL_ERROR: "1",
+      },
+    });
+
+    expect((await waitForResponse(modelListId)).result).toMatchObject({
+      models: [
+        {
+          id: "fake/default",
+          model: "fake/default",
+          displayName: "Fake Default",
+          isDefault: true,
+          defaultReasoningEffort: "medium",
+          supportedReasoningEfforts: [],
+          reasoningDiscovery: "known",
+        },
+        {
+          id: "fake/strong",
+          model: "fake/strong",
+          displayName: "Fake Strong",
+          isDefault: false,
+          defaultReasoningEffort: "medium",
+          supportedReasoningEfforts: [],
+          reasoningDiscovery: "unknown",
+        },
+      ],
+      selectedOnlyModels: [],
+    });
+  });
+
+  it("leaves unprobed models unknown when a large native catalog exceeds the discovery budget", async () => {
+    const requestLog = join(workspaceDir, "large-catalog.jsonl");
+    const id = sendModelList({
+      reasoningProbePriorityModelIds: ["fake/gen-833"],
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_THOUGHT_LEVEL_CONFIG: "1",
+        FAKE_ACP_MODEL_COUNT: "836",
+        FAKE_ACP_INITIAL_MODEL: "fake/gen-835",
+        FAKE_ACP_MODEL_DELAY_MS: "150",
+        FAKE_ACP_REQUEST_LOG: requestLog,
+      },
+    });
+    const result = modelListResultSchema.parse(
+      (await waitForResponse(id)).result,
+    );
+    expect(result.models).toHaveLength(836);
+    expect(
+      result.models.find((model) => model.id === "fake/gen-834")
+        ?.supportedReasoningEfforts,
+    ).toEqual([]);
+    for (const id of ["fake/gen-833", "fake/gen-835"]) {
+      expect(
+        result.models
+          .find((model) => model.id === id)
+          ?.supportedReasoningEfforts.map((effort) => effort.reasoningEffort),
+      ).toEqual(["low", "medium", "high"]);
+    }
+    const probes = loggedAcpRequests(requestLog).filter(
+      (request) => request.method === "session/set_config_option",
+    );
+    expect(probes[0]?.params?.value).toBe("fake/gen-833");
+    expect(
+      probes.some((request) => request.params?.value === "fake/gen-835"),
+    ).toBe(false);
+    expect(probes.length).toBeLessThan(50);
+  }, 15_000);
+
   it("discovers only the selected late model without rescanning a large catalog or requiring metadata", async () => {
     const requestLog = join(workspaceDir, "selected-discovery.jsonl");
     const result = modelListResultSchema.parse(
