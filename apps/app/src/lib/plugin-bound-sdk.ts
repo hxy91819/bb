@@ -3,6 +3,7 @@ import {
   markThreadUnreadMutationOptions,
 } from "@/hooks/mutations/thread-state-mutations";
 import { createThreadMutationBatcher } from "@/hooks/mutations/thread-mutation-batcher";
+import { withThreadCreationContext } from "./thread-creation-context";
 import type {
   BbSdkAreas,
   ThreadForkArgs,
@@ -291,7 +292,7 @@ export function bindSdkToPlugin(
           await import("@/hooks/cache-owners/thread-runtime-cache-owner");
         await beginCreateThreadTransaction({ queryClient });
         const thread = await sdk.threads.fork(
-          withPluginThreadAttribution(args, pluginId),
+          withThreadCreationContext(withPluginThreadAttribution(args, pluginId)),
         );
         applyCreateThreadResult({
           queryClient,
@@ -304,8 +305,12 @@ export function bindSdkToPlugin(
         });
         return thread;
       },
-      spawn(args: ThreadSpawnArgs) {
-        return sdk.threads.spawn(withPluginThreadAttribution(args, pluginId));
+      async spawn(args: ThreadSpawnArgs) {
+        return sdk.threads.spawn(
+          withThreadCreationContext(
+            withPluginThreadAttribution(args, pluginId),
+          ),
+        );
       },
     },
   };

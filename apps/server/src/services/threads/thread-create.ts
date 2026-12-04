@@ -1,5 +1,6 @@
 import { requestThreadStorageDeletion } from "./thread-lifecycle.js";
 import { seedThreadSessionOptionSelections } from "./thread-session-options.js";
+import { prepareThreadCreationContext } from "../plugins/plugin-thread-creation-context.js";
 import {
   admitAfterPathClaimsSettle,
   assertEnvironmentPathAvailable,
@@ -486,8 +487,37 @@ async function createPendingThreadAndAttemptFirstDispatch(
     deps,
     args.environmentIntent,
   );
+  const prepared = await prepareThreadCreationContext({
+    db: deps.db,
+    context: args.request.experimental_pluginContext,
+    creation: {
+      projectId: args.request.projectId,
+      origin: args.request.origin,
+      originPluginId: args.request.originPluginId ?? null,
+      originKind: args.request.originKind ?? null,
+      parentThreadId: args.request.parentThreadId ?? null,
+      sourceThreadId: args.request.sourceThreadId ?? null,
+      startedOnBehalfOf: args.request.startedOnBehalfOf,
+    },
+    seed: args.request.pluginMetadata[0] ?? null,
+  });
+  args.request.pluginMetadata = prepared.metadata;
+  if (environment !== null)
+    assertEnvironmentPathAvailable(deps, { ...environment, threadId: null });
+  if (args.request.sourceThreadId) {
+    requireLiveSourceThread(deps, {
+      projectId: args.request.projectId,
+      sourceThreadId: args.request.sourceThreadId,
+    });
+  }
+  if (args.request.parentThreadId) {
+    assertValidParentThread(deps, {
+      parentThreadId: args.request.parentThreadId,
+    });
+  }
   if (placementHostId !== null)
     requireEnvironmentPlacementHost(deps, placementHostId);
+  prepared.assertValid();
   const historyEndSequence =
     args.fork !== null &&
     args.fork.historyEndSequence !== null &&
@@ -587,7 +617,7 @@ function resolveCreateThreadPluginMetadata(
   >,
 ): ThreadCreateServiceRequest["pluginMetadata"] {
   if (request.pluginMetadata === undefined) {
-    return null;
+    return [];
   }
   if (request.originPluginId === undefined) {
     throw new ApiError(
@@ -596,10 +626,12 @@ function resolveCreateThreadPluginMetadata(
       'pluginMetadata requires origin "plugin"',
     );
   }
-  return {
-    pluginId: request.originPluginId,
-    metadata: request.pluginMetadata,
-  };
+  return [
+    {
+      pluginId: request.originPluginId,
+      metadata: request.pluginMetadata,
+    },
+  ];
 }
 
 export async function createThreadFromRequest(
