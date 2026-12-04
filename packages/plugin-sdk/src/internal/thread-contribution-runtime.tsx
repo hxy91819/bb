@@ -428,7 +428,7 @@ export function useThreadListContributions(
     runtime.collected.getSnapshot,
   );
   const idsKey = JSON.stringify([...new Set(input.rootThreadIds)].sort());
-  const ids = useMemo(() => [...new Set(input.rootThreadIds)].sort(), [idsKey]);
+  const ids = useMemo((): string[] => JSON.parse(idsKey), [idsKey]);
   const visible = runtime.visible && input.visible !== false;
   useEffect(() => {
     if (!visible || !input.groupingKey) return;
