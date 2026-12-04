@@ -1,6 +1,15 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import WebSocket, { type ClientOptions, type RawData } from "ws";
 import {
   createTestAppHarness,
@@ -60,8 +69,6 @@ const WIRE_SOURCE = `
     bb.http.route("GET", "/boom", () => {
       throw new Error("route boom");
     });
-    // A structurally valid Response whose prototype is not this realm's
-    // Response, as a handler running in another realm would return (#1661).
     bb.http.route("GET", "/foreign", () => {
       const real = new Response(JSON.stringify({ foreign: true }), {
         status: 201,
@@ -77,8 +84,6 @@ const WIRE_SOURCE = `
         clone: () => real.clone(),
       };
     });
-    // Streams two chunks; the second is only produced after the test releases
-    // it, so buffering the whole body would hang the first read.
     bb.http.route("GET", "/foreign-stream", () => {
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
@@ -185,6 +190,37 @@ async function writePlugin(
   return rootDir;
 }
 
+let wireFixture: TestAppHarness;
+let wireRoot: string;
+
+beforeAll(async () => {
+  wireFixture = await createTestAppHarness({ devAppPort: 5173 });
+  wireRoot = await writePlugin(join(wireFixture.config.dataDir, "fixtures"), {
+    name: "bb-plugin-wire",
+    serverSource: WIRE_SOURCE,
+  });
+  const entry = await wireFixture.pluginService.installPath(wireRoot);
+  expect(entry.status).toBe("running");
+  await wireFixture.pluginService.stop();
+});
+
+afterAll(async () => {
+  await wireFixture.cleanup();
+});
+
+async function installWireFixture(harness: TestAppHarness): Promise<string> {
+  await writeFile(join(wireRoot, "server.ts"), WIRE_SOURCE);
+  await mkdir(join(harness.config.dataDir, "plugins", "runtime"), {
+    recursive: true,
+  });
+  await cp(
+    join(wireFixture.config.dataDir, "plugins", "runtime", "server"),
+    join(harness.config.dataDir, "plugins", "runtime", "server"),
+    { recursive: true },
+  );
+  return wireRoot;
+}
+
 async function rpc(
   harness: TestAppHarness,
   method: string,
@@ -212,10 +248,7 @@ describe("plugin wire surfaces (http/rpc dispatcher + realtime)", () => {
 
   beforeEach(async () => {
     harness = await createTestAppHarness({ devAppPort: 5173 });
-    rootDir = await writePlugin(join(harness.config.dataDir, "fixtures"), {
-      name: "bb-plugin-wire",
-      serverSource: WIRE_SOURCE,
-    });
+    rootDir = await installWireFixture(harness);
     const entry = await harness.pluginService.installPath(rootDir);
     expect(entry.status).toBe("running");
   });
@@ -617,7 +650,7 @@ describe("plugin wire surfaces (http/rpc dispatcher + realtime)", () => {
     });
   });
 
-  it("rpc: a method declaring tags returns only ok and result and still broadcasts its invalidation", async () => {
+  it("rpc: a built plugin still declaring the retired invalidates returns only ok and result and still broadcasts its tags", async () => {
     const changed = vi.spyOn(harness.hub, "notifyPluginChanged");
     const response = await rpc(harness, "tagged", { id: "x" });
     expect(response.status).toBe(200);
@@ -724,6 +757,65 @@ describe("plugin wire surfaces (http/rpc dispatcher + realtime)", () => {
       error: { code: "invalid_json" },
     });
   });
+
+  it.each([
+    {
+      name: "unknown plugin",
+      request: () => ({ pluginId: "ghost", headers: {} }),
+      status: 404,
+      code: "plugin_not_found",
+      message: 'unknown plugin "ghost"',
+    },
+    {
+      name: "plugin not running",
+      before: (harness: TestAppHarness) =>
+        harness.pluginService.setEnabled("wire", false),
+      request: () => ({ pluginId: "wire", headers: {} }),
+      status: 503,
+      code: "plugin_not_running",
+      message: 'plugin "wire" is not running (status: disabled)',
+    },
+    {
+      name: "bad caller token",
+      request: () => ({
+        pluginId: "wire",
+        headers: { "x-bb-plugin-caller": "not-a-caller-token" },
+      }),
+      status: 403,
+      code: "invalid_caller",
+      message:
+        "the x-bb-plugin-caller token isn't a running plugin's caller token",
+    },
+    {
+      name: "non-JSON body",
+      request: () => ({
+        pluginId: "wire",
+        headers: { "content-type": "text/plain" },
+      }),
+      status: 415,
+      code: "unsupported_media_type",
+      message: "content-type must be application/json",
+    },
+  ])(
+    "rpc: $name fails with a structured { code, message } error",
+    async ({ before, request, status, code, message }) => {
+      await before?.(harness);
+      const { pluginId, headers } = request();
+      const response = await harness.app.request(
+        `${BASE}/api/v1/plugins/${pluginId}/rpc/echo`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: "{}",
+        },
+      );
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: { code, message },
+      });
+    },
+  );
 
   it("bb.realtime.publish broadcasts a plugin-signal WS frame to connected clients", async () => {
     const systemSocket = createMockHubSocket();
@@ -897,10 +989,7 @@ describe("plugin WebSocket routes", () => {
 
   beforeEach(async () => {
     server = await startTestServer({ devAppPort: 5173 });
-    rootDir = await writePlugin(join(server.config.dataDir, "fixtures"), {
-      name: "bb-plugin-wire",
-      serverSource: WIRE_SOURCE,
-    });
+    rootDir = await installWireFixture(server);
     const entry = await server.pluginService.installPath(rootDir);
     expect(entry.status).toBe("running");
   });

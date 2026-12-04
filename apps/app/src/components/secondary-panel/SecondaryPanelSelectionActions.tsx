@@ -56,7 +56,7 @@ function markdownWithinNode(range: Range, node: HTMLElement): string {
   if (!node.contains(range.startContainer)) clipped.setStart(node, 0);
   if (!node.contains(range.endContainer))
     clipped.setEnd(node, node.childNodes.length);
-  return selectionClipboard(clipped, node).text;
+  return selectionClipboard(clipped, node, "markdown").text;
 }
 
 function readSelectionWithinPanel({
@@ -108,6 +108,10 @@ function readSelectionWithinPanel({
   return nextSelection;
 }
 
+interface ScheduledSelectionReport {
+  frame: number | null;
+}
+
 export function SecondaryPanelSelectionActions({
   children,
   markdown = false,
@@ -145,16 +149,16 @@ export function SecondaryPanelSelectionActions({
   useEffect(() => {
     if (!isEnabled || typeof window === "undefined") return;
 
-    let frame: number | null = null;
+    const scheduled: ScheduledSelectionReport = { frame: null };
     const cancelFrame = () => {
-      if (frame === null) return;
-      window.cancelAnimationFrame(frame);
-      frame = null;
+      if (scheduled.frame === null) return;
+      window.cancelAnimationFrame(scheduled.frame);
+      scheduled.frame = null;
     };
     const scheduleReport = (anchor: SelectionAnchor | null = null) => {
       cancelFrame();
-      frame = window.requestAnimationFrame(() => {
-        frame = null;
+      scheduled.frame = window.requestAnimationFrame(() => {
+        scheduled.frame = null;
         reportSelection(anchor);
       });
     };
@@ -233,7 +237,7 @@ export function SecondaryPanelSelectionActions({
         !node.contains(range.endContainer)
       )
         return;
-      const payload = selectionClipboard(range, node);
+      const payload = selectionClipboard(range, node, "text");
       if (!payload.text) return;
       event.clipboardData.setData("text/plain", payload.text);
       event.clipboardData.setData("text/html", payload.html);

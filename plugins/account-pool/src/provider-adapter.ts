@@ -70,20 +70,26 @@ export interface AdapterUsageContext {
   now: () => number;
 }
 
-export interface ImportedProviderAccount {
-  label: string;
-  email: string | null;
-  accountUuid?: string;
-  codexAccountId?: string;
-  subscriptionType: string | null;
-  rateLimitTier: string | null;
-  secret: Extract<AccountSecret, { kind: "oauth" }>;
+export type UsageRefreshResult =
+  { kind: "done" } | { kind: "failed"; retryAt: number | null };
+
+export async function failedUsageRefresh(
+  response: Response,
+  now: number,
+): Promise<UsageRefreshResult> {
+  await response.body?.cancel();
+  return {
+    kind: "failed",
+    retryAt:
+      response.status === 429
+        ? now + retryAfterMilliseconds(response.headers.get("retry-after"), now)
+        : null,
+  };
 }
 
 export interface ProviderAdapter {
   provider: PoolProvider;
   upstreamName: string;
-  importAccount(): Promise<ImportedProviderAccount>;
   parseRequest(
     body: Uint8Array,
     headers: Headers,
@@ -110,7 +116,7 @@ export interface ProviderAdapter {
   refreshSecret(
     context: AdapterSecretContext,
   ): Promise<{ secret: AccountSecret; refreshed: boolean }>;
-  refreshUsage(context: AdapterUsageContext): Promise<void>;
+  refreshUsage(context: AdapterUsageContext): Promise<UsageRefreshResult>;
   errorResponse(
     status: number,
     message: string,

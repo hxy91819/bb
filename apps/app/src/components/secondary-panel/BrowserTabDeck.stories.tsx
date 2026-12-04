@@ -131,9 +131,6 @@ function BrowserTabStage({ tab, threadId, width }: BrowserTabStageProps) {
     <PanelStage width={width}>
       <ThreadSecondaryPanel
         activeTab={tab}
-        canUseGitUi={false}
-        requestedMergeBaseBranch="main"
-        environmentId={undefined}
         tabs={panelTabs}
         fixedTabs={[]}
         renderBrowserDeck={(activeBrowserTabId) => (
@@ -149,7 +146,6 @@ function BrowserTabStage({ tab, threadId, width }: BrowserTabStageProps) {
         )}
         isConversationCollapsed={false}
         isOpen
-        metadataContent={null}
         onClose={noop}
         onCollapse={noop}
         onTabReorder={noop}

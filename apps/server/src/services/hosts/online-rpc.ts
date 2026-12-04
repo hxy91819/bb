@@ -17,10 +17,11 @@ import {
   type HostDaemonRpcCommand,
   type HostDaemonRpcResultForCommand,
 } from "@bb/host-daemon-contract";
-import { ApiError } from "../../errors.js";
+import { ApiError, HostConnectionLostApiError } from "../../errors.js";
 import type { WorkSessionDeps } from "../../types.js";
 import {
   HostOnlineRpcCancelledError,
+  HostOnlineRpcConnectionLostError,
   HostOnlineRpcTimeoutError,
   HostOnlineRpcUnavailableError,
 } from "../../ws/hub.js";
@@ -39,6 +40,11 @@ interface CallHostOnlineRpcArgs<TCommand extends HostDaemonRpcCommand> {
   signal?: AbortSignal;
   timeoutMs: number;
 }
+
+type PluginHostCallCommand = Extract<
+  HostDaemonRpcCommand,
+  { type: "plugin.host.call" }
+>;
 
 interface CallHostRetryableOnlineRpcArgs<
   TCommand extends HostDaemonRetryableOnlineRpcCommand,
@@ -96,6 +102,22 @@ export async function callHostRetryableOnlineRpc(
   return callHostOnlineRpcWithRetry(deps, args, {
     retryOnTransportFailure: true,
     waitForTransportFailure: false,
+  });
+}
+
+export async function callHostRetryablePluginHostCall(
+  deps: WorkSessionDeps,
+  args: CallHostOnlineRpcArgs<PluginHostCallCommand> & {
+    retryCommand: (command: PluginHostCallCommand) => PluginHostCallCommand;
+  },
+): Promise<HostDaemonRpcResultForCommand<PluginHostCallCommand>> {
+  await waitForReconnectingDaemon(deps, args.hostId);
+  assertHostActiveForRead(deps, args);
+  const { retryCommand, ...callArgs } = args;
+  return callHostOnlineRpcWithRetry(deps, callArgs, {
+    retryOnTransportFailure: true,
+    waitForTransportFailure: false,
+    retryCommand,
   });
 }
 
@@ -225,12 +247,27 @@ async function callHostOnlineRpcWithRetry(
 ): Promise<HostDaemonOnlineRpcResultForCommand>;
 async function callHostOnlineRpcWithRetry(
   deps: WorkSessionDeps,
+  args: CallHostOnlineRpcArgs<PluginHostCallCommand>,
+  options: {
+    retryOnTransportFailure: true;
+    waitForTransportFailure: false;
+    retryCommand: (command: PluginHostCallCommand) => PluginHostCallCommand;
+  },
+): Promise<HostDaemonRpcResultForCommand<PluginHostCallCommand>>;
+async function callHostOnlineRpcWithRetry(
+  deps: WorkSessionDeps,
   args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
   options: {
     retryOnTransportFailure: boolean;
     waitForTransportFailure: boolean;
+    retryCommand?: (command: PluginHostCallCommand) => PluginHostCallCommand;
   },
 ): Promise<HostDaemonRpcResultForCommand> {
+  const retryArgs = (): CallHostOnlineRpcArgs<HostDaemonRpcCommand> =>
+    options.retryCommand !== undefined &&
+    args.command.type === "plugin.host.call"
+      ? { ...args, command: options.retryCommand(args.command) }
+      : args;
   const timeoutRetryDeadline =
     options.retryOnTransportFailure && args.timeoutMs > 1
       ? Date.now() + args.timeoutMs
@@ -252,9 +289,11 @@ async function callHostOnlineRpcWithRetry(
     if (error instanceof HostOnlineRpcUnavailableError) {
       if (!options.waitForTransportFailure) throwOnlineRpcError(error);
       await waitForRetryableHostRpcTransport(deps, args);
-      return requestHostOnlineRpcResponse(deps, args).catch((retryError) => {
-        throwOnlineRpcError(retryError);
-      });
+      return requestHostOnlineRpcResponse(deps, retryArgs()).catch(
+        (retryError) => {
+          throwOnlineRpcError(retryError);
+        },
+      );
     }
     if (!(error instanceof HostOnlineRpcTimeoutError)) {
       throwOnlineRpcError(error);
@@ -265,7 +304,7 @@ async function callHostOnlineRpcWithRetry(
       throwOnlineRpcError(error);
     }
     return requestHostOnlineRpcResponse(deps, {
-      ...args,
+      ...retryArgs(),
       timeoutMs: retryTimeoutMs,
     }).catch((retryError) => {
       throwOnlineRpcError(retryError);
@@ -273,6 +312,9 @@ async function callHostOnlineRpcWithRetry(
   });
 
   if (!response.ok) {
+    if (response.errorCode === "provider_process_exited") {
+      reportProviderBridgeExit(deps, args, response.errorMessage);
+    }
     throw new ApiError(502, response.errorCode, response.errorMessage, false);
   }
 
@@ -285,6 +327,29 @@ async function callHostOnlineRpcWithRetry(
   }
 
   return parseHostDaemonRpcResultForCommand(args.command, response.result);
+}
+
+function reportProviderBridgeExit(
+  deps: WorkSessionDeps,
+  args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
+  message: string,
+): void {
+  const { command } = args;
+  if (!("bridgeLaunch" in command)) return;
+  const registration =
+    "providerId" in command
+      ? deps.providerRegistry.get(command.providerId)
+      : deps.providerRegistry
+          .list()
+          .find(
+            (candidate) => candidate.pluginId === command.bridgeLaunch.pluginId,
+          );
+  if (registration?.pluginId !== command.bridgeLaunch.pluginId) return;
+  registration.reportBridgeFailure({
+    hostId: args.hostId,
+    operation: command.type,
+    message,
+  });
 }
 
 async function waitForReconnectingDaemon(
@@ -383,6 +448,10 @@ function throwOnlineRpcError(error: unknown): never {
       "Request was cancelled by the client",
       false,
     );
+  }
+
+  if (error instanceof HostOnlineRpcConnectionLostError) {
+    throw new HostConnectionLostApiError();
   }
 
   if (error instanceof HostOnlineRpcUnavailableError) {

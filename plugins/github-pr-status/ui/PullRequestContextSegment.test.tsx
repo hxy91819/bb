@@ -18,22 +18,26 @@ import {
 
 const sdk = vi.hoisted(() => ({
   rows: {} as Record<string, EnvironmentPullRequest>,
+  settings: { showPullRequest: true } as Record<string, boolean> | undefined,
   mutate: vi.fn(async () => ({ message: "Merged" })),
   isPending: false,
 }));
 
-vi.mock("@get-bb/plugin-sdk/app", () => ({
-  experimental_useRpcKeyedQuery: () => ({
-    data: sdk.rows,
-    error: null,
-    refetch: async () => {},
-  }),
-  experimental_useRpcMutation: () => ({
-    mutate: sdk.mutate,
-    isPending: sdk.isPending,
-  }),
-  useBbNavigate: () => ({ openUrl: () => false }),
-}));
+vi.mock("@get-bb/plugin-sdk/app", () => {
+  return {
+    experimental_useRpcKeyedQuery: () => ({
+      data: sdk.rows,
+      error: null,
+      refetch: async () => {},
+    }),
+    experimental_useRpcMutation: () => ({
+      mutate: sdk.mutate,
+      isPending: sdk.isPending,
+    }),
+    useBbNavigate: () => ({ openUrl: () => false }),
+    useSettings: () => ({ values: sdk.settings, isLoading: false }),
+  };
+});
 
 vi.mock("sonner", () => ({
   toast: { loading: vi.fn(), success: vi.fn(), error: vi.fn() },
@@ -69,7 +73,7 @@ const SELF = {
   key: "bb--github-pr-status/pull-request",
   pluginId: "bb--github-pr-status",
 };
-const CHANGED_FILES = { key: "bb--core/changed-files", pluginId: "bb--core" };
+const CHANGED_FILES = { key: "bb--git/changed-files", pluginId: "bb--git" };
 const PARENT = { key: "bb--core/parent-thread", pluginId: "bb--core" };
 
 function show(pullRequest: PullRequest) {
@@ -94,19 +98,50 @@ function renderPart(
       segments={segments}
       isExpanded={false}
       onToggle={() => {}}
+      toggleRef={() => {}}
+      collapseRef={() => {}}
     />,
   );
 }
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   sdk.rows = {};
+  sdk.settings = { showPullRequest: true };
   sdk.isPending = false;
   sdk.mutate.mockClear();
   window.localStorage.clear();
 });
 
 describe("pull request context segment", () => {
+  it("keeps hook order stable as settings load and toggle", () => {
+    show(PULL_REQUEST);
+    sdk.settings = undefined;
+    const errors = vi.spyOn(console, "error");
+    const { result, rerender } = renderHook(() =>
+      usePullRequestSegmentVisible({
+        threadId: "thr_1",
+        projectId: "proj_1",
+        environment: { id: "env_1" },
+      }),
+    );
+    expect(result.current).toBe(false);
+
+    sdk.settings = { showPullRequest: true };
+    rerender();
+    expect(result.current).toBe(true);
+
+    sdk.settings = { showPullRequest: false };
+    rerender();
+    expect(result.current).toBe(false);
+
+    sdk.settings = { showPullRequest: true };
+    rerender();
+    expect(result.current).toBe(true);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it("shows only when the thread's environment has a pull request", () => {
     show(PULL_REQUEST);
     const input = { threadId: "thr_1", projectId: "proj_1" };
@@ -128,6 +163,23 @@ describe("pull request context segment", () => {
       renderHook(() =>
         usePullRequestSegmentVisible({
           ...input,
+          environment: { id: "env_1" },
+        }),
+      ).result.current,
+    ).toBe(false);
+  });
+
+  it.each([
+    ["off", { showPullRequest: false }],
+    ["loading", undefined],
+  ])("hides while the Show pull request setting is %s", (_state, settings) => {
+    show(PULL_REQUEST);
+    sdk.settings = settings;
+    expect(
+      renderHook(() =>
+        usePullRequestSegmentVisible({
+          threadId: "thr_1",
+          projectId: "proj_1",
           environment: { id: "env_1" },
         }),
       ).result.current,
@@ -173,9 +225,9 @@ describe("pull request context segment", () => {
   it.each([
     ["checks_pending", false, null],
     ["checks_failed", false, null],
-    ["checks_failed", true, null],
-    ["checks_pending", true, null],
-    ["ready_to_merge", true, null],
+    ["checks_failed", true, "Auto-merge"],
+    ["checks_pending", true, "Auto-merge"],
+    ["ready_to_merge", true, "Auto-merge"],
     ["queued", true, "Queued to merge"],
   ] as const)(
     "shows the next step and auto-merge for %s with auto-merge %s",
@@ -201,7 +253,9 @@ describe("pull request context segment", () => {
       } else {
         expect(markup).not.toContain('aria-hidden="true">·</span>');
       }
-      expect(markup.includes('aria-label="Auto-merge on"')).toBe(autoMerge);
+      expect(markup.includes(">Auto-merge</span>")).toBe(
+        label === "Auto-merge",
+      );
       expect(markup).toContain(
         attention === "checks_failed"
           ? 'class="fill-destructive"'

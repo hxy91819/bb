@@ -13,6 +13,7 @@ import type {
   ProjectPathDialogSubmitHandler,
   ProjectPathDialogTarget,
 } from "@/components/dialogs/ProjectPathDialog";
+import { projectPathDialogTargetHostId } from "@/components/dialogs/project-path-dialog-target";
 
 export interface LocalPathSubmitParams {
   path: string;
@@ -47,12 +48,15 @@ interface PathPickerHost {
 export function usePathPickerHost(): PathPickerHost {
   const { localDaemonHostId, supportsNativeFolderPicker } = useHostDaemon();
   const primaryHost = usePrimaryHost();
+  const { data: hosts } = useHosts();
+  const localHost = hosts?.find(
+    (host) => host.id === localDaemonHostId && host.status === "connected",
+  );
 
   const connectedPrimaryHostId =
     primaryHost?.status === "connected" ? primaryHost.id : null;
-  const hostId = connectedPrimaryHostId ?? localDaemonHostId;
-  const hostName =
-    primaryHost && primaryHost.id === hostId ? primaryHost.name : null;
+  const hostId = localHost?.id ?? connectedPrimaryHostId ?? localDaemonHostId;
+  const hostName = hosts?.find((host) => host.id === hostId)?.name ?? null;
   const canUseNativeFolderPicker =
     supportsNativeFolderPicker &&
     localDaemonHostId !== null &&
@@ -106,21 +110,33 @@ export function useLocalPathPicker({
 
   const openPicker = useCallback(
     (target: ProjectPathDialogTarget) => {
-      if (isPending || !hostId) return;
+      const targetHostId = projectPathDialogTargetHostId(target) ?? hostId;
+      if (isPending || !targetHostId) return;
 
-      if (canUseNativeFolderPicker && clientHostId !== null) {
+      if (
+        canUseNativeFolderPicker &&
+        clientHostId !== null &&
+        targetHostId === hostId
+      ) {
         void (async () => {
           let selectedPath: string | null;
           try {
             selectedPath = (
-              await sdk.hosts.pickFolder({ hostId, clientHostId })
+              await sdk.hosts.pickFolder({
+                hostId: targetHostId,
+                clientHostId,
+              })
             ).path;
           } catch {
             projectPathDialog.onOpen(target);
             return;
           }
           if (!selectedPath) return;
-          submitPath(normalizeProjectPathInput(selectedPath), target, hostId);
+          submitPath(
+            normalizeProjectPathInput(selectedPath),
+            target,
+            targetHostId,
+          );
         })();
         return;
       }

@@ -117,11 +117,9 @@ function createSecondaryPanel(
 ): RootComposeSecondaryContentProps["secondaryPanel"] {
   return {
     activeTab: null,
-    canUseGitUi: false,
     tabs: [],
     fixedTabs: [],
     isOpen,
-    metadataContent: null,
     onCollapse: noop,
     onClose: noop,
     onTabReorder: noop,
@@ -167,6 +165,7 @@ function renderRootCompose(args: RenderRootComposeArgs) {
             isCompactHomeLayout={false}
             isSecondaryPanelOpen={renderArgs.isSecondaryPanelOpen}
             onToggleSecondaryPanel={() => undefined}
+            projectId={null}
             secondaryPanel={createSecondaryPanel(
               renderArgs.isSecondaryPanelOpen,
             )}
@@ -195,7 +194,7 @@ afterEach(() => {
 });
 
 describe("RootComposeSecondaryContent desktop layout", () => {
-  it("mounts compact scroll content only while the compact home layout is active", () => {
+  it("mounts compact scroll content only while the compact home layout is active and keeps the composer mounted", () => {
     const compactContent = (
       <ul data-testid="compact-recents">
         {Array.from({ length: 1000 }, (_, index) => (
@@ -210,6 +209,7 @@ describe("RootComposeSecondaryContent desktop layout", () => {
           isCompactHomeLayout={isCompactViewport}
           isSecondaryPanelOpen={false}
           onToggleSecondaryPanel={noop}
+          projectId={null}
           secondaryPanel={createSecondaryPanel(false)}
         >
           <div data-testid="root-compose-content" />
@@ -217,21 +217,21 @@ describe("RootComposeSecondaryContent desktop layout", () => {
       </CompactViewportOverrideProvider>
     );
     const view = render(content(false));
+    const composer = screen.getByTestId("root-compose-content");
 
     expect(screen.queryByTestId("compact-recents")).toBeNull();
-    expect(screen.getByTestId("root-compose-content")).not.toBeNull();
     expect(screen.getByTestId("plugin-homepage-sections")).not.toBeNull();
 
     view.rerender(content(true));
 
     expect(screen.getByTestId("compact-recents").children).toHaveLength(1000);
-    expect(screen.getByTestId("root-compose-content")).not.toBeNull();
+    expect(screen.getByTestId("root-compose-content")).toBe(composer);
     expect(screen.getByTestId("plugin-homepage-sections")).not.toBeNull();
 
     view.rerender(content(false));
 
     expect(screen.queryByTestId("compact-recents")).toBeNull();
-    expect(screen.getByTestId("root-compose-content")).not.toBeNull();
+    expect(screen.getByTestId("root-compose-content")).toBe(composer);
     expect(screen.getByTestId("plugin-homepage-sections")).not.toBeNull();
   });
 
@@ -346,7 +346,7 @@ describe("RootComposeSecondaryContent desktop layout", () => {
       expect(panelGroupState.setLayout).not.toHaveBeenCalled();
       expect(screen.queryByTestId("drawer-secondary-panel")).toBeNull();
       expect(
-        screen.getByTestId("drawer-panel-loading-skeleton"),
+        screen.getByTestId("thread-secondary-panel-drawer-placeholder"),
       ).not.toBeNull();
 
       await act(async () => {

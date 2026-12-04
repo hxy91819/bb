@@ -13,7 +13,7 @@ import {
 import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@get-bb/plugin-sdk/provider-bridge/testing";
 import computerUseElicitation from "../fixtures/computer-use-elicitation.json";
 import mcpToolApprovalElicitation from "../fixtures/mcp-tool-approval-elicitation.json";
-import { CODEX_MCP_ELICITATION_KIND } from "../mcp-elicitation.js";
+import { CODEX_MCP_ELICITATION_KIND } from "../mcp-elicitation-permission.js";
 import { handleLine } from "./bridge.js";
 
 vi.mock("../native-application-icon.js", () => ({
@@ -27,7 +27,6 @@ const interactionRequestParamsSchema = z.object({
   threadId: z.string().min(1).optional(),
   turnId: z.union([z.string().min(1), z.null()]),
   payload: z.union(interactionRequestPayloadSchema.options),
-  providerNativeIds: z.boolean().optional(),
 });
 
 const fakeAppServerPath = fileURLToPath(
@@ -291,7 +290,6 @@ it.sequential.each(validCases)(
     });
     expect(interaction).toMatchObject({
       turnId: null,
-      providerNativeIds: true,
     });
     expect(interaction.payload).toEqual({
       kind: CODEX_MCP_ELICITATION_KIND,

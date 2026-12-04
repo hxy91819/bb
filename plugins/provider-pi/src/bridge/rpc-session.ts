@@ -1,19 +1,22 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { resolvePiModelSelection, type PiModelRef } from "./model-selection.js";
 import { runSettlementError } from "./run-settlement.js";
-import { experimental_buildBridgeToolCallContent as buildBridgeToolCallContent } from "@get-bb/plugin-sdk/provider-bridge";
+import {
+  experimental_buildBridgeToolCallContent as buildBridgeToolCallContent,
+  experimental_buildProviderCliEnv as buildProviderCliEnv,
+} from "@get-bb/plugin-sdk/provider-bridge";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import {
   NO_REQUEST_TIMEOUT,
   PiRpcChild,
   PiRpcChildExitedError,
-  buildPiChildEnv,
   type PiRpcChildExitInfo,
 } from "./rpc-child.js";
 
 export interface PiRpcSessionOptions {
   cwd: string;
-  model?: { provider: string; id: string };
+  model?: string;
   thinkingLevel?: string;
   additionalSkillPaths?: readonly string[];
   shellEnvOverrides?: Record<string, string>;
@@ -116,6 +119,24 @@ interface ChannelReply {
 
 const PI_TRANSIENT_AUTH_RETRY_DELAY_MS = 250;
 const PI_TRANSIENT_AUTH_MAX_RETRIES = 8;
+const PI_COMPACTION_PROMPT_REJECTION =
+  "Cannot submit a prompt while compaction is in progress.";
+const PI_COMPACTION_PROMPT_MAX_RETRIES = 8;
+
+function isPiCompactionPromptRejection(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    !(error instanceof PiRpcChildExitedError) &&
+    error.message.startsWith(PI_COMPACTION_PROMPT_REJECTION)
+  );
+}
+
+function promptReplyMayBeHandled(reply: unknown): boolean {
+  if (typeof reply !== "object" || reply === null || !("disposition" in reply))
+    return true;
+  return reply.disposition === "handled";
+}
+
 function readinessTimeoutMs(): number {
   const configured = Number(process.env.BB_PI_BRIDGE_READINESS_TIMEOUT_MS);
   return Number.isFinite(configured) && configured > 0 ? configured : 60_000;
@@ -175,6 +196,8 @@ export class PiRpcSession {
   >();
   private deliveredRunActive = false;
   private isCompacting = false;
+  private piManualCompactionActive = false;
+  private piManualCompactionWaiters: (() => void)[] = [];
   private manualCompactionCompletionCount = 0;
   private lastCompactionEndDelivery: Promise<void> = Promise.resolve();
   private deliveryChain: Promise<void> = Promise.resolve();
@@ -208,6 +231,7 @@ export class PiRpcSession {
     contextWindow: number;
   } | null = null;
   private liveModel: PiRpcSessionState["model"] | undefined;
+  private selectedModel: PiModelRef | undefined;
   private closed = false;
 
   constructor(
@@ -228,8 +252,38 @@ export class PiRpcSession {
     this.child?.respondToExtensionUi(id, fields);
   }
 
+  hasExited(): boolean {
+    return this.child?.exited ?? false;
+  }
+
   getLiveModel(): PiRpcSessionState["model"] | undefined {
     return this.liveModel;
+  }
+
+  getSelectedModel(): PiModelRef | undefined {
+    return this.selectedModel;
+  }
+
+  async resolveModel(selection: string): Promise<PiModelRef> {
+    const resolution = resolvePiModelSelection(
+      selection,
+      await this.availableModels(this.requireChild()),
+    );
+    if (resolution.kind !== "resolved") throw resolution.error;
+    return resolution.model;
+  }
+
+  private async availableModels(child: PiRpcChild): Promise<unknown[]> {
+    const data = await child.requestOk(
+      { type: "get_available_models" },
+      CHANNEL_REQUEST_TIMEOUT_MS,
+    );
+    return typeof data === "object" &&
+      data !== null &&
+      "models" in data &&
+      Array.isArray(data.models)
+      ? data.models
+      : [];
   }
 
   getContextUsage(): { tokens: number | null; contextWindow: number } | null {
@@ -280,14 +334,6 @@ export class PiRpcSession {
     for (const skillPath of this.options.additionalSkillPaths ?? []) {
       args.push("--skill", skillPath);
     }
-    if (this.options.model) {
-      args.push(
-        "--provider",
-        this.options.model.provider,
-        "--model",
-        this.options.model.id,
-      );
-    }
     if (this.options.thinkingLevel) {
       args.push("--thinking", this.options.thinkingLevel);
     }
@@ -296,7 +342,7 @@ export class PiRpcSession {
     const onExtensionUiRequest = this.options.onExtensionUiRequest;
     const child = new PiRpcChild({
       cwd: this.options.cwd,
-      env: buildPiChildEnv({
+      env: buildProviderCliEnv({
         ...(this.options.shellEnvOverrides ?? {}),
         PI_BB_TOOLS_FILE: toolsFilePath,
       }),
@@ -328,23 +374,44 @@ export class PiRpcSession {
         error: new Error("Pi has no authenticated model provider available."),
       };
     }
-    const wanted = this.options.model;
+    const selection = this.options.model;
+    if (selection === undefined) return { ok: true };
+    const resolution = resolvePiModelSelection(
+      selection,
+      await this.availableModels(child),
+    );
+    if (resolution.kind === "ambiguous") throw resolution.error;
+    if (resolution.kind === "missing") {
+      return { ok: false, error: resolution.error };
+    }
+    const wanted = resolution.model;
+    await child.requestOk(
+      { type: "set_model", provider: wanted.provider, modelId: wanted.id },
+      CHANNEL_REQUEST_TIMEOUT_MS,
+    );
+    if (this.options.thinkingLevel) {
+      await child.requestOk(
+        { type: "set_thinking_level", level: this.options.thinkingLevel },
+        CHANNEL_REQUEST_TIMEOUT_MS,
+      );
+    }
+    const selected = await this.getState(CHANNEL_REQUEST_TIMEOUT_MS);
     if (
-      wanted &&
-      (state.model?.provider !== wanted.provider ||
-        state.model?.id !== wanted.id)
+      selected.model?.provider !== wanted.provider ||
+      selected.model?.id !== wanted.id
     ) {
       return {
         ok: false,
         error: new Error(
-          `Pi did not start with model "${wanted.provider}/${wanted.id}"` +
-            (state.model?.id
-              ? ` (it chose "${String(state.model.provider)}/${String(state.model.id)}")`
+          `Pi did not switch to model "${wanted.provider}/${wanted.id}"` +
+            (selected.model?.id
+              ? ` (it kept "${String(selected.model.provider)}/${String(selected.model.id)}")`
               : "") +
             ". Check that the provider is authenticated.",
         ),
       };
     }
+    this.selectedModel = wanted;
     return { ok: true };
   }
 
@@ -392,10 +459,13 @@ export class PiRpcSession {
     }
     this.isProcessing = true;
     const tracked = this.trackPendingInputConsumption("followUp");
+    const runsStartedBeforeDispatch = this.agentRunsStarted;
+    let pendingSettlement!: PendingRunSettlement;
     const settlement = new Promise<PiPromptRunOutcome>((resolve) => {
-      this.pendingRunSettlements.push({ resolve });
+      pendingSettlement = { resolve };
+      this.pendingRunSettlements.push(pendingSettlement);
     });
-    const settled = this.dispatchWithTransientAuthRetry(
+    const settled = this.dispatchPromptAfterManualCompaction(
       child,
       {
         type: "prompt",
@@ -403,14 +473,20 @@ export class PiRpcSession {
         ...(images && images.length > 0 ? { images } : {}),
         streamingBehavior: "followUp",
       },
-      NO_REQUEST_TIMEOUT,
+      tracked.pending,
     ).then(
-      async (): Promise<PiPromptRunOutcome | null> => {
+      async (reply: unknown): Promise<PiPromptRunOutcome | null> => {
         if (tracked.pending.queuedText !== null) {
           this.dropRunSettlement();
           return null;
         }
         this.resolvePendingInputConsumption(tracked.pending);
+        if (
+          promptReplyMayBeHandled(reply) &&
+          (await this.handledWithoutRun(runsStartedBeforeDispatch))
+        ) {
+          return this.settleHandledPrompt(pendingSettlement);
+        }
         const outcome = await settlement;
         return outcome;
       },
@@ -483,6 +559,7 @@ export class PiRpcSession {
       "Pi session closed before input was consumed",
     );
     this.closed = true;
+    this.releasePiManualCompactionWaiters();
     if (!child || child.exited) {
       return this.lastKnownLeafId ?? undefined;
     }
@@ -542,7 +619,9 @@ export class PiRpcSession {
           : { checkpointId: args.checkpointId }),
       });
     } finally {
-      session.kill();
+      session.closed = true;
+      session.child?.closeGracefully();
+      await session.child?.waitForExit();
     }
   }
 
@@ -572,15 +651,65 @@ export class PiRpcSession {
     return { args, paths };
   }
 
+  private async dispatchPromptAfterManualCompaction(
+    child: PiRpcChild,
+    command: Record<string, unknown>,
+    pending: PendingInputConsumption,
+  ): Promise<unknown> {
+    for (let attempt = 0; ; attempt += 1) {
+      if (this.piManualCompactionActive) {
+        this.resolvePendingInputConsumption(pending);
+        await this.waitForPiManualCompactionEnd();
+      }
+      if (this.closed) {
+        throw new Error("Pi session closed before queued input was sent");
+      }
+      this.isProcessing = true;
+      try {
+        return await this.dispatchWithTransientAuthRetry(
+          child,
+          command,
+          NO_REQUEST_TIMEOUT,
+        );
+      } catch (error) {
+        if (
+          !isPiCompactionPromptRejection(error) ||
+          attempt >= PI_COMPACTION_PROMPT_MAX_RETRIES
+        ) {
+          throw error;
+        }
+        this.resolvePendingInputConsumption(pending);
+        if (!this.piManualCompactionActive) {
+          await waitForPiTransientAuthRetry();
+        }
+      }
+    }
+  }
+
+  private waitForPiManualCompactionEnd(): Promise<void> {
+    if (!this.piManualCompactionActive || this.closed) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.piManualCompactionWaiters.push(resolve);
+    });
+  }
+
+  private releasePiManualCompactionWaiters(): void {
+    this.piManualCompactionActive = false;
+    for (const resolve of this.piManualCompactionWaiters.splice(0)) {
+      resolve();
+    }
+  }
+
   private async dispatchWithTransientAuthRetry(
     child: PiRpcChild,
     command: Record<string, unknown>,
     timeoutMs?: number,
-  ): Promise<void> {
+  ): Promise<unknown> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await child.requestOk(command, timeoutMs);
-        return;
+        return await child.requestOk(command, timeoutMs);
       } catch (error) {
         if (
           !(error instanceof Error) ||
@@ -601,7 +730,7 @@ export class PiRpcSession {
     }
     const event = raw as PiRpcEvent;
     if (event.type === "agent_settled" && this.supportsSettlement) {
-      this.deliverInOrder(async () => {
+      void this.deliverInOrder(async () => {
         this.deliverSettlement(await this.takeAgentSettledLeaf());
       });
       return;
@@ -611,7 +740,7 @@ export class PiRpcSession {
     this.observeTerminalSteerSettlement(event);
     if (event.type === "agent_start" && this.supportsSettlement) {
       const runId = this.agentRunsStarted;
-      this.deliverInOrder(async () => {
+      void this.deliverInOrder(async () => {
         const report = await this.takeAgentStart();
         if (!report || report.runId !== runId) {
           this.failSettlementProtocol();
@@ -630,7 +759,7 @@ export class PiRpcSession {
       const runId = this.agentRunsStarted;
       const observedRun = this.runs.get(runId);
       if (observedRun) observedRun.end = event;
-      this.deliverInOrder(async () => {
+      void this.deliverInOrder(async () => {
         const leafId = await this.takeAgentEndLeaf();
         if (leafId !== null) this.lastKnownLeafId = leafId;
         const run = this.runs.get(runId) ?? {};
@@ -697,7 +826,7 @@ export class PiRpcSession {
       }
       return;
     }
-    this.deliverInOrder(() => {
+    void this.deliverInOrder(() => {
       this.onEvent(event);
     });
   }
@@ -806,6 +935,27 @@ export class PiRpcSession {
 
   private dropRunSettlement(): void {
     this.pendingRunSettlements.pop();
+  }
+
+  private async handledWithoutRun(
+    runsStartedBeforeDispatch: number,
+  ): Promise<boolean> {
+    if (this.agentRunsStarted !== runsStartedBeforeDispatch) return false;
+    const streaming = await this.getState(CHANNEL_REQUEST_TIMEOUT_MS).then(
+      (state) => state.isStreaming === true,
+      () => true,
+    );
+    return !streaming && this.agentRunsStarted === runsStartedBeforeDispatch;
+  }
+
+  private async settleHandledPrompt(
+    pending: PendingRunSettlement,
+  ): Promise<PiPromptRunOutcome> {
+    const index = this.pendingRunSettlements.indexOf(pending);
+    if (index !== -1) this.pendingRunSettlements.splice(index, 1);
+    this.isProcessing = false;
+    await this.deliveryChain;
+    return {};
   }
 
   private async refreshLeafId(
@@ -1053,6 +1203,7 @@ export class PiRpcSession {
     }
     this.isProcessing = false;
     this.isCompacting = false;
+    this.releasePiManualCompactionWaiters();
     if (!wasClosed) {
       this.onDone(new PiRpcChildExitedError(info));
     }
@@ -1064,6 +1215,9 @@ export class PiRpcSession {
       (event.type === "compaction_start" && event.reason === "manual")
     ) {
       this.isProcessing = true;
+    }
+    if (event.type === "compaction_start" && event.reason === "manual") {
+      this.piManualCompactionActive = true;
     }
     if (event.type === "agent_start") {
       this.agentRunsStarted += 1;
@@ -1077,7 +1231,8 @@ export class PiRpcSession {
       this.isProcessing = false;
     }
     if (event.type === "compaction_end" && event.reason === "manual") {
-      this.isProcessing = false;
+      this.isProcessing = this.piManualCompactionWaiters.length > 0;
+      this.releasePiManualCompactionWaiters();
     }
   }
 

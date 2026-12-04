@@ -7,7 +7,7 @@ Hooks:
   `projects`, `environments`, `hosts`, `files`, …), running with the
   signed-in user's session on the app origin. The first choice for reading
   and mutating bb state from a frontend: `sdk.threadSections.create({ name })`,
-  `sdk.threads.update({ id, sectionId })`, `sdk.threads.pin({ id })`,
+  `sdk.threads.update({ threadId, sectionId })`, `sdk.threads.pin({ threadId })`,
   `sdk.threads.spawn(request)`. `spawn` and `fork` stamp your plugin as the
   origin and the plugin-metadata calls default `pluginId`, exactly like the
   backend client. Thread title, section, and parent updates are optimistic in
@@ -16,45 +16,51 @@ Hooks:
   unread are optimistic too. For bb's archive and delete flows (child
   confirmation, pane cleanup, Undo) render bb's thread menu or run its
   thread actions; see "An action in every thread menu". The client is stable,
-  so it is safe in dependency lists. Test with `renderSlot({ sdk: { threads: { update: async () => ({ … }) }
-} } })` and read `inspection.sdkCalls`.
+  so it is safe in dependency lists. Test with
+  `renderSlot(registration, props, { sdk: { threads: { update: async () => ({ … }) } } })`
+  and read `inspection.sdkCalls`.
 - `useRpc<typeof rpcContract>()` → `{ call(method, input?) }` — exact method,
   input, and result inference from a type-only backend contract import.
   Reach for it when the work needs your server: secrets, host files, or your
   plugin's own storage.
-- `useRealtime(channel, handler)` — fires for this plugin's
-  `bb.realtime.publish(channel, …)` signals while mounted.
+- `useRealtime(channel, handler)` — fires for this plugin's `bb.realtime.publish(channel, …)` signals while mounted.
 - `useRealtimeConnectionState()` — returns `"connecting"`, `"connected"`, or
   `"reconnecting"` for the same shared socket used by `useRealtime`. Reconcile
   durable server state on subsequent transitions to `connected` (not the first
   connection) because plugin signals are ephemeral and are not replayed.
+- `experimental_useExperiment(key)` → whether a known bb experiment is enabled, following live changes; false while configuration loads or for unknown keys.
+- `experimental_useThreadExtensionState(threadId, kind)` → the latest state your provider bridge emitted for one of your declared `extensionKinds` (the local name, without your plugin id) on that thread, or null when there is none. It follows live updates while bb shows the thread; parse the value with your kind's schema before use. Only your own plugin's kinds are readable.
 - `useSettings()` → `{ values, isLoading }` — effective non-secret values
   (secret settings are excluded; read them server-side only).
-- `useBbContext()` → `{ projectId, threadId }` from the current route.
+- `useBbContext()` → `{ projectId, threadId, experimental_pluginPanel }` from
+  the current route. `experimental_pluginPanel` is `{ pluginId, path, subPath }`
+  when the route shows a plugin nav panel (any plugin's; compare `pluginId`
+  with `experimental_usePluginId()`), with `subPath` percent-encoded like the
+  panel component's prop, and null elsewhere.
 - `experimental_usePluginId()` → this plugin's id, the same value as the
   server's `bb.pluginId`. Key anything kept outside bb's plugin storage with
   it (localStorage entries, log prefixes) so a copy published under another
   package name does not share the original's state. `renderSlot` returns its
   `pluginId` option, `test-plugin` by default.
-- `experimental_useQuestionFormHost()` → `{ shortcuts, registerChoiceHandler }`
-  inside a `pendingInteraction` component: the host-owned answer shortcuts by
-  zero-based option index, and a way to act when the person presses one. The
-  registry's `question-form` item uses it. Empty outside a pending interaction
-  and in `renderSlot`.
-- `useBbNavigate()` → `{ toThread(id), toProject(id), toPluginPanel(path,
-{ subPath?, replace? }?), toCompose({ initialPrompt?, focusPrompt? }?),
-openThreadPanel({ actionId, title?, params? }), openUrl(url),
-experimental_openFilePreview(options), experimental_openFileExternally(options),
-experimental_openTerminal({ terminalId }) }`.
-  `toCompose` opens the root compose screen; pass `initialPrompt` to seed the
-  composer draft and `focusPrompt: true` to focus it. The panel
-  opener opens one of the current plugin's registered `experimental_tab` with thread context and action availability tabs
-  in a thread, or its `experimental_newThreadPanelAction` tabs on the New
-  thread screen, and returns whether the host accepted it; it returns false on
-  plugin pages, which have no panel actions.
+- `experimental_useQuestionFormHost()` → `{ density, promptShownAbove,
+shortcuts, actionShortcuts, registerChoiceHandler, registerActionHandler }`
+  in a `pendingInteraction` component. In a parent's Active child threads
+  card: `"compact"` and the question the card shows; elsewhere `"default"`
+  and null. Then answer shortcuts by
+  option index, `submit`/`previous`/`next`/`cancel` action shortcuts (they also
+  fire in text fields inside `data-question-form`), and handlers for both.
+  bb's own and the registry's `question-form` use it.
+- `useBbNavigate()` → `{ toThread(id, options?), toProject(id), toPluginPanel(path, { subPath?, replace? }?),
+toCompose({ initialPrompt?, focusPrompt?, split? }?), openUrl(url), experimental_openFilePreview(options),
+experimental_openFileExternally(options), experimental_openTerminal({ terminalId }), experimental_toSettings(target?),
+experimental_threadHref(id, options?), experimental_settingsHref(target?) }`; see [frontend-navigation.md](frontend-navigation.md).
+  `toCompose` opens the root compose screen; pass `initialPrompt` (a string or `ComposerInsertPart[]`, as `insert()` takes)
+  to seed an empty draft (`experimental_replacePrompt: true` replaces one with text), `focusPrompt: true` to focus it, and `split: true` to open it beside the caller.
+  Open side-panel tabs with the [panel controller](#panel-controller).
   `openUrl` owns HTTP(S) only and returns false for schemes BB
   leaves to normal anchor behavior. The two file methods accept an
-  `ExperimentalFileOpenOptions` live-file target.
+  `ExperimentalFileOpenOptions` live-file target; the preview also accepts
+  `ExperimentalFilePreviewOptions.opener`, one of your `fileOpener` ids.
   `experimental_openTerminal` shows a terminal the plugin created with
   `useSdk().terminals.create` in the current surface's terminal panel; the
   create scope (thread, environment, or host path) picks its directory. It
@@ -71,7 +77,7 @@ experimental_openTerminal({ terminalId }) }`.
   when they change; depend on those fields, not on the handle, in memo
   dependency lists.
   - State: `scope` (`thread`, `queued-message`, or `new-thread`, with that
-    surface's identifiers), `key` (stable identity for the composer's draft:
+    surface's ids and project; thread scopes add `environmentId`), `key` (stable identity for the composer's draft:
     the same across remounts and reloads, per editing session for queued and
     sent-message editors), `layout`
     (`"expanded" | "compact"`), `isRunning`, `isSubmitting`,
@@ -145,6 +151,7 @@ reasoningLevel?, serviceTier?, permissionMode? })` sets the pickers as if
   `PluginComposerApi` with the same lifetime rule; `setTextEffect` and
   `setInputLock` have no effect here. Re-renders when the list or a listed
   draft or selection changes.
+- `experimental_useActiveComposer()` → see [Active composer](frontend-renderer-slots.md#active-composer).
 - `experimental_useCodeTheme()` → `{ mode, name, theme }` — the code theme bb
   is currently rendering with. `mode` is `"light" | "dark"`, `name` is the
   registered theme name for that mode, and `theme` is the resolved **VS Code
@@ -169,6 +176,7 @@ reasoningLevel?, serviceTier?, permissionMode? })` sets the pickers as if
   representation next to the plain text. Resolves true once the clipboard holds
   the content and false when every path failed; it never rejects. Show your own
   success or failure feedback. Never call `navigator.clipboard` directly.
+- `experimental_showErrorToast({ error, fallbackMessage })` — bb's own failed-request toast: title `fallbackMessage`, description the server's message for an SDK error (not `error.message`, which reads `HTTP 409: ...`), bb's own text for network failures and lifecycle errors, nothing for an `AbortError`.
 - `experimental_saveFile({ fileName, url } | { fileName, blob })` →
   `Promise<"started" | "failed">` — saves a file
   through bb's own download path. Browsers and bb Desktop start an ordinary
@@ -193,16 +201,18 @@ sendMenu?, banners?, richText? })`. Omitted `scopes` means all thread,
 - `actions` and `banners` are plugin React components. `useComposer()` inside
   them is bound to the composer that mounted the component. Actions render
   before native voice/submit and are unavailable in compact layout; banners
-  render above the composer. A banner's `chrome` is `"card"` by default or
-  `"bare"`.
+  render above the composer, and not at all on a thread whose composer is
+  hidden because it is archived or its environment is gone. A banner's
+  `chrome` is `"card"` by default or `"bare"`.
 - `plusMenu` rows (the `+` menu) and `sendMenu` rows (the menu beside the send
   button, shown only while the composer can submit) are host-rendered so
   keyboard navigation, focus restoration, and mobile layout remain correct.
   Each item supplies `id`, `label`, optional `icon` (drawn instead of the
   plugin's branding icon), `description`, and `disabled` (a boolean or a
   function of the composer, re-evaluated when the draft or selection changes),
-  plus `run({ composer })`. `plusMenu` rows also appear in the sent-message
-  editor (scope `thread`), where the other customizations do not mount.
+  plus `run({ composer, ...[callback context](#callback-context) })`. `plusMenu` rows, their popups, and
+  composer commands also work in the sent-message editor (scope `thread`),
+  where actions, banners, `sendMenu` rows and rich text do not mount.
 - `richText.effects` rules return plain-text `{ from, to }` ranges and a class
   name from plugin CSS. Decorations are paint-only and never mutate the draft.
 - A `messageAction`'s `run` receives `context.composer`: the composer of the
@@ -211,12 +221,11 @@ sendMenu?, banners?, richText? })`. Omitted `scopes` means all thread,
   Popup ids must be unique across the plugin's composer customizations.
   Open by popup id with `composer.experimental_openPopup(id)`, from a
   `plusMenu` row's `composer`, or from a composer command (for example Ctrl+R):
-  `app.composer.experimental_registerCommand({ id, title, defaultShortcut?, run })`.
-  A composer command is listed and rebindable like any plugin command and shares
-  the `app.commands` ID namespace, but `run` receives `{ composer }` for the
-  composer that handles it, through the same path as bb's own "Focus composer"
-  command: the composer holding the caret, or with the caret outside every
-  composer, the focused pane's primary composer. Its shortcut is inactive while
+  `app.composer.experimental_registerCommand({ id, title, defaultShortcut?, scopes?, isAvailable?, run })`.
+  It is listed, rebindable and namespaced like any plugin command; `run` gets `composer` (beside the [callback context](#callback-context)),
+  the handling composer, via bb's own "Focus composer" path: the one holding the caret, else the focused pane's primary composer.
+  `scopes` (customization kinds) and `isAvailable(context)` (same context as `run`; a throw counts as false) limit
+  which composers claim it; elsewhere the key falls through to bb and the palette hides the row. Its shortcut is inactive while
   a terminal, browser tab or modal has focus, and the palette lists it only when
   some composer would run it. The host
   shares mention-menu placement and dismissal, and uses a persistent responsive
@@ -267,7 +276,7 @@ composer.
 - `toast`: `import { toast } from "sonner"` — runtime-shimmed to bb's own
   toast, so `toast.success("Saved")` looks like bb's toasts and lands in the
   notification center; `toast.custom` keeps your rendering. Never mount your
-  own `<Toaster>`.
+  own `<Toaster>`. For a failed SDK call use `experimental_showErrorToast`.
 - Never bundled (runtime-shimmed, import freely): react, the portaling
   radix families (`@radix-ui/react-dialog`, `-alert-dialog`, `-popover`,
   `-select`, `-dropdown-menu`, `-context-menu`, `-menubar`, `-hover-card`,
@@ -280,10 +289,13 @@ composer.
 - Also never bundled, for size rather than singleton reasons: `clsx`,
   `tailwind-merge`, and `class-variance-authority`. Your app bundle uses the
   host's installed copies (tailwind-merge ^3, clsx ^2, cva ^0.7), so keep
-  your declared ranges inside those majors. `zod` is NOT shimmed (exposing
-  its namespace would bloat the host's boot payload) — it bundles from your
-  `node_modules` in both `app.tsx` and `server.ts`, so keep it in
-  `dependencies`.
+  your declared ranges inside those majors.
+- `zod` bundles from your `node_modules`, so keep it in `dependencies`.
+  When bb itself builds your frontend (git and local installs), it instead
+  uses one copy the host loads on demand and shares across plugins, provided
+  your installed `zod` has the host's major and is not newer than the host's
+  copy (bb ships zod 4). `bb plugin build` artifacts, `server.ts` and
+  `zod/mini` always bundle their own, so a prebuilt bundle runs on older bb.
 - Source and diffs: use the host components
   `experimental_SourceCode` / `experimental_Diff` (frontend-components.md),
   NOT a direct
@@ -291,10 +303,11 @@ composer.
   Pierre usage means owning patch normalization and the code theme yourself,
   and it opts you out of any installed renderer replacement.
 - Everything else bundles from YOUR `node_modules` (lucide,
-  non-portal radix, zod, form/calendar/chart libs): run `npm install`
+  non-portal radix, form/calendar/chart libs): run `npm install`
   after adding components (`bb plugin new` runs the first one; `shadcn add`
   installs each item's declared deps). Users of your prebuilt artifact need no
   npm. Managed source installs run bb's bundled npm.
+- `@bb/settings-section`: bb's settings cards and rows (frontend-core-slots.md).
 - `EmptyState` ships as `npx shadcn add @bb/empty-state`. There is no
   `PageBody` or `Spinner`; write your own (each is a few lines; see
   `plugins/github/components/` for reference implementations).
@@ -314,6 +327,87 @@ define custom `@theme` colors and never hand-set `oklch(...)`/gray
 literals: the build's Tailwind pass emits default-theme utilities only, and
 hardcoded colors break custom palettes. `tw-animate-css` utilities also
 compile in plugin builds.
+
+## Callback context
+
+Callbacks cannot call hooks, so every callback's context extends `ExperimentalPluginActionContext`
+`{ sdk, navigate, panel, composer, threadRequests }`: your `useSdk()`, your `useBbNavigate()`, the
+[panel controller](#panel-controller) of the invoking surface, the composer it acts on (see
+[Active composer](frontend-renderer-slots.md#active-composer)), and bb's Archive and Delete flows
+(`threadRequests.requestArchive(ids)` / `requestDelete(ids)`: confirmation, child counts, Undo), also
+`experimental_useThreadRequests()` in components. That covers `app.commands`, `messageAction`, `experimental_threadAction`,
+action tabs, `experimental_newThreadPanelAction`, sidebar footer actions, composer commands and `plusMenu`/`sendMenu` rows.
+`navigate` and `panel` act on the focused surface for commands, thread and footer actions; the message's thread view for
+message actions; the launching surface for panel actions; the composer's surface for composer callbacks. Experimental: see `docs/api_to_audit.md`.
+
+## Panel controller
+
+`experimental_useAppPanel()` returns the `ExperimentalPanelController` of the
+surface the component renders in: the thread view, the plugin page, or the New
+thread screen. Every [callback context](#callback-context) carries the same
+controller as `panel`. Plugins built against `experimental_panel` keep
+working; the plugin build warns with the new name.
+
+```tsx
+const panel = experimental_useAppPanel();
+panel.openTab({
+  tab: { id: "chat", context: { kind: "thread" }, availability: "action" },
+  params: { threadId },
+  title: "Chat",
+});
+panel.toggleTab({
+  tab: {
+    id: "details",
+    context: { kind: "nav-panel", panelId },
+    availability: "fixed",
+  },
+  target: { recordId },
+});
+panel.close();
+```
+
+- `openTab({ tab, target?, params?, title? })` selects one of this plugin's
+  registered tabs and reveals the side panel. Fixed tabs take a session-only
+  `target`, validated by the tab's `experimental_target` (thread and
+  nav-panel fixed tabs may both declare one) and read with
+  `experimental_useFixedTabTarget(tab)`. Action tabs take persisted `params`
+  and a `title`; the same params focus the existing tab.
+- `toggleTab(options)` closes the side panel when that tab is showing — a
+  fixed tab selected with the panel open (the target is ignored), or the action
+  tab instance with the same params selected — otherwise it calls `openTab`.
+- `close()` closes the side panel.
+- `selectTab(key)` and `closeTab(key)` act on any open tab, bb's or another
+  plugin's, by the `key` from `experimental_usePanelTabs()`. They run the same
+  select and close the tab strip runs, so closing a terminal's tab ends the
+  terminal; `closeTab` declines tabs without a close button. List the open
+  tabs with `experimental_usePanelTabs()`, or once with `getTabs()` outside
+  components; see frontend-panel-tabs.md.
+- Each call returns true when the host accepted it and false when it declined:
+  no side panel on this surface, a tab this plugin did not register for the
+  surface, or a target or params that are not JSON or fail validation. On the
+  New thread screen a `{ context: { kind: "thread" }, availability: "action" }`
+  tab resolves against `experimental_newThreadPanelAction` with the same id.
+
+bb's own panel shortcuts and controls (panel toggle, Info, tab strip, close
+buttons) and the Git plugin's Mod+D command go through the same controller.
+
+`experimental_useTabVisible()` is true while the panel tab it renders in is
+the selected tab and the side panel is open, false otherwise. bb keeps a
+closed panel's tab mounted, so pause reads that only feed the tab while it is
+false; the Git plugin's Diff tab does.
+
+Retired members keep working for existing plugins, and `bb plugin build` warns
+with the replacement:
+
+| Retired                                                                               | Replacement                                                                                                                         |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `ctx.openPanel({ actionId?, params?, title? })`                                       | `ctx.panel.openTab({ tab: { id, context: { kind: "thread" }, availability: "action" }, params, title })`                            |
+| `useBbNavigate().openThreadPanel({ actionId, params?, title? })`                      | `experimental_useAppPanel().openTab({ tab: { id: actionId, context: { kind: "thread" }, availability: "action" }, params, title })` |
+| `experimental_useAppPanel().experimental_openTab({ surface, ...options })`            | `experimental_useAppPanel().openTab(options)`                                                                                       |
+| `experimental_useAppPanel().openFixedTab({ surface, tab: { panelId, id }, target? })` | `experimental_useAppPanel().openTab({ tab: { id, context: { kind: "nav-panel", panelId }, availability: "fixed" }, target })`       |
+
+In `renderSlot`, pass `experimental_panel: { openTab?, toggleTab?, close? }` to
+accept calls (omitted methods decline) and read `inspection.experimental_panelCalls`.
 
 ## Optimistic RPC updates
 
@@ -335,8 +429,10 @@ All live hooks take `{ contract, method, ... }` and infer their types without
 explicit generic arguments. Plain queries add `input`; mutations add optional
 `optimistic`. Use `experimental_useRpcKeyedQuery({ contract, method, keys, select? })` for
 contract-inferred rows and selection results. Keyed methods accept `{ keys }`
-and return a record containing every requested key. Tags are plain strings;
-reads and writes use matching strings to declare their dependencies.
+and return a record containing every requested key. Tags are plain strings:
+reads declare them, and the server marks them stale with
+`bb.rpc.experimental_invalidate` where the data changes (see "Tags and
+invalidation" below).
 
 `data` retains the last successful value and optimistic predictions during
 refreshes and refresh errors. Plain reads start undefined; keyed selections
@@ -345,7 +441,9 @@ read is fetching never-loaded requested data. `isFetching` includes background
 attempts; keyed views share method activity. `error` is the last completed
 failure, cleared on success; retrying a first load clears its old error while
 loading. `refetch` forces an attempt, waits through retries, and records any
-failure in `error` without rejecting or discarding existing data.
+failure in `error` without rejecting or discarding existing data. Keyed reads
+also return `refetchKeys(keys)`, which reads only those keys again and keeps
+every other row, for a per-row Retry.
 
 Reads stay fresh for two seconds without polling. Focus does not refetch while
 BB's realtime connection is healthy. While disconnected, focus/browser-online
@@ -360,3 +458,42 @@ Its `code` is required; use a fallback when switching because error codes may
 grow. Unknown server codes become `unknown_error` with the original `serverCode`.
 Client failures use `transport_error` or `invalid_response`. The CLI preserves
 unrecognized codes in text and JSON output.
+
+## Tags and invalidation
+
+A read declares what it depends on with `tags(input, output)`, or
+`keyTags(key, value)` for each row of a keyed read. Writes declare nothing.
+Call `bb.rpc.experimental_invalidate(tags)` in the server code that changes
+the data, after the change, so a write from the app, the CLI, an agent tool
+or background work refreshes every matching read in every client once.
+`bb.rpc.experimental_invalidateAll()` refreshes all of the plugin's reads,
+including untagged ones.
+
+```ts
+const rpcContract = defineRpcContract({
+  item: {
+    input: z.object({ id: z.string() }).strict(),
+    output: itemSchema,
+    tags: ({ id }) => [`item:${id}`],
+  },
+  rename: {
+    input: z.object({ id: z.string(), title: z.string() }).strict(),
+    output: itemSchema,
+  },
+});
+
+async function rename(bb: BbPluginApi, id: string, title: string) {
+  const item = await saveTitle(id, title);
+  bb.rpc.experimental_invalidate([`item:${id}`]);
+  return item;
+}
+```
+
+Register `rename` as the RPC handler and call the same function from the CLI
+command and agent tool. When core already reports the change, invalidate from
+that event instead, as the Git plugin does for git status on
+`environment:changed`; invalidating in both places refreshes twice.
+
+Contract `invalidates(input, output)` is retired. It fired only when the write
+came through that RPC method. Existing plugins keep working, and
+`bb plugin build` warns with this replacement.

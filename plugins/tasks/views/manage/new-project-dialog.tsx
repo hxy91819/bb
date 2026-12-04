@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  selectBbProjects,
   useFolders,
   useProjects,
   useTasksQuery,
@@ -35,6 +36,7 @@ import {
   Field,
 } from "./shared.js";
 import { BbProjectLinkPicker } from "./bb-project-link.js";
+import { isNonImeKey } from "@/lib/ime-keyboard";
 
 const NO_FOLDER = "__none__";
 const NEW_FOLDER = "__new__";
@@ -66,10 +68,7 @@ export function NewProjectDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const bbProjects = useTasksQuery(
-    async (rpc) => (await rpc.call("listBbProjects")).bbProjects,
-    [],
-  );
+  const bbProjects = useTasksQuery("listBbProjects", null, selectBbProjects);
   const bbProjectList = bbProjects.data ?? [];
 
   useEffect(() => {
@@ -155,7 +154,7 @@ export function NewProjectDialog({
       <DialogContent
         className="max-w-md"
         onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          if (isNonImeKey(event, "Enter") && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             void submit();
           }
@@ -245,7 +244,7 @@ export function NewProjectDialog({
                   placeholder="Folder name"
                   onChange={(event) => setNewFolderName(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") {
+                    if (isNonImeKey(event, "Enter")) {
                       event.preventDefault();
                       void createFolderInline();
                     }

@@ -1,4 +1,6 @@
 import { hasThreadId } from "@/lib/thread-id";
+import { useFixedPanelTabsStateSnapshot } from "@/lib/fixed-panel-tabs";
+import { useThreadTabs } from "@/hooks/queries/thread-tabs-query";
 import type { SecondaryPanelFixedTab } from "@/components/secondary-panel/ThreadSecondaryPanel";
 import { PluginItemIcon } from "./PluginIcon";
 import { useMemo } from "react";
@@ -6,10 +8,14 @@ import {
   createPluginFixedPanelTab,
   type FixedPanelViewTab,
 } from "@/lib/fixed-panel-tabs-state";
-import { getThreadFixedTabOwnerId } from "@/lib/app-fixed-tab-navigation";
+import {
+  FixedTabTargetScope,
+  getThreadFixedTabOwnerId,
+} from "@/lib/app-fixed-tab-navigation";
 import type { AppFixedTabReference } from "@/lib/app-navigation-host";
 import { isThreadTab, type PluginThreadFixedTabSlot } from "@/lib/plugin-slots";
 import { PluginTabScope, usePluginTabs } from "./PluginTabs";
+import type { ExperimentalThreadEnvironment } from "@get-bb/plugin-sdk";
 
 export interface ThreadFixedTabEntry {
   slot: PluginThreadFixedTabSlot;
@@ -17,9 +23,17 @@ export interface ThreadFixedTabEntry {
   reference: AppFixedTabReference;
 }
 
+export function getThreadFixedTabTargetKey(
+  threadId: string,
+  reference: AppFixedTabReference,
+): string {
+  return `${threadId}\0${reference.ownerId}\0${reference.tabId}`;
+}
+
 export function createThreadFixedTabDescriptor(
   entry: ThreadFixedTabEntry,
   threadId: string,
+  environment: ExperimentalThreadEnvironment | null,
   open: (reference: AppFixedTabReference) => void,
 ) {
   const tooltip = entry.slot.tooltip ?? entry.slot.title;
@@ -36,15 +50,58 @@ export function createThreadFixedTabDescriptor(
     contentFillsRegion: entry.slot.layout === "flush",
     renderContent: () => (
       <PluginTabScope slot={entry.slot} instanceId={threadId}>
-        <Component threadId={threadId} />
+        <FixedTabTargetScope
+          ownerId={entry.reference.ownerId}
+          tabId={entry.reference.tabId}
+          targetKey={getThreadFixedTabTargetKey(threadId, entry.reference)}
+        >
+          <Component threadId={threadId} environment={environment} />
+        </FixedTabTargetScope>
       </PluginTabScope>
     ),
   } satisfies SecondaryPanelFixedTab;
 }
 
-export function useThreadFixedTabs({ threadId }: { threadId: string | null }) {
+export function useThreadFixedTabs({
+  threadId,
+  environmentId,
+}: {
+  threadId: string | null;
+  environmentId: string | null;
+}) {
+  const context = useMemo(
+    () =>
+      hasThreadId(threadId)
+        ? {
+            kind: "thread" as const,
+            threadId,
+            environment: environmentId === null ? null : { id: environmentId },
+          }
+        : null,
+    [threadId, environmentId],
+  );
+  const localTabs = useFixedPanelTabsStateSnapshot(threadId).secondary.tabs;
+  const serverTabsQuery = useThreadTabs(threadId ?? "", {
+    enabled: hasThreadId(threadId),
+  });
+  const serverTabsPending = serverTabsQuery.isPending;
+  const serverTabs = serverTabsQuery.data?.tabs;
+  const tabOwnerPluginIds = useMemo(
+    () =>
+      serverTabsPending
+        ? null
+        : [
+            ...new Set(
+              [...localTabs, ...(serverTabs ?? [])].flatMap((tab) =>
+                tab.kind === "plugin-fixed" ? [tab.pluginId] : [],
+              ),
+            ),
+          ],
+    [localTabs, serverTabs, serverTabsPending],
+  );
   const { slots, observers, isReady } = usePluginTabs(
-    hasThreadId(threadId) ? { kind: "thread", threadId } : null,
+    context,
+    tabOwnerPluginIds,
   );
   const entries = useMemo<readonly ThreadFixedTabEntry[]>(
     () =>
