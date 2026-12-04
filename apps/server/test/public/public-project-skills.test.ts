@@ -1447,9 +1447,18 @@ describe("public project skills route", () => {
         resolution: { contributedEnv: [], timeoutMs: expect.any(Number) },
       });
       for (const provider of command?.providers ?? []) {
-        expect(provider).toEqual(
-          declaredNativeRootScan(harness.deps, provider.providerId),
-        );
+        const declared = declaredNativeRootScan(harness.deps, provider.providerId);
+        expect(provider).toEqual({
+          ...declared,
+          resolver: provider.providerId === "codex" && declared.resolver
+            ? {
+                ...declared.resolver,
+                providerOptions: {
+                  codexExecution: { kind: "default", providerId: "codex" },
+                },
+              }
+            : declared.resolver,
+        });
       }
     });
   });
