@@ -313,12 +313,13 @@ export function useLocalOpenTargets(
   const openPathInAvailableTarget = useCallback(
     async (request: OpenPathInAvailableTargetArgs) => {
       if (sshHost !== undefined && request.target.id === "vscode") {
+        const kind =
+          request.targetKind === "file-open-target" ? "file" : "directory";
         try {
           const url = buildVsCodeRemoteUrl({
             sshHost,
             path: request.path,
-            kind:
-              request.targetKind === "file-open-target" ? "file" : "directory",
+            kind,
             lineNumber: request.lineNumber,
             columnNumber: request.columnNumber,
           });
@@ -327,9 +328,8 @@ export function useLocalOpenTargets(
           link.click();
           return true;
         } catch (error) {
-          dispatchOpenFailureToast({
-            description: error instanceof Error ? error.message : undefined,
-          });
+          const description = error instanceof Error ? error.message : undefined;
+          dispatchOpenFailureToast({ description });
           return false;
         }
       }
