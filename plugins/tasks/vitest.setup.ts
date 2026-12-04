@@ -13,13 +13,23 @@ if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   });
 }
 
-if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
-  Object.defineProperties(Range.prototype, {
-    getClientRects: { configurable: true, value: () => [] },
-    getBoundingClientRect: {
-      configurable: true,
-      value: () => new DOMRect(0, 0, 0, 0),
-    },
+if (
+  typeof Range !== "undefined" &&
+  typeof Range.prototype.getClientRects !== "function"
+) {
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [],
+  });
+}
+
+if (
+  typeof Range !== "undefined" &&
+  typeof Range.prototype.getBoundingClientRect !== "function"
+) {
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 0, 0),
   });
 }
 
