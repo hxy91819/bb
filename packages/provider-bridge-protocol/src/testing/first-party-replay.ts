@@ -241,7 +241,8 @@ function rewriteAcpLaunchSpec(
   };
   if (
     recording.manifest?.provider.startsWith("acp-") === true &&
-    recording.manifest.cell === "steer" &&
+    (recording.manifest.cell === "steer" ||
+      recording.manifest.cell === "settings-steer") &&
     recording.entries.some(
       (entry) =>
         entry.dir === "bridge→provider" &&
