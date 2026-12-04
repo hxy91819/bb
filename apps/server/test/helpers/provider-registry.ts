@@ -287,6 +287,10 @@ export function declaredNativeRootScan(
   const artifact = registration.resolvesNativeRoots
     ? deps.pluginHostArtifacts.get(registration.pluginId)
     : undefined;
+  const defaultProviderOptions: Record<string, JsonValue> =
+    providerId === "codex"
+      ? { codexExecution: { kind: "default", providerId } }
+      : {};
   return {
     providerId,
     declaredRoots: {
@@ -303,9 +307,9 @@ export function declaredNativeRootScan(
               digest: artifact.digest,
               byteLength: artifact.byteLength,
             },
-            ...(providerId === "codex"
-              ? { providerOptions: { codexExecution: { kind: "default", providerId } } }
-              : {}),
+            ...(registration.deriveHostOptions === undefined
+              ? {}
+              : { providerOptions: defaultProviderOptions }),
           },
   };
 }
