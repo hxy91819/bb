@@ -150,29 +150,46 @@ interface ContributionRuntime {
 }
 const RuntimeContext = createContext<ContributionRuntime | null>(null);
 
-function useNoContributionData(): undefined {
-  return undefined;
-}
-
-/** @internal Shared app host lifecycle; not a plugin metadata cache contract. */
-export function ContributionDataCollector({
-  useData = useNoContributionData,
-  demand,
-  publish,
-  clear,
-}: {
-  useData: ((input: experimental_ThreadListDataInput) => unknown) | undefined;
+interface ContributionDataHostProps {
   demand: ThreadDemand;
   publish: (data: unknown) => void;
   clear: () => void;
-}) {
-  const threadIds = useSyncExternalStore(demand.subscribe, demand.getSnapshot);
-  const data = useData({ threadIds });
+}
+
+function ContributionDataPublisher({
+  data,
+  publish,
+  clear,
+}: Pick<ContributionDataHostProps, "publish" | "clear"> & { data: unknown }) {
   useLayoutEffect(() => {
     publish(data);
   }, [data, publish]);
   useLayoutEffect(() => clear, [clear]);
   return null;
+}
+
+function createContributionDataHost(useData: ThreadGroupingRecord["useData"]) {
+  if (useData === undefined) {
+    return function ContributionDataHost({
+      publish,
+      clear,
+    }: ContributionDataHostProps) {
+      return (
+        <ContributionDataPublisher data={undefined} publish={publish} clear={clear} />
+      );
+    };
+  }
+  return function ContributionDataHost({
+    demand,
+    publish,
+    clear,
+  }: ContributionDataHostProps) {
+    const threadIds = useSyncExternalStore(demand.subscribe, demand.getSnapshot);
+    const data = useData({ threadIds });
+    return (
+      <ContributionDataPublisher data={data} publish={publish} clear={clear} />
+    );
+  };
 }
 
 function DataCollector({
@@ -192,14 +209,16 @@ function DataCollector({
     [collected, key],
   );
   const clear = useCallback(() => collected.drop(key), [collected, key]);
-  return (
-    <ContributionDataCollector
-      useData={record.useData}
-      demand={demand}
-      publish={publish}
-      clear={clear}
-    />
-  );
+  const useData = record.useData;
+  const [dataHost, setDataHost] = useState(() => ({
+    useData,
+    Component: createContributionDataHost(useData),
+  }));
+  if (dataHost.useData !== useData) {
+    setDataHost({ useData, Component: createContributionDataHost(useData) });
+  }
+  const { Component } = dataHost;
+  return <Component demand={demand} publish={publish} clear={clear} />;
 }
 
 /** @internal Shared app host lifecycle; not a plugin metadata cache contract. */
