@@ -34,7 +34,7 @@ bb provider models codex-work
 bb thread spawn --provider codex-work --prompt 'Inspect this repository'
 ```
 
-Paths are absolute or begin with `~/` and resolve on the execution machine. The local `codex` CLI launches with that home; a binding does not choose a separate executable. Prepare file authentication with `CODEX_HOME="$HOME/.codex-work" codex -c 'cli_auth_credentials_store="file"' login`. Existing file logins, including `auth.json` symlinks, are reused. BB does not copy or write authentication files; Codex owns token refresh.
+Paths are absolute or start with `~/`. By default the host launches its `codex` CLI with the selected home. Prepare file authentication with `CODEX_HOME="$HOME/.codex-work" codex -c 'cli_auth_credentials_store="file"' login`. Existing file logins, including `auth.json` symlinks, are reused. BB does not copy or write authentication files; Codex owns token refresh.
 
 A binding ID stays associated with its original directory expression, including after removal and plugin reload. Rename the display label freely; use a new ID for a different directory. Removing a binding preserves threads and Codex data; restore the same binding to continue. Fork and Side chat inherit the selected binding. Switching identities requires a new thread.
 
