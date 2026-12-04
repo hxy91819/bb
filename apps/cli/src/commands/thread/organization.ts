@@ -286,7 +286,7 @@ export function registerOrganizationCommands(
             offset: opts.offset === undefined ? undefined : Number(opts.offset),
           });
           if (outputJson(opts, result)) return;
-          printHumanJson(result);
+          printJsonResult(result);
           return;
         }
         if (opts.offset !== undefined)
