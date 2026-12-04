@@ -60,10 +60,9 @@ export function CommandPaletteBody({
   const listId = useId();
   const optionIdPrefix = useId();
   const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const fileOpeners = usePluginSlotKind("fileOpeners");
   const navPanels = usePluginSlotKind("navPanels");
   const pluginSettingsSections = usePluginSlotKind("settingsSections");
-  const settingsSections = useSettingsNavSections(fileOpeners);
+  const settingsSections = useSettingsNavSections();
   const pluginSettingsEntries = useMemo(
     () =>
       buildPluginSettingsEntries({
