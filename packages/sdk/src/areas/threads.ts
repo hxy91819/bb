@@ -12,6 +12,7 @@ import {
   type ThreadQueuedMessage,
   type ThreadStatus,
   validatePluginMetadata,
+  experimental_validatePluginContext,
 } from "@bb/domain";
 import {
   DEFAULT_TURN_RETRY_REASON,
@@ -935,6 +936,13 @@ function spawnJson(args: ThreadSpawnArgs): CreateThreadRequest {
   } = args;
   return {
     ...request,
+    ...(args.experimental_pluginContext === undefined
+      ? {}
+      : {
+          experimental_pluginContext: experimental_validatePluginContext(
+            args.experimental_pluginContext,
+          ),
+        }),
     ...(args.pluginMetadata === undefined
       ? {}
       : { pluginMetadata: validatePluginMetadata(args.pluginMetadata) }),
@@ -948,6 +956,13 @@ function spawnJson(args: ThreadSpawnArgs): CreateThreadRequest {
 function forkJson(args: ThreadForkArgs): ForkThreadRequest {
   return {
     ...args,
+    ...(args.experimental_pluginContext === undefined
+      ? {}
+      : {
+          experimental_pluginContext: experimental_validatePluginContext(
+            args.experimental_pluginContext,
+          ),
+        }),
     ...(args.pluginMetadata === undefined
       ? {}
       : { pluginMetadata: validatePluginMetadata(args.pluginMetadata) }),
