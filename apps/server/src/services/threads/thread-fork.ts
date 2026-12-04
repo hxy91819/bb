@@ -1,6 +1,7 @@
 import { getEnvironment, getThread } from "@bb/db";
 import type { EnvironmentRow } from "@bb/db";
-import { normalizeRecordedPermissionMode, type PromptInput, type Thread } from "@bb/domain";
+import type { PromptInput, Thread } from "@bb/domain";
+import { normalizeRecordedPermissionMode } from "./thread-default-policy.js";
 import type { ForkThreadRequest } from "@bb/server-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
