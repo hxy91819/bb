@@ -24,6 +24,7 @@ import {
   PierreWorkerPoolGateContext,
   type PierreWorkerPoolGate,
 } from "@/lib/pierre-worker-pool-gate";
+import { settleLazyModules } from "@/test/lazy-modules";
 
 interface MockPierreFileProps {
   file: {
@@ -263,11 +264,8 @@ describe("FilePreview", () => {
       />,
     );
 
-    await act(async () => {
-      await import("@/components/code/BbSourceCode");
-    });
-
-    await waitFor(() => expect(pierreMock.state.statsCallback).not.toBeNull());
+    await settleLazyModules();
+    expect(pierreMock.state.statsCallback).not.toBeNull();
     const renderCountBeforeStatsChange = Number(
       screen.getByTestId("pierre-file").dataset.renderCount,
     );
@@ -929,7 +927,9 @@ describe("FilePreview", () => {
     if (!(scrollBox instanceof HTMLElement)) throw new Error("no scroll box");
     scrollBox.scrollTop = 499 * CSV_TEST_ROW_HEIGHT_PX;
     fireEvent.scroll(scrollBox);
-    act(() => vi.runOnlyPendingTimers());
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
     expect(screen.getByText("r499c0")).not.toBeNull();
     expect(screen.queryByText("r0c0")).toBeNull();
     expect(table.querySelectorAll("tbody tr[data-index]").length).toBeLessThan(
@@ -944,6 +944,7 @@ describe("FilePreview", () => {
     mockCsvTableLayout();
     render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath="exports/scores.csv"
         filePreview={{
           kind: "text",
@@ -967,6 +968,7 @@ describe("FilePreview", () => {
   it("states the reason a file preview failed", () => {
     render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath="docs/huge.bin"
         error={
           new HttpError({
@@ -992,6 +994,7 @@ describe("FilePreview", () => {
   it("states the reason an SDK-sourced file preview failed", () => {
     render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath="docs/notes.md"
         error={
           new BbHttpError({
@@ -1017,6 +1020,7 @@ describe("FilePreview", () => {
     (cached) => {
       render(
         <SecondaryPanelFilePreview
+          contentUpdatedAt={0}
           activePath="does-not-exist.md"
           error={new HttpError({ status: 404, message: "Not found" })}
           filePreview={
@@ -1041,6 +1045,7 @@ describe("FilePreview", () => {
   it("keeps the dedicated not-found message for a 404 from the SDK", () => {
     render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath="does-not-exist.md"
         error={
           new BbHttpError({
@@ -1064,6 +1069,7 @@ describe("FilePreview", () => {
   it("falls back to the generic failure message when the error carries none", () => {
     render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath="does-not-exist.md"
         error={new Error("   ")}
         filePreview={undefined}
@@ -1074,11 +1080,12 @@ describe("FilePreview", () => {
     expect(screen.getByRole("alert").textContent).toBe("Failed to load file");
   });
 
-  it("renders .htm files with the existing Preview and Raw controls", () => {
+  it("renders .htm files with the existing Preview and Raw controls", async () => {
     const path = "reports/report.HTM";
     const url = "/preview/reports/report.HTM";
     const view = render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath={path}
         filePreview={{
           kind: "text",
@@ -1104,6 +1111,7 @@ describe("FilePreview", () => {
     expect(
       screen.getByRole("button", { name: "Raw" }).getAttribute("aria-pressed"),
     ).toBe("true");
+    await settleLazyModules();
     expect(
       view.container.querySelector("diffs-container")?.shadowRoot?.textContent,
     ).toBe("<!doctype html><h1>Report</h1>");
@@ -1117,6 +1125,7 @@ describe("FilePreview", () => {
     const content = `<html>${"a".repeat(5 * 1024 * 1024)}</html>`;
     const view = render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath="reports/large.html"
         filePreview={{
           kind: "text",
@@ -1136,6 +1145,7 @@ describe("FilePreview", () => {
   it("offers Download instead of rendering HTML too large to preview", () => {
     const view = render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath="reports/huge.html"
         filePreview={{
           kind: "unsupported",
@@ -1206,6 +1216,7 @@ describe("FilePreview", () => {
           const view = render(
             <CompactViewportOverrideProvider isCompactViewport={compact}>
               <SecondaryPanelFilePreview
+                contentUpdatedAt={0}
                 activePath={path}
                 filePreview={{ ...file, path, url }}
                 htmlPreviewUrl={file.name.endsWith(".html") ? url : null}
@@ -1236,6 +1247,7 @@ describe("FilePreview", () => {
   it("hides Download when the loaded file no longer matches the active preview", () => {
     const preview = (activePath: string, error?: Error) => (
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath={activePath}
         error={error}
         filePreview={{
@@ -1261,6 +1273,7 @@ describe("FilePreview", () => {
   it("links Download to the file's raw URL under its basename", () => {
     render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath="qa/report-with-images.zip"
         filePreview={{
           kind: "unsupported",
@@ -1296,6 +1309,7 @@ describe("FilePreview", () => {
     };
     const view = render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath={firstPreview.path}
         filePreview={firstPreview}
         isLoading={false}
@@ -1309,6 +1323,7 @@ describe("FilePreview", () => {
 
     view.rerender(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath={firstPreview.path}
         filePreview={{
           ...firstPreview,
@@ -1322,6 +1337,15 @@ describe("FilePreview", () => {
       expect(pierreMock.state.lastFile?.cacheKey).toBeTruthy();
       expect(pierreMock.state.lastFile?.cacheKey).not.toBe(firstCacheKey);
     });
+  });
+
+  it("keeps the file icon still while the body skeleton covers a first load", () => {
+    vi.useFakeTimers();
+    render(<FilePreview path="open-prs.md" state={{ kind: "loading" }} />);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(screen.queryByText("Loading preview…")).toBeNull();
   });
 
   it("tracks preview loading across view changes, document revisions, and URLs", () => {
@@ -1350,7 +1374,9 @@ describe("FilePreview", () => {
       />,
     );
     expect(screen.queryByRole("status")).toBeNull();
-    act(() => vi.advanceTimersByTime(200));
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
     const loadingStatus = screen.getByRole("status");
     expect(loadingStatus.textContent).toBe("Loading preview…");
     view.rerender(preview("first"));
@@ -1360,18 +1386,24 @@ describe("FilePreview", () => {
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.load(frame);
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    act(() => vi.advanceTimersByTime(200));
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByTitle("Gallery")).toBe(frame);
 
     view.rerender(preview("second"));
-    act(() => vi.advanceTimersByTime(200));
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
     expect(screen.getByRole("status")).toBeTruthy();
     fireEvent.load(screen.getByTitle("Gallery"));
     expect(screen.queryByRole("status")).toBeNull();
 
     view.rerender(preview("second", "/gallery.html?retry=1"));
-    act(() => vi.advanceTimersByTime(200));
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
     expect(screen.getByRole("status")).toBeTruthy();
     fireEvent.load(screen.getByTitle("Gallery"));
     expect(screen.queryByRole("status")).toBeNull();
@@ -1391,6 +1423,7 @@ describe("FilePreview", () => {
     };
     const view = render(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath={path}
         filePreview={firstPreview}
         htmlPreviewUrl={htmlPreviewUrl}
@@ -1402,6 +1435,7 @@ describe("FilePreview", () => {
 
     view.rerender(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath={path}
         filePreview={{ ...firstPreview }}
         htmlPreviewUrl={htmlPreviewUrl}
@@ -1412,6 +1446,7 @@ describe("FilePreview", () => {
 
     view.rerender(
       <SecondaryPanelFilePreview
+        contentUpdatedAt={0}
         activePath={path}
         filePreview={{
           ...firstPreview,
