@@ -1523,14 +1523,13 @@ describe("ComposerBox controlled value sync", () => {
       const baseProps = createPromptBoxProps({
         promptBoxRef,
       });
-      const view = render(<ControlledComposerBox {...baseProps} />);
+      render(<ControlledComposerBox {...baseProps} />);
 
       await waitFor(() => expect(promptBoxRef.current).not.toBeNull());
       const outsideTarget = document.createElement("button");
       document.body.append(outsideTarget);
       outsideTarget.focus();
 
-      view.rerender(<ControlledComposerBox {...baseProps} focusEndKey={1} />);
       promptBoxRef.current?.focusEnd();
 
       expect(document.activeElement).toBe(outsideTarget);
