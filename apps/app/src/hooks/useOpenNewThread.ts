@@ -16,10 +16,11 @@ export function useDefaultNewThreadProjectId(): string {
   const rememberedProjectId = useLastSelectedProjectId();
   const { data } = useSidebarNavigation();
   return resolveSidebarNewThreadProjectId({
-    availableProjectIds: data?.projects.map((project) => project.id),
-    recentThreads: data
-      ? [...data.projects, data.personalProject].flatMap((project) => project.threads)
-      : [],
+    availableProjectIds: data?.projects?.map((project) => project.id),
+    recentThreads: [
+      ...(data?.projects ?? []).flatMap((project) => project.threads),
+      ...(data?.personalProject?.threads ?? []),
+    ],
     rememberedProjectId,
     routeProjectId,
   });

@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("react-router-dom", () => ({
   useLocation: () => ({ pathname: "/" }),
   useNavigate: () => mocks.navigate,
+  useMatch: () => null,
 }));
 
 vi.mock("@/hooks/mutations/project-mutations", () => ({
