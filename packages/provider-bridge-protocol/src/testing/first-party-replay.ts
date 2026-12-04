@@ -240,7 +240,7 @@ function rewriteAcpLaunchSpec(
     env: {},
   };
   if (
-    recording.manifest?.provider === "acp-cursor" &&
+    recording.manifest?.provider.startsWith("acp-") === true &&
     recording.manifest.cell === "steer" &&
     recording.entries.some(
       (entry) =>
