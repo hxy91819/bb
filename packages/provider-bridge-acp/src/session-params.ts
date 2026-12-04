@@ -5,7 +5,6 @@ import type {
   ServiceTier,
 } from "@bb/domain";
 import { withoutThreadIdentityEnv } from "@bb/provider-bridge-protocol/bridge-kit";
-import path from "node:path";
 
 import {
   ACP_DEFAULT_MODEL_ID,
