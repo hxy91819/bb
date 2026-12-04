@@ -1,7 +1,7 @@
 # CI performance
 
 The main CI workflow keeps build, lint/typecheck, two server test shards, eight app test
-shards, integration tests, three package test groups, two plugin test groups, three fork
+shards, integration tests, three package test groups, two plugin test groups, two fork
 check shards, and package smokes independent. Node 24/26 compatibility smokes run on
 main and manual runs. Windows runs the nine host packages, an app smoke, a desktop
 smoke, and thirteen test shards that cover the remaining suites; see
@@ -23,11 +23,18 @@ lint/typecheck run separately for the selected packages.
 
 Frontend-only changes under app/web source or public files and the listed UI
 packages retain affected Linux checks; their Windows matrix runs on main.
+Changes to client code (the app, client and UI packages, the plugin SDK, and
+plugins with a frontend) also select the real-browser render invariant job;
+see [render-invariants.md](render-invariants.md).
 Frontend build configuration retains Windows checks. Changes to desktop,
 packaged-app, SDK, template, or plugin-bundling code retain package smokes on
 PRs. Provider changes retain the live provider listing check. App/web-only
 changes skip standalone plugin fork checks; shared UI and plugin changes can
-still select them through the task graph. Selected checks remain blocking.
+still select them through the task graph. After the Linux test shards finish,
+`Query functions run in tests` reads the query functions `@bb/db` and
+`@bb/server` tests recorded and checks the ones in data files the PR changed;
+it installs nothing and runs only on pull requests. Selected checks remain
+blocking.
 
 PRs changing only `docs/ci-performance.md`, `docs/windows-ci.md`,
 `docs/debugging-and-qa.md`, `docs/filing-issues.md`, or
@@ -58,11 +65,11 @@ merge's first parent; pushes fetch all branches and tags.
 
 ## Fork checks
 
-The Plugin Fork Check runs in three shards. On pull requests it checks only
-the forkable plugins a change touches. Within each shard, Pi and Tasks start
-first because their longer checks otherwise extend the tail after shorter
-forks finish. CI caps each fork's Vitest at two workers while retaining
-four concurrent forks; see
+The Plugin Fork Check runs in two shards on 8-vCPU Linux runners. On pull
+requests it checks only the forkable plugins a change touches. Within each
+shard, Pi, Tasks, and Codex start first because their longer checks otherwise
+extend the tail after shorter forks finish. CI caps each fork's Vitest at
+two workers while running up to eight concurrent forks; see
 [forkable-plugins.md](forkable-plugins.md) for selection and local commands.
 
 Each selected fork resolves a fresh package lock with lifecycle scripts
@@ -207,7 +214,7 @@ composition, install filters, and concurrency rules. The thirteen shards distrib
 Vitest workers each and keep process-heavy packages in separate groups. Windows setup takes
 roughly twice as long as Linux, and test files run about half as fast.
 
-Windows server and other-package shards build SDK declarations
+Windows other-package shards build SDK declarations
 (`@get-bb/plugin-sdk#build:types`) as a prerequisite. The shared declaration
 emitter in `packages/plugin-sdk/scripts/shared-declaration-emit.mjs` resolves
 TypeScript's forward-slash filenames and the workspace prefix to the same form
@@ -616,19 +623,36 @@ Compare several daily artifacts, separating changes in selected work from runtim
 gains. Cache transfer time is not a cache hit rate; inspect Turbo summaries or
 logs for task cache hits.
 
+### Tests near their time limit
+
+CI test jobs set `BB_TEST_DURATIONS_DIR`. The shared Vitest config then adds the
+reporter in `vitest.test-durations.ts`, which records each test that used at
+least a quarter of its own timeout (`testCase.options.timeout`, else the
+project's `testTimeout`). The records are uploaded in the `test-timings-*`
+artifacts, including from the Windows foundation job. The `CI Health` workflow
+downloads those artifacts from the last 20 completed `main` push runs. It lists
+in `.ci-health/test-headroom.md` and the step summary every test that reached
+half its timeout on some platform, with its worst duration and how many runs
+came that close. `scripts/lib/test-headroom.mjs` does the aggregation and is
+unit-tested.
+
+The report never fails a PR or the health run; it is a work list. A listed test
+pays for real work against a fixed deadline, usually Git or Node subprocess
+startup, a cold transform, or repeated query building on a slow Windows runner.
+Fix the cause: make it cheaper, share its setup in `beforeAll` or a template,
+or split it. A larger timeout only moves the deadline.
+
 ## Avoiding repeated setup
 
 The build job builds and checks the plugin SDK's published version before the
 remaining build tasks. Those later tasks reuse its Turbo outputs. A version
 mismatch therefore fails earlier without relaxing the published-content guard.
 
-The AppImage FUSE installer (`.github/actions/install-appimage-fuse`) skips an
-already-installed runtime and otherwise uses isolated apt indexes without
-rewriting the runner's global apt configuration. It requires a successful index
-refresh and tries Ubuntu's archive and then the kernel.org mirror on
-amd64/i386, or Ubuntu Ports on other architectures. Index and download failures
-move to the next mirror; exhausting them is a blocking failure. Desktop and
-release packaging use the same installer.
+AppImage toolset `1.0.3` supplies a static runtime, so CI and release packaging
+use the runner's existing FUSE device without installing legacy FUSE 2 packages.
+The AppImage lifecycle smoke still requires real mounts and disables extraction
+fallback. Avoid restoring the obsolete apt setup: downloading full Ubuntu indexes
+added minutes to packaging and could time out before any build started.
 
 The boot smoke waits for the host daemon to connect after the server and plugins
 are ready; these are independent startup milestones. It clears its shutdown
@@ -663,6 +687,15 @@ Turbo task outputs. A changed app build can reuse content-addressed transforms
 for unchanged modules. The compiler validates source, configuration, toolchain,
 and environment identity and rebuilds corrupt entries. Cache restoration is
 optional and bounded to one minute.
+
+App tests use the same cache, but CI app test shards do not restore or save it.
+Inside one run, the shared and isolated Vitest projects reuse each other's
+transforms. A local measurement of app shard 3/8 (`BB_CI_TEST_SHARD=3/8`,
+`VITEST_MAX_WORKERS=2`, pinned to four CPUs, two alternating rounds, 701
+identical test results in every run) gave: before the cache, 131.2 s and
+113.2 s; empty cache, 113.1 s and 98.5 s; warm cache, 64.5 s and 62.9 s. Vitest
+transform time fell from 80-91 s to 14-15 s with a warm cache. The shard's cache
+holds 43 MB.
 
 [Benchmark run 39842305719](https://github.com/get-bb/bb/actions/runs/39842305719)
 used the same source, Node 22, pnpm 9.15, and four-vCPU runners for three
