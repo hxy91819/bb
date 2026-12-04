@@ -162,7 +162,8 @@ vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
           createdAt: 1,
           updatedAt: 1,
         },
-        id: "proj_last_run",
+        {
+          id: "proj_last_run",
           kind: "standard",
           name: "Last project",
           sources: [],
