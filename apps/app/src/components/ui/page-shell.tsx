@@ -20,7 +20,7 @@ interface PageShellBaseProps {
 interface PageShellProps extends PageShellBaseProps {
   scrollBehavior?: PageShellScrollBehavior;
   scrollAnchorThreadId?: string;
-  scrollContentInsetEndPx?: number;
+  scrollContentCenteredMinWidthPx?: number;
 }
 
 interface FooterRenderOptions {
@@ -78,7 +78,7 @@ export function PageShell({
   maxWidthClassName = DEFAULT_MAX_WIDTH_CLASS,
   scrollBehavior = "static",
   scrollAnchorThreadId,
-  scrollContentInsetEndPx,
+  scrollContentCenteredMinWidthPx,
 }: PageShellProps) {
   if (scrollBehavior === "bottom-anchor") {
     const staticFooter = renderStaticFooter(footer, {
@@ -95,7 +95,7 @@ export function PageShell({
           footer={staticFooter}
           scrollOverlay={scrollOverlay}
           scrollAnchorThreadId={scrollAnchorThreadId}
-          contentInsetEndPx={scrollContentInsetEndPx}
+          contentCenteredMinWidthPx={scrollContentCenteredMinWidthPx}
         >
           {children}
         </BottomAnchoredScrollBody>
@@ -120,20 +120,19 @@ export function PageShell({
         <TitleBarScrollFade tone="background" />
         <div
           data-page-scroll-viewport=""
-          className={cn(
-            "@container/page min-h-0 flex-1 overflow-y-auto",
-            scrollAreaClassName,
-          )}
+          className={cn("min-h-0 flex-1 overflow-y-auto", scrollAreaClassName)}
         >
-          <div
-            className={cn(
-              "mx-auto flex w-full flex-col px-4 pt-2",
-              staticFooter ? "pb-4" : STATIC_CONTENT_BOTTOM_PADDING_CLASS,
-              maxWidthClassName,
-              contentClassName,
-            )}
-          >
-            {children}
+          <div className="@container/page">
+            <div
+              className={cn(
+                "mx-auto flex w-full flex-col px-4 pt-2",
+                staticFooter ? "pb-4" : STATIC_CONTENT_BOTTOM_PADDING_CLASS,
+                maxWidthClassName,
+                contentClassName,
+              )}
+            >
+              {children}
+            </div>
           </div>
         </div>
         {staticFooter}
