@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { createStore, Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppLayout } from "./AppLayout";
@@ -14,7 +15,9 @@ import { AppLayout } from "./AppLayout";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 
 function render(ui: ReactNode) {
-  return renderReact(ui, { wrapper: createQueryClientTestHarness().wrapper });
+  return renderReact(<Provider store={createStore()}>{ui}</Provider>, {
+    wrapper: createQueryClientTestHarness().wrapper,
+  });
 }
 
 const ROOT_COMPOSE_PROJECT_ID_STORAGE_KEY = "bb.root-compose.project-id";
@@ -191,6 +194,7 @@ vi.mock("@/hooks/queries/thread-queries", () => ({
 describe("AppLayout root compose project preference", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
     commandHandlers.clear();
     mockUseThread.mockReturnValue({
       data: {
@@ -211,6 +215,7 @@ describe("AppLayout root compose project preference", () => {
   afterEach(() => {
     cleanup();
     window.localStorage.clear();
+    window.sessionStorage.clear();
     commandHandlers.clear();
     vi.clearAllMocks();
   });
