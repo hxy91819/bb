@@ -19,47 +19,40 @@ describe("bb thread experimental-activity", () => {
     };
     const post = vi.fn(async () => response);
     stubServerApi({ "v1.threads.experimental-activity.$post": post });
-    const write = vi
-      .spyOn(process.stdout, "write")
-      .mockImplementation(() => true);
-    try {
-      await runCommand(
-        [
-          "thread",
-          "experimental-activity",
-          "--plugin",
-          "team",
-          "--key",
-          "memberId",
-          "--equals",
-          "true",
-          "--from",
-          "100",
-          "--to",
-          "200",
-          "--thread",
-          "thr_1",
-          "--limit",
-          "2",
-          "--json",
-        ],
-        register,
-      );
-      expect(post).toHaveBeenCalledWith({
-        json: {
-          mode: "details",
-          threadId: "thr_1",
-          metadata: { pluginId: "team", key: "memberId", equals: true },
-          from: 100,
-          to: 200,
-          limit: 2,
-        },
-      });
-      expect(write.mock.calls.map((call) => call[0])).toContain(
-        `${JSON.stringify(response)}\n`,
-      );
-    } finally {
-      write.mockRestore();
-    }
+    await runCommand(
+      [
+        "thread",
+        "experimental-activity",
+        "--plugin",
+        "team",
+        "--key",
+        "memberId",
+        "--equals",
+        "true",
+        "--from",
+        "100",
+        "--to",
+        "200",
+        "--thread",
+        "thr_1",
+        "--limit",
+        "2",
+        "--json",
+      ],
+      register,
+    );
+    expect(post).toHaveBeenCalledWith({
+      json: {
+        mode: "details",
+        threadId: "thr_1",
+        metadata: { pluginId: "team", key: "memberId", equals: true },
+        from: 100,
+        to: 200,
+        limit: 2,
+      },
+    });
+    expect(console.log).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify(response),
+    );
   });
 });
