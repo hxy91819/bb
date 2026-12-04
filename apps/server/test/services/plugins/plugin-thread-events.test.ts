@@ -1,6 +1,6 @@
 import {
   getLatestThreadSequence,
-  listEvents,
+  listStoredEventRows,
   listQueuedThreadMessages,
 } from "@bb/db";
 import {
@@ -1101,7 +1101,7 @@ it.each([
       providerThreadId: "child-provider",
     });
     const notices = () =>
-      listEvents(harness.db, { threadId: parent.id })
+      listStoredEventRows(harness.db, { threadId: parent.id })
         .filter((row) => row.type === "client/turn/requested")
         .map((row) => turnRequestEventDataSchema.parse(JSON.parse(row.data)))
         .filter((data) => data.initiator === "system");
@@ -1277,7 +1277,7 @@ it.each(["absent", "declined", "threw", "timed-out", "retry-rejected"])(
       await vi.advanceTimersByTimeAsync(12000);
       await vi.waitFor(() =>
         expect(
-          listEvents(harness.db, { threadId: parent.id }).filter(
+          listStoredEventRows(harness.db, { threadId: parent.id }).filter(
             (row) =>
               row.type === "client/turn/requested" &&
               JSON.parse(row.data).systemMessageKind === "child-failed",
@@ -1349,7 +1349,7 @@ it("keeps the original failure deadline when another child joins the batch", asy
     });
     await vi.advanceTimersByTimeAsync(9000);
     const notices = () =>
-      listEvents(harness.db, { threadId: parent.id })
+      listStoredEventRows(harness.db, { threadId: parent.id })
         .filter((row) => row.type === "client/turn/requested")
         .map((row) => turnRequestEventDataSchema.parse(JSON.parse(row.data)))
         .filter((data) => data.initiator === "system");
