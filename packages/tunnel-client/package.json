@@ -12,11 +12,13 @@
   },
   "scripts": {
     "typecheck": "tsrs --noEmit",
+    "lint:type-aware": "oxlint -c ../../.oxlintrc.type-aware.json",
     "lint": "oxlint src test",
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "@bb/tunnel-contract": "workspace:*",
+    "hono": "^4.13.16",
     "ws": "^8.22.1"
   },
   "devDependencies": {
