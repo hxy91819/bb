@@ -1813,8 +1813,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         bullets: [
           "Create threads attributed to the plugin, send messages, and manage projects and machines",
           "Search a thread's messages with counts, highlighted snippets, and pagination",
-          "Run plugin updates and provider CLI installs in the background and follow them to the end",
-          "Find plugin releases outside the saved version range and change the range to take one",
+          "Track background installs and updates and select compatible plugin releases",
           "Retry failed environment cleanup with recover: true after inspecting processes using the workspace",
         ],
         reference: [
