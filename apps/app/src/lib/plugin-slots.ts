@@ -1,7 +1,9 @@
-import { coreTabs } from "@/components/secondary-panel/thread-info-registration";
-import { coreMessageMetadata } from "@/components/thread/timeline/core-message-metadata";
+import coreThreadInfo from "@/core-contributions/thread-info";
+import coreMessageTime from "@/core-contributions/message-time";
+import { collectCoreContributionSlots } from "@/lib/core-contributions";
 import { setAppIcons } from "@bb/shared-ui/icon-registry";
-import { useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { threadCreationContextRegistry } from "./thread-creation-context";
 import type {
   ExperimentalTabRegistration,
@@ -16,7 +18,6 @@ import type {
   PluginPendingInteractionRegistration,
   PluginFileOpenerRegistration,
   PluginHomepageSectionRegistration,
-  PluginMessageActionRegistration,
   ExperimentalMessageMetadataRegistration,
   PluginMessageDirectiveRegistration,
   PluginNavPanelRegistration,
@@ -29,8 +30,11 @@ import type {
   ExperimentalThreadInfoRowRegistration,
   ExperimentalThreadRowMetadataRegistration,
   ExperimentalThreadInfoSectionRegistration,
+  ExperimentalThreadHeaderRowRegistration,
+  ExperimentalThreadHeaderTitleRegistration,
+  ExperimentalThreadRailRegistration,
+  ExperimentalThreadRailOutlineRegistration,
   ExperimentalThreadContextCardRowRegistration,
-  ExperimentalThreadContextCardSectionRegistration,
   PluginThreadActionRegistration,
   ExperimentalPluginBrowserToolbarActionRegistration,
   PluginThreadListRegistration,
@@ -38,6 +42,7 @@ import type {
 } from "@get-bb/plugin-sdk";
 import {
   type CollectedPluginCommandRegistration,
+  type CollectedPluginMessageActionRegistration,
   type LegacyThreadPanelActionRegistration,
   type LegacyThreadHeaderActionRegistration,
   type LegacyNavPanelRegistration,
@@ -48,7 +53,26 @@ import {
   type CollectedManagedSidebarFooterItem,
   type CollectedSidebarFooterItem,
   type CollectedSidebarNavigationRegistration,
+  type CollectedThreadContextCardSectionRegistration,
+  collectPluginAppRegistrations,
+  type CollectedThreadContextItemRegistration,
 } from "@get-bb/plugin-sdk/internal/plugin-app-collector";
+
+const coreMessageMetadata = collectCoreContributionSlots(
+  coreMessageTime,
+  "messageMetadata",
+);
+export const coreThreadInfoRegistrations =
+  collectPluginAppRegistrations(coreThreadInfo);
+const coreTabs = collectCoreContributionSlots(coreThreadInfo, "tabs");
+const coreThreadInfoRows = collectCoreContributionSlots(
+  coreThreadInfo,
+  "threadInfoRows",
+);
+const coreThreadInfoSections = collectCoreContributionSlots(
+  coreThreadInfo,
+  "threadInfoSections",
+);
 
 export interface PluginRegistrationSet {
   homepageSections: readonly PluginHomepageSectionRegistration[];
@@ -66,12 +90,17 @@ export interface PluginRegistrationSet {
   threadLists?: readonly PluginThreadListRegistration[];
   experimentalSidebarNavigations?: readonly CollectedSidebarNavigationRegistration[];
   threadHeaderActions?: readonly LegacyThreadHeaderActionRegistration[];
+  threadContextItems?: readonly CollectedThreadContextItemRegistration[];
   threadContextSegments?: readonly ExperimentalThreadContextSegmentRegistration[];
   threadInfoRows?: readonly ExperimentalThreadInfoRowRegistration[];
   threadRowMetadata?: readonly ExperimentalThreadRowMetadataRegistration<unknown>[];
   threadInfoSections?: readonly ExperimentalThreadInfoSectionRegistration[];
+  threadHeaderRows?: readonly ExperimentalThreadHeaderRowRegistration[];
+  threadHeaderTitles?: readonly ExperimentalThreadHeaderTitleRegistration[];
+  threadRails?: readonly ExperimentalThreadRailRegistration[];
+  threadRailOutlines?: readonly ExperimentalThreadRailOutlineRegistration[];
   threadContextCardRows?: readonly ExperimentalThreadContextCardRowRegistration[];
-  threadContextCardSections?: readonly ExperimentalThreadContextCardSectionRegistration[];
+  threadContextCardSections?: readonly CollectedThreadContextCardSectionRegistration[];
   threadActions?: readonly PluginThreadActionRegistration<unknown>[];
   browserToolbarActions?: readonly ExperimentalPluginBrowserToolbarActionRegistration[];
   fileOpeners: readonly PluginFileOpenerRegistration[];
@@ -80,7 +109,7 @@ export interface PluginRegistrationSet {
   composers?: readonly ExperimentalComposerRegistration[];
   messageDirectives: readonly PluginMessageDirectiveRegistration[];
   codeFenceRenderers?: readonly ExperimentalCodeFenceRendererRegistration[];
-  messageActions?: readonly PluginMessageActionRegistration[];
+  messageActions?: readonly CollectedPluginMessageActionRegistration[];
   messageMetadata?: readonly ExperimentalMessageMetadataRegistration[];
   commandPaletteActions?: readonly CollectedPluginCommandRegistration[];
   providerIcons?: readonly CollectedPluginProviderIconRegistration[];
@@ -140,18 +169,23 @@ export interface ExperimentalSidebarNavigationSlot
   extends CollectedSidebarNavigationRegistration, PluginSlotBase {}
 interface PluginThreadHeaderActionSlot
   extends LegacyThreadHeaderActionRegistration, PluginSlotBase {}
-export interface PluginThreadContextSegmentSlot
-  extends ExperimentalThreadContextSegmentRegistration, PluginSlotBase {}
+export type PluginThreadContextItemSlot =
+  CollectedThreadContextItemRegistration & PluginSlotBase;
 export interface PluginThreadInfoRowSlot
   extends ExperimentalThreadInfoRowRegistration, PluginSlotBase {}
 export interface PluginThreadRowMetadataSlot
   extends ExperimentalThreadRowMetadataRegistration<unknown>, PluginSlotBase {}
 export interface PluginThreadInfoSectionSlot
   extends ExperimentalThreadInfoSectionRegistration, PluginSlotBase {}
-export interface PluginThreadContextCardRowSlot
-  extends ExperimentalThreadContextCardRowRegistration, PluginSlotBase {}
-export interface PluginThreadContextCardSectionSlot
-  extends ExperimentalThreadContextCardSectionRegistration, PluginSlotBase {}
+
+export interface PluginThreadHeaderRowSlot
+  extends ExperimentalThreadHeaderRowRegistration, PluginSlotBase {}
+export interface PluginThreadHeaderTitleSlot
+  extends ExperimentalThreadHeaderTitleRegistration, PluginSlotBase {}
+export interface PluginThreadRailSlot
+  extends ExperimentalThreadRailRegistration, PluginSlotBase {}
+export interface PluginThreadRailOutlineSlot
+  extends ExperimentalThreadRailOutlineRegistration, PluginSlotBase {}
 export interface PluginThreadActionSlot
   extends PluginThreadActionRegistration<unknown>, PluginSlotBase {}
 export interface PluginBrowserToolbarActionSlot
@@ -168,8 +202,8 @@ export interface PluginMessageDirectiveSlot
   extends PluginMessageDirectiveRegistration, PluginSlotBase {}
 export interface PluginCodeFenceRendererSlot
   extends ExperimentalCodeFenceRendererRegistration, PluginSlotBase {}
-export interface PluginMessageActionSlot
-  extends PluginMessageActionRegistration, PluginSlotBase {}
+export type PluginMessageActionSlot = CollectedPluginMessageActionRegistration &
+  PluginSlotBase;
 export interface PluginMessageMetadataSlot
   extends ExperimentalMessageMetadataRegistration, PluginSlotBase {}
 export type PluginCommandPaletteActionSlot =
@@ -199,12 +233,14 @@ export interface PluginSlotSnapshot {
   threadLists: readonly PluginThreadListSlot[];
   experimentalSidebarNavigations: readonly ExperimentalSidebarNavigationSlot[];
   threadHeaderActions: readonly PluginThreadHeaderActionSlot[];
-  threadContextSegments: readonly PluginThreadContextSegmentSlot[];
+  threadContextItems: readonly PluginThreadContextItemSlot[];
   threadInfoRows: readonly PluginThreadInfoRowSlot[];
   threadRowMetadata: readonly PluginThreadRowMetadataSlot[];
   threadInfoSections: readonly PluginThreadInfoSectionSlot[];
-  threadContextCardRows: readonly PluginThreadContextCardRowSlot[];
-  threadContextCardSections: readonly PluginThreadContextCardSectionSlot[];
+  threadHeaderRows: readonly PluginThreadHeaderRowSlot[];
+  threadHeaderTitles: readonly PluginThreadHeaderTitleSlot[];
+  threadRails: readonly PluginThreadRailSlot[];
+  threadRailOutlines: readonly PluginThreadRailOutlineSlot[];
   threadActions: readonly PluginThreadActionSlot[];
   browserToolbarActions: readonly PluginBrowserToolbarActionSlot[];
   fileOpeners: readonly PluginFileOpenerSlot[];
@@ -238,12 +274,14 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   threadLists: [],
   experimentalSidebarNavigations: [],
   threadHeaderActions: [],
-  threadContextSegments: [],
-  threadInfoRows: [],
+  threadContextItems: [],
+  threadInfoRows: coreThreadInfoRows,
   threadRowMetadata: [],
-  threadInfoSections: [],
-  threadContextCardRows: [],
-  threadContextCardSections: [],
+  threadInfoSections: coreThreadInfoSections,
+  threadHeaderRows: [],
+  threadHeaderTitles: [],
+  threadRails: [],
+  threadRailOutlines: [],
   threadActions: [],
   browserToolbarActions: [],
   fileOpeners: [],
@@ -267,7 +305,8 @@ const generationByPluginId = new Map<string, number>();
 const listeners = new Set<() => void>();
 let snapshot: PluginSlotSnapshot = EMPTY_PLUGIN_SLOT_SNAPSHOT;
 
-type SlotKind = keyof PluginSlotSnapshot;
+export type PluginSlotKind = keyof PluginSlotSnapshot;
+type SlotKind = PluginSlotKind;
 
 const SLOT_KINDS: readonly SlotKind[] = [
   "homepageSections",
@@ -284,12 +323,14 @@ const SLOT_KINDS: readonly SlotKind[] = [
   "threadLists",
   "experimentalSidebarNavigations",
   "threadHeaderActions",
-  "threadContextSegments",
+  "threadContextItems",
   "threadInfoRows",
   "threadRowMetadata",
   "threadInfoSections",
-  "threadContextCardRows",
-  "threadContextCardSections",
+  "threadHeaderRows",
+  "threadHeaderTitles",
+  "threadRails",
+  "threadRailOutlines",
   "threadActions",
   "browserToolbarActions",
   "fileOpeners",
@@ -318,6 +359,47 @@ function adaptExperimentalSidebarFooterItem(
   item: CollectedExperimentalSidebarFooterItem,
 ): CollectedManagedSidebarFooterItem {
   return { ...item, source: "experimental_sidebarFooter" };
+}
+
+function threadContextItemsOf(
+  set: PluginRegistrationSet,
+): CollectedThreadContextItemRegistration[] {
+  return [
+    ...(set.threadContextItems ?? []),
+    ...(set.threadContextSegments ?? []).map(
+      ({ id, title, group, order, summary, action, details, useVisible }) => ({
+        id,
+        group,
+        ...(order === undefined ? {} : { order }),
+        banner: {
+          title,
+          summary,
+          ...(action === undefined ? {} : { action }),
+          ...(details === undefined ? {} : { details }),
+          ...(useVisible === undefined ? {} : { useVisible }),
+        },
+        card: null,
+      }),
+    ),
+    ...(set.threadContextCardRows ?? []).map(
+      ({ id, group, order, component }) => ({
+        id,
+        group,
+        ...(order === undefined ? {} : { order }),
+        banner: null,
+        card: { kind: "row" as const, component },
+      }),
+    ),
+    ...(set.threadContextCardSections ?? []).map(
+      ({ id, group, order, component, legacyTitle }) => ({
+        id,
+        group,
+        ...(order === undefined ? {} : { order }),
+        banner: null,
+        card: { kind: "section" as const, component, legacyTitle },
+      }),
+    ),
+  ];
 }
 
 function flattenRegistrations(
@@ -378,12 +460,14 @@ function flattenRegistrations(
     threadLists: stamp(set.threadLists),
     experimentalSidebarNavigations: stamp(set.experimentalSidebarNavigations),
     threadHeaderActions: stamp(set.threadHeaderActions),
-    threadContextSegments: stamp(set.threadContextSegments),
+    threadContextItems: stamp(threadContextItemsOf(set)),
     threadInfoRows: stamp(set.threadInfoRows),
     threadRowMetadata: stamp(set.threadRowMetadata),
     threadInfoSections: stamp(set.threadInfoSections),
-    threadContextCardRows: stamp(set.threadContextCardRows),
-    threadContextCardSections: stamp(set.threadContextCardSections),
+    threadHeaderRows: stamp(set.threadHeaderRows),
+    threadHeaderTitles: stamp(set.threadHeaderTitles),
+    threadRails: stamp(set.threadRails),
+    threadRailOutlines: stamp(set.threadRailOutlines),
     threadActions: stamp(set.threadActions),
     browserToolbarActions: stamp(set.browserToolbarActions),
     fileOpeners: stamp(set.fileOpeners),
@@ -424,6 +508,12 @@ function collectKind<K extends SlotKind>(
   }
   if (kind === "messageMetadata") {
     for (const slot of coreMessageMetadata) collected.push(slot);
+  }
+  if (kind === "threadInfoRows") {
+    for (const slot of coreThreadInfoRows) collected.push(slot);
+  }
+  if (kind === "threadInfoSections") {
+    for (const slot of coreThreadInfoSections) collected.push(slot);
   }
   for (const pluginId of pluginIds) {
     const flattened = flattenedByPluginId.get(pluginId);
@@ -504,6 +594,8 @@ let batchMaxHoldMs = 0;
 let snapshotStale = false;
 let notifyPending = false;
 let batchFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let stagedLoadingPluginIds: ReadonlySet<string> | null = null;
+let loadingPluginIds: ReadonlySet<string> | null = null;
 
 function rebuildIfStale(): void {
   if (!snapshotStale) return;
@@ -519,6 +611,10 @@ function flushChange(): void {
     batchFlushTimer = null;
   }
   rebuildIfStale();
+  if (loadingPluginIds !== stagedLoadingPluginIds) {
+    loadingPluginIds = stagedLoadingPluginIds;
+    notifyPending = true;
+  }
   if (snapshot.icons !== appliedIcons) {
     appliedIcons = snapshot.icons;
     const icons = new Map<string, PluginIconSlot>();
@@ -551,6 +647,10 @@ function flushChange(): void {
 
 function emitChange(): void {
   snapshotStale = true;
+  scheduleFlush();
+}
+
+function scheduleFlush(): void {
   if (openBatchDepth === 0) {
     flushChange();
     return;
@@ -605,6 +705,49 @@ export function removePluginSlotRegistrations(pluginId: string): void {
   emitChange();
 }
 
+export function setLoadingPluginFrontends(pluginIds: readonly string[]): void {
+  const current = stagedLoadingPluginIds;
+  if (
+    current !== null &&
+    current.size === pluginIds.length &&
+    pluginIds.every((pluginId) => current.has(pluginId))
+  ) {
+    return;
+  }
+  stagedLoadingPluginIds = new Set(pluginIds);
+  scheduleFlush();
+}
+
+export function settleLoadingPluginFrontend(pluginId: string): void {
+  if (stagedLoadingPluginIds?.has(pluginId) !== true) return;
+  const next = new Set(stagedLoadingPluginIds);
+  next.delete(pluginId);
+  stagedLoadingPluginIds = next;
+  scheduleFlush();
+}
+
+function getLoadingPluginIds(): ReadonlySet<string> | null {
+  return loadingPluginIds;
+}
+
+export function useIsPluginFrontendSettled(): (pluginId: string) => boolean {
+  const allSettled = usePluginFrontendsSettled();
+  const loading = useSyncExternalStore(
+    subscribePluginSlots,
+    getLoadingPluginIds,
+    getLoadingPluginIds,
+  );
+  return useMemo(
+    () => (pluginId: string) =>
+      allSettled || (loading !== null && !loading.has(pluginId)),
+    [allSettled, loading],
+  );
+}
+
+export function usePluginFrontendSettled(pluginId: string): boolean {
+  return useIsPluginFrontendSettled()(pluginId);
+}
+
 export function subscribePluginSlots(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -621,6 +764,13 @@ export function usePluginSlots(): PluginSlotSnapshot {
   return useSyncExternalStore(subscribePluginSlots, getPluginSlotSnapshot);
 }
 
+export function usePluginSlotKind<K extends PluginSlotKind>(
+  kind: K,
+): PluginSlotSnapshot[K] {
+  const getKind = useCallback(() => getPluginSlotSnapshot()[kind], [kind]);
+  return useSyncExternalStore(subscribePluginSlots, getKind, getKind);
+}
+
 export function usePluginFrontendRegistered(pluginId: string): boolean {
   return useSyncExternalStore(subscribePluginSlots, () =>
     registrationsByPluginId.has(pluginId),
@@ -630,15 +780,31 @@ export function usePluginFrontendRegistered(pluginId: string): boolean {
 let builtinPluginIds: ReadonlySet<string> = new Set();
 const builtinPluginIdListeners = new Set<() => void>();
 
+let officialMarketplacePluginIds: ReadonlySet<string> = new Set();
+let bbPluginIds: ReadonlySet<string> = new Set();
+
+function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string>) {
+  return left.size === right.size && [...left].every((id) => right.has(id));
+}
+
+function updateBbPluginIds(): void {
+  const next = new Set([...builtinPluginIds, ...officialMarketplacePluginIds]);
+  if (!sameIds(next, bbPluginIds)) bbPluginIds = next;
+}
+
 export function setBuiltinPluginIds(ids: Iterable<string>): void {
   const next = new Set(ids);
-  if (
-    next.size === builtinPluginIds.size &&
-    [...next].every((id) => builtinPluginIds.has(id))
-  ) {
-    return;
-  }
+  if (sameIds(next, builtinPluginIds)) return;
   builtinPluginIds = next;
+  updateBbPluginIds();
+  for (const listener of builtinPluginIdListeners) listener();
+}
+
+export function setOfficialMarketplacePluginIds(ids: Iterable<string>): void {
+  const next = new Set(ids);
+  if (sameIds(next, officialMarketplacePluginIds)) return;
+  officialMarketplacePluginIds = next;
+  updateBbPluginIds();
   for (const listener of builtinPluginIdListeners) listener();
 }
 
@@ -649,9 +815,18 @@ function subscribeBuiltinPluginIds(listener: () => void): () => void {
   };
 }
 
+export function useBbPluginIds(): ReadonlySet<string> {
+  return useSyncExternalStore(
+    subscribeBuiltinPluginIds,
+    () => bbPluginIds,
+    () => bbPluginIds,
+  );
+}
+
 export function useBuiltinPluginIds(): ReadonlySet<string> {
   return useSyncExternalStore(
     subscribeBuiltinPluginIds,
+    () => builtinPluginIds,
     () => builtinPluginIds,
   );
 }
@@ -659,9 +834,11 @@ export function useBuiltinPluginIds(): ReadonlySet<string> {
 export function resetPluginSlotStoreForTest(): void {
   setBuiltinPluginIds([]);
   threadCreationContextRegistry.clear();
+  setOfficialMarketplacePluginIds([]);
   registrationsByPluginId.clear();
   generationByPluginId.clear();
   flattenedByPluginId.clear();
+  stagedLoadingPluginIds = null;
   openBatchDepth = 0;
   emitChange();
 }
