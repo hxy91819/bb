@@ -713,6 +713,7 @@ function userQuestionLifecycleEvent({
                 { value: "production", label: "Production" },
               ],
               allowFreeText: true,
+              required: true,
             },
           ],
         },
@@ -737,6 +738,7 @@ function buildContextWindowUsage(
     options: {
       completedTurnDisplay: "collapse",
       includeNestedRows: false,
+      omitSettledDelegationChildRows: false,
       includeDiagnosticOperations: false,
       summarizeShellCommands: true,
       isLatestPage: true,
@@ -760,6 +762,7 @@ function buildTimelineRows(
     options: {
       completedTurnDisplay: "collapse",
       includeNestedRows: true,
+      omitSettledDelegationChildRows: false,
       includeDiagnosticOperations: false,
       summarizeShellCommands: true,
       isLatestPage: true,
@@ -963,6 +966,7 @@ describe("buildThreadTimelineFromEvents", () => {
           completedTurnDisplay: "collapse",
           includeDiagnosticOperations: true,
           includeNestedRows: true,
+          omitSettledDelegationChildRows: false,
           isLatestPage: true,
           summarizeShellCommands: true,
           threadName: "",
@@ -996,6 +1000,7 @@ describe("buildThreadTimelineFromEvents", () => {
             completedTurnDisplay: "collapse",
             includeDiagnosticOperations: false,
             includeNestedRows: true,
+            omitSettledDelegationChildRows: false,
             isLatestPage: true,
             summarizeShellCommands,
             threadName: "",
@@ -1153,6 +1158,7 @@ describe("buildThreadTimelineFromEvents", () => {
         options: {
           completedTurnDisplay: "collapse",
           includeNestedRows: true,
+          omitSettledDelegationChildRows: false,
           includeDiagnosticOperations: false,
           summarizeShellCommands: true,
           isLatestPage: true,
@@ -1190,6 +1196,7 @@ describe("buildThreadTimelineFromEvents", () => {
       options: {
         completedTurnDisplay: "collapse",
         includeNestedRows: true,
+        omitSettledDelegationChildRows: false,
         includeDiagnosticOperations: false,
         summarizeShellCommands: true,
         isLatestPage: true,
@@ -1224,6 +1231,7 @@ describe("buildThreadTimelineFromEvents", () => {
       options: {
         completedTurnDisplay: "collapse",
         includeNestedRows: true,
+        omitSettledDelegationChildRows: false,
         includeDiagnosticOperations: false,
         summarizeShellCommands: true,
         isLatestPage: true,
@@ -1541,6 +1549,7 @@ describe("buildThreadTimelineFromEvents", () => {
       options: {
         completedTurnDisplay: "collapse",
         includeNestedRows: true,
+        omitSettledDelegationChildRows: false,
         includeDiagnosticOperations: false,
         summarizeShellCommands: true,
         isLatestPage: true,
@@ -1922,6 +1931,43 @@ describe("buildThreadTimelineFromEvents", () => {
     expect(
       rows.filter((row) => row.kind === "conversation" && row.role === "user"),
     ).toHaveLength(0);
+  });
+
+  it("renders a steer the provider accepted after bb marked it unconfirmed as accepted only", () => {
+    const event = createTimelineEventFactory({ threadId: "thread-1" });
+    const steerRequest = event.clientTurnRequested({
+      target: { kind: "steer", expectedTurnId: "turn-1" },
+      text: "Late confirmed steer",
+    });
+
+    const rows = buildTimelineRows(
+      fromRows([
+        event.turnStarted({ turnId: "turn-1" }),
+        steerRequest,
+        event.turnCompleted({ turnId: "turn-1" }),
+        event.clientTurnRejected({
+          requestId: steerRequest.data.requestId,
+          reason: "steer_unconfirmed",
+          message: "The turn ended before the agent confirmed this steer",
+        }),
+        event.turnStarted({ turnId: "turn-2" }),
+        event.inputAccepted({
+          clientRequestId: steerRequest.data.requestId,
+          turnId: "turn-2",
+        }),
+        event.turnCompleted({ turnId: "turn-2" }),
+      ]),
+      "idle",
+    );
+
+    const userRows = rows.filter(
+      (row) => row.kind === "conversation" && row.role === "user",
+    );
+    expect(userRows).toHaveLength(1);
+    expect(userRows[0]).toMatchObject({ text: "Late confirmed steer" });
+    expect(userRows[0]).not.toMatchObject({
+      turnRequest: { status: "rejected" },
+    });
   });
 
   it("uses rejected context to render a failed steer across a page boundary", () => {
@@ -2933,6 +2979,75 @@ describe("buildThreadTimelineFromEvents", () => {
     );
   });
 
+  it("claims the earliest file row across current and historical rename paths", () => {
+    const turnStarted = turnStartedEvent({ seq: 0 });
+    const started = fileChangeItemEvent({
+      seq: 1,
+      type: "item/started",
+      changes: [
+        "origin.ts",
+        "second.ts",
+        "duplicate.ts",
+        "duplicate.ts",
+        "stale.ts",
+      ].map((path) => ({ path, kind: "update" })),
+    });
+    const initial = collectFileChangeRows(
+      buildTimelineRows([turnStarted, started]),
+    );
+    const renamed = fileChangeItemEvent({
+      seq: 2,
+      type: "item/completed",
+      changes: [
+        { path: "renamed.ts", movePath: "origin.ts", kind: "update" },
+        { path: "second.ts", kind: "update" },
+        { path: "duplicate.ts", kind: "update" },
+        { path: "duplicate.ts", kind: "update" },
+      ],
+    });
+    const final = collectFileChangeRows(
+      buildTimelineRows([
+        turnStarted,
+        started,
+        renamed,
+        fileChangeItemEvent({
+          seq: 3,
+          type: "item/completed",
+          changes: [
+            { path: "second.ts", movePath: "renamed.ts", kind: "update" },
+            { path: "origin.ts", movePath: "new-origin.ts", kind: "update" },
+            { path: "duplicate.ts", kind: "update" },
+            { path: "duplicate.ts", kind: "update" },
+            { path: "stale.ts", kind: "update" },
+            { path: "second.ts", kind: "update" },
+            { path: "newer.ts", movePath: "new-origin.ts", kind: "update" },
+          ],
+        }),
+      ]),
+    );
+    expect(final).toHaveLength(7);
+    expect(final.find((row) => row.change.movePath === "renamed.ts")?.id).toBe(
+      initial[0]?.id,
+    );
+    expect(
+      final
+        .filter((row) => row.change.path === "duplicate.ts")
+        .map((row) => row.id),
+    ).toEqual([initial[2]?.id, initial[3]?.id]);
+    expect(final.find((row) => row.change.path === "stale.ts")?.id).toBe(
+      initial[4]?.id,
+    );
+    expect(
+      final.find(
+        (row) => row.change.path === "second.ts" && !row.change.movePath,
+      )?.id,
+    ).toBe(initial[1]?.id);
+    expect(initial.map((row) => row.id)).not.toContain(
+      final.find((row) => row.change.path === "origin.ts")?.id,
+    );
+    expect(new Set(final.map((row) => row.id)).size).toBe(7);
+  });
+
   it("projects a failed file change's error onto each of its rows", () => {
     const changes: ThreadEventFileChange[] = [
       { path: "src/a.ts", kind: "update" },
@@ -3279,6 +3394,7 @@ it("keeps a canonical disclosure ID when completed reasoning gains a delegation 
     options: {
       completedTurnDisplay: "collapse",
       includeNestedRows: true,
+      omitSettledDelegationChildRows: false,
       includeDiagnosticOperations: false,
       summarizeShellCommands: true,
       isLatestPage: true,

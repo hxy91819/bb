@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { initRepo, makeTempDir } from "@bb/test-helpers";
 import { describe, expect, it } from "vitest";
 import { provisionWorkspace } from "../src/index.js";
-import { runGit } from "../src/git.js";
+import { runGit } from "bb-environment-provider-host/workspace-git";
 
 describe("provisionWorkspace", () => {
   describe("unmanaged", () => {
@@ -88,6 +88,9 @@ describe("provisionWorkspace", () => {
         path.join(commonGitDir, "objects"),
         path.join(commonGitDir, "refs"),
         path.join(commonGitDir, "logs"),
+        path.join(commonGitDir, "packed-refs"),
+        path.join(commonGitDir, "packed-refs.lock"),
+        path.join(commonGitDir, "packed-refs.new"),
       ]);
     });
 

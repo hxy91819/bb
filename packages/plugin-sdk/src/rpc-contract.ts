@@ -1,4 +1,4 @@
-import type { ContractTagDeclarations } from "@bb/domain";
+import type { ContractTagDeclarations } from "./internal/rpc-tags.js";
 
 /** A JSON-safe path segment reported by a Standard Schema validation issue. */
 export type PluginRpcIssuePathSegment = string | number;
@@ -20,6 +20,11 @@ const rpcErrorCodes = [
   "invalid_output",
   "non_json_result",
   "unknown_method",
+  "plugin_not_found",
+  "plugin_not_running",
+  "invalid_caller",
+  "forbidden_origin",
+  "unsupported_media_type",
   "transport_error",
   "invalid_response",
   "unknown_error",
@@ -156,10 +161,12 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
       readonly input: (options: { target: string }) => Record<string, unknown>;
       readonly output: (options: { target: string }) => Record<string, unknown>;
     };
-    readonly types?: {
-      readonly input: Input;
-      readonly output: Output;
-    };
+    readonly types?:
+      | {
+          readonly input: Input;
+          readonly output: Output;
+        }
+      | undefined;
   };
 }
 
@@ -171,7 +178,8 @@ export interface StandardSchemaV1Issue {
   readonly message: string;
   readonly path?:
     | PropertyKey
-    | readonly (PropertyKey | { readonly key: PropertyKey })[];
+    | readonly (PropertyKey | { readonly key: PropertyKey })[]
+    | undefined;
 }
 
 export type StandardSchemaV1InferInput<Schema extends StandardSchemaV1> =
@@ -183,11 +191,21 @@ export type StandardSchemaV1InferOutput<Schema extends StandardSchemaV1> =
 export interface PluginRpcMethodContract<
   InputSchema extends StandardSchemaV1 = StandardSchemaV1,
   OutputSchema extends StandardSchemaV1 = StandardSchemaV1,
-> extends ContractTagDeclarations<
-  StandardSchemaV1InferOutput<InputSchema>,
-  StandardSchemaV1InferOutput<OutputSchema>
+> extends Omit<
+  ContractTagDeclarations<
+    StandardSchemaV1InferOutput<InputSchema>,
+    StandardSchemaV1InferOutput<OutputSchema>
+  >,
+  "invalidates"
 > {
   readonly experimental_description?: string;
+  /**
+   * Host contracts only. When true and the daemon's response has not arrived
+   * within half of the call's transport timeout, bb cancels the call and sends
+   * it once more, the retry core uses for its own read-only daemon commands.
+   * Declare it only for reads that are safe to run twice.
+   */
+  readonly experimental_retryable?: boolean;
   readonly input: InputSchema;
   readonly output: OutputSchema;
 }
@@ -244,9 +262,11 @@ type PluginRpcContractDefinition<
 
 /**
  * Define a shared RPC contract while preserving exact method/schema types.
- * `tags`, `keyTags` and `invalidates` receive each method's parsed input and
- * output types. A method declaring keyTags must accept parsed keys: string[]
- * and return a string-indexed record.
+ * `tags` and `keyTags` receive each method's parsed input and output types.
+ * A method declaring keyTags must accept parsed keys: string[] and return a
+ * string-indexed record. Writes do not declare what they change: the server
+ * calls `bb.rpc.experimental_invalidate` where the data changes, so RPC, CLI,
+ * agent-tool and background writes each refresh matching reads once.
  */
 export function defineRpcContract<
   const Inputs extends Record<string, StandardSchemaV1>,
@@ -275,6 +295,13 @@ export type ExperimentalPluginRpcCaller =
 /** Second argument of every rpc handler. */
 export interface ExperimentalPluginRpcHandlerContext {
   readonly experimental_caller: ExperimentalPluginRpcCaller;
+  /**
+   * Aborts when the caller stops waiting (its HTTP request disconnects) or
+   * when this plugin instance is reloaded, disabled or removed. A disposing
+   * instance's callers still waiting when the dispose drain ends are
+   * released with an error, so work finished after that reaches nobody.
+   */
+  readonly experimental_signal: AbortSignal;
 }
 
 export type PluginRpcHandlers<Contract extends PluginRpcContract> = {

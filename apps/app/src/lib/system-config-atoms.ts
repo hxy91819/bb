@@ -18,11 +18,17 @@ import { setStreamTraceEnabled } from "./stream-trace";
 import { wsManager } from "./ws";
 
 const unavailableSystemConfig: SystemConfigResponse = {
+  serverId: "",
+  routes: [],
   serverAccess: {
     providers: [],
-    defaultProviderId: "direct",
     effectiveUrl: null,
     urlSource: null,
+    localNetwork: {
+      bindHost: "127.0.0.1",
+      addresses: [],
+      listenerError: null,
+    },
   },
   generalSettings: defaultAppSettings,
   keybindings: [],
@@ -30,11 +36,11 @@ const unavailableSystemConfig: SystemConfigResponse = {
   keybindingOverrides: [],
   performanceDiagnosticsAvailable: false,
   experiments: {
-    changelogPreview: false,
     compactExpiredCache: false,
     serverMove: false,
     performanceDiagnostics: false,
-    timelinePush: false,
+    pluginUpdates: false,
+    serverRoutes: false,
   },
   appearance: defaultAppTheme,
   customThemes: [],

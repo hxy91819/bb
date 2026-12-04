@@ -4,41 +4,53 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import type {
-  BbNavigate,
+  ExperimentalPluginActionContext,
   PluginBoundThreadAction,
-  PluginBrowserBbSdk,
   PluginThreadAction,
   PluginThreadActionEntry,
+  PluginThreadActionPlacement,
   PluginThreadActionRegistration,
   PluginThreadActionRegistrationInfo,
   PluginThreadActionTarget,
   PluginThreadActionsOptions,
 } from "@get-bb/plugin-sdk";
 import { PluginContext } from "@/components/plugin/plugin-context";
-import { getActiveThreadPanelOpener } from "@/components/plugin/plugin-thread-panel-navigation";
-import { useBbNavigate, useSdk } from "@/lib/plugin-navigation-hooks";
+import {
+  FocusedAppNavigationSurfaceProvider,
+  getFocusedAppNavigationSurface,
+  useAppNavigationHost,
+} from "@/lib/app-navigation-host";
+import { usePluginActionContextBinder } from "@/lib/plugin-navigation-hooks";
 import { compareGroupedPlacement } from "@/lib/grouped-placement";
-import { usePluginSlots } from "@/lib/plugin-slots";
-
-export const CORE_THREAD_ACTION_OWNER = "bb--core";
+import {
+  usePluginSlotKind,
+  type PluginThreadActionSlot,
+} from "@/lib/plugin-slots";
+import {
+  ThreadActionTargetLoaders,
+  useStableThreadIds,
+  useThreadActionTarget,
+  useThreadActionTargets,
+} from "./thread-action-target";
 
 export interface ThreadActionRegistrationRecord {
   key: string;
   instanceKey: string;
   pluginId: string;
+  placement: PluginThreadActionPlacement;
   registration: PluginThreadActionRegistration<unknown>;
 }
 
 interface CollectedThreadAction {
   data: unknown;
-  sdk: PluginBrowserBbSdk;
-  navigate: BbNavigate;
+  context: ExperimentalPluginActionContext;
 }
 
 interface ThreadActionRegistrySnapshot {
@@ -79,8 +91,7 @@ function publishCollected(key: string, value: CollectedThreadAction): void {
   if (
     current !== undefined &&
     Object.is(current.data, value.data) &&
-    current.sdk === value.sdk &&
-    current.navigate === value.navigate
+    current.context === value.context
   ) {
     return;
   }
@@ -111,8 +122,16 @@ function publishRecords(
   setSnapshot({ ...snapshot, records });
 }
 
-const subscribedThreadCounts = new Map<string, number>();
-let subscribedThreadIds: readonly string[] = [];
+type SubscribedThreadIds = Readonly<
+  Record<PluginThreadActionPlacement, readonly string[]>
+>;
+
+const subscribedThreadCounts: Record<
+  PluginThreadActionPlacement,
+  Map<string, number>
+> = { menu: new Map(), header: new Map() };
+const NO_SUBSCRIBED_THREAD_IDS: SubscribedThreadIds = { menu: [], header: [] };
+let subscribedThreadIds = NO_SUBSCRIBED_THREAD_IDS;
 const threadIdListeners = new Set<() => void>();
 
 function subscribeThreadIds(listener: () => void): () => void {
@@ -122,7 +141,7 @@ function subscribeThreadIds(listener: () => void): () => void {
   };
 }
 
-function getSubscribedThreadIds(): readonly string[] {
+function getSubscribedThreadIds(): SubscribedThreadIds {
   return subscribedThreadIds;
 }
 
@@ -139,10 +158,18 @@ function cancelThreadIdsFlush(): void {
 
 function flushSubscribedThreadIds(): void {
   cancelThreadIdsFlush();
-  const next = [...subscribedThreadCounts.keys()].sort();
+  const settle = (placement: PluginThreadActionPlacement) => {
+    const current = subscribedThreadIds[placement];
+    const next = [...subscribedThreadCounts[placement].keys()].sort();
+    return next.length === current.length &&
+      next.every((id, index) => id === current[index])
+      ? current
+      : next;
+  };
+  const next = { menu: settle("menu"), header: settle("header") };
   if (
-    next.length === subscribedThreadIds.length &&
-    next.every((id, index) => id === subscribedThreadIds[index])
+    next.menu === subscribedThreadIds.menu &&
+    next.header === subscribedThreadIds.header
   ) {
     return;
   }
@@ -161,16 +188,17 @@ function scheduleSubscribedThreadIdsFlush(): void {
   );
 }
 
-function retainThreadId(threadId: string): () => void {
-  subscribedThreadCounts.set(
-    threadId,
-    (subscribedThreadCounts.get(threadId) ?? 0) + 1,
-  );
+function retainThreadId(
+  threadId: string,
+  placement: PluginThreadActionPlacement,
+): () => void {
+  const counts = subscribedThreadCounts[placement];
+  counts.set(threadId, (counts.get(threadId) ?? 0) + 1);
   scheduleSubscribedThreadIdsFlush();
   return () => {
-    const count = subscribedThreadCounts.get(threadId) ?? 0;
-    if (count <= 1) subscribedThreadCounts.delete(threadId);
-    else subscribedThreadCounts.set(threadId, count - 1);
+    const count = counts.get(threadId) ?? 0;
+    if (count <= 1) counts.delete(threadId);
+    else counts.set(threadId, count - 1);
     scheduleSubscribedThreadIdsFlush();
   };
 }
@@ -193,8 +221,9 @@ export function ThreadActionSurfaceVisibility({
 
 export function resetThreadActionRegistryForTest(): void {
   reportedFailures.clear();
-  subscribedThreadCounts.clear();
-  subscribedThreadIds = [];
+  subscribedThreadCounts.menu.clear();
+  subscribedThreadCounts.header.clear();
+  subscribedThreadIds = NO_SUBSCRIBED_THREAD_IDS;
   cancelThreadIdsFlush();
   setSnapshot({
     records: [],
@@ -212,44 +241,69 @@ function reportFailure(key: string, phase: string, error: unknown): void {
   console.error(`thread action "${key}" failed in ${phase}`, error);
 }
 
-function useLatestNavigate(navigate: BbNavigate, pluginId: string): BbNavigate {
-  const latest = useRef(navigate);
-  useLayoutEffect(() => {
-    latest.current = navigate;
-  });
-  const [stable] = useState<BbNavigate>(() => ({
-    toThread: (...args) => latest.current.toThread(...args),
-    toProject: (...args) => latest.current.toProject(...args),
-    toPluginPanel: (...args) => latest.current.toPluginPanel(...args),
-    toCompose: (...args) => latest.current.toCompose(...args),
-    openThreadPanel: (options) =>
-      getActiveThreadPanelOpener()?.({ ...options, pluginId }) ?? false,
-    openUrl: (...args) => latest.current.openUrl(...args),
-    experimental_openFilePreview: (...args) =>
-      latest.current.experimental_openFilePreview(...args),
-    experimental_openFileExternally: (...args) =>
-      latest.current.experimental_openFileExternally(...args),
-    experimental_openTerminal: (...args) =>
-      latest.current.experimental_openTerminal(...args),
-  }));
-  return stable;
+type ThreadActionUseData = PluginThreadActionRegistration<unknown>["useData"];
+
+interface ThreadActionDataHostProps {
+  record: ThreadActionRegistrationRecord;
+  threadIds: readonly string[];
+  threads: readonly PluginThreadActionTarget[];
+}
+
+function createThreadActionDataHost(useData: ThreadActionUseData) {
+  if (useData === undefined) {
+    return function ThreadActionDataHost({
+      record,
+    }: ThreadActionDataHostProps) {
+      return <ThreadActionPublisher record={record} data={undefined} />;
+    };
+  }
+  return function ThreadActionDataHost({
+    record,
+    threadIds,
+    threads,
+  }: ThreadActionDataHostProps) {
+    const data = useData({ threadIds, experimental_threads: threads });
+    return <ThreadActionPublisher record={record} data={data} />;
+  };
 }
 
 function ThreadActionCollector({
   record,
+  threadIds,
+  threads,
 }: {
   record: ThreadActionRegistrationRecord;
+  threadIds: readonly string[];
+  threads: readonly PluginThreadActionTarget[];
 }) {
-  const threadIds = useSyncExternalStore(
-    subscribeThreadIds,
-    getSubscribedThreadIds,
+  const useData = record.registration.useData;
+  const [dataHost, setDataHost] = useState(() => ({
+    useData,
+    Component: createThreadActionDataHost(useData),
+  }));
+  if (dataHost.useData !== useData) {
+    setDataHost({ useData, Component: createThreadActionDataHost(useData) });
+  }
+  const { Component } = dataHost;
+  return <Component record={record} threadIds={threadIds} threads={threads} />;
+}
+
+function ThreadActionPublisher({
+  record,
+  data,
+}: {
+  record: ThreadActionRegistrationRecord;
+  data: unknown;
+}) {
+  const bind = usePluginActionContextBinder();
+  const host = useAppNavigationHost();
+  const context = useMemo(
+    () => bind(record.pluginId, () => getFocusedAppNavigationSurface() ?? host),
+    [bind, host, record.pluginId],
   );
-  const data = record.registration.useData?.({ threadIds });
-  const sdk = useSdk();
-  const navigate = useLatestNavigate(useBbNavigate(), record.pluginId);
   useLayoutEffect(() => {
-    publishCollected(record.key, { data, sdk, navigate });
-  }, [data, navigate, record.key, sdk]);
+    publishCollected(record.key, { data, context });
+  }, [context, data, record.key]);
   useLayoutEffect(() => () => dropCollected(record.key), [record.key]);
   return null;
 }
@@ -275,23 +329,15 @@ class ThreadActionCollectorBoundary extends Component<
 }
 
 function useThreadActionRecords(
-  coreRegistrations: readonly PluginThreadActionRegistration<unknown>[],
+  coreRegistrations: readonly PluginThreadActionSlot[],
 ): readonly ThreadActionRegistrationRecord[] {
-  const slots = usePluginSlots().threadActions;
-  const records = [
-    ...coreRegistrations.map((registration) => ({
-      key: `${CORE_THREAD_ACTION_OWNER}/${registration.id}`,
-      instanceKey: `${CORE_THREAD_ACTION_OWNER}/${registration.id}`,
-      pluginId: CORE_THREAD_ACTION_OWNER,
-      registration,
-    })),
-    ...slots.map((slot) => ({
-      key: `${slot.pluginId}/${slot.id}`,
-      instanceKey: `${slot.pluginId}/${slot.id}/${slot.generation}`,
-      pluginId: slot.pluginId,
-      registration: slot,
-    })),
-  ];
+  const slots = usePluginSlotKind("threadActions");
+  const records = [...coreRegistrations, ...slots].map((slot) => ({
+    key: `${slot.pluginId}/${slot.id}`,
+    instanceKey: `${slot.pluginId}/${slot.id}/${slot.generation}`,
+    pluginId: slot.pluginId,
+    registration: slot,
+  }));
   return records
     .map((record, index) => ({ record, index }))
     .sort((left, right) =>
@@ -302,17 +348,32 @@ function useThreadActionRecords(
         right.index,
       ),
     )
-    .map(({ record }) => record);
+    .map(({ record }) => ({
+      ...record,
+      placement: record.registration.placement ?? "menu",
+    }));
 }
 
 export function ThreadActionCollectors({
   coreRegistrations,
   requestRename,
 }: {
-  coreRegistrations: readonly PluginThreadActionRegistration<unknown>[];
+  coreRegistrations: readonly PluginThreadActionSlot[];
   requestRename: (threadId: string) => void;
 }) {
   const records = useThreadActionRecords(coreRegistrations);
+  const threadIds = useSyncExternalStore(
+    subscribeThreadIds,
+    getSubscribedThreadIds,
+  );
+  const threads = {
+    menu: useThreadActionTargets(threadIds.menu),
+    header: useThreadActionTargets(threadIds.header),
+  };
+  const loadedThreadIds = useMemo(
+    () => [...new Set([...threadIds.menu, ...threadIds.header])],
+    [threadIds],
+  );
   const latestRename = useRef(requestRename);
   useLayoutEffect(() => {
     latestRename.current = requestRename;
@@ -329,13 +390,25 @@ export function ThreadActionCollectors({
       setSnapshot({ ...snapshot, requestRename: requestRenameUnavailable });
     };
   }, []);
-  return records.map((record) => (
-    <PluginContext.Provider key={record.instanceKey} value={record.pluginId}>
-      <ThreadActionCollectorBoundary registrationKey={record.key}>
-        <ThreadActionCollector record={record} />
-      </ThreadActionCollectorBoundary>
-    </PluginContext.Provider>
-  ));
+  return (
+    <FocusedAppNavigationSurfaceProvider>
+      <ThreadActionTargetLoaders threadIds={loadedThreadIds} />
+      {records.map((record) => (
+        <PluginContext.Provider
+          key={record.instanceKey}
+          value={record.pluginId}
+        >
+          <ThreadActionCollectorBoundary registrationKey={record.key}>
+            <ThreadActionCollector
+              record={record}
+              threadIds={threadIds[record.placement]}
+              threads={threads[record.placement]}
+            />
+          </ThreadActionCollectorBoundary>
+        </PluginContext.Provider>
+      ))}
+    </FocusedAppNavigationSurfaceProvider>
+  );
 }
 
 function containRun(
@@ -371,19 +444,26 @@ export function bindThreadAction(
 
 function evaluateRecord(
   record: ThreadActionRegistrationRecord,
-  thread: PluginThreadActionTarget,
+  target: ThreadActionEvaluationTarget,
   registry: ThreadActionRegistrySnapshot,
   requestRename: (threadId: string) => void,
 ): PluginThreadActionEntry | null {
   const input = registry.collected.get(record.key);
   if (input === undefined) return null;
+  const { registration } = record;
   try {
-    const action = record.registration.item({
-      thread,
-      data: input.data,
-      sdk: input.sdk,
-      navigate: input.navigate,
-    });
+    const action =
+      target.kind === "thread"
+        ? registration.item({
+            ...input.context,
+            thread: target.thread,
+            data: input.data,
+          })
+        : (registration.experimental_bulkItem?.({
+            ...input.context,
+            threads: target.threads,
+            data: input.data,
+          }) ?? null);
     if (action === null) return null;
     return {
       key: record.key,
@@ -392,43 +472,153 @@ function evaluateRecord(
       action: bindThreadAction(record.key, action, requestRename),
     };
   } catch (error) {
-    reportFailure(record.key, "item", error);
+    reportFailure(
+      record.key,
+      target.kind === "thread" ? "item" : "experimental_bulkItem",
+      error,
+    );
     return null;
   }
 }
 
+type ThreadActionEvaluationTarget =
+  | { kind: "thread"; thread: PluginThreadActionTarget }
+  | { kind: "bulk"; threads: readonly PluginThreadActionTarget[] };
+
+function hasPlacement(
+  record: ThreadActionRegistrationRecord,
+  placement: PluginThreadActionPlacement,
+): boolean {
+  return record.placement === placement;
+}
+
 function evaluateThreadActions(
   registry: ThreadActionRegistrySnapshot,
-  thread: PluginThreadActionTarget,
+  target: ThreadActionEvaluationTarget,
   options: PluginThreadActionsOptions | undefined,
+  placement: PluginThreadActionPlacement,
 ): PluginThreadActionEntry[] {
   const requestRename = options?.requestRename ?? registry.requestRename;
+  const placed = registry.records.filter((record) =>
+    hasPlacement(record, placement),
+  );
   const records =
     options?.keys === undefined
-      ? registry.records
+      ? placed
       : options.keys.flatMap((key) => {
-          const record = registry.records.find(
-            (candidate) => candidate.key === key,
-          );
+          const record = placed.find((candidate) => candidate.key === key);
           return record === undefined ? [] : [record];
         });
   return records.flatMap((record) => {
-    const entry = evaluateRecord(record, thread, registry, requestRename);
+    const entry = evaluateRecord(record, target, registry, requestRename);
     return entry === null ? [] : [entry];
   });
 }
 
+interface RetainedThreadActionEntries {
+  signature: string;
+  entries: readonly PluginThreadActionEntry[];
+  latest: Map<string, PluginBoundThreadAction>;
+}
+
+const retainedThreadActionEntries = new WeakMap<
+  object,
+  RetainedThreadActionEntries
+>();
+
+function retainThreadActionEntries(
+  owner: object,
+  evaluated: readonly PluginThreadActionEntry[],
+): readonly PluginThreadActionEntry[] {
+  const signature = JSON.stringify(evaluated);
+  let retained = retainedThreadActionEntries.get(owner);
+  if (retained === undefined || retained.signature !== signature) {
+    const latest = new Map<string, PluginBoundThreadAction>();
+    retained = {
+      signature,
+      latest,
+      entries: evaluated.map((entry) => ({
+        ...entry,
+        action: {
+          ...entry.action,
+          run: (value) => (latest.get(entry.key) ?? entry.action).run(value),
+        },
+      })),
+    };
+    retainedThreadActionEntries.set(owner, retained);
+  }
+  for (const entry of evaluated) retained.latest.set(entry.key, entry.action);
+  return retained.entries;
+}
+
+const NO_THREAD_ACTION_ENTRIES: readonly PluginThreadActionEntry[] = [];
+
+function useThreadEntries(
+  threadId: string,
+  options: PluginThreadActionsOptions | undefined,
+  placement: PluginThreadActionPlacement,
+): readonly PluginThreadActionEntry[] {
+  const [owner] = useState(() => ({}));
+  const thread = useThreadActionTarget(threadId);
+  const entries = useSyncExternalStore(subscribe, () =>
+    thread === null
+      ? NO_THREAD_ACTION_ENTRIES
+      : retainThreadActionEntries(
+          owner,
+          evaluateThreadActions(
+            getSnapshot(),
+            { kind: "thread", thread },
+            options,
+            placement,
+          ).filter(
+            (entry) =>
+              placement === "menu" || entry.action.choices === undefined,
+          ),
+        ),
+  );
+  const surfaceVisible = useContext(ThreadActionSurfaceVisibleContext);
+  useEffect(
+    () => (surfaceVisible ? retainThreadId(threadId, placement) : undefined),
+    [placement, surfaceVisible, threadId],
+  );
+  return entries;
+}
+
 export function useThreadActionEntries(
-  thread: PluginThreadActionTarget,
+  thread: { id: string },
   options?: PluginThreadActionsOptions,
+): readonly PluginThreadActionEntry[] {
+  return useThreadEntries(thread.id, options, "menu");
+}
+
+export function useThreadHeaderActionEntries(thread: {
+  id: string;
+}): readonly PluginThreadActionEntry[] {
+  return useThreadEntries(thread.id, undefined, "header");
+}
+
+export function useThreadBulkActionEntries(
+  selection: readonly { id: string }[],
 ): readonly PluginThreadActionEntry[] {
   const registry = useSyncExternalStore(subscribe, getSnapshot);
   const surfaceVisible = useContext(ThreadActionSurfaceVisibleContext);
-  useEffect(
-    () => (surfaceVisible ? retainThreadId(thread.id) : undefined),
-    [surfaceVisible, thread.id],
+  const threadIds = useStableThreadIds(selection);
+  const threads = useThreadActionTargets(threadIds);
+  useEffect(() => {
+    if (!surfaceVisible || threadIds.length === 0) return undefined;
+    const releases = threadIds.map((threadId) =>
+      retainThreadId(threadId, "menu"),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [surfaceVisible, threadIds]);
+  return evaluateThreadActions(
+    registry,
+    { kind: "bulk", threads },
+    undefined,
+    "menu",
   );
-  return evaluateThreadActions(registry, thread, options);
 }
 
 export function useDefaultRequestRename(): (threadId: string) => void {
@@ -437,10 +627,12 @@ export function useDefaultRequestRename(): (threadId: string) => void {
 
 export function useThreadActionRegistrationInfos(): readonly PluginThreadActionRegistrationInfo[] {
   const { records } = useSyncExternalStore(subscribe, getSnapshot);
-  return records.map((record) => ({
-    key: record.key,
-    pluginId: record.pluginId,
-    title: record.registration.title,
-    icon: record.registration.icon,
-  }));
+  return records
+    .filter((record) => hasPlacement(record, "menu"))
+    .map((record) => ({
+      key: record.key,
+      pluginId: record.pluginId,
+      title: record.registration.title,
+      icon: record.registration.icon,
+    }));
 }

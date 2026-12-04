@@ -5,7 +5,8 @@ import type {
   ProjectBranchesResponse,
   ProjectWithThreadsResponse,
   PromptHistoryResponse,
-  WorkspacePathListResponse,
+  WorkspacePathSearchFolders,
+  WorkspaceSearchPathListResponse,
 } from "@bb/server-contract";
 import type { FilePreview } from "@bb/client-core";
 import { loadFilePreview } from "@/lib/api";
@@ -54,6 +55,7 @@ interface UseProjectPathSuggestionsArgs {
   limit?: number;
   includeFiles: boolean;
   includeDirectories: boolean;
+  folders: WorkspacePathSearchFolders;
 }
 
 interface UseProjectCommandsArgs {
@@ -86,6 +88,28 @@ export function stripProjectThreads(
   return rest;
 }
 
+interface ProjectSourceBranchesRemoteRefresh {
+  blockingSignal: AbortSignal | null;
+  inFlight: Promise<void> | null;
+  requested: boolean;
+}
+
+async function runProjectSourceBranchesRemoteRefresh(
+  remoteRefresh: ProjectSourceBranchesRemoteRefresh,
+  refetch: () => Promise<unknown>,
+): Promise<void> {
+  remoteRefresh.requested = true;
+  remoteRefresh.blockingSignal = null;
+  try {
+    await refetch();
+    if (remoteRefresh.requested) await refetch();
+  } finally {
+    remoteRefresh.requested = false;
+    remoteRefresh.blockingSignal = null;
+    remoteRefresh.inFlight = null;
+  }
+}
+
 export function useProjectSourceBranches(
   projectId: string | undefined,
   hostId: string | null,
@@ -97,11 +121,11 @@ export function useProjectSourceBranches(
   const query = useDebouncedBranchSearchQuery(options?.query?.trim() ?? "");
   const limit = options?.limit ?? PROJECT_SOURCE_BRANCHES_LIMIT;
   const selectedBranch = options?.selectedBranch?.trim() ?? "";
-  const remoteRefreshRef = useRef<{
-    blockingSignal: AbortSignal | null;
-    inFlight: Promise<void> | null;
-    requested: boolean;
-  }>({ blockingSignal: null, inFlight: null, requested: false });
+  const remoteRefreshRef = useRef<ProjectSourceBranchesRemoteRefresh>({
+    blockingSignal: null,
+    inFlight: null,
+    requested: false,
+  });
   const result = useQuery<ProjectBranchesResponse>({
     queryKey: projectSourceBranchesQueryKey(
       projectId ?? "",
@@ -152,19 +176,10 @@ export function useProjectSourceBranches(
     const remoteRefresh = remoteRefreshRef.current;
     if (remoteRefresh.inFlight) return remoteRefresh.inFlight;
 
-    const run = async (): Promise<void> => {
-      remoteRefresh.requested = true;
-      remoteRefresh.blockingSignal = null;
-      try {
-        await refetch();
-        if (remoteRefresh.requested) await refetch();
-      } finally {
-        remoteRefresh.requested = false;
-        remoteRefresh.blockingSignal = null;
-        remoteRefresh.inFlight = null;
-      }
-    };
-    remoteRefresh.inFlight = run();
+    remoteRefresh.inFlight = runProjectSourceBranchesRemoteRefresh(
+      remoteRefresh,
+      refetch,
+    );
     return remoteRefresh.inFlight;
   }, [refetch]);
   return { ...result, refreshFromRemote };
@@ -201,7 +216,7 @@ export function useProjectPathSuggestions(args: UseProjectPathSuggestionsArgs) {
   const enabled = Boolean(projectId) && trimmedQuery.length > 0;
   useProjectDetailRealtimeSubscription(projectId, { enabled });
 
-  return useQuery<WorkspacePathListResponse>({
+  return useQuery<WorkspaceSearchPathListResponse>({
     queryKey: projectPathsQueryKey(
       projectId,
       args.environmentId,
@@ -210,9 +225,11 @@ export function useProjectPathSuggestions(args: UseProjectPathSuggestionsArgs) {
       limit,
       includeFiles,
       includeDirectories,
+      args.folders,
     ),
     queryFn: ({ signal }) =>
       sdk.projects.paths({
+        folders: args.folders,
         projectId: projectId ?? "",
         query: trimmedQuery,
         limit: String(limit),
@@ -282,28 +299,6 @@ export function useProjectFilePreview(
   });
 }
 
-export function projectCommandsQueryOptions(args: UseProjectCommandsArgs) {
-  return {
-    queryKey: projectCommandsQueryKey(
-      args.projectId,
-      args.providerId,
-      args.environmentId,
-      args.hostId,
-    ),
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      sdk.projects.commands({
-        projectId: requireProjectId(args.projectId, "useProjectCommands"),
-        provider: requireProviderId(args.providerId, "useProjectCommands"),
-        signal,
-        ...(args.environmentId !== null
-          ? { environmentId: args.environmentId }
-          : args.hostId !== null
-            ? { hostId: args.hostId }
-            : {}),
-      }),
-  };
-}
-
 export function useProjectCommands(
   args: UseProjectCommandsArgs,
   options?: QueryOptions,
@@ -315,7 +310,23 @@ export function useProjectCommands(
   useProjectDetailRealtimeSubscription(args.projectId, { enabled });
 
   return useQuery<CommandListResponse>({
-    ...projectCommandsQueryOptions(args),
+    queryKey: projectCommandsQueryKey(
+      args.projectId,
+      args.providerId,
+      args.environmentId,
+      args.hostId,
+    ),
+    queryFn: ({ signal }) =>
+      sdk.projects.commands({
+        projectId: requireProjectId(args.projectId, "useProjectCommands"),
+        provider: requireProviderId(args.providerId, "useProjectCommands"),
+        signal,
+        ...(args.environmentId !== null
+          ? { environmentId: args.environmentId }
+          : args.hostId !== null
+            ? { hostId: args.hostId }
+            : {}),
+      }),
     enabled,
     ...TYPEAHEAD_QUERY_POLICY,
     staleTime: 0,

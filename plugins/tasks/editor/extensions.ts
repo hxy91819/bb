@@ -11,7 +11,7 @@ import Image from "@tiptap/extension-image";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import Placeholder from "@tiptap/extension-placeholder";
-import Table from "@tiptap/extension-table";
+import { Table } from "@tiptap/extension-table";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
 import TableRow from "@tiptap/extension-table-row";
@@ -25,6 +25,7 @@ import {
 import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import type { IconSvgElement } from "@hugeicons/react";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
+import { isAllowedEditorLink } from "./links.js";
 
 export type MentionItem =
   | { type: "task"; id: string; key: string; title: string }
@@ -368,7 +369,12 @@ export function createEditorExtensions(options?: {
 }): Extensions {
   return [
     StarterKit,
-    Link.configure({ openOnClick: false, autolink: true }),
+    Link.configure({
+      openOnClick: false,
+      autolink: true,
+      isAllowedUri: (href, { defaultValidate }) =>
+        isAllowedEditorLink(href, defaultValidate),
+    }),
     Image.configure({ allowBase64: false }),
     TightTaskList,
     TaskItem.configure({ nested: true }),

@@ -1,3 +1,4 @@
+import { experimental_BbHttpError } from "@get-bb/plugin-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createFakePluginHost,
@@ -167,10 +168,12 @@ describe("createSideChat rpc", () => {
   });
 
   it("falls back to a tip fork when the anchor predates any provider session", async () => {
-    const sessionUnavailable = Object.assign(
-      new Error("HTTP 400: Cannot fork: source has no active session to clone"),
-      { code: "fork_source_session_unavailable" },
-    );
+    const sessionUnavailable = new experimental_BbHttpError({
+      status: 400,
+      code: "fork_source_session_unavailable",
+      message: "Cannot fork: source has no active session to clone",
+      body: null,
+    });
     const fork = vi
       .fn()
       .mockRejectedValueOnce(sessionUnavailable)
@@ -212,6 +215,26 @@ describe("createSideChat rpc", () => {
         anchorText: "x",
       }),
     ).rejects.toThrow("forbidden");
+    expect(fork).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces an anchor inside a running turn instead of forking an older checkpoint", async () => {
+    const turnIncomplete = Object.assign(
+      new Error(
+        "HTTP 400: Cannot fork at sequence 3: the turn containing it has not completed",
+      ),
+      { code: "fork_source_turn_incomplete" },
+    );
+    const fork = vi.fn().mockRejectedValue(turnIncomplete);
+    const { harness } = await loadPlugin({ fork });
+
+    await expect(
+      harness.callRpc("createSideChat", {
+        sourceThreadId: "thr_src",
+        sourceSeqEnd: 3,
+        anchorText: "progress note",
+      }),
+    ).rejects.toThrow("has not completed");
     expect(fork).toHaveBeenCalledTimes(1);
   });
 
@@ -351,8 +374,11 @@ describe("empty-fork sweep", () => {
       const fork = vi.fn(async () => thread);
       if (fallback)
         fork.mockRejectedValueOnce(
-          Object.assign(new Error("unavailable"), {
+          new experimental_BbHttpError({
+            status: 400,
             code: "fork_source_session_unavailable",
+            message: "unavailable",
+            body: null,
           }),
         );
       const list = vi.fn(

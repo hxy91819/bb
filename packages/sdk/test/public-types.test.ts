@@ -3,7 +3,6 @@ import type {
   BbRealtime as RootBbRealtime,
   BbSdk as RootBbSdk,
   BbRealtimeConnectionEvent as RootRealtimeConnection,
-  EnvironmentStatusResult as RootEnvironmentStatus,
   FileReadResult as RootFileRead,
   GuideRenderResult as RootGuideRender,
   HostGetResult as RootHostGet,
@@ -32,7 +31,6 @@ import type {
   BbSdk as BrowserBbSdk,
   BrowserBbSdk as BrowserRuntimeBbSdk,
   BbRealtimeConnectionEvent as BrowserRealtimeConnection,
-  EnvironmentStatusResult as BrowserEnvironmentStatus,
   FileReadResult as BrowserFileRead,
   GuideRenderResult as BrowserGuideRender,
   HostGetResult as BrowserHostGet,
@@ -55,11 +53,11 @@ import type {
   ThemeSetInput as BrowserThemeSetInput,
   ThreadSectionListResult as BrowserThreadSectionList,
   ThreadSpawnResult as BrowserThreadSpawn,
+  createBrowserBbSdk,
 } from "@bb/sdk/browser";
 import type {
   BbSdk as CoreBbSdk,
   BbRealtimeConnectionEvent as CoreRealtimeConnection,
-  EnvironmentStatusResult as CoreEnvironmentStatus,
   FileReadResult as CoreFileRead,
   GuideRenderResult as CoreGuideRender,
   HostGetResult as CoreHostGet,
@@ -86,7 +84,6 @@ import type {
 import type {
   BbSdk as NodeBbSdk,
   BbRealtimeConnectionEvent as NodeRealtimeConnection,
-  EnvironmentStatusResult as NodeEnvironmentStatus,
   FileReadResult as NodeFileRead,
   GuideRenderResult as NodeGuideRender,
   HostGetResult as NodeHostGet,
@@ -110,10 +107,8 @@ import type {
   ThreadSectionListResult as NodeThreadSectionList,
   ThreadSpawnResult as NodeThreadSpawn,
 } from "@bb/sdk/node";
-import type { createBrowserBbSdk } from "@bb/sdk/browser";
 
 interface RootSurface {
-  environmentStatus: RootEnvironmentStatus;
   fileRead: RootFileRead;
   guideRender: RootGuideRender;
   hostGet: RootHostGet;
@@ -140,7 +135,6 @@ interface RootSurface {
 }
 
 interface BrowserSurface {
-  environmentStatus: BrowserEnvironmentStatus;
   fileRead: BrowserFileRead;
   guideRender: BrowserGuideRender;
   hostGet: BrowserHostGet;
@@ -167,7 +161,6 @@ interface BrowserSurface {
 }
 
 interface CoreSurface {
-  environmentStatus: CoreEnvironmentStatus;
   fileRead: CoreFileRead;
   guideRender: CoreGuideRender;
   hostGet: CoreHostGet;
@@ -194,7 +187,6 @@ interface CoreSurface {
 }
 
 interface NodeSurface {
-  environmentStatus: NodeEnvironmentStatus;
   fileRead: NodeFileRead;
   guideRender: NodeGuideRender;
   hostGet: NodeHostGet;
@@ -244,22 +236,15 @@ type ExpectedRealtimeKey = "subscribe";
 
 type ExpectedEnvironmentsKey =
   | "experimental_cleanup"
-  | "experimental_clearDiffViewed"
-  | "experimental_diffViewed"
-  | "experimental_markDiffViewed"
+  | "experimental_create"
+  | "experimental_repos"
   | "archiveThreads"
   | "commit"
   | "delete"
   | "list"
   | "listProviders"
-  | "diff"
-  | "diffBranches"
-  | "diffFile"
-  | "diffFiles"
-  | "diffPatch"
   | "get"
   | "paths"
-  | "status"
   | "update";
 
 type ExpectedFilesKey =
@@ -286,6 +271,8 @@ type ExpectedHostsKey =
   | "experimental_discoverRepos"
   | "get"
   | "installProviderCli"
+  | "experimental_startProviderCliInstall"
+  | "experimental_providerCliInstallJobs"
   | "list"
   | "experimental_listProviders"
   | "pathsExist"
@@ -331,7 +318,12 @@ type ExpectedPluginCatalogKey =
   | "startInstall"
   | "status";
 
-type ExpectedPluginMarketplacesKey = "add" | "list" | "refresh" | "remove";
+type ExpectedPluginMarketplacesKey =
+  | "add"
+  | "list"
+  | "refresh"
+  | "remove"
+  | "setEnabled";
 
 type ExpectedPluginInstallJobsKey = "cancel" | "get" | "list";
 
@@ -359,7 +351,12 @@ type ExpectedProjectsKey =
   | "sources"
   | "update";
 
-type ExpectedProjectSourcesKey = "add" | "delete" | "update";
+type ExpectedProjectSourcesKey =
+  | "add"
+  | "delete"
+  | "experimental_folders"
+  | "update";
+type ExpectedProjectSourceFoldersKey = "add" | "list" | "remove" | "update";
 type ExpectedProjectAttachmentsKey = "copy" | "read" | "upload";
 
 type ExpectedProvidersKey = "catalog" | "list" | "models" | "setEnabled";
@@ -367,6 +364,7 @@ type ExpectedProvidersKey = "catalog" | "list" | "models" | "setEnabled";
 type ExpectedStatusKey = "get";
 
 type ExpectedSystemKey =
+  | "quitStatus"
   | "acknowledgeAppUpdate"
   | "mobileAppDownloads"
   | "mobileAppReleases"
@@ -382,10 +380,13 @@ type ExpectedSystemKey =
   | "config"
   | "executionOptions"
   | "installCliSkills"
+  | "experimental_cancelScheduledAppUpdate"
+  | "experimental_setAppUpdateAuto"
   | "experimental_cliCommand"
   | "experimental_installCliCommand"
   | "experimental_recordTelemetryEvent"
   | "experimental_removeCliCommand"
+  | "experimental_scheduleAppUpdate"
   | "reloadConfig"
   | "setAiServiceSelection"
   | "testAiService"
@@ -407,7 +408,13 @@ type ExpectedThreadSectionsKey = "create" | "delete" | "list" | "update";
 type ExpectedThreadsKey =
   | "experimental_listAncestors"
   | "experimental_listDescendants"
+  | "experimental_listCascade"
   | "experimental_listPluginMetadata"
+  | "experimental_headState"
+  | "experimental_backgroundTasks"
+  | "experimental_regenerateTitle"
+  | "experimental_export"
+  | "experimental_import"
   | "getPluginMetadata"
   | "updatePluginMetadata"
   | "context"
@@ -597,6 +604,9 @@ describe("SDK public type entrypoints", () => {
     expectTypeOf<
       keyof RootBbSdk["projects"]["sources"]
     >().toEqualTypeOf<ExpectedProjectSourcesKey>();
+    expectTypeOf<
+      keyof RootBbSdk["projects"]["sources"]["experimental_folders"]
+    >().toEqualTypeOf<ExpectedProjectSourceFoldersKey>();
     expectTypeOf<
       keyof RootBbSdk["experimental_promptHistory"]
     >().toEqualTypeOf<ExpectedExperimentalPromptHistoryKey>();

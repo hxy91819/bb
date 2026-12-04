@@ -59,6 +59,7 @@ export function makeSidebarThread(
     titleFallback,
     displayTitle: defaultDisplayTitle(id, title, titleFallback),
     parentThreadId: null,
+    parentNotifications: "auto",
     lifecycleOwnerThreadId: null,
     sourceThreadId: null,
     sectionId: null,
@@ -85,13 +86,13 @@ export function makeSidebarThread(
     updatedAt: 1,
     lastReadAt,
     latestAttentionAt,
+    experimental_statusChangedAt: 0,
     ...overrides,
     activity: {
       workflows: 0,
       backgroundAgents: 0,
       backgroundCommands: 0,
       planMode: 0,
-      goals: 0,
       ...overrides.activity,
     },
   };

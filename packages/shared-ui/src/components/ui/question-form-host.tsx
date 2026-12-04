@@ -1,27 +1,12 @@
-import { createContext, useContext } from "react";
+import {
+  experimental_useQuestionFormHost,
+  type ExperimentalQuestionFormAction,
+  type ExperimentalQuestionFormHost,
+  type ExperimentalQuestionShortcut,
+} from "@get-bb/plugin-sdk/app";
 
-export interface QuestionShortcut {
-  label: string;
-  ariaKeyshortcuts: string;
-}
-
-export interface QuestionFormHost {
-  density: "default" | "compact";
-  promptShownAbove: string | null;
-  closeInline: (() => void) | null;
-  shortcuts: ReadonlyMap<string, QuestionShortcut>;
-  registerChoiceHandler: (handler: (index: number) => boolean) => () => void;
-}
-
-const QuestionFormHostContext = createContext<QuestionFormHost>({
-  density: "default",
-  promptShownAbove: null,
-  closeInline: null,
-  shortcuts: new Map(),
-  registerChoiceHandler: () => () => {},
-});
-
-export const QuestionFormHostProvider = QuestionFormHostContext.Provider;
-export function useQuestionFormHost(): QuestionFormHost {
-  return useContext(QuestionFormHostContext);
-}
+export type QuestionFormHost = ExperimentalQuestionFormHost;
+export type QuestionShortcut = ExperimentalQuestionShortcut;
+export type QuestionFormAction = ExperimentalQuestionFormAction;
+export const useQuestionFormHost: () => QuestionFormHost =
+  experimental_useQuestionFormHost;
