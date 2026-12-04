@@ -1,13 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "@bb/shared-ui/lib/utils";
-import { THREAD_JUMP_APP_COMMAND_IDS } from "@bb/domain";
+import { PERSONAL_PROJECT_ID, THREAD_JUMP_APP_COMMAND_IDS } from "@bb/domain";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { OverflowFade } from "@bb/shared-ui/overflow-fade";
@@ -72,6 +73,8 @@ import {
   sidebarNavigationPlacement,
   type ResolvedSidebarNavigation,
 } from "./sidebarNavigationProvider";
+import { useRouteState } from "@/hooks/useRouteState";
+import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 
 import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
 import { openThread } from "@/lib/split-layout/openThread";
@@ -112,6 +115,13 @@ export function AppSidebar({
   const [desktopInfo] = useState(getBbDesktopInfo);
   const isFramed = useIsSidebarFramed();
   const threadListReplacement = useThreadListReplacement();
+  const { projectId: routeProjectId } = useRouteState();
+  const setRootComposeProjectId = useSetRootComposeProjectId();
+  useEffect(() => {
+    if (routeProjectId && routeProjectId !== PERSONAL_PROJECT_ID) {
+      setRootComposeProjectId(routeProjectId);
+    }
+  }, [routeProjectId, setRootComposeProjectId]);
   const navigate = useNavigate();
   const navigateRoute = useRouteNavigate();
   const queryClient = useQueryClient();
