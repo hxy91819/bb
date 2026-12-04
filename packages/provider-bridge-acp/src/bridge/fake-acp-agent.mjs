@@ -10,17 +10,21 @@
  * Env knobs (passed by tests through thread/start envVars):
  * - FAKE_ACP_LOAD_SESSION=1  → advertise + accept session/load
  * - FAKE_ACP_FAIL_LOAD=1     → advertise session/load, then fail it
+ * - FAKE_ACP_RESUME_SESSION=1 → advertise + accept session/resume
+ * - FAKE_ACP_FAIL_RESUME=1   → advertise session/resume, then fail it
  * - FAKE_ACP_FORK_SESSION=1  → advertise + accept session/fork
  * - FAKE_ACP_FORK_LOG        → write the session/fork params as JSON
  * - FAKE_ACP_FORK_REUSE_SOURCE_ID=1
  *                            → return the source session id from session/fork
- * - FAKE_ACP_USAGE_ON_LOAD=1 → report context usage during session/load
+ * - FAKE_ACP_USAGE_ON_LOAD=1 → report context usage during session/load or session/resume
  * - FAKE_ACP_USAGE_SESSION_ID
  *                            → override the usage notification session id
  * - FAKE_ACP_MODEL_LINES     → stdout for the agent's `--list-models` mode
  * - FAKE_ACP_MODEL_LIST_STDERR
  *                            → make `--list-models` fail with this stderr
  * - FAKE_ACP_MODEL_CONFIG=1  → advertise a model configOptions select
+ * - FAKE_ACP_GROUPED_MODEL_CONFIG=1
+ *                            → wrap model select options in ACP groups
  * - FAKE_ACP_MODELS_FIELD=1  → advertise legacy ACP models state
  * - FAKE_ACP_THOUGHT_LEVEL_CONFIG=1
  *                            → advertise per-model effort configOptions
@@ -92,6 +96,12 @@
  *                              first launch
  * - FAKE_ACP_GROK_CONTEXT=1  → advertise Grok model _meta.totalContextTokens
  *                              and prompt-result _meta.usage
+ * - FAKE_ACP_PROMPT_FAIL_TEXT=<substring>
+ *                            → reject session/prompt requests whose text
+ *                              contains it, after FAKE_ACP_PROMPT_FAIL_DELAY_MS
+ * - FAKE_ACP_PROMPT_FAIL_DELAY_MS=<ms>
+ *                            → delay before the FAKE_ACP_PROMPT_FAIL_TEXT
+ *                              rejection is sent (default 0)
  * - FAKE_ACP_COMPACT_STOP_REASON
  *                            → stop reason returned for /compact
  * - FAKE_ACP_COMPACT_UPDATE_STATUS
@@ -141,6 +151,16 @@
  *                                  `_x.ai/ask_user_question` request
  * - "ask-form"                   → ask a two-field form question
  * - "ask-form-too-large"         → ask a form with more fields than bb shows
+ * - FAKE_ACP_MID_TURN_STEERING
+ *                            → advertise _meta.midTurnSteering on initialize;
+ *                              "1" sends true, "0" sends false, any other value
+ *                              is sent verbatim for malformed-metadata tests
+ * - FAKE_ACP_CONCURRENT_PROMPTS=1
+ *                            → accept overlapping session/prompt requests;
+ *                              each settles independently, session/cancel
+ *                              settles all of them
+ * - FAKE_ACP_BUSY_PROMPT=1   → reject a session/prompt while another is
+ *                              in flight with a -32602 busy error
  * - "request-edit-permission:<path>"
  *                                → ask permission to edit one file
  * - "request-permission-reject-only"
@@ -159,9 +179,12 @@ import {
 
 const failLoad = process.env.FAKE_ACP_FAIL_LOAD === "1";
 const loadSession = process.env.FAKE_ACP_LOAD_SESSION === "1" || failLoad;
+const failResume = process.env.FAKE_ACP_FAIL_RESUME === "1";
+const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1" || failResume;
 const forkSession = process.env.FAKE_ACP_FORK_SESSION === "1";
 const closeSession = process.env.FAKE_ACP_CLOSE_SESSION === "1";
 const deleteSession = process.env.FAKE_ACP_DELETE_SESSION === "1";
+const checkpointFork = process.env.FAKE_ACP_CHECKPOINT_FORK === "1";
 const systemPromptCapability = process.env.FAKE_ACP_SYSTEM_PROMPT === "1";
 const agentMeta = process.env.FAKE_ACP_AGENT_META
   ? JSON.parse(process.env.FAKE_ACP_AGENT_META)
@@ -176,6 +199,7 @@ let forkSerial = 0;
 const usageOnLoad = process.env.FAKE_ACP_USAGE_ON_LOAD === "1";
 const usageSessionId = process.env.FAKE_ACP_USAGE_SESSION_ID;
 const modelConfig = process.env.FAKE_ACP_MODEL_CONFIG === "1";
+const groupedModelConfig = process.env.FAKE_ACP_GROUPED_MODEL_CONFIG === "1";
 const modelsField = process.env.FAKE_ACP_MODELS_FIELD === "1";
 const thoughtLevelConfig = process.env.FAKE_ACP_THOUGHT_LEVEL_CONFIG === "1";
 const grokContext = process.env.FAKE_ACP_GROK_CONTEXT === "1";
@@ -188,7 +212,7 @@ const sessionOptionRejectedValue =
   process.env.FAKE_ACP_SESSION_OPTION_REJECTED_VALUE;
 let selectedApproach = "build";
 let webSearchEnabled = false;
-const setConfigModelError = process.env.FAKE_ACP_SET_CONFIG_MODEL_ERROR === "1";
+const setConfigModelError = process.env.FAKE_ACP_SET_CONFIG_MODEL_ERROR;
 const setConfigModelErrorValue =
   process.env.FAKE_ACP_SET_CONFIG_MODEL_ERROR_VALUE;
 const setConfigFastError = process.env.FAKE_ACP_SET_CONFIG_FAST_ERROR === "1";
@@ -224,11 +248,28 @@ const lateModelDelayMs = Number(
   process.env.FAKE_ACP_LATE_MODEL_DELAY_MS ?? "0",
 );
 const ignoreCancel = process.env.FAKE_ACP_IGNORE_CANCEL === "1";
-const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1";
 let sessionBusyPromptsLeft = Number(
   process.env.FAKE_ACP_SESSION_BUSY_PROMPTS ?? "0",
 );
 const UNPROMPTED_DELAY_MS = 150;
+const midTurnSteeringEnv = process.env.FAKE_ACP_MID_TURN_STEERING;
+const advertiseMidTurnSteering = midTurnSteeringEnv !== undefined;
+const midTurnSteeringValue =
+  midTurnSteeringEnv === "1"
+    ? true
+    : midTurnSteeringEnv === "0"
+      ? false
+      : midTurnSteeringEnv;
+const concurrentPrompts = process.env.FAKE_ACP_CONCURRENT_PROMPTS === "1";
+const busyReject = process.env.FAKE_ACP_BUSY_PROMPT === "1";
+const busyPromptText = process.env.FAKE_ACP_BUSY_PROMPT_TEXT;
+const busyPromptDelayMs = Number(
+  process.env.FAKE_ACP_BUSY_PROMPT_DELAY_MS ?? "0",
+);
+const promptFailText = process.env.FAKE_ACP_PROMPT_FAIL_TEXT;
+const promptFailDelayMs = Number(
+  process.env.FAKE_ACP_PROMPT_FAIL_DELAY_MS ?? "0",
+);
 // `--list-models` is the agent's own model-list mode: the bridge derives its
 // list command from the launch spec's agent binary plus `modelCli.listArgs`,
 // so a list command can only ever be this binary.
@@ -290,6 +331,7 @@ const fakeModels = [
 let activePromptId = null;
 let permissionRequestCount = 0;
 let stuckAfterCancel = false;
+const concurrentActivePromptIds = new Set();
 let nextAgentRequestId = 1000;
 let selectedModel = process.env.FAKE_ACP_INITIAL_MODEL ?? "fake/default";
 let selectedEffort = "none";
@@ -538,7 +580,9 @@ function configOptions() {
       category: "model",
       type: "select",
       currentValue: selectedModel,
-      options: fakeModels,
+      options: groupedModelConfig
+        ? [{ group: "fake", name: "Fake", options: fakeModels }]
+        : fakeModels,
     },
     effortOptionForModel(selectedModel),
   ].filter(Boolean);
@@ -661,8 +705,32 @@ async function handlePrompt(message) {
     });
     return;
   }
-  activePromptId = message.id;
+  const trackConcurrent = concurrentPrompts || busyReject;
   const text = promptText(message.params?.prompt);
+  if (
+    trackConcurrent &&
+    (activePromptId !== null || concurrentActivePromptIds.size > 0)
+  ) {
+    if (
+      busyReject &&
+      (busyPromptText === undefined || text.includes(busyPromptText))
+    ) {
+      if (busyPromptDelayMs > 0) {
+        await sleep(busyPromptDelayMs);
+      }
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32602, message: "a prompt is already in flight" },
+      });
+      return;
+    }
+    concurrentActivePromptIds.add(message.id);
+  } else if (trackConcurrent) {
+    concurrentActivePromptIds.add(message.id);
+  } else {
+    activePromptId = message.id;
+  }
   if (process.env.FAKE_ACP_PROMPT_LOG) {
     appendFileSync(
       process.env.FAKE_ACP_PROMPT_LOG,
@@ -693,6 +761,21 @@ async function handlePrompt(message) {
 
   if (process.env.FAKE_ACP_PROMPT_ERROR === "1") {
     activePromptId = null;
+    send({
+      jsonrpc: "2.0",
+      id: message.id,
+      error: { code: -32000, message: "Fake prompt failure" },
+    });
+    return;
+  }
+
+  if (promptFailText !== undefined && text.includes(promptFailText)) {
+    await sleep(promptFailDelayMs);
+    if (trackConcurrent) {
+      concurrentActivePromptIds.delete(message.id);
+    } else if (activePromptId === message.id) {
+      activePromptId = null;
+    }
     send({
       jsonrpc: "2.0",
       id: message.id,
@@ -913,7 +996,7 @@ async function handlePrompt(message) {
     notifyUpdate(
       messageChunk(JSON.stringify({ wrote, args: process.argv.slice(2) })),
     );
-    if (text.includes("hold")) return;
+    if (text.includes("hold")) await sleep(750);
   } else if (text.includes("write-file")) {
     try {
       const result = await requestClient("fs/write_text_file", {
@@ -1105,6 +1188,9 @@ async function handlePrompt(message) {
     return;
   } else if (text.includes("die")) {
     process.exit(7);
+  } else if (text === "slow before first reply") {
+    await sleep(300);
+    notifyUpdate(messageChunk(`echo:${text}`));
   } else if (text.includes("slow")) {
     notifyUpdate(messageChunk(`echo:${text}`));
     await sleep(300);
@@ -1156,8 +1242,15 @@ async function handlePrompt(message) {
     notifyUpdate(messageChunk(`echo:${text}`));
   }
 
-  if (activePromptId === message.id) {
-    activePromptId = null;
+  const stillActive = trackConcurrent
+    ? concurrentActivePromptIds.has(message.id)
+    : activePromptId === message.id;
+  if (stillActive) {
+    if (trackConcurrent) {
+      concurrentActivePromptIds.delete(message.id);
+    } else {
+      activePromptId = null;
+    }
     const scriptedStopReason = /stop-reason:([a-z_]+)/.exec(text)?.[1];
     const stopReason =
       text === "/compact"
@@ -1168,6 +1261,9 @@ async function handlePrompt(message) {
       id: message.id,
       result: {
         stopReason,
+        ...(checkpointFork
+          ? { _meta: { "cursor-acp/checkpoint": "fake-checkpoint" } }
+          : {}),
         ...(grokContext
           ? { _meta: { usage: { inputTokens: 17_504, totalTokens: 17_531 } } }
           : {}),
@@ -1206,7 +1302,11 @@ async function handleMessage(message) {
             systemPromptCapability
               ? {
                   sessionCapabilities: {
-                    ...(forkSession ? { fork: {} } : {}),
+                    ...(forkSession ? {
+                      fork: checkpointFork
+                        ? { _meta: { "cursor-acp/checkpoint": true } }
+                        : {},
+                    } : {}),
                     ...(resumeSession ? { resume: {} } : {}),
                     ...(closeSession ? { close: {} } : {}),
                     ...(deleteSession ? { delete: {} } : {}),
@@ -1218,6 +1318,13 @@ async function handleMessage(message) {
                 }
               : {}),
           },
+          ...(advertiseMidTurnSteering
+            ? {
+                _meta: {
+                  midTurnSteering: midTurnSteeringValue,
+                },
+              }
+            : {}),
           ...(process.env.FAKE_ACP_AGENT_VERSION
             ? {
                 agentInfo: {
@@ -1338,6 +1445,36 @@ async function handleMessage(message) {
         });
       }
       return;
+    case "session/resume":
+      if (!requireAuthenticated(message)) {
+        return;
+      }
+      if (resumeSession) {
+        captureMcpServers(message);
+        if (usageOnLoad) {
+          notifyUpdate(
+            { sessionUpdate: "usage_update", used: 24_000, size: 128_000 },
+            usageSessionId ?? message.params?.sessionId,
+          );
+        }
+        if (failResume) {
+          send({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32000, message: "session/resume failed" },
+          });
+        } else {
+          activeSessionId = message.params?.sessionId;
+          send({ jsonrpc: "2.0", id: message.id, result: resumeIdOnly ? {} : configState() });
+        }
+      } else {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32601, message: "session/resume is not supported" },
+        });
+      }
+      return;
     case "session/load":
       if (
         process.env.FAKE_ACP_EXIT_ON_FIRST_LOAD &&
@@ -1374,26 +1511,6 @@ async function handleMessage(message) {
           error: { code: -32601, message: "session/load is not supported" },
         });
       }
-      return;
-    case "session/resume":
-      if (!requireAuthenticated(message)) {
-        return;
-      }
-      if (!resumeSession) {
-        send({
-          jsonrpc: "2.0",
-          id: message.id,
-          error: { code: -32601, message: "session/resume is not supported" },
-        });
-        return;
-      }
-      captureMcpServers(message);
-      activeSessionId = message.params?.sessionId;
-      send({
-        jsonrpc: "2.0",
-        id: message.id,
-        result: resumeIdOnly ? {} : configState(),
-      });
       return;
     case "session/fork":
       if (!requireAuthenticated(message)) {
@@ -1453,7 +1570,15 @@ async function handleMessage(message) {
           send({
             jsonrpc: "2.0",
             id: message.id,
-            error: { code: -32603, message: "model config probe failed" },
+            error:
+              setConfigModelError === "method-not-found"
+                ? { code: -32601, message: "Method not found" }
+                : setConfigModelError === "fixed"
+                  ? {
+                      code: -32602,
+                      message: "Amp mode is fixed after the first prompt",
+                    }
+                  : { code: -32603, message: "model config probe failed" },
           });
           return;
         }
@@ -1617,6 +1742,10 @@ async function handleMessage(message) {
         }
         send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
       }
+      for (const id of concurrentActivePromptIds) {
+        send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+      }
+      concurrentActivePromptIds.clear();
       return;
     default:
       if (message.id !== undefined) {

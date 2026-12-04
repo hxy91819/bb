@@ -396,6 +396,7 @@ describe("agent capabilities", () => {
         close: true,
         delete: false,
         fork: false,
+        checkpointFork: false,
         additionalDirectories: false,
         systemPrompt: false,
       },
@@ -417,6 +418,7 @@ describe("agent capabilities", () => {
         },
       ],
       meta: { "x.ai/fs_notify": true },
+      initializeMeta: {},
     });
   });
 

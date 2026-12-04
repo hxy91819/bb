@@ -9,6 +9,10 @@ import {
   tryResolveExistingThreadExecutionPlan,
 } from "./thread-execution-plan.js";
 import { createThreadFromRequest } from "./thread-create.js";
+import {
+  readForkExecutionOptions,
+  resolveThreadForkPoint,
+} from "./thread-fork-history.js";
 
 type ThreadForkDeps = LoggedPendingInteractionWorkSessionDeps;
 
@@ -68,14 +72,27 @@ export async function createThreadForkFromRequest(
   const sourceThread = requireForkSourceThread(deps, request.sourceThreadId);
   requireForkCapableProvider(deps, sourceThread);
   const sourceEnvironment = requireSourceEnvironment(deps, sourceThread);
+  const forkPoint =
+    request.sourceSeqEnd === undefined
+      ? null
+      : resolveThreadForkPoint(deps, {
+          sourceSeqEnd: request.sourceSeqEnd,
+          sourceThread,
+        });
   const sourceExecution =
-    (
+    forkPoint?.historyEndSequence != null
+      ? await readForkExecutionOptions(deps, {
+          sourceThreadId: sourceThread.id,
+          historyEndSequence: forkPoint.historyEndSequence,
+        })
+      : (
       await tryResolveExistingThreadExecutionPlan(deps, {
         executionSource: "client/thread/start",
         input: {},
         threadId: sourceThread.id,
       })
     )?.resolvedExecution ?? null;
+
   const visibleInput = request.input ?? [];
   const agentContextSeed = request.agentContextSeed ?? [];
   const input: PromptInput[] = [...agentContextSeed, ...visibleInput];
