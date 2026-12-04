@@ -163,8 +163,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Optionally replace the whole list and consume the same contributions with bb's sidebar hooks",
         ],
         apiSymbols: [
-          "app.slots.experimental_threadListGrouping",
-          "app.slots.experimental_threadRowDecoration",
+          "PluginAppSlots.experimental_threadListGrouping",
+          "PluginAppSlots.experimental_threadRowDecoration",
           "experimental_ThreadListGroupingRegistration",
           "experimental_ThreadRowDecorationRegistration",
           "experimental_ThreadListAvatar",
