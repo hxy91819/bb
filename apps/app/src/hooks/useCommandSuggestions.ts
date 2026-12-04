@@ -17,6 +17,7 @@ interface UseCommandSuggestionsArgs {
   promptActions?: readonly CommandSuggestionPromptAction[];
   threadProviderCommands?: readonly ProviderCommand[] | null;
   panelCommands?: readonly CommandSuggestionPanelCommand[];
+  builtinCommands?: readonly ProviderCommandSuggestion[];
   environmentId: string | null;
   hostId?: string | null;
   query: string | null;
@@ -101,6 +102,7 @@ export function promptActionCommandSuggestions({
           origin: "user",
           description: null,
           argumentHint: null,
+          submitOnSelect: false,
         },
       ];
     }),
@@ -224,6 +226,14 @@ export function useCommandSuggestions(
     [args.panelCommands, isActive, trimmedQuery],
   );
 
+  const builtinSuggestions = useMemo(
+    () =>
+      isActive && trigger === "/"
+        ? filterCommandSuggestions(args.builtinCommands ?? [], trimmedQuery)
+        : [],
+    [args.builtinCommands, isActive, trigger, trimmedQuery],
+  );
+
   const commandsQuery = useProjectCommands(
     {
       projectId: args.projectId,
@@ -246,7 +256,11 @@ export function useCommandSuggestions(
     });
     return mergeCommandSuggestions(
       mergeCommandSuggestions(
-        [...promptActionSuggestions, ...localPanelCommandSuggestions],
+        [
+          ...builtinSuggestions,
+          ...promptActionSuggestions,
+          ...localPanelCommandSuggestions,
+        ],
         threadProviderCommandSuggestions({
           commands: args.threadProviderCommands,
           catalog,
@@ -258,6 +272,7 @@ export function useCommandSuggestions(
     );
   }, [
     args.threadProviderCommands,
+    builtinSuggestions,
     commandsQuery.data?.commands,
     args.commandScope,
     trigger,

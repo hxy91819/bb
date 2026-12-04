@@ -7,6 +7,7 @@ import type { ProviderCommand } from "@bb/server-contract";
 import {
   buildProviderPromptActionProps,
   type ProviderCommandPanelAction,
+  type ProviderCommandSuggestion,
 } from "@bb/client-core";
 import type { CommandSuggestionPanelCommand } from "@/hooks/useCommandSuggestions";
 import { usePluginSlots, isThreadTab } from "@/lib/plugin-slots";
@@ -31,6 +32,7 @@ interface UseComposerTypeaheadArgs {
     | readonly ProviderComposerAction[]
     | undefined;
   threadProviderCommands?: readonly ProviderCommand[] | null;
+  builtinCommands?: readonly ProviderCommandSuggestion[];
   resolveMentionLink: PromptMentionLinkResolver;
   sideChatCommand?: { enabled: boolean };
 }
@@ -49,6 +51,7 @@ export function useComposerTypeahead({
   currentThreadId,
   selectedProviderComposerActions,
   threadProviderCommands,
+  builtinCommands,
   resolveMentionLink,
   sideChatCommand,
 }: UseComposerTypeaheadArgs): UseComposerTypeaheadResult {
@@ -128,11 +131,13 @@ export function useComposerTypeahead({
           promptActions,
           panelCommands,
           threadProviderCommands: threadProviderCommands ?? null,
+          ...(builtinCommands === undefined ? {} : { builtinCommands }),
           environmentId,
         },
       },
     }),
     [
+      builtinCommands,
       commandScope,
       handlePanelAction,
       panelCommands,
