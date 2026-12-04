@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { PromptMentionResource } from "@bb/domain";
 import {
+  appendQuoteAndAttachmentsToDraft,
+  appendQuoteToDraftText,
   emptyPromptDraftState,
   isPromptDraftEmpty,
   getProjectStoredPromptAttachmentPaths,
