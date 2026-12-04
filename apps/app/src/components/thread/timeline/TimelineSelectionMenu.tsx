@@ -160,7 +160,6 @@ function ActionButton({
   action: SelectionMenuButton;
   onDismiss: () => void;
 }) {
-  const ignoreNextClickRef = useRef(false);
   const activate = () => {
     flushSync(() => {
       action.activate();
@@ -168,33 +167,16 @@ function ActionButton({
       onDismiss();
     });
   };
-  const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "mouse") return;
-    event.preventDefault();
-    ignoreNextClickRef.current = true;
-  };
-  const handlePointerUp = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "mouse" || !ignoreNextClickRef.current) return;
-    activate();
-  };
   return (
     <button
       type="button"
       disabled={action.disabled}
       className={SELECTION_ACTION_BUTTON_CLASS}
       onMouseDown={(event: MouseEvent) => preventOverlayTriggerSelection(event)}
-      onPointerDown={handlePointerDown}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={() => {
-        ignoreNextClickRef.current = false;
+      onPointerDown={(event) => {
+        if (event.pointerType !== "mouse") event.preventDefault();
       }}
-      onClick={() => {
-        if (ignoreNextClickRef.current) {
-          ignoreNextClickRef.current = false;
-          return;
-        }
-        activate();
-      }}
+      onClick={activate}
     >
       {action.icon}
       {action.label}
