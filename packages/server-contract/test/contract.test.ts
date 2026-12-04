@@ -55,6 +55,7 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     fields: [
       "threadTimelineResponseSchema.rows.systemMessageSubject.outcomes",
       "threadTimelineResponseSchema.rows.systemMessageSubject.outcomes.directUserInput",
+      "threadTimelineResponseSchema.pendingSteers.systemMessageSubject.outcomes.directUserInput",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.systemMessageSubject.outcomes",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.systemMessageSubject.outcomes.directUserInput",
       "threadTimelineResponseSchema.rows.systemMessageSubject.outcomes.interruption",

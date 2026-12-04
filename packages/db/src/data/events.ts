@@ -2661,7 +2661,7 @@ export function listStoredTurnRequestEventsForTurn(
       threadId: requested.threadId,
       type: requested.type,
     })
-    .from(accepted)
+    .from(sql`${events} AS accepted_turn_inputs INDEXED BY events_thread_turn_type_item_sequence_idx`)
     .innerJoin(
       requested,
       and(
