@@ -1,3 +1,4 @@
+import { useDefaultNewThreadProjectId } from "@/hooks/useOpenNewThread";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
@@ -58,6 +59,7 @@ export type BindPluginActionContext = (
 ) => ExperimentalPluginActionContext;
 
 interface BbNavigateDeps {
+  defaultProjectId: string;
   navigate: NavigateFunction;
   onNavigate: (() => void) | null;
   paneThreadId: string | null;
@@ -177,15 +179,13 @@ function createBbNavigate(
       void navigate(route, options?.replace ? { replace: true } : undefined);
     },
     toCompose(options) {
-      const { isCompact, navigate, onNavigate, store } = latest();
+      const { isCompact, navigate, onNavigate, store, defaultProjectId } = latest();
       onNavigate?.();
       openNewThread({
         navigate,
         store,
         isCompact,
-        ...(options?.projectId !== undefined
-          ? { projectId: options.projectId }
-          : {}),
+        projectId: options?.projectId ?? defaultProjectId,
         ...(options?.initialPrompt !== undefined
           ? {
               initialPrompt: initialPromptSeedFromComposer(
@@ -261,6 +261,7 @@ function createBbNavigate(
 
 export function usePluginActionContextBinder(): BindPluginActionContext {
   const deps: BbNavigateDeps = {
+    defaultProjectId: useDefaultNewThreadProjectId(),
     navigate: useNavigate(),
     onNavigate: useContext(RouteNavigationCallbackContext),
     paneThreadId: useTimelinePaneThreadId(),

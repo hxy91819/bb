@@ -96,7 +96,7 @@ function LocationStateProbe() {
 function renderLibrarySkillRoute() {
   vi.spyOn(sdk.providers, "list").mockResolvedValue([]);
   const fetchMock = vi.fn(
-    async () =>
+    async (_input: RequestInfo | URL) =>
       new Response(
         JSON.stringify({
           skills: [],
@@ -856,7 +856,11 @@ describe("SkillsLibrary library detail routing", () => {
     const notFound = await screen.findByText("Skill not found.");
     expect(notFound.closest("[data-resource-detail-state]")).not.toBeNull();
     expect(screen.queryByText("New bb skill")).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls
+        .map(([input]) => requestPath(input))
+        .filter((path) => path !== "/api/v1/sidebar-bootstrap"),
+    ).toEqual([]);
   });
 });
 
