@@ -498,10 +498,20 @@ export function createThreadLog(args: CreateThreadLogArgs): ThreadLog {
     });
     if (chance(rng, shape.deferredSteerAcceptanceChance)) {
       turn.pendingSteerAcceptances.push(requestId);
-      return [input];
+      return [
+        input,
+        event("turn/input/delivery", turnScope(turn.turnId), {
+          clientRequestId: requestId,
+          delivery: "queued",
+        }),
+      ];
     }
     return [
       input,
+      event("turn/input/delivery", turnScope(turn.turnId), {
+        clientRequestId: requestId,
+        delivery: "steer",
+      }),
       event("turn/input/accepted", turnScope(turn.turnId), {
         clientRequestId: requestId,
       }),
