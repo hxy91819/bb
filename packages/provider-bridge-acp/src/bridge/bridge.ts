@@ -235,6 +235,7 @@ interface AcpThreadSession {
   capabilities: AcpAgentCapabilities | undefined;
   supportsImageInput: boolean;
   supportsLoadSession: boolean;
+  supportsResume: boolean;
   policy: AcpSessionPolicy;
   pendingInstructions: string | undefined;
   activePromptKind: "turn" | "compaction" | "agent" | null;
@@ -262,6 +263,10 @@ interface AcpThreadSession {
   deferStartEmit: AcpDeferredStartEmitter | undefined;
   awaitingFirstPrompt: boolean;
   turnOutputCount: number;
+}
+
+function acpSessionRestorable(session: AcpThreadSession): boolean {
+  return session.supportsLoadSession || session.supportsResume;
 }
 
 type AcpDeferredStartEmitter = (
@@ -2652,6 +2657,7 @@ async function startAgentSession(
     capabilities: undefined,
     supportsImageInput: false,
     supportsLoadSession: false,
+    supportsResume: false,
     policy: {
       permissionMode: params.permissionMode,
       workspaceWriteRoots: params.workspaceWriteRoots,
@@ -2697,14 +2703,15 @@ async function startAgentSession(
     });
     session.supportsImageInput = capabilities.prompt.image;
     const supportsLoadSession = capabilities.session.load;
+    const supportsResume = capabilities.session.resume;
     const supportsFork = capabilities.session.fork;
     if (request.kind === "fork" && !supportsFork) {
       throw new Error(
         `ACP agent "${agentLabel}" does not advertise session/fork support.`,
       );
     }
-    session.supportsLoadSession =
-      supportsLoadSession || capabilities.session.resume;
+    session.supportsLoadSession = supportsLoadSession;
+    session.supportsResume = supportsResume;
     const mcpServers = await buildSessionMcpServers({
       params,
       env: childEnv,
@@ -2778,41 +2785,38 @@ async function startAgentSession(
       resumeProviderThreadId !== undefined &&
       (capabilities.session.resume || supportsLoadSession)
     ) {
-      const restoreMethod = capabilities.session.resume
-        ? "session/resume"
-        : "session/load";
       session.loading = true;
       session.loadingSessionId = resumeProviderThreadId;
       session.pendingLoadUsageUpdate = undefined;
       session.model.beginReplay();
       try {
-        const configState = await connection.request({
-          method: restoreMethod,
-          params: {
-            sessionId: resumeProviderThreadId,
-            cwd: params.cwd,
-            mcpServers,
-            ...additionalSessionDirectories(params, capabilities),
-          },
-          resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
-          timeoutMs: ACP_SESSION_SETUP_TIMEOUT_MS,
-        });
-        if (configState?.configOptions !== undefined) {
-          loadedConfigOptions = configState.configOptions;
+        const restoreMethods = [
+          ...(supportsResume ? ["session/resume"] : []),
+          ...(supportsLoadSession ? ["session/load"] : []),
+        ];
+        for (const method of restoreMethods) {
+          try {
+            const configState = await connection.request({
+              method,
+              params: {
+                sessionId: resumeProviderThreadId,
+                cwd: params.cwd,
+                mcpServers,
+                ...additionalSessionDirectories(params, capabilities),
+              },
+              resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
+              timeoutMs: ACP_SESSION_SETUP_TIMEOUT_MS,
+            });
+            loadedConfigOptions = configState?.configOptions ?? loadedConfigOptions;
+            loadedModels = configState?.models ?? loadedModels;
+            rememberGrokContextWindow(session, configState?.models);
+            sessionId = resumeProviderThreadId;
+            break;
+          } catch (error) {
+            if (isAcpAuthRequiredResponse(error) || (request.kind === "fork" && method === restoreMethods.at(-1))) throw error;
+            session.pendingLoadUsageUpdate = undefined;
+          }
         }
-        if (configState?.models !== undefined) {
-          loadedModels = configState.models;
-        }
-        rememberGrokContextWindow(session, configState?.models);
-        sessionId = resumeProviderThreadId;
-      } catch (error) {
-        if (isAcpAuthRequiredResponse(error) || request.kind === "fork") {
-          throw error;
-        }
-        sessionId = undefined;
-        session.loading = false;
-        session.loadingSessionId = undefined;
-        session.pendingLoadUsageUpdate = undefined;
       } finally {
         session.model.endReplay();
       }
@@ -2910,7 +2914,7 @@ async function startAgentSession(
     sendNotification(BRIDGE_NOTIFICATION_METHODS.threadIdentity, {
       threadId: bbThreadId,
       providerThreadId: sessionId,
-      sessionRestorable: session.supportsLoadSession,
+      sessionRestorable: acpSessionRestorable(session),
     });
     if (request.kind !== "resume" || !request.continuesTurn) {
       sendThreadDeltas(bbThreadId, [{ kind: "session.reset" }]);
@@ -3596,7 +3600,7 @@ function reconcileExecutionSettings(
     launchModelSelection(session.construction),
     launchModelSelection(construction),
   );
-  if (launchModelChanged && !session.supportsLoadSession) {
+  if (launchModelChanged && !acpSessionRestorable(session)) {
     throw new Error(
       "This ACP agent cannot restore its session. Start a new thread to change the launch-time model or reasoning level.",
     );
@@ -3619,7 +3623,7 @@ function reconcileExecutionSettings(
     launchModelChanged;
   const additionalDirectoriesChanged =
     session.capabilities !== undefined &&
-    session.supportsLoadSession &&
+    acpSessionRestorable(session) &&
     !isDeepStrictEqual(
       additionalSessionDirectories(session.construction, session.capabilities),
       additionalSessionDirectories(construction, session.capabilities),
@@ -4396,7 +4400,7 @@ async function handleRequest(
       );
       sendResult(request.id, {
         providerThreadId: session.providerThreadId,
-        sessionRestorable: session.supportsLoadSession,
+        sessionRestorable: acpSessionRestorable(session),
       });
       return;
     }
