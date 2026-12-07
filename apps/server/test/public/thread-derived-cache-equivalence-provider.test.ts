@@ -65,6 +65,9 @@ const DECLARATION_CHANGES: {
   internal_DO_NOT_USE_guidedSignIn: () => ({
     internal_DO_NOT_USE_guidedSignIn: true,
   }),
+  experimental_deriveHostOptions: () => ({
+    experimental_deriveHostOptions: () => ({ mode: "host" }),
+  }),
   deriveProviderOptions: () => ({
     deriveProviderOptions: () => ({ mode: "derived" }),
   }),

@@ -87,7 +87,11 @@ describe("provider management", () => {
         expect(getDisabledProviderIds(harness.db)).toEqual(["acp-grok"]);
         expect(await visibleProviderIds(harness)).not.toContain("acp-grok");
         expect(() =>
-          requireBridgeLaunchForProviderId(harness.deps, "acp-grok"),
+          requireBridgeLaunchForProviderId(
+            harness.deps,
+            "acp-grok",
+            "disabled-host",
+          ),
         ).toThrow('Provider "acp-grok" is disabled');
         expect(() =>
           resolveCreateThreadExecutionDefaults(harness.deps.providerRegistry, {

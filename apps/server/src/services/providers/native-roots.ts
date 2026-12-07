@@ -55,6 +55,7 @@ export function providerHasNativeRootSurface(
 function nativeRootsResolver(
   deps: ProviderNativeRootsDeps,
   registration: ProviderRegistration,
+  hostId: string,
 ): HostNativeRootScan["resolver"] {
   if (!registration.resolvesNativeRoots) {
     return null;
@@ -73,12 +74,21 @@ function nativeRootsResolver(
     pluginId,
     generation: artifact.generation,
     artifact: { digest: artifact.digest, byteLength: artifact.byteLength },
+    ...(registration.deriveHostOptions === undefined
+      ? {}
+      : {
+          providerOptions: {
+            ...registration.bridgeOptions,
+            ...registration.deriveHostOptions(hostId),
+          },
+        }),
   };
 }
 
 function providerNativeRootScan(
   deps: ProviderNativeRootsDeps,
   registration: ProviderRegistration,
+  hostId: string,
 ): HostNativeRootScan {
   return {
     providerId: registration.info.id,
@@ -92,7 +102,7 @@ function providerNativeRootScan(
         project: [...registration.nativeCommandRoots.project],
       },
     },
-    resolver: nativeRootsResolver(deps, registration),
+    resolver: nativeRootsResolver(deps, registration, hostId),
   };
 }
 
@@ -131,7 +141,7 @@ export async function listProviderNativeCommands(
   },
 ): Promise<HostDaemonOnlineRpcResult<"host.list_commands">> {
   const budget = createProviderListingBudget();
-  const provider = providerNativeRootScan(deps, args.registration);
+  const provider = providerNativeRootScan(deps, args.registration, args.hostId);
   const resolution = await nativeRootResolution(deps, {
     hostId: args.hostId,
     scans: [provider],
@@ -160,7 +170,7 @@ export async function listNativeRootSkills(
 ): Promise<HostDaemonOnlineRpcResult<"host.list_skills">> {
   const budget = createProviderListingBudget();
   const providers = args.registrations.map((registration) =>
-    providerNativeRootScan(deps, registration),
+    providerNativeRootScan(deps, registration, args.hostId),
   );
   const resolution = await nativeRootResolution(deps, {
     hostId: args.hostId,
