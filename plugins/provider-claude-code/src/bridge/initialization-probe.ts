@@ -45,6 +45,7 @@ async function withInitializedClaude<T>(
       options: {
         cwd: args.cwd,
         env: args.env,
+        permissionMode: "default",
         persistSession: false,
         settingSources: ["user", "project", "local"],
         ...strictMcpConfig,
