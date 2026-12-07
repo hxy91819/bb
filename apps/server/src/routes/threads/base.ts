@@ -1,3 +1,4 @@
+import { queryThreadActivity } from "../../services/threads/thread-activity.js";
 import { operationComplete } from "../../services/lib/operation-response.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { listThreadCascades } from "../../services/threads/thread-cascade.js";
@@ -238,6 +239,10 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
       ),
   });
   const routes = publicApiRoutes.threads;
+
+  post(routes.experimental_activity, (context, payload) =>
+    context.json(queryThreadActivity(deps.db, payload)),
+  );
 
   get(routes.count, (context, query) => {
     if (query.projectId) {

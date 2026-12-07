@@ -123,6 +123,10 @@ const ARGUMENTS_BY_COMMAND: Record<string, readonly string[]> = {
   "terminal list": ["--thread", IDS.thread],
   "terminal run": ["--thread", IDS.thread, "echo"],
   "terminal send": [IDS.terminal, "--text", "x"],
+  "thread experimental-activity": [
+    "--plugin", "test", "--key", "member", "--equals", '"alice"',
+    "--from", "100", "--to", "200",
+  ],
   "thread edit-message": [IDS.thread, "--message", "x"],
   "thread interactions respond": ["x", IDS.thread, "--value", "1"],
   "thread pane": ["maximize", IDS.thread],
