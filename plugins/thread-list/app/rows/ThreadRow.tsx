@@ -1,3 +1,4 @@
+import { ThreadListRowContext } from "../list/ThreadListRowContext.js";
 import {
   memo,
   createContext,
@@ -35,6 +36,7 @@ import {
   experimental_ThreadRowMetadata as ThreadRowMetadata,
   experimental_THREAD_ACTION_GROUPS,
   experimental_useThreadActions,
+  experimental_useThreadRowDecorations,
   experimental_useSidebarThreadSplit,
   experimental_ProviderIcon as ProviderIcon,
   ThreadTitle,
@@ -337,9 +339,11 @@ function ThreadRowComponent({
   );
   const showActive = isSelected || (isActive && !selectionHidesActive);
   const labelTitle = thread.displayTitle;
-  const crossProjectName = useSidebarProjectName(crossProjectId);
+  const groupingKey = useContext(ThreadListRowContext);
+  const rowProjectId = groupingKey ? thread.projectId : crossProjectId;
+  const crossProjectName = useSidebarProjectName(rowProjectId);
   const crossProjectLabel =
-    crossProjectId === null
+    rowProjectId === null
       ? null
       : crossProjectName
         ? `In project ${crossProjectName}`
@@ -389,6 +393,9 @@ function ThreadRowComponent({
     openThreadInSplit(thread.id);
   }, [openThreadInSplit, thread.id]);
   const rowActionKeys = useAtomValue(threadRowActionsAtom);
+  const decorations = experimental_useThreadRowDecorations(thread, {
+    groupingKey,
+  });
   const quickActions = experimental_useThreadActions(thread, {
     keys: thread.archivedAt !== null ? ARCHIVED_ROW_ACTION_KEYS : rowActionKeys,
     requestRename: () => {
@@ -525,6 +532,89 @@ function ThreadRowComponent({
     rename.onCloseAutoFocus(event);
   };
 
+  const handleThreadLinkClick: MouseEventHandler<HTMLAnchorElement> = (
+    event,
+  ) => {
+    if (isEditing) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (selectionStore.handleClick(thread.id, event, event.currentTarget)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (splitAvailable && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      openInSplit();
+      return;
+    }
+    const isMouseClick = titlePointerType.current === "mouse" && event.detail > 0;
+    if (!isMouseClick) lastSidebarTitleClick = null;
+    if (
+      isMouseClick &&
+      consumeSidebarTitleDoubleClick(thread.id) &&
+      startEditingFromDoubleClick()
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onProjectSelect?.();
+  };
+  const renderDecorations = (placement: "leading" | "trailing") => {
+    const entries = decorations.filter(
+      (entry) => entry.decoration.placement === placement,
+    );
+    if (isEditing || entries.length === 0) return null;
+    const hasAvatar = entries.some((entry) => entry.decoration.avatar);
+    return (
+      <span
+        data-sidebar-thread-decorations={placement}
+        className="pointer-events-none relative flex h-4 w-max min-w-0 max-w-[40%] shrink flex-wrap content-start items-center gap-1 overflow-hidden text-ui-xs text-muted-foreground"
+        style={{
+          minWidth: hasAvatar ? "1rem" : undefined,
+        }}
+      >
+        {entries.map(({ key, decoration }) => (
+          <a
+            key={key}
+            href={thread.href}
+            draggable={false}
+            tabIndex={-1}
+            role="img"
+            aria-label={decoration.accessibleLabel}
+            title={decoration.accessibleLabel}
+            className={cn(
+              "pointer-events-auto relative z-[31] flex h-4 min-w-0 max-w-full shrink-0 items-center gap-1",
+              decoration.avatar && "min-w-4",
+            )}
+            onPointerDownCapture={recordTitlePointer}
+            onClick={handleThreadLinkClick}
+            onMouseDown={(event) => {
+              if (event.button === 0) event.preventDefault();
+            }}
+            onDoubleClick={isEditing ? undefined : startTitleEditing}
+          >
+            {decoration.avatar ? (
+              <img
+                src={decoration.avatar.src}
+                alt=""
+                className="size-4 shrink-0 rounded-full object-cover"
+              />
+            ) : null}
+            {decoration.text !== null ? (
+              <span aria-hidden="true" className="truncate">
+                {decoration.text}
+              </span>
+            ) : null}
+          </a>
+        ))}
+      </span>
+    );
+  };
+
   const rowContent = (
     <>
       {parentOptions?.stickyLevel !== undefined && parentGuideLeft !== null ? (
@@ -558,38 +648,7 @@ function ThreadRowComponent({
           data-sidebar-thread-id={thread.id}
           data-sidebar-rename-anchor=""
           onPointerDownCapture={recordTitlePointer}
-          onClick={(event) => {
-            if (isEditing) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            if (
-              selectionStore.handleClick(thread.id, event, event.currentTarget)
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            if (splitAvailable && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              openInSplit();
-              return;
-            }
-            const isMouseClick =
-              titlePointerType.current === "mouse" && event.detail > 0;
-            if (!isMouseClick) lastSidebarTitleClick = null;
-            if (
-              isMouseClick &&
-              consumeSidebarTitleDoubleClick(thread.id) &&
-              startEditingFromDoubleClick()
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            onProjectSelect?.();
-          }}
+          onClick={handleThreadLinkClick}
           onDoubleClick={isEditing ? undefined : startTitleEditing}
           aria-label={linkLabel}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
@@ -611,6 +670,7 @@ function ThreadRowComponent({
                 "flex-1",
             )}
           >
+            {renderDecorations("leading")}
             {provider ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -688,6 +748,7 @@ function ThreadRowComponent({
             />
           ) : null}
         </span>
+        {renderDecorations("trailing")}
         {!showRowMetadata || isEditing || isCustomizingActions ? null : (
           <span
             className={cn(
