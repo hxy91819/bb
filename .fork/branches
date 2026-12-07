@@ -64,3 +64,4 @@ fix/dependency-security-20261202            pr-open         https://github.com/g
 fix/tar-major-8-20261203                    reported        https://github.com/get-bb/bb/pull/8583   # tar 8.1.0 major 升级与 server-archive Header/Pax 公开入口适配；已合入 security/baseline；PR 待贡献者准入
 fix/dompurify-3.5.0                         pr-open         https://github.com/get-bb/bb/pull/8725   # dompurify 3.4.17 升至 3.5.0，全局 override 覆盖 mermaid/posthog/monaco 传递依赖；已合入 security/baseline
 fix/codex-writable-roots                    needs-feedback                                             # Codex 合并所选 CODEX_HOME 原生 writable_roots 与 BB roots，校验绝对路径并覆盖会话及每轮权限；未向上游反馈
+fix/claude-root-metadata-probes               needs-feedback                                             # Claude Code 只读探测显式使用 default 权限模式，避免 root 继承 bypassPermissions
