@@ -1,4 +1,4 @@
-Keep a Claude Code or Codex thread running when one account hits its limit. The Account Pooler puts every account you own behind a local hub and picks the account for each request.
+Account Pooler keeps Claude Code and Codex threads running across limits. The `codex-pool` AI service generates titles and commit messages without a local Codex login.
 
 ## What you get
 
