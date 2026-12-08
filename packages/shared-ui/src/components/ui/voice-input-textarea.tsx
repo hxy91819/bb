@@ -4,6 +4,8 @@ import {
   type ComponentPropsWithRef,
   type ComponentType,
 } from "react";
+import { COARSE_POINTER_INPUT_TEXT_CLASS } from "./coarse-pointer-sizing";
+import { cn } from "../../lib/utils";
 
 export interface VoiceInputTextareaProps extends Omit<
   ComponentPropsWithRef<"textarea">,
@@ -47,6 +49,7 @@ export function VoiceInputTextarea({
   return (
     <textarea
       {...props}
+      className={cn(COARSE_POINTER_INPUT_TEXT_CLASS, props.className)}
       onChange={(event) => onValueChange(event.target.value)}
     />
   );
