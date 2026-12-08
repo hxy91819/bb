@@ -1,4 +1,8 @@
-import { getLatestStoredTurnSystemOperationData, getThread } from "@bb/db";
+import {
+  getLatestStoredTurnSystemOperation,
+  getThread,
+  hasStoredNonSystemTurnRequestAfterSequence,
+} from "@bb/db";
 import { renderTemplate } from "@bb/templates";
 import { z } from "zod";
 import type {
@@ -16,6 +20,7 @@ const environmentDirectoryUpdateDataSchema = z.object({
   metadata: z.object({
     nextEnvironmentId: z.string(),
     nextPath: z.string(),
+    continueCurrentTask: z.boolean().optional(),
   }),
 });
 
@@ -28,20 +33,26 @@ export function findEnvironmentDirectoryContinuation(
   deps: Pick<AppDeps, "db">,
   args: { threadId: string; turnId: string },
 ): EnvironmentDirectoryContinuation | null {
-  const data = getLatestStoredTurnSystemOperationData(deps.db, {
+  const row = getLatestStoredTurnSystemOperation(deps.db, {
+    ...args,
     operation: ENVIRONMENT_DIRECTORY_UPDATE_OPERATION,
-    threadId: args.threadId,
-    turnId: args.turnId,
   });
-  if (data === null) {
+  if (!row) {
     return null;
   }
   const parsed = environmentDirectoryUpdateDataSchema.safeParse(
-    JSON.parse(data),
+    JSON.parse(row.data),
   );
   if (!parsed.success) {
     return null;
   }
+  if (parsed.data.metadata.continueCurrentTask === false) return null;
+  if (
+    hasStoredNonSystemTurnRequestAfterSequence(deps.db, {
+      threadId: args.threadId,
+      afterSequence: row.sequence,
+    })
+  ) return null;
   return {
     environmentId: parsed.data.metadata.nextEnvironmentId,
     path: parsed.data.metadata.nextPath,
