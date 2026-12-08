@@ -1961,6 +1961,8 @@ export interface PluginSidebarThreadActions {
   /**
    * Go to the new-thread screen. Passing `projectId` also makes that project
    * the composer's selection, so the thread is created where you asked.
+   * Without `projectId`, use the current project or the remembered selection,
+   * falling back to recent project activity when neither is set.
    * `sectionId` files the new thread under that section, and
    * `environmentId` reuses that environment (the "New thread in
    * environment" affordance), both exactly as bb's own list does. A missing
@@ -6315,7 +6317,8 @@ export interface BbNavigate {
    * `initialPrompt`; `experimental_replacePrompt: true` replaces that draft
    * with `initialPrompt` instead, as bb's own Create skill and Edit via chat
    * buttons do. It does nothing without `initialPrompt`. `projectId` makes that project the composer's
-   * selection; `placement` files the new thread in a section and pin state.
+   * selection. When omitted, use the current or remembered project, then recent
+   * project activity. `placement` files the new thread in a section and pin state.
    * Without `placement`, the screen keeps the placement it already shows,
    * unless `environmentId` or `hostId` is set, which resets it to unpinned
    * and outside sections. `environmentId` reuses that environment (falling

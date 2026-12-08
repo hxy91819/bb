@@ -40,6 +40,7 @@ import {
   type SplitLayout,
 } from "@/lib/split-layout";
 import { registerNavigationPlugin } from "@/test/fixtures/navigation-plugin";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   SidebarNavigationProviderMount,
   SidebarNavigationRegion,
@@ -155,6 +156,7 @@ function renderHost(
 ) {
   const store = options.store ?? createStore();
   store.set(sidebarNavigationProviderAtom, preference);
+  const { wrapper } = createQueryClientTestHarness();
   return render(
     <Provider store={store}>
       <MemoryRouter initialEntries={[THREAD_PATH]}>
@@ -169,6 +171,7 @@ function renderHost(
         </CompactViewportOverrideProvider>
       </MemoryRouter>
     </Provider>,
+    { wrapper },
   );
 }
 

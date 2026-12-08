@@ -1392,9 +1392,9 @@ function ProjectListComponent({
   );
   const handleCreateProjectlessThread = useCallback(
     (split: boolean) => {
-      openRootComposeForProject({ projectId: personalProjectId, split });
+      openRootComposeForProject({ projectId: null, split });
     },
-    [openRootComposeForProject, personalProjectId],
+    [openRootComposeForProject],
   );
   const handleCreateThreadInSection = useCallback(
     (sectionId: string, split: boolean) => {
@@ -1532,9 +1532,9 @@ function ProjectListComponent({
         onNewThread={(split) =>
           openRootComposeForProject(
             hostId
-              ? { projectId: personalProjectId, hostId, split }
+              ? { projectId: null, hostId, split }
               : {
-                  projectId: sectionId === "pinned" ? null : personalProjectId,
+                  projectId: null,
                   pinned: sectionId === "pinned",
                   split,
                 },

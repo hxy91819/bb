@@ -12,6 +12,7 @@ import { useSyncExternalStore } from "react";
 import type { ExperimentalBadge } from "@get-bb/plugin-sdk";
 import { experimental_useSidebarNavigation } from "@get-bb/plugin-sdk/app";
 import { createStore, Provider } from "jotai";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
@@ -242,6 +243,7 @@ function renderRail(
     store.set(pluginNavPanelOrderAtom, ALL_KEYS);
     store.set(pluginNavVisiblePanelKeysAtom, options.visibleKeys);
   }
+  const { wrapper } = createQueryClientTestHarness();
   return render(
     <Provider store={store}>
       <MemoryRouter initialEntries={[initialPath]}>
@@ -256,6 +258,7 @@ function renderRail(
         </CompactViewportOverrideProvider>
       </MemoryRouter>
     </Provider>,
+    { wrapper },
   );
 }
 
