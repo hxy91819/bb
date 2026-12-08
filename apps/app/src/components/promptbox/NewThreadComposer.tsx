@@ -3,6 +3,7 @@ import {
   readPendingAttachmentUploads,
   usePendingAttachmentUploads,
 } from "./usePendingAttachmentUploads";
+import { withThreadCreationContext } from "@/lib/thread-creation-context";
 import {
   useInitialPromptDraft,
   type InitialPromptSeed,
@@ -746,8 +747,18 @@ async function submitNewThreadRequest({
   setIsSubmitting(true);
   setAttachmentError(null);
   try {
+    let prepared: NewThreadRequest;
+    try {
+      prepared = withThreadCreationContext(request);
+    } catch (error) {
+      setAttachmentError(getMutationErrorMessage({
+        error,
+        fallbackMessage: "Thread creation context preparation failed",
+      }));
+      throw error;
+    }
     await sendPromptDraft(promptDraft, submittedDraft, async () => {
-      await onSubmit(request);
+      await onSubmit(prepared);
     });
     clearReuseEnvironment();
   } catch (submitError) {

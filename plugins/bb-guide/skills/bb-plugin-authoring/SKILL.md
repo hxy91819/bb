@@ -46,6 +46,9 @@ the same change.
 - Read references/backend-sdk.md for the `bb.sdk` area map, threads, plugin
   metadata, files, terminals, attachments, calls to another plugin's RPC, and
   thread files with the `thread.delete_finalize` hook.
+- For plugin metadata captured at thread creation, see the Plugin Guide's
+  thread creation context entry for `app.experimental_threadCreationContext`
+  and `bb.experimental_threadCreationContext`.
 - Read references/backend-api-index.md to check every public backend, host,
   AI-service, and test export.
 - Read references/backend-events.md for lifecycle events, the dispatch hook,

@@ -1,4 +1,5 @@
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
+import { withThreadCreationContext } from "@/lib/thread-creation-context";
 import { visibleQueuedMessages } from "@/lib/queued-system-notice";
 import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-messages-expanded";
 import type { MachineRemovalStatus } from "@/lib/machine-removal-display";
@@ -132,6 +133,7 @@ import {
 import { useThreadDefaultExecutionOptions } from "@/hooks/queries/thread-default-execution-options-query";
 import {
   getMutationErrorMessage,
+  showMutationErrorToast,
   reportMutationError,
 } from "@/lib/mutation-errors";
 import { promptHistoryEntriesToDrafts } from "@/lib/prompt-history";
@@ -1357,10 +1359,21 @@ export function ThreadDetailPromptArea({
         isCreatingHandoffThreadRef,
         async () => {
           setBottomAttachmentError(null);
+          let prepared: typeof request;
+          try {
+            prepared = withThreadCreationContext(request);
+          } catch (error) {
+            showMutationErrorToast({
+              error,
+              fallbackMessage: "Failed to create thread.",
+              lifecycleOperation: "create_thread",
+            });
+            throw error;
+          }
           const created = await sendPromptDraft(
             promptDraft,
             submittedDraft,
-            () => createThread.mutateAsync(request),
+            () => createThread.mutateAsync(prepared),
           );
           openThread({
             navigate,
