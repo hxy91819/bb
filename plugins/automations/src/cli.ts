@@ -138,7 +138,7 @@ const AGENT_OPTIONS = {
     type: "enum",
     values: permissionModeSchema.options,
     description:
-      "Permission mode; defaults to the provider's best of auto then full",
+      "Permission mode for new threads; defaults to the provider's best of auto then full. Target-thread runs keep the thread's mode",
   },
   "target-thread": {
     type: "string",

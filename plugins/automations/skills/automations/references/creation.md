@@ -27,6 +27,9 @@ When `--permission-mode` is omitted, the plugin chooses Approve for me
 (`auto`) when the provider supports it and otherwise uses Full Access
 (`full`).
 
+A `--target-thread` run sends its prompt with the thread's current permission
+mode, so it never changes the mode the user picked for that thread.
+
 Script mode flags:
 
 ```text
