@@ -98,6 +98,7 @@ const ARGUMENTS_BY_COMMAND: Record<string, readonly string[]> = {
   "plugin install": ["path:/tmp/x", "--yes"],
   "plugin publish": ["x", "--check", "--offline"],
   "terminal close": [IDS.terminal, "--if-clean"],
+  "file vscode-url": ["/tmp/x", "--ssh-host", "example"],
   "file write": ["/tmp/x", "--host", IDS.host, "--content", "x"],
   "project create": ["--name", "x", "--root", "/tmp/x", "--host", IDS.host],
   "project discover": ["--host", IDS.host],
@@ -131,6 +132,7 @@ const ARGUMENTS_BY_COMMAND: Record<string, readonly string[]> = {
 
 const COMMANDS_THAT_NEED_NO_SERVER = new Map([
   ["diagnostics cli-errors", "reads and edits the local CLI error log"],
+  ["file vscode-url", "formats a local URL from the path and SSH host alias"],
   ["guide", "prints the guide built into the CLI"],
   [
     "machine enroll",
