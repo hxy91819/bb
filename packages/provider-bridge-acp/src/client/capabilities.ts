@@ -30,6 +30,7 @@ export interface AcpAgentCapabilities {
     close: boolean;
     delete: boolean;
     fork: boolean;
+    checkpointFork: boolean;
     additionalDirectories: boolean;
     systemPrompt: boolean;
   };
@@ -159,6 +160,8 @@ export function readAcpAgentCapabilities(
       close: isPresent(session, "close"),
       delete: isPresent(session, "delete"),
       fork: isPresent(session, "fork"),
+      checkpointFork:
+        readMeta(objectAt(session, "fork"))?.["cursor-acp/checkpoint"] === true,
       additionalDirectories: isPresent(session, "additionalDirectories"),
       systemPrompt: isPresent(session, "systemPrompt"),
     },
