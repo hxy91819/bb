@@ -1926,4 +1926,23 @@ describe("ThreadRow", () => {
       await screen.findByRole("textbox", { name: "Thread name" }),
     ).toHaveProperty("value", "Thread");
   });
+
+  it.each(["touch", "pen", "mouse"])(
+    "only renames wide-viewport double clicks from a mouse (%s)",
+    (pointerType) => {
+      renderThreadRow({ isCompactViewport: false });
+      const link = screen.getByRole("link", { name: "Open Thread" });
+      fireEvent.pointerDown(link, { pointerType });
+      expect(fireEvent.click(link, { detail: 1 })).toBe(true);
+      fireEvent.pointerDown(link, { pointerType });
+      expect(fireEvent.click(link, { detail: 2 })).toBe(
+        pointerType !== "mouse",
+      );
+      fireEvent.doubleClick(link);
+      const editor = screen.queryByRole("textbox", { name: "Thread name" });
+      if (pointerType === "mouse")
+        expect(editor).toHaveProperty("value", "Thread");
+      else expect(editor).toBeNull();
+    },
+  );
 });
