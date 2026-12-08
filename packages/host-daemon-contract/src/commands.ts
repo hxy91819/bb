@@ -769,6 +769,7 @@ const hostNativeRootsResolverSchema = z
     pluginId: z.string().min(1),
     generation: z.string().min(1),
     artifact: pluginHostArtifactSchema,
+    providerOptions: z.record(z.string(), jsonValueSchema).optional(),
   })
   .strict();
 
