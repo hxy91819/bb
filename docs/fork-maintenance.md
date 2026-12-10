@@ -61,7 +61,7 @@ scripts/fork-worktree <name> fix/<name>       # 修复用 fix/<name>
 
 ### 安全基线
 
-`security/baseline` 是所有 worktree 和聚合的唯一安全祖先。它收纳已验收的安全修复，以及升级必需的代码/测试适配；修复分支（`fix/*`）仍作为上游 PR 材料保留，但只有合入 baseline 后才对本地 worktree 生效。
+`security/baseline` 是所有 worktree 和聚合的唯一安全祖先。它收纳已验收的安全修复，以及升级必需的代码/测试适配；修复分支（`fix/*`）保留在个人 fork 作为本地材料，不再向 get-bb/bb 提 PR，只有合入 baseline 后才对本地 worktree 生效。
 
 新增安全修复时：
 
@@ -200,7 +200,7 @@ scripts/fork-aggregate --promote            # 重新聚合并提升到 aggregate
 
 维护入口需要立即在默认 `main` 可用时，只将 AGENTS 的 Fork 维护规则块同步到 `security/baseline`，普通推送后运行 `scripts/fork-base`。维护脚本和完整文档仍从 `fork-tooling` 读取，不把产品聚合或整个 tooling 分支合入安全入口。
 
-发布完成的凭据是本任务产品改动已进入已验证聚合、远端 tag 指向该聚合，以及对应流水线成功且 Release 资产齐全。只打 tag、推送分支、登记清单或看到流水线开始都不是发布完成。此授权覆盖个人 fork 的代码与 Release 发布；上游反馈和运行服务替换仍按各自的授权规则执行。
+发布完成的凭据是本任务产品改动已进入已验证聚合、远端 tag 指向该聚合，以及对应流水线成功且 Release 资产齐全。只打 tag、推送分支、登记清单或看到流水线开始都不是发布完成。此授权覆盖个人 fork 的代码与 Release 发布；上游反馈按第 4 节的用户规则（默认不再提 PR），运行服务替换仍按各自的授权规则执行。
 
 1. 完成聚合、必要验证、打包及提升，记录实际打包的聚合 SHA；确认它已推送到 `origin`，并包含发布 workflow。后续即使 `aggregate` 被其他任务移动，也使用这个已验证的 SHA。
 2. 查询 fork 的发布 tag 和 Release。同一 SHA 已有成功发布的 `fork-v*` Release 时复用并交付链接；已有 tag 的流水线尚未成功时跟踪或重跑原任务，处理方法见下方「失败后重跑」。
@@ -300,13 +300,11 @@ tar -xzf "$asset" -C "$HOME/.local/opt/bb"
 
 ## 4. 向上游反馈
 
-分支本身就是上游 PR 的材料，这也是分支必须保持独立、基于 tag 的原因。
+用户规则（2026-12-08）：本 fork 不再向 get-bb/bb 提交 PR。除非用户在当前对话中明确要求，不要创建、更新或重开 get-bb/bb PR，也不要为 PR 执行 `git rebase --onto upstream/main` 或推送 `upstream/<name>` 分支。修复和功能分支保留在个人 fork，作为本地材料与 `.fork/branches` 记录。
 
-1. 先在 get-bb/bb 搜索是否已有相关 issue/PR；按 [docs/filing-issues.md](filing-issues.md) 准备内容。
-2. **向 get-bb/bb 提 issue、评论或 PR 之前，必须把拟提交的内容给用户逐项确认。** 用户可以决定把它标为 `fork-only` 保留在本地。
-3. 提 PR 时：`git rebase --onto upstream/main fork-base/<tag> <branch>`，只保留 feature commits 并去掉安全基线和聚合层，再推送到 origin 的 `upstream/<name>` 后开 PR；叠放分支要先把依赖部分一并处理或拆开。
-4. 在 `.fork/branches` 更新该行的状态和链接（`reported` / `pr-open` / `fork-only`）。
-5. 上游合并后，等它进入一个 `desktop-v*` tag 再从清单移除（见上一节第 3 步）。issue 关闭本身不是移除理由。
+1. 需要上游 issue 或评论时，仍按 [docs/filing-issues.md](filing-issues.md) 准备内容，并先把拟提交内容给用户逐项确认。
+2. 新分支在 `.fork/branches` 登记为 `fork-only` 或其他适用状态；历史 `reported` / `pr-open` 链接只作存档，不再补提、更新或重开，也不构成交付义务。
+3. 上游把相关改动合入新的 `desktop-v*` tag 后，按上一节第 3 步从清单移除或标记已吸收；issue 关闭本身不是移除理由。
 
 ## 已废弃的做法
 

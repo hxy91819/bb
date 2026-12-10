@@ -2,6 +2,7 @@
 # 外置插件（含 Account Limits/account-limits）的来源、安装与升级入口：docs/feature-index.md；不作为核心分支 merge。
 # 格式：<分支>  <上游状态>  [上游链接]  # 一句话说明
 # 上游状态：needs-feedback（未反馈）| reported（已提 issue）| pr-open（已提 PR）| fork-only（个人偏好，不回流）| internal（fork 维护/部署）
+# 上游 PR：自 2026-12-08 起不再向 get-bb/bb 创建、更新或重开；新修复登记 fork-only，历史 reported/pr-open 链接仅存档，不再补提。
 # 叠放分支（基于另一 fork 分支）必须排在其基础分支之后，说明里写 "叠在 <分支> 上"。
 
 base desktop-v0.51.0
@@ -63,7 +64,7 @@ fix/dependency-security-20261113            reported        https://github.com/g
 fix/dependency-security-20261202            pr-open         https://github.com/get-bb/bb/pull/8529   # cross-spawn 7.1.0 / glob 14.0.6 / minimatch 11.0.10 / ws 7.5.14/8.23.1 / node-forge 1.4.4 / terser 5.51.4；已合入 security/baseline；tar 7 已由 fix/tar-major-8-20261203 迁移
 fix/tar-major-8-20261203                    reported        https://github.com/get-bb/bb/pull/8583   # tar 8.1.0 major 升级与 server-archive Header/Pax 公开入口适配；已合入 security/baseline；PR 待贡献者准入
 fix/dompurify-3.5.0                         pr-open         https://github.com/get-bb/bb/pull/8725   # dompurify 3.4.17 升至 3.5.0，全局 override 覆盖 mermaid/posthog/monaco 传递依赖；已合入 security/baseline
-fix/dependency-security-20261208            pr-open         https://github.com/get-bb/bb/pull/9019   # cross-spawn 7.1.2 / glob 6、7 强制 14.0.6，并为 rimraf 2.x、@electron/asar 3.4.1 适配 glob 14 Promise API；已合入 security/baseline；上游 PR 仅含 glob 部分
+fix/dependency-security-20261208            fork-only                                                  # cross-spawn 7.1.2 / glob 6、7 强制 14.0.6，并为 rimraf 2.x、@electron/asar 3.4.1 适配 glob 14 Promise API；已合入 security/baseline；按用户规则不再上报上游 PR（历史 #9019 已关闭，仅存档）
 fix/codex-writable-roots                    needs-feedback                                             # Codex 合并所选 CODEX_HOME 原生 writable_roots 与 BB roots，校验绝对路径并覆盖会话及每轮权限；未向上游反馈
 fix/claude-root-metadata-probes               needs-feedback                                             # Claude Code 只读探测显式使用 default 权限模式，避免 root 继承 bypassPermissions
 fix/automation-target-permission              needs-feedback                                             # 自动化复用目标线程时不再携带自身权限模式，避免定时触发把用户切换的 Full Access 改回 auto；未向上游反馈
