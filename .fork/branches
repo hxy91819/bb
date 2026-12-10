@@ -67,3 +67,4 @@ fix/dependency-security-20261208            pr-open         https://github.com/g
 fix/codex-writable-roots                    needs-feedback                                             # Codex 合并所选 CODEX_HOME 原生 writable_roots 与 BB roots，校验绝对路径并覆盖会话及每轮权限；未向上游反馈
 fix/claude-root-metadata-probes               needs-feedback                                             # Claude Code 只读探测显式使用 default 权限模式，避免 root 继承 bypassPermissions
 fix/automation-target-permission              needs-feedback                                             # 自动化复用目标线程时不再携带自身权限模式，避免定时触发把用户切换的 Full Access 改回 auto；未向上游反馈
+fix/dependency-security-20261210            pr-open         https://github.com/get-bb/bb/pull/9254   # css-what 6.2.2 强制 8.1.0：解析/序列化 DoS 与 CSS 注入；已合入 security/baseline；上游 PR 可能因贡献者准入自动关闭
