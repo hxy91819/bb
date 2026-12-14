@@ -1,6 +1,7 @@
 import { getEnvironment, getThread } from "@bb/db";
 import type { EnvironmentRow } from "@bb/db";
 import type { PromptInput, Thread } from "@bb/domain";
+import { normalizeRecordedPermissionMode } from "./thread-default-policy.js";
 import type { ForkThreadRequest } from "@bb/server-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
@@ -9,6 +10,10 @@ import {
   tryResolveExistingThreadExecutionPlan,
 } from "./thread-execution-plan.js";
 import { createThreadFromRequest } from "./thread-create.js";
+import {
+  readForkExecutionOptions,
+  resolveThreadForkPoint,
+} from "./thread-fork-history.js";
 
 type ThreadForkDeps = LoggedPendingInteractionWorkSessionDeps;
 
@@ -68,14 +73,27 @@ export async function createThreadForkFromRequest(
   const sourceThread = requireForkSourceThread(deps, request.sourceThreadId);
   requireForkCapableProvider(deps, sourceThread);
   const sourceEnvironment = requireSourceEnvironment(deps, sourceThread);
+  const forkPoint =
+    request.sourceSeqEnd === undefined
+      ? null
+      : resolveThreadForkPoint(deps, {
+          sourceSeqEnd: request.sourceSeqEnd,
+          sourceThread,
+        });
   const sourceExecution =
-    (
+    forkPoint?.historyEndSequence != null
+      ? await readForkExecutionOptions(deps, {
+          sourceThreadId: sourceThread.id,
+          historyEndSequence: forkPoint.historyEndSequence,
+        })
+      : (
       await tryResolveExistingThreadExecutionPlan(deps, {
         executionSource: "client/thread/start",
         input: {},
         threadId: sourceThread.id,
       })
     )?.resolvedExecution ?? null;
+
   const visibleInput = request.input ?? [];
   const agentContextSeed = request.agentContextSeed ?? [];
   const input: PromptInput[] = [...agentContextSeed, ...visibleInput];
@@ -100,8 +118,9 @@ export async function createThreadForkFromRequest(
       originKind: "fork",
       permissionMode:
         request.permissionMode ??
-        sourceExecution?.permissionMode ??
-        resolveExistingThreadPermissionMode(deps, sourceThread.id),
+        (sourceExecution === null
+          ? resolveExistingThreadPermissionMode(deps, sourceThread.id)
+          : normalizeRecordedPermissionMode(sourceExecution.permissionMode)),
       ...(sourceExecution?.model ? { model: sourceExecution.model } : {}),
       ...(sourceExecution?.reasoningLevel
         ? { reasoningLevel: sourceExecution.reasoningLevel }
