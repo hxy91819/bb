@@ -54,11 +54,16 @@ export async function verifyEdition({
     providers.find((p) => p.id === "codex").info.capabilities.permissionModes,
     ["accept-edits", "auto", "full"],
   );
-  if (manifest.edition !== "enhanced") {
+  if (manifest.platform !== "linux" || manifest.arch !== "x64") {
     assert.equal(agy, undefined);
     assert.equal(cursor, undefined);
     return;
   }
+  assert.equal(manifest.edition, "enhanced");
+  assert.deepEqual(
+    manifest.adapters,
+    JSON.parse(await readFile(join(runtime, "enhanced/versions.json"), "utf8")),
+  );
   assert.match(
     await readFile(join(runtime, "enhanced/README.md"), "utf8"),
     /bookmarks/,

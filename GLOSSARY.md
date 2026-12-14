@@ -4,9 +4,7 @@
 
 ## Language
 
-**标准版**：现有的 BB fork 发行包，包含 BB 和内置插件。
-
-**增强版**：单独提供下载的 BB fork 发行包，包含标准版功能，并为用户选用的 Agent 配好增强功能。
+**增强版**是 Linux x64 的默认发行包，包含 BB、内置插件、AGY 和 Cursor SDK 适配器及其运行时。用户按需启用各个 Agent。
 
 **Agent 增强**：针对某个 Agent 的一组扩展能力。用户可以分别选用 AGY 增强和 Cursor 增强。
 

@@ -535,10 +535,6 @@ test("release publication requires SDK identity and completes drafts without ove
       `${runtimePath}.sha256`,
       `${digest(runtimePath)}  ${runtimeName}\n`,
     );
-    const enhanced = `bb-${tag}-enhanced-linux-x64.tar.gz`;
-    const enhancedPath = join(root, "release", enhanced);
-    writeFileSync(enhancedPath, "enhanced runtime fixture");
-    writeFileSync(`${enhancedPath}.sha256`, `${digest(enhancedPath)}  ${enhanced}\n`);
     const assets = readdirSync(join(root, "release")).map((name) => ({
       name,
       size: 1,
@@ -607,13 +603,19 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       readFileSync(join(root, "calls"), "utf8"),
       /release (upload|edit|create)/,
     );
-    state(false, assets.filter(asset => asset.name !== enhanced));
-    assert.notEqual(invoke().status, 0);
+    for (const missing of [runtimeName, `${runtimeName}.sha256`]) {
+      state(false, assets.filter((asset) => asset.name !== missing));
+      assert.notEqual(invoke().status, 0);
+    }
     state(true);
     result = invoke();
     assert.equal(result.status, 0, result.stderr);
     const calls = readFileSync(join(root, "calls"), "utf8");
     assert.match(calls, /release upload/);
+    assert.deepEqual(
+      calls.split(/\s+/).filter((arg) => arg.endsWith(".tar.gz")),
+      [runtimeName],
+    );
     for (const { name } of assets) assert.ok(calls.includes(name));
     assert.match(calls, /--draft=false/);
     for (const change of [

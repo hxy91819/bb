@@ -52,6 +52,9 @@ try {
   );
   if (manifest.platform !== process.platform || manifest.arch !== process.arch)
     throw new Error("Runtime platform mismatch");
+  const name = `bb-${manifest.tag}-${manifest.platform}-${manifest.arch}`;
+  if (entries[0] !== name || !archive.endsWith(`/${name}.tar.gz`))
+    throw new Error("Runtime archive and install directory must match the release");
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) =>
