@@ -26,6 +26,8 @@ export {
   collectThreadChatMessageAction,
   collectPluginAppRegistrations,
 } from "./plugin-app-registration-collector.js";
+
+export { ThreadCreationContextRegistry } from "./plugin-app-registration-collector.js";
 export {
   PLUGIN_APP_COMPONENT_FIELDS,
   registeredComponents,
