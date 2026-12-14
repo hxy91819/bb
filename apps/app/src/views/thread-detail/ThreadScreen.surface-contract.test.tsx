@@ -112,6 +112,8 @@ vi.mock("@/hooks/useRealtimeSubscription", () => ({
   useThreadTimelineRealtimeSubscription: vi.fn(),
   useThreadListRealtimeSubscription: vi.fn(),
   useEnvironmentDetailRealtimeSubscription: vi.fn(),
+  useEnvironmentListRealtimeSubscription: vi.fn(),
+  useProjectListRealtimeSubscription: vi.fn(),
   useSystemRealtimeSubscription: vi.fn(),
 }));
 
