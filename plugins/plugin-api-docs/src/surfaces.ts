@@ -1842,6 +1842,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Use bb's own API from plugin server code. With this, a plugin can:",
         bullets: [
           "Create threads attributed to the plugin, send messages, and manage projects and machines",
+          "Search a thread's messages with counts, highlighted snippets, and pagination",
           "Run plugin updates and provider CLI installs in the background and follow them to the end",
           "Find plugin releases outside the saved version range and change the range to take one",
           "Retry failed environment cleanup with recover: true after inspecting processes using the folder",
@@ -1881,6 +1882,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "PluginBbSdk.plugins.experimental_pruneCache",
           "PluginBbSdk.plugins.experimental_startUpdate",
           "PluginBbSdk.plugins.experimental_updateJobs",
+          "PluginBbSdk.threads.experimental_searchMessages",
           "PluginBbSdk.hosts.experimental_startProviderCliInstall",
           "PluginBbSdk.hosts.experimental_providerCliInstallJobs",
           "PluginBbSdk.threads.queuedMessages.experimental_holdForEdit",
