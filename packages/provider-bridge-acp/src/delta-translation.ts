@@ -1031,6 +1031,7 @@ export function createAcpDeltaTranslator(
   function translateTurnCompleted(
     stopReason: AcpStopReason,
     context: AcpDeltaTranslationContext | undefined,
+    providerCheckpointId?: string,
   ): ThreadDelta[] {
     const status = turnStatusForStopReason(stopReason);
     const notice = stopReasonNotice(stopReason);
@@ -1048,7 +1049,14 @@ export function createAcpDeltaTranslator(
               vouchedTurn: true,
             },
           ] satisfies ThreadDelta[])),
-      { kind: "turn.boundary", status, claimIfIdle: true },
+      {
+        kind: "turn.boundary",
+        status,
+        ...(status === "completed" && providerCheckpointId
+          ? { providerCheckpointId }
+          : {}),
+        claimIfIdle: true,
+      },
     ];
   }
 
@@ -1107,7 +1115,11 @@ export function createAcpDeltaTranslator(
         if (!params.success) {
           return [];
         }
-        return translateTurnCompleted(params.data.stopReason, context);
+        return translateTurnCompleted(
+          params.data.stopReason,
+          context,
+          params.data.providerCheckpointId,
+        );
       }
 
       case ACP_COMPACTION_STARTED_METHOD: {
