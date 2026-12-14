@@ -121,11 +121,11 @@ afterEach(() => {
 });
 
 describe("useThreadCreationOptions with hiddenProviders", () => {
-  function seedEnhanced() {
+  function seedEnhanced(pluginId = "provider-acp") {
     seedConfig([]);
     const enhanced = makeProviderInfo({
       id: "acp-agy",
-      pluginId: "provider-acp",
+      pluginId,
       displayName: "Antigravity (AGY)",
       capabilities: {
         ...provider("acp-agy").capabilities,
@@ -138,20 +138,25 @@ describe("useThreadCreationOptions with hiddenProviders", () => {
     );
   }
 
-  it("shows the bundled AGY once on new threads and retains the native choice on old ones", async () => {
-    seedEnhanced();
-    const fresh = renderCreationOptions();
-    await waitFor(() =>
+  it.each(["provider-acp", "acp-extensions"])(
+    "shows AGY once with Full access for %s",
+    async (pluginId) => {
+      seedEnhanced(pluginId);
+      const fresh = renderCreationOptions();
+      await waitFor(() =>
+        expect(
+          fresh.result.current.providerOptions.map((item) => item.value),
+        ).toEqual(["acp-agy"]),
+      );
+      expect(fresh.result.current.selectedProviderId).toBe("acp-agy");
+      expect(fresh.result.current.supportsPermissionModeSelection).toBe(true);
       expect(
-        fresh.result.current.providerOptions.map((item) => item.value),
-      ).toEqual(["acp-agy"]),
-    );
-    expect(fresh.result.current.selectedProviderId).toBe("acp-agy");
-    expect(fresh.result.current.supportsPermissionModeSelection).toBe(true);
-    expect(
-      fresh.result.current.permissionModeOptions.map((option) => option.value),
-    ).toEqual(["full"]);
-  });
+        fresh.result.current.permissionModeOptions.map(
+          (option) => option.value,
+        ),
+      ).toEqual(["full"]);
+    },
+  );
 
   it("keeps a stored native AGY choice and its model catalog", async () => {
     seedEnhanced();

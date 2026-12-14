@@ -118,9 +118,14 @@ describe("createSideChat rpc", () => {
     });
   });
 
-  it.each(["acp-agy", "acp-cursor-sdk"])(
-    "never substitutes the tip for unavailable %s history",
-    async (providerId) => {
+  it.each([
+    ["acp-agy", "provider-acp"],
+    ["acp-cursor-sdk", "provider-acp"],
+    ["acp-agy", "acp-extensions"],
+    ["acp-cursor-sdk", "acp-extensions"],
+  ])(
+    "never substitutes the tip for unavailable %s history via %s",
+    async (providerId, pluginId) => {
       const unavailable = new experimental_BbHttpError({
         status: 400,
         code: "fork_source_session_unavailable",
@@ -135,8 +140,14 @@ describe("createSideChat rpc", () => {
       harness.sdk.stub("providers.catalog", async () => [
         {
           id: providerId,
-          pluginId: "provider-acp",
-          info: { capabilities: { permissionModes: ["full"] } },
+          pluginId,
+          info: {
+            capabilities: {
+              permissionModes: [
+                providerId === "acp-agy" ? "full" : "accept-edits",
+              ],
+            },
+          },
         },
       ]);
       await expect(

@@ -147,7 +147,8 @@ export default async function plugin(bb: BbPluginApi) {
             providers.some(
               (provider) =>
                 provider.id === source.providerId &&
-                provider.pluginId === "provider-acp" &&
+                (provider.pluginId === "provider-acp" ||
+                  provider.pluginId === "acp-extensions") &&
                 provider.info?.capabilities.permissionModes.length === 1,
             )
           )

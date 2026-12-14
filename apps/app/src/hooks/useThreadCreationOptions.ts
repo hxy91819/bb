@@ -166,6 +166,16 @@ interface ResolveThreadCreationProviderRoutingArgs {
   scope: "component-local" | "new-thread";
 }
 
+function isEnhancedAgy(provider: ProviderInfo | undefined) {
+  return (
+    provider?.id === "acp-agy" &&
+    (provider.pluginId === "provider-acp" ||
+      provider.pluginId === "acp-extensions") &&
+    provider.capabilities.permissionModes.length === 1 &&
+    provider.capabilities.permissionModes[0] === "full"
+  );
+}
+
 function resolveThreadCreationProviderRouting({
   environmentId,
   environmentHostId,
@@ -495,13 +505,7 @@ export function useThreadCreationOptions(
     if (
       !prefersVisibleProviderSelection ||
       rawSelectedProviderId === "acp-antigravity" ||
-      !visible.some(
-        (provider) =>
-          provider.id === "acp-agy" &&
-          provider.pluginId === "provider-acp" &&
-          provider.capabilities.permissionModes.length === 1 &&
-          provider.capabilities.permissionModes[0] === "full",
-      )
+      !visible.some(isEnhancedAgy)
     )
       return visible;
     return visible.filter((provider) => provider.id !== "acp-antigravity");
@@ -713,9 +717,7 @@ export function useThreadCreationOptions(
     DEFAULT_SUPPORTED_PERMISSION_MODES;
   const supportsPermissionModeSelection =
     permissionModes.length > 1 ||
-    (selectedProviderInfo?.pluginId === "provider-acp" &&
-      selectedProviderInfo.id === "acp-agy" &&
-      permissionModes[0] === "full");
+    (isEnhancedAgy(selectedProviderInfo) && permissionModes[0] === "full");
   const routedHostCeiling = useMemo(() => {
     const hosts = hostsQuery.data;
     if (!hosts) return null;
