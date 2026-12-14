@@ -6152,13 +6152,13 @@ export function getLatestStoredThreadInterruptedDataBetweenSequences(
   );
 }
 
-export function getLatestStoredTurnSystemOperationData(
+export function getLatestStoredTurnSystemOperation(
   db: DbQueryConnection,
   args: { operation: string; threadId: string; turnId: string },
-): string | null {
+): { data: string; sequence: number } | null {
   return (
     db
-      .select({ data: events.data })
+      .select({ data: events.data, sequence: events.sequence })
       .from(events)
       .where(
         and(
@@ -6171,7 +6171,28 @@ export function getLatestStoredTurnSystemOperationData(
       )
       .orderBy(desc(events.sequence))
       .limit(1)
-      .get()?.data ?? null
+      .get() ?? null
+  );
+}
+
+export function hasStoredNonSystemTurnRequestAfterSequence(
+  db: DbQueryConnection,
+  args: { afterSequence: number; threadId: string },
+): boolean {
+  return (
+    db
+      .select({ id: events.id })
+      .from(events)
+      .where(
+        and(
+          eq(events.threadId, args.threadId),
+          eq(events.type, "client/turn/requested"),
+          gt(events.sequence, args.afterSequence),
+          sql`json_extract(${events.data}, '$.initiator') != 'system'`,
+        ),
+      )
+      .limit(1)
+      .get() !== undefined
   );
 }
 

@@ -91,6 +91,7 @@ import {
   saveThreadProvisionContext,
 } from "./thread-startup-store.js";
 import { cancelAbandonedProviderCreations } from "./thread-environment-providers.js";
+import { cancelEnvironmentSwitchContinuationInTransaction } from "./environment-switch-continuation.js";
 import { scheduleThreadProvisioningAdvance } from "./thread-provisioning.js";
 import { isPreStartThreadStatus } from "./thread-status.js";
 import { settleDanglingBackgroundTasksForStoppedThreadInTransaction } from "./background-task-reconciliation.js";
@@ -786,6 +787,9 @@ function requestThreadStopInTransaction(
     reason: "manual-stop",
     now: Date.now(),
   });
+  if (cancelEnvironmentSwitchContinuationInTransaction(deps.db, threadId)) {
+    deps.hub.notifyThread(threadId, ["queue-changed"]);
+  }
   const thread = requested.thread;
   if (requested.stopRoute !== "pre-start" || thread === null) {
     return {
