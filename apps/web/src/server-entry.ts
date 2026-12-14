@@ -36,7 +36,7 @@ export default {
   async fetch(
     request: Request,
     _env: unknown,
-    ctx: ExecutionContext,
+    ctx: Pick<ExecutionContext, "waitUntil">,
   ): Promise<Response> {
     const proxied = await proxyPostHogRequest(request, {
       fetch: (input, init) => fetch(input, init),
