@@ -435,13 +435,23 @@ export function useThreadCreationOptions(
     ...executionOptionsRouting,
     poll: false,
   });
-  const queriedReadyProviderId = shouldResolveReadyProvider
+  const readyProviders = shouldResolveReadyProvider
     ? selectVisibleProviders(
         providerStatesQuery.data?.providers ?? [],
         hiddenProviderIds,
         (provider) => provider.providerId,
-      ).find((provider) => provider.status === "ready")?.providerId
-    : undefined;
+      ).filter((provider) => provider.status === "ready")
+    : [];
+  const firstReady = readyProviders[0]?.providerId;
+  const queriedReadyProviderId =
+    firstReady === "acp-antigravity" &&
+    readyProviders.some(
+      (provider) =>
+        provider.providerId === "acp-agy" &&
+        provider.loginCommand === "agy login",
+    )
+      ? "acp-agy"
+      : firstReady;
   const readyProviderId =
     initialReadyProvider.status === "resolved"
       ? visibleProviderId(
@@ -484,6 +494,7 @@ export function useThreadCreationOptions(
     );
     if (
       !prefersVisibleProviderSelection ||
+      rawSelectedProviderId === "acp-antigravity" ||
       !visible.some(
         (provider) =>
           provider.id === "acp-agy" &&
@@ -494,7 +505,12 @@ export function useThreadCreationOptions(
     )
       return visible;
     return visible.filter((provider) => provider.id !== "acp-antigravity");
-  }, [providers, hiddenProviderIds, prefersVisibleProviderSelection]);
+  }, [
+    providers,
+    hiddenProviderIds,
+    prefersVisibleProviderSelection,
+    rawSelectedProviderId,
+  ]);
   const isLoadingModels =
     executionOptionsQueryEnabled &&
     (executionOptionsQuery.isLoading ||
@@ -695,7 +711,11 @@ export function useThreadCreationOptions(
   const permissionModes: readonly PermissionMode[] =
     activeProviderCapabilities?.permissionModes ??
     DEFAULT_SUPPORTED_PERMISSION_MODES;
-  const supportsPermissionModeSelection = permissionModes.length > 1;
+  const supportsPermissionModeSelection =
+    permissionModes.length > 1 ||
+    (selectedProviderInfo?.pluginId === "provider-acp" &&
+      selectedProviderInfo.id === "acp-agy" &&
+      permissionModes[0] === "full");
   const routedHostCeiling = useMemo(() => {
     const hosts = hostsQuery.data;
     if (!hosts) return null;

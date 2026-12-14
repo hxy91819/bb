@@ -137,6 +137,22 @@ export default async function plugin(bb: BbPluginApi) {
         if (sourceSeqEnd === undefined || !isSessionUnavailableError(error)) {
           throw error;
         }
+        const source = await bb.sdk.threads.get({ threadId: sourceThreadId });
+        if (
+          source.providerId === "acp-agy" ||
+          source.providerId === "acp-cursor-sdk"
+        ) {
+          const providers = await bb.sdk.providers.catalog();
+          if (
+            providers.some(
+              (provider) =>
+                provider.id === source.providerId &&
+                provider.pluginId === "provider-acp" &&
+                provider.info?.capabilities.permissionModes.length === 1,
+            )
+          )
+            throw error;
+        }
         const fork = await bb.sdk.threads.fork(forkArgs);
         enqueue(fork.id, fork.createdAt);
         return { threadId: fork.id };

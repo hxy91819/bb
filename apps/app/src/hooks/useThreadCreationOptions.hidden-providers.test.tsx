@@ -121,7 +121,7 @@ afterEach(() => {
 });
 
 describe("useThreadCreationOptions with hiddenProviders", () => {
-  it("shows the bundled AGY once on new threads and retains the native choice on old ones", async () => {
+  function seedEnhanced() {
     seedConfig([]);
     const enhanced = makeProviderInfo({
       id: "acp-agy",
@@ -136,6 +136,10 @@ describe("useThreadCreationOptions with hiddenProviders", () => {
     mocks.executionOptions.mockResolvedValue(
       executionOptionsResponse([provider("acp-antigravity"), enhanced]),
     );
+  }
+
+  it("shows the bundled AGY once on new threads and retains the native choice on old ones", async () => {
+    seedEnhanced();
     const fresh = renderCreationOptions();
     await waitFor(() =>
       expect(
@@ -143,6 +147,19 @@ describe("useThreadCreationOptions with hiddenProviders", () => {
       ).toEqual(["acp-agy"]),
     );
     expect(fresh.result.current.selectedProviderId).toBe("acp-agy");
+    expect(fresh.result.current.supportsPermissionModeSelection).toBe(true);
+    expect(
+      fresh.result.current.permissionModeOptions.map((option) => option.value),
+    ).toEqual(["full"]);
+  });
+
+  it("keeps a stored native AGY choice and its model catalog", async () => {
+    seedEnhanced();
+    window.localStorage.setItem("bb.promptbox.provider", "acp-antigravity");
+    const stored = renderCreationOptions();
+    await waitFor(() =>
+      expect(stored.result.current.selectedProviderId).toBe("acp-antigravity"),
+    );
     const old = renderCreationOptions({
       scope: "component-local",
       initialProviderId: "acp-antigravity",
