@@ -170,17 +170,25 @@ describe.each([
       isWorktree: true,
     });
     const input = [
-      createThread({ id: "root-a", host: { id: "a", name: "A" }, environment }),
+      createThread({
+        id: "root-a",
+        host: { id: "a", name: "A", experimental_icon: "machine:unknown" },
+        environment,
+      }),
       createThread({
         id: "child-b",
         parentThreadId: "root-a",
-        host: { id: "b", name: "B" },
+        host: { id: "b", name: "B", experimental_icon: "machine:unknown" },
         environment,
       }),
-      createThread({ id: "root-b", host: { id: "b", name: "B" }, environment }),
+      createThread({
+        id: "root-b",
+        host: { id: "b", name: "B", experimental_icon: "machine:unknown" },
+        environment,
+      }),
       createThread({
         id: "root-a2",
-        host: { id: "a", name: "A" },
+        host: { id: "a", name: "A", experimental_icon: "machine:unknown" },
         environment,
       }),
     ];
