@@ -155,7 +155,11 @@ export function resolveAgentSetupState({
   installInfoPending,
 }: ResolveAgentSetupStateArgs): AgentSetupState {
   if (health.status === "ready") {
-    const detail = [health.accountEmail, health.planLabel]
+    const detail = [
+      health.accountEmail,
+      health.planLabel,
+      health.providerId === "acp-agy" ? health.statusMessage : null,
+    ]
       .filter((part): part is string => part !== null && part !== "")
       .join(" · ");
     return { status: "ready", detail: detail === "" ? null : detail };

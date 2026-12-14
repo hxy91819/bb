@@ -167,6 +167,16 @@ interface ResolveThreadCreationProviderRoutingArgs {
   scope: "component-local" | "new-thread";
 }
 
+function isEnhancedAgy(provider: ProviderInfo | undefined) {
+  return (
+    provider?.id === "acp-agy" &&
+    (provider.pluginId === "provider-acp" ||
+      provider.pluginId === "acp-extensions") &&
+    provider.capabilities.permissionModes.length === 1 &&
+    provider.capabilities.permissionModes[0] === "full"
+  );
+}
+
 function resolveThreadCreationProviderRouting({
   environmentId,
   environmentHostId,
@@ -201,8 +211,7 @@ interface ModelReasoningOptions {
 }
 
 type InitialReadyProviderResolution =
-  | { status: "unresolved" }
-  | { status: "resolved"; providerId: string | null };
+  { status: "unresolved" } | { status: "resolved"; providerId: string | null };
 
 const NO_PROMPT_MODEL_REASONING_OPTIONS: UsePromptModelReasoningOptions = {};
 
@@ -440,13 +449,23 @@ export function useThreadCreationOptions(
     hostId: executionOptionsRouting.hostId,
     poll: false,
   });
-  const queriedReadyProviderId = shouldResolveReadyProvider
+  const readyProviders = shouldResolveReadyProvider
     ? selectVisibleProviders(
         providerStatesQuery.data?.providers ?? [],
         hiddenProviderIds,
         (provider) => provider.providerId,
-      ).find((provider) => provider.status === "ready")?.providerId
-    : undefined;
+      ).filter((provider) => provider.status === "ready")
+    : [];
+  const firstReady = readyProviders[0]?.providerId;
+  const queriedReadyProviderId =
+    firstReady === "acp-antigravity" &&
+    readyProviders.some(
+      (provider) =>
+        provider.providerId === "acp-agy" &&
+        provider.loginCommand === "agy login",
+    )
+      ? "acp-agy"
+      : firstReady;
   const readyProviderId =
     initialReadyProvider.status === "resolved"
       ? visibleProviderId(
@@ -460,8 +479,7 @@ export function useThreadCreationOptions(
       providerId: queriedReadyProviderId ?? null,
     });
   }
-  const rawSelectedProviderId =
-    preferredProviderId || readyProviderId || "";
+  const rawSelectedProviderId = preferredProviderId || readyProviderId || "";
   const executionOptionsProviderId = executionOptionsQueryEnabled
     ? rawSelectedProviderId || undefined
     : undefined;
@@ -483,15 +501,25 @@ export function useThreadCreationOptions(
   });
   const hostsQuery = useHosts();
   const providers = executionOptionsQuery.data?.providers ?? EMPTY_PROVIDERS;
-  const visibleProviders = useMemo(
-    () =>
-      selectVisibleProviders(
-        providers,
-        hiddenProviderIds,
-        (provider) => provider.id,
-      ),
-    [providers, hiddenProviderIds],
-  );
+  const visibleProviders = useMemo(() => {
+    const visible = selectVisibleProviders(
+      providers,
+      hiddenProviderIds,
+      (provider) => provider.id,
+    );
+    if (
+      !prefersVisibleProviderSelection ||
+      rawSelectedProviderId === "acp-antigravity" ||
+      !visible.some(isEnhancedAgy)
+    )
+      return visible;
+    return visible.filter((provider) => provider.id !== "acp-antigravity");
+  }, [
+    providers,
+    hiddenProviderIds,
+    prefersVisibleProviderSelection,
+    rawSelectedProviderId,
+  ]);
   const isLoadingModels =
     executionOptionsQueryEnabled &&
     (executionOptionsQuery.isLoading ||
@@ -520,12 +548,19 @@ export function useThreadCreationOptions(
   const effectiveProviderId = useMemo(() => {
     if (
       rawSelectedProviderId &&
-      providers.some((provider) => provider.id === rawSelectedProviderId)
+      (prefersVisibleProviderSelection ? visibleProviders : providers).some(
+        (provider) => provider.id === rawSelectedProviderId,
+      )
     ) {
       return rawSelectedProviderId;
     }
     return visibleProviders[0]?.id ?? "";
-  }, [providers, visibleProviders, rawSelectedProviderId]);
+  }, [
+    providers,
+    visibleProviders,
+    rawSelectedProviderId,
+    prefersVisibleProviderSelection,
+  ]);
 
   const { setValue: setStoredSelectedModel, value: storedSelectedModel } =
     usePromptBoxModelPreference(effectiveProviderId);
@@ -685,7 +720,9 @@ export function useThreadCreationOptions(
   const permissionModes: readonly PermissionMode[] =
     activeProviderCapabilities?.permissionModes ??
     DEFAULT_SUPPORTED_PERMISSION_MODES;
-  const supportsPermissionModeSelection = permissionModes.length > 1;
+  const supportsPermissionModeSelection =
+    permissionModes.length > 1 ||
+    (isEnhancedAgy(selectedProviderInfo) && permissionModes[0] === "full");
   const routedHostCeiling = useMemo(() => {
     const hosts = hostsQuery.data;
     if (!hosts) return null;
