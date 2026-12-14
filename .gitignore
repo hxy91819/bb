@@ -112,6 +112,9 @@ config/local-aggregate-web*.json
 /docu-mermaid-*.html
 /docu-mermaid-*.png
 /memory/
+
+# Per-checkout local state.
+/.local/
 /node-compile-cache/
 /tsx-0/
 .test-durations/
