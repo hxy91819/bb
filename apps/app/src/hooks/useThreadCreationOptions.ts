@@ -200,8 +200,7 @@ interface ModelReasoningOptions {
 }
 
 type InitialReadyProviderResolution =
-  | { status: "unresolved" }
-  | { status: "resolved"; providerId: string | null };
+  { status: "unresolved" } | { status: "resolved"; providerId: string | null };
 
 const NO_PROMPT_MODEL_REASONING_OPTIONS: UsePromptModelReasoningOptions = {};
 
@@ -456,8 +455,7 @@ export function useThreadCreationOptions(
       providerId: queriedReadyProviderId ?? null,
     });
   }
-  const rawSelectedProviderId =
-    preferredProviderId || readyProviderId || "";
+  const rawSelectedProviderId = preferredProviderId || readyProviderId || "";
   const executionOptionsProviderId = executionOptionsQueryEnabled
     ? rawSelectedProviderId || undefined
     : undefined;
@@ -478,15 +476,25 @@ export function useThreadCreationOptions(
   });
   const hostsQuery = useHosts();
   const providers = executionOptionsQuery.data?.providers ?? EMPTY_PROVIDERS;
-  const visibleProviders = useMemo(
-    () =>
-      selectVisibleProviders(
-        providers,
-        hiddenProviderIds,
-        (provider) => provider.id,
-      ),
-    [providers, hiddenProviderIds],
-  );
+  const visibleProviders = useMemo(() => {
+    const visible = selectVisibleProviders(
+      providers,
+      hiddenProviderIds,
+      (provider) => provider.id,
+    );
+    if (
+      !prefersVisibleProviderSelection ||
+      !visible.some(
+        (provider) =>
+          provider.id === "acp-agy" &&
+          provider.pluginId === "provider-acp" &&
+          provider.capabilities.permissionModes.length === 1 &&
+          provider.capabilities.permissionModes[0] === "full",
+      )
+    )
+      return visible;
+    return visible.filter((provider) => provider.id !== "acp-antigravity");
+  }, [providers, hiddenProviderIds, prefersVisibleProviderSelection]);
   const isLoadingModels =
     executionOptionsQueryEnabled &&
     (executionOptionsQuery.isLoading ||
@@ -515,12 +523,19 @@ export function useThreadCreationOptions(
   const effectiveProviderId = useMemo(() => {
     if (
       rawSelectedProviderId &&
-      providers.some((provider) => provider.id === rawSelectedProviderId)
+      (prefersVisibleProviderSelection ? visibleProviders : providers).some(
+        (provider) => provider.id === rawSelectedProviderId,
+      )
     ) {
       return rawSelectedProviderId;
     }
     return visibleProviders[0]?.id ?? "";
-  }, [providers, visibleProviders, rawSelectedProviderId]);
+  }, [
+    providers,
+    visibleProviders,
+    rawSelectedProviderId,
+    prefersVisibleProviderSelection,
+  ]);
 
   const { setValue: setStoredSelectedModel, value: storedSelectedModel } =
     usePromptBoxModelPreference(effectiveProviderId);

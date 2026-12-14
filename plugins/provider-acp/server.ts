@@ -56,7 +56,10 @@ export default async function acpProvidersPlugin(
     customAgents: {
       type: "string",
       label: "Custom agents",
-      description: CUSTOM_AGENTS_SETTING_DESCRIPTION,
+      description: bin
+        ? CUSTOM_AGENTS_SETTING_DESCRIPTION +
+          " Custom agy and cursor-sdk entries take precedence. Remove an entry to switch to the bundled adapter."
+        : CUSTOM_AGENTS_SETTING_DESCRIPTION,
       experimental_multiline: true,
       experimental_schema: z.string().superRefine((value, context) => {
         const { warnings } = resolveConfiguredAcpAgents({
@@ -220,7 +223,7 @@ export default async function acpProvidersPlugin(
     }
   }
 
-  for (const agent of desiredAgents()) {
+  for (const agent of KNOWN_ACP_AGENTS) {
     register(acpProviderDeclaration(agent));
   }
 
