@@ -9,15 +9,17 @@ node scripts/fork-release/windows-desktop.mjs verify release "$RELEASE_TAG" "$GI
 mapfile -t windows_assets < windows-assets.txt
 cd release
 
-archive="bb-${RELEASE_TAG}-linux-x64.tar.gz"
-test -s "$archive"
-test -s "$archive.sha256"
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum --check "$archive.sha256"
-else
-  shasum -a 256 --check "$archive.sha256"
-fi
-assets=("$archive" "$archive.sha256")
+assets=()
+for archive in "bb-${RELEASE_TAG}-linux-x64.tar.gz" "bb-${RELEASE_TAG}-enhanced-linux-x64.tar.gz"; do
+  test -s "$archive"
+  test -s "$archive.sha256"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum --check "$archive.sha256"
+  else
+    shasum -a 256 --check "$archive.sha256"
+  fi
+  assets+=("$archive" "$archive.sha256")
+done
 
 sdk="bb-plugin-sdk-${RELEASE_TAG}"
 assets+=("$sdk.tgz" "$sdk.tgz.sha256" "$sdk.json")
@@ -25,6 +27,8 @@ assets+=("${windows_assets[@]}")
 
 cat > release-notes.md <<EOF
 Prebuilt BB fork aggregate from commit ${GITHUB_SHA}.
+
+For single-machine Linux x64, choose the enhanced archive to get AGY and Cursor SDK adapters, Bun and the AGY hook. Install and sign in to the official agy CLI for AGY (Full access), or run bin/bb-cursor login for Cursor (Auto Review). See [optional plugins and setup](https://github.com/${GH_REPO}/blob/${RELEASE_TAG}/scripts/fork-release/enhanced/README.md). The standard archive retains the original providers.
 
 The universal Plugin SDK npm tarball and provenance JSON come from the same commit. They are for plugin development; SDK package names and versions retain their upstream values.
 

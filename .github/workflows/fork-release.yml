@@ -64,7 +64,11 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/fork-release/package-runtime.mjs . release "$RELEASE_TAG"
       - name: Verify extracted runtime
-        run: node scripts/fork-release/smoke-runtime.mjs release/*.tar.gz
+        run: |
+          node --test scripts/fork-release/enhanced/launch.test.mjs
+          for archive in release/*.tar.gz; do
+            node scripts/fork-release/smoke-runtime.mjs "$archive"
+          done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: runtime-${{ matrix.platform }}-${{ matrix.arch }}

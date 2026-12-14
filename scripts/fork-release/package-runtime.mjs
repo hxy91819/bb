@@ -10,6 +10,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  rename,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -122,13 +123,42 @@ try {
     join(runtime, "README.txt"),
     `BB fork release ${tag}\nSource: ${source}\nPlatform: ${process.platform} ${process.arch}\n\nRun bin/bb-app to start BB, or bin/bb --help for the CLI.\nNode and production dependencies are included. No npm install is needed.\nKeep this directory intact; invoke the launchers directly instead of symlinking them.\nUser data stays in the normal BB data directory and is not included in this archive.\n\nDocumentation: https://github.com/hxy91819/bb/blob/${tag}/docs/fork-maintenance.md\n`,
   );
-  const archive = join(output, `${name}.tar.gz`);
-  run("tar", ["-czf", archive, "-C", temp, name]);
-  const digest = createHash("sha256")
-    .update(await readFile(archive))
-    .digest("hex");
-  await writeFile(`${archive}.sha256`, `${digest}  ${name}.tar.gz\n`);
-  process.stdout.write(`${archive}\n`);
+  async function archiveRuntime(directory) {
+    const archive = join(output, `${directory}.tar.gz`);
+    run("tar", ["-czf", archive, "-C", temp, directory]);
+    const digest = createHash("sha256")
+      .update(await readFile(archive))
+      .digest("hex");
+    await writeFile(`${archive}.sha256`, `${digest}  ${directory}.tar.gz\n`);
+    process.stdout.write(`${archive}\n`);
+  }
+  await archiveRuntime(name);
+  if (process.platform === "linux" && process.arch === "x64") {
+    const enhanced = `bb-${tag}-enhanced-linux-x64`;
+    const target = join(temp, enhanced);
+    await rename(runtime, target);
+    run(process.execPath, [
+      join(import.meta.dirname, "enhanced/stage.mjs"),
+      repo,
+      target,
+    ]);
+    const manifest = join(target, "release.json");
+    const original = JSON.parse(await readFile(manifest, "utf8"));
+    const adapters = JSON.parse(
+      await readFile(join(target, "enhanced/versions.json"), "utf8"),
+    );
+    await writeFile(
+      manifest,
+      JSON.stringify({ ...original, edition: "enhanced", adapters }, null, 2) +
+        "\n",
+    );
+    await writeFile(
+      join(target, "README.txt"),
+      "Enhanced Linux edition. See enhanced/README.md for AGY and Cursor setup.\n",
+      { flag: "a" },
+    );
+    await archiveRuntime(enhanced);
+  }
 } finally {
   await rm(temp, { recursive: true, force: true });
 }

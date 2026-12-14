@@ -226,6 +226,7 @@ workflow 接受以 `fork-v` 和数字开头、后续只含字母、数字、点�
 | 包名后缀           | 目标机器                                              |
 | ------------------ | ----------------------------------------------------- |
 | `linux-x64.tar.gz` | Linux x86_64，glibc ≥ 2.35（Ubuntu 22.04 或同等系统） |
+| `enhanced-linux-x64.tar.gz` | 同平台单机增强版，含 AGY、Cursor SDK 适配器及运行时，见[使用说明](../scripts/fork-release/enhanced/README.md) |
 | `.exe`             | Windows x64，按用户安装的 Electron 桌面版             |
 
 Linux 包包含 Node 24.15.0、生产依赖、网页、服务端、host daemon、CLI、SDK 和内置插件。Windows 安装器使用 Electron 自带运行时，包含同一聚合的界面和后台组件。两者均无需目标机器安装 Node、pnpm 或编译源码；Provider CLI 和登录仍由目标机器配置。
