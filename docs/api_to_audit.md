@@ -6903,6 +6903,50 @@ own value, so plugins built against the old constant keep working.
 - **Core callers:** core's parent thread renders here as the banner part of its thread context item (see that entry), with `experimental_useThread` for its data, `navigate.experimental_threadHref` for the link, `experimental_threadDisplayTitle`, `experimental_ThreadTitleText` (`inline`) and `experimental_useThreadTitleDisplayText` for the title. `ThreadPromptContextBanner` (`apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx`) renders items' banner parts and adapted segments through `useThreadContextSegments` and `ThreadContextSegmentMount` (`apps/app/src/components/plugin/PluginThreadContextSegments.tsx`), and read-only history runs the same placement and visibility (`useVisibleThreadContextSegments`) over the parent thread alone. Every banner part, core's included, mounts through `PluginSlotMount`, so core gets the same crash boundary, summary group and in-place routing of plain `<a href>` clicks as plugins. Both banners hand focus through `useThreadContextSegmentDisclosure` (`PluginThreadContextSegments.tsx`), which supplies `isExpanded`, `onToggle`, `toggleRef` and `collapseRef` to core and plugin segments alike; core's parent thread and the Git plugin's changed files attach both refs and have no focus code of their own. The Git plugin's changed files segment shows only when its git status carries a workspace with changes (`useChangedFilesSegmentVisible`, `plugins/git/ui/segment/ChangedFilesSegment.tsx`; a non-git environment reports `not_applicable` and an unreachable one `unavailable`, neither with a workspace), and GitHub PR Status's only when the environment has a pull request, so neither needs the host to withhold non-git environments. Active child threads are a separate core row above the context row (`ThreadChildThreadsBanner`), not a segment. Contract tests: `ThreadPromptContextBanner.segments.test.tsx`, including one focus-handoff case table run against core's parent thread (writable and read-only), the Git segment and a plugin segment.
 - **Stabilization:** audit per-component mounts and crash recovery across reloads and plugin disable, `segments` stability while visibility settles, focus handoff when the collapse control renders after an asynchronous load, independent panes, and compact widths with several plugin segments. Then rename project-wide and remove this entry.
 
+## Composable thread list contributions
+
+`app.slots.experimental_threadListGrouping<Data>` registers
+`{ id, title, useData?, projection }`; `experimental_threadRowDecoration<Data>`
+registers `{ id, title, useData?, item }`. The app binds plugin identity and
+generation, mounts each collector in its plugin context, and isolates hook and
+projection failures. Public `experimental_ThreadList*` and
+`experimental_ThreadRowDecoration*` types expose data and pure descriptions,
+without list layout, atoms, drag models or external-store protocols.
+
+`experimental_useThreadListContributions({ rootThreadIds, groupingKey, visible? })`
+discovers providers and reads the selected projection. Provider keys are
+`<pluginId>/<registrationId>`. Visible consumers merge all candidate roots
+before folding/windowing. `experimental_useThreadRowDecorations(thread, { groupingKey })` merges
+visible row demand and returns additions sorted by full registration key. Each
+registration has one app-wide collector; plugins own metadata batching/cache and
+realtime cleanup. Descriptions enforce text/accessible label bounds and same-origin
+avatars. Version 2 allows omitted/null text only with a visible avatar, normalizes
+placement to leading or trailing (default), and passes the actual canonical
+groupingKey to pure item callbacks (null for built-in or fallback modes). Custom
+list consumers pass their effective key through experimental_ThreadRowDecorationOptions.
+PluginAppBuilder.experimental_threadListContributionVersion is 2 in supported hosts;
+check app.experimental_threadListContributionVersion >= 2 during setup. Missing or 1
+means the old contract; do not infer host support from the SDK package version. The bundled list shares its effective mode through
+one row context and displays native project badges in contributed groups,
+including children and pinned rows, using the existing project-name cache.
+Loading differs from ungrouped; errors preserve usable rows.
+
+The core app owns the runtime through `ThreadListContributions`; the bundled
+thread-list consumes it in `ProjectList`, `SidebarViewItems`, `useSidebarThreadReveal`
+and `ThreadRow`. Machine and contributed adapters share root-tree projection;
+project/custom mode policy, pinning, ordering and DnD remain private. Existing
+thread actions share the demand and collector boundary primitives. Missing or
+failed selected providers temporarily use chronological without rewriting saved
+preferences. Group state remains in the thread-list KV preferences.
+
+Stabilization requires public registration/consumer and built runtime tests for
+multiple owners and list consumers, root versus visible demand, plugin context,
+disposal/reload, loading/error recovery, bounded accessibility and stable identity;
+shared machine/external adapter invariants for parent trees and environment isolation;
+regressions for all three original modes and CLI/RPC preferences; and live desktop
+and compact Safari checks for navigation, reveal, dragging and actions. No member,
+creation or activity query semantics are supplied by these list contributions.
+
 ## Collapsible stack card (`experimental_CollapsibleStackCard`)
 
 - **Surface:** `PluginSdkApp.experimental_CollapsibleStackCard`, `ExperimentalCollapsibleStackCardProps` and `ExperimentalCollapsibleStackCardDismiss`.
