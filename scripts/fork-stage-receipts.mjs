@@ -81,7 +81,10 @@ function pnpmPayload(path, version) {
 export function executionIdentity(cwd, command) {
   const usesPnpm =
     command.includes("pnpm") ||
-    command.some((arg) => arg.endsWith("/fork-install.mjs"));
+    command.some(
+      (arg) =>
+        arg.endsWith("/fork-install.mjs") || arg.endsWith("/fork-tests.mjs"),
+    );
   const separator = command.indexOf("--");
   const target = separator >= 0 ? command[separator + 1] : command[0];
   const names = new Set(
