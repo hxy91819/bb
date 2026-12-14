@@ -178,7 +178,7 @@ describe("bindSdkToPlugin", () => {
     expect(threads.spawn).toHaveBeenLastCalledWith({
       prompt: "hi",
       origin: "plugin",
-      originPluginId: "other",
+      originPluginId: "thread-list",
       experimental_pluginContext: {},
     });
     await bound.threads.spawn({
