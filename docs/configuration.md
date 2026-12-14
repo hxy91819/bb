@@ -1454,6 +1454,17 @@ Two host-daemon environment variables reach the Claude Code bridge:
 such as a CI runner (mint it with `claude setup-token`). See the
 `claude-code-provider` skill.
 
+### Pi provider
+
+| Setting                | Default   | Effect                                                                                                                                                                                                                    |
+| ---------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `promptCacheRetention` | `default` | `long` starts Pi with `PI_CACHE_RETENTION=long`, so model providers that support it keep the prompt cache longer (1 hour instead of 5 minutes on Anthropic). `default` leaves any `PI_CACHE_RETENTION` on the host alone. |
+
+Set it with `bb plugin config provider-pi set promptCacheRetention long`. It
+applies from the next Pi session, without restarting bb. `PI_CACHE_RETENTION`,
+`BB_PI_BRIDGE_COMMAND`, and `BB_PI_BRIDGE_ARGS` set on the host daemon reach the
+Pi bridge. See the `pi-provider` skill.
+
 ### Account Pooler [Experimental]
 
 The builtin Account Pooler plugin pools Claude and Codex accounts behind the bb
