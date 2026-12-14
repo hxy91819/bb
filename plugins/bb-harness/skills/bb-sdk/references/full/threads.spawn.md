@@ -57,6 +57,7 @@ The whole shape of its arguments.
     reasoningLevel?: "client-preference" | "explicit";
     serviceTier?: "client-preference" | "explicit";
   };
+  experimental_pluginContext?: { [key: string]: unknown };
   input: ({
     mentions: {
       end: number;
@@ -203,6 +204,7 @@ The whole shape of its arguments.
     reasoningLevel?: "client-preference" | "explicit";
     serviceTier?: "client-preference" | "explicit";
   };
+  experimental_pluginContext?: { [key: string]: unknown };
   lifecycleOwnerThreadId?: string;
   model?: string;
   origin?: "app" | "cli" | "plugin" | "sdk";
