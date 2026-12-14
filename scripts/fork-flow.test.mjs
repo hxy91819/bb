@@ -1841,6 +1841,7 @@ test("real Vitest cache creation, updates and removal reuse stages while depende
     const vitest =
       process.env.BB_FLOW_VITEST_ENTRY ??
       new URL("../node_modules/vitest/vitest.mjs", import.meta.url).pathname;
+    f.env.VITEST_FS_MODULE_CACHE_PATH = join(f.root, ".git/vitest-cache");
     const runVitest = () => {
       const child = spawnSync(
         process.execPath,
@@ -1862,10 +1863,17 @@ test("real Vitest cache creation, updates and removal reuse stages while depende
     };
     runVitest();
     const cache = join(f.root, "node_modules/.vite");
-    const ids = readdirSync(join(cache, "vitest"));
-    assert.ok(ids.some((id) => /^[a-f0-9]{40}$/.test(id)));
-    const result = join(cache, "vitest", ids[0], "results.json");
-    assert.ok(Array.isArray(JSON.parse(readFileSync(result, "utf8")).results));
+    const id = readdirSync(join(cache, "vitest")).find((name) =>
+      /^[a-f0-9]{40}$/.test(name),
+    );
+    assert.ok(id);
+    const result = join(cache, "vitest", id, "results.json");
+    const { projects } = JSON.parse(readFileSync(result, "utf8"));
+    assert.ok(
+      Object.values(projects).some(
+        ({ files }) => files["cache-probe.test.js"]?.failed === false,
+      ),
+    );
     await verify(true);
     runVitest();
     await verify(true);
@@ -1939,6 +1947,10 @@ test("Vitest cache exclusion rejects symlinks and dependency links targeting the
     rmSync(join(f.root, "node_modules/dependency"));
     rmSync(results);
     writeFileSync(join(f.root, ".git/secret"), "not a cache");
+    const marker = join(cache, "vitest", "CACHEDIR.TAG");
+    symlinkSync(join(f.root, ".git/secret"), marker);
+    assert.equal(validReceipt(f.root, safe), false);
+    rmSync(marker);
     symlinkSync(join(f.root, ".git/secret"), results);
     assert.equal(validReceipt(f.root, safe), false);
     assert.equal(validReceipt(f.root, receipt(f.root, true)), false);

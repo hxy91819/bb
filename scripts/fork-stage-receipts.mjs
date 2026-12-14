@@ -356,6 +356,10 @@ function vitestCache(path, depth = 0) {
   if (depth === 3) return stat.isFile() && stat.nlink === 1;
   if (!stat.isDirectory()) return false;
   return readdirSync(path).every((name) => {
+    if (depth === 1 && name === "CACHEDIR.TAG") {
+      const marker = lstatSync(join(path, name));
+      return marker.isFile() && marker.nlink === 1;
+    }
     const known =
       depth === 0
         ? name === "vitest"

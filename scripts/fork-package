@@ -144,6 +144,8 @@ if ! BB_RESOURCE_BUDGET="$(node "$here/resource-runtime.mjs" select package)"; t
   exit 1
 fi
 export BB_RESOURCE_BUDGET
+# Vitest 5 writes transformed modules outside the installation receipt.
+export VITEST_FS_MODULE_CACHE_PATH="$wt/.turbo/vitest-cache"
 printf '%s\n' "$BB_RESOURCE_BUDGET" > "$run_record.resources.json"
 step "安装依赖"
 CI=true NODE_ENV=development npm_config_production=false run_stage install "$iso" --profile package -- node "$here/fork-install.mjs" "$wt"
