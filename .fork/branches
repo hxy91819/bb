@@ -55,7 +55,7 @@ fix/dependency-security-20261102            reported        https://github.com/g
 feature/plugin-pinned-thread-panels           needs-feedback                                             # 插件可声明常驻会话右侧标签，复用原有打开、持久化与关闭路径
 fix/child-question-notifications             needs-feedback                                             # 保留 Codex 异步提问 responseInstructions；父线程通知已由 upstream 0.51.0 提供
 feature/steward                             fork-only                                                  # 用户指定仓库内管家插件与自动登记；独立 path 安装，不进入官方目录
-feature/thread-content-search                needs-feedback                                             # 会话内用户/助手消息全文搜索、按消息时间倒序分页，SDK/CLI 共用；结果与正文高亮由集合 thread-search 插件提供
+feature/thread-content-search                needs-feedback                                             # 叠在 feature/thread-activity-query 上（共享 Harness SDK 线程方法目录）；会话内用户/助手消息全文搜索、按消息时间倒序分页，SDK/CLI 共用；结果与正文高亮由集合 thread-search 插件提供
 fix/thread-message-reveal                    needs-feedback                                             # 精确消息锚点展开惰性详情并自动加载更早活动，插件与原生消息链接共用
 fix/interaction-submit-cache                needs-feedback                                             # 插件交互确认提交或取消后立即更新缓存，实时通知缺失时关闭等待卡片
 fix/retry-parent-notifications              needs-feedback                                             # 自动重试排队期间不报父线程失败；核心等待插件决定，保留最终结果与取消通知，固定截止时间并避免耗尽行删除重复通知
