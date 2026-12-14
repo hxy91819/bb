@@ -3,6 +3,7 @@ import {
   retryAvailabilityMethod,
   type RetryAvailability,
 } from "./retry-contract.js";
+import { registerPoolAiService } from "./ai-service.js";
 import { modelFamily } from "./quota.js";
 import { modelFamilySchema } from "./contracts.js";
 import { registerUsageSource } from "./usage-source.js";
@@ -331,6 +332,7 @@ export function createAccountPoolPlugin(
           "Account Pooler routes for plugins that call a provider's model API from inside the bb server.",
       },
     );
+    registerPoolAiService(bb, hub, hubTokens, () => canServe("codex"));
     const markerEntries = (token: string): PoolEnvEntry[] => [
       {
         name: PARENT_URL_ENV,
