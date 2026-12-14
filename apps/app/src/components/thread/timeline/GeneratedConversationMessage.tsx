@@ -56,7 +56,6 @@ import { sliceUtf16Head } from "@bb/text-utils";
 interface AutomationLink {
   automationId: string;
   projectId: string;
-  [parameter: string]: string;
 }
 
 interface GeneratedConversationMessageProps {

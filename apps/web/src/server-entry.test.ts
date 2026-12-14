@@ -50,6 +50,8 @@ it("returns an uncached 503 when marketplace data is unavailable", async () => {
   state.unavailable = true;
   const response = await server.fetch(
     new Request("https://web.test/marketplace"),
+    undefined,
+    { waitUntil: vi.fn() },
   );
   expect(response.status).toBe(503);
   expect(response.headers.get("cache-control")).toBe("no-store");
@@ -60,6 +62,8 @@ it("returns an uncached 503 when marketplace data is unavailable", async () => {
 it("requires revalidation for a healthy marketplace page", async () => {
   const response = await server.fetch(
     new Request("https://web.test/marketplace"),
+    undefined,
+    { waitUntil: vi.fn() },
   );
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe(
@@ -67,13 +71,16 @@ it("requires revalidation for a healthy marketplace page", async () => {
   );
 });
 
-it("preserves an unrelated response", async () => {
+it("preserves the status, body and cache policy of an unrelated response", async () => {
   state.unavailable = true;
   state.response = new Response("missing", { status: 404 });
   const response = await server.fetch(
     new Request("https://web.test/dashboard"),
+    undefined,
+    { waitUntil: vi.fn() },
   );
-  expect(response).toBe(state.response);
+  expect(await response.text()).toBe("missing");
   expect(response.status).toBe(404);
   expect(response.headers.get("cache-control")).toBeNull();
+  expect(response.headers.get("x-frame-options")).toBe("DENY");
 });
