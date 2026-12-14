@@ -71,3 +71,4 @@ fix/claude-root-metadata-probes               needs-feedback                    
 fix/automation-target-permission              needs-feedback                                             # 自动化复用目标线程时不再携带自身权限模式，避免定时触发把用户切换的 Full Access 改回 auto；未向上游反馈
 fix/dependency-security-20261210            pr-open         https://github.com/get-bb/bb/pull/9254   # css-what 6.2.2 强制 8.1.0：解析/序列化 DoS 与 CSS 注入；已合入 security/baseline；上游 PR 可能因贡献者准入自动关闭
 fix/selection-menu-bookmark-end             fork-only                                                  # 选区菜单把 Add bookmark 放到最右侧
+feature/provider-pi-cache-retention        fork-only                                                  # provider-pi 新增 promptCacheRetention 设置，long 时向 Pi 注入 PI_CACHE_RETENTION=long 并放行该环境变量
