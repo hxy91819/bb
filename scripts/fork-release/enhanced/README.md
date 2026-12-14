@@ -1,0 +1,28 @@
+# BB 增强版
+
+在解压目录运行 `bin/bb-app`。Agent 运行时和插件随包升级，无需安装 Bun 或执行 npm。登录和模型调用需要联网。
+
+- AGY 需要自行安装并登录官方 CLI。用 `bin/bb-agy status` 检查能力。历史分叉需要 1.5.28 及以上版本。升级官方 CLI 后重启 BB 再检测。Hook 缺失时可运行 `bin/bb-agy repair`。增强版 AGY 使用 Full access，执行工具不会逐次询问。
+- Cursor 使用 SDK 账号。在 BB 首次引导或终端运行 `bin/bb-cursor login`。用 `bin/bb-cursor status` 检查登录。无需安装 cursor-agent。新会话默认 Auto Review。
+- 在 Settings → Providers 分别关闭或重新启用。内置 ACP 和已启用的 acp-extensions 插件中已有的同名 customAgents 条目优先。需要切换时，在 ACP 插件设置里备份并移除对应的 agy 或 cursor-sdk 条目，保留其他条目，然后重启 BB。原生 Antigravity 和增强版 AGY 各有独立会话，已有会话请继续使用原提供方。
+
+## 可选插件
+
+其他定制功能按需安装。在解压目录运行以下命令，将 bookmarks 替换成所需的安装名。
+
+```sh
+bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@e13a3a075c6b3ab6f907f61aa929e59a6a87da86 --plugin bookmarks
+```
+
+| 安装名 | 功能 |
+| --- | --- |
+| bookmarks | 消息书签 |
+| thread-search | 会话全文查找 |
+| thread-list | 增强侧栏，先按集合的迁移说明处理原侧栏 |
+| composer-tools | 移动端编辑 |
+| file-download | 文件下载 |
+| todo | 待办 |
+| team | 团队身份，需配置成员 |
+| machine-gateway | 自托管网关，需配置访问地址和凭据 |
+
+详见[插件集合](https://github.com/hxy91819/bb-plugins)。增强版已经提供 ACP 接入，勿同时启用另一套同名提供方。
