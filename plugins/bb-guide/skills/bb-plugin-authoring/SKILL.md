@@ -86,7 +86,8 @@ the same change.
 - Read references/frontend-thread-row-metadata.md to add a badge to every thread
   row (`experimental_threadRowMetadata`) or draw those badges on your own rows.
 - Read references/frontend-panel-tabs.md to list the side panel's open tabs,
-  bb's included, and select or close them.
+  bb's included, and select or close them. See the Plugin Guide's thread-tab
+  entry for `experimental_pinned`.
 - Read references/frontend-thread-context-card.md to add a row or section to
   the thread context card beside each thread's transcript, or for a context
   segment's focus handoff and related-thread data.
