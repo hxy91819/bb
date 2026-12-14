@@ -26,8 +26,7 @@ import {
   clearPluginThreadRowStatuses,
   setPluginThreadRowStatus,
 } from "./plugin-thread-row-status";
-import { useBbNavigate, useEnvironmentProviders } from "./plugin-sdk-hooks";
-import { PluginContext } from "@/components/plugin/plugin-context";
+import { useEnvironmentProviders } from "./plugin-sdk-hooks";
 import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
 
 const renderHook: typeof renderHookBase = (callback, options) => {
