@@ -73,7 +73,9 @@ the same change.
   and Browser toolbar controls.
 - Read references/frontend-thread-list.md to replace the sidebar thread list
   (`experimental_threadList`), read live threads, and window rows against the
-  sidebar's scroll element.
+  sidebar's scroll element. See the Plugin Guide's thread list entry for
+  `experimental_threadListGrouping`, `experimental_threadRowDecoration`, the
+  active `groupingKey`, and `experimental_threadListContributionVersion`.
 - Read references/exclusive-slots.md for which plugin draws a one-plugin
   surface (composer, thread list, navigation, renderers, thread outline, file
   openers, code fences, directives) and how a plugin may write that pick.
