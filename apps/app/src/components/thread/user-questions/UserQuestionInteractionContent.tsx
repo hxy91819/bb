@@ -59,7 +59,7 @@ export function UserQuestionAnswerForm({
             })
             .then(() => {});
         }}
-        onCancel={cancel}
+        onCancel={async () => { await cancel(); }}
       />
       {error ? (
         <div className="mt-2 shrink-0 rounded-md border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs text-destructive-text">
