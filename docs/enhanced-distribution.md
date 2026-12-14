@@ -33,6 +33,7 @@ Linux x64 默认包为 `bb-<tag>-linux-x64.tar.gz`，参阅[安装与可选插�
 ### 3. 接入与配置
 
 - 复用 BB 的 Agent 发现、启停和模型选择入口。内置 `provider-acp` 和外置 `acp-extensions` 有重叠的提供方 ID。增强包只需注册增强接入，保留其他 ACP 提供方及其配置。
+- 单机使用外置 `acp-extensions` 并停用内置 `provider-acp` 时，由外置插件从当前发行包加载 AGY 和 Cursor SDK。保留手动配置和提供方 ID。已有 AGY 可通过 `preferBundledAgy` 切换启动器，原命令保留供恢复。外置接入与内置接入共用 Full access 展示和历史 Side Chat 规则。
 - 新装时避免在新会话选择器里重复展示 AGY。BB 的 `hiddenProviders` 可以隐藏原版入口，旧会话仍需保留其原提供方。已有用户选择优先。
 - Cursor 登录可复用首次引导的终端。还要覆盖跳过引导和登录过期两种情况，提供可再次访问的登录入口与随包登录命令。
 - AGY 启动器和 Hook 必须能在没有系统 Bun 的环境中找到随包运行时。Hook 仅处理由增强版发起的任务，单独运行官方 CLI 时保持原有行为。

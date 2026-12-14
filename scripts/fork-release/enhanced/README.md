@@ -4,7 +4,13 @@
 
 - AGY 需要自行安装并登录官方 CLI。用 `bin/bb-agy status` 检查能力。历史分叉需要 1.5.28 及以上版本。升级官方 CLI 后重启 BB 再检测。Hook 缺失时可运行 `bin/bb-agy repair`。增强版 AGY 使用 Full access，执行工具不会逐次询问。
 - Cursor 使用 SDK 账号。在 BB 首次引导或终端运行 `bin/bb-cursor login`。用 `bin/bb-cursor status` 检查登录。无需安装 cursor-agent。新会话默认 Auto Review。
-- 在 Settings → Providers 分别关闭或重新启用。内置 ACP 和已启用的 acp-extensions 插件中已有的同名 customAgents 条目优先。需要切换时，在 ACP 插件设置里备份并移除对应的 agy 或 cursor-sdk 条目，保留其他条目，然后重启 BB。原生 Antigravity 和增强版 AGY 各有独立会话，已有会话请继续使用原提供方。
+- 在 Settings → Providers 分别关闭或重新启用。内置 ACP 和已启用的 acp-extensions 插件中已有的同名 customAgents 条目优先。使用内置 ACP 时，如需切换，在 ACP 插件设置里备份并移除对应的 agy 或 cursor-sdk 条目，保留其他条目，然后重启 BB。原生 Antigravity 和增强版 AGY 各有独立会话，已有会话请继续使用原提供方。
+
+## 已经使用外置 ACP
+
+如果已停用内置 `provider-acp`，请将外置 `acp-extensions` 更新到下方集合版本或更新版本，保留原来的停用状态。插件会从正在运行的发行包中加载 AGY 和 Cursor SDK。Cursor SDK 与旧版 Cursor CLI 各自保留启停设置。
+
+原来手动接入的 AGY 默认沿用原命令。要改用随包启动器，在 ACP 会话空闲时运行 `bin/bb plugin config acp-extensions set preferBundledAgy true`。改回 `false` 即可恢复原命令。两种方式使用同一个 `acp-agy`，无需改动 DSH、Amp 和 Devin。用 `bin/bb-agy status` 检查 Hook。若提示修复，先备份手动安装的 agy-acp-steer，再运行 `bin/bb-agy repair`。切回旧版启动器时一起恢复原 Hook。
 
 ## 手机连接
 
@@ -15,7 +21,7 @@
 其他定制功能按需安装。在解压目录运行以下命令，将 `bookmarks` 替换成所需的安装名。
 
 ```sh
-bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@e13a3a075c6b3ab6f907f61aa929e59a6a87da86 --plugin bookmarks
+bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@48a060fd24541abf07a688f8e42298f988cfe663 --plugin bookmarks
 ```
 
 | 安装名 | 功能 |
