@@ -1,3 +1,4 @@
+import { enhancedAgents, enhancedBin } from "./src/enhanced.js";
 import { registerUsageSource } from "./src/usage-source.js";
 import type {
   BbPluginApi,
@@ -47,6 +48,9 @@ export default async function acpProvidersPlugin(
   bb: BbPluginApi,
 ): Promise<void> {
   registerUsageSource(bb);
+  const bin = enhancedBin();
+  const extras = bin ? enhancedAgents(bin) : [];
+  const shippedAgents = [...KNOWN_ACP_AGENTS, ...extras];
   const host = bb.hosts.experimental_client({ contract: acpHostContract });
   const settings = bb.settings.define({
     customAgents: {
@@ -58,7 +62,7 @@ export default async function acpProvidersPlugin(
         const { warnings } = resolveConfiguredAcpAgents({
           settingValue: value,
           reservedProviderIds: RESERVED_ACP_PROVIDER_IDS,
-          shippedAgents: KNOWN_ACP_AGENTS,
+          shippedAgents,
         });
         const errors = warnings.map((warning) => {
           if (warning.includes("not valid JSON")) {
@@ -97,9 +101,9 @@ export default async function acpProvidersPlugin(
   function desiredAgents(): AcpAgentDefinition[] {
     const configuredIds = new Set(configuredAgents.map((agent) => agent.id));
     return [
-      ...KNOWN_ACP_AGENTS.filter((agent) => !configuredIds.has(agent.id)).map(
-        (agent) => narrowed.get(agent.id) ?? agent,
-      ),
+      ...shippedAgents
+        .filter((agent) => !configuredIds.has(agent.id))
+        .map((agent) => narrowed.get(agent.id) ?? agent),
       ...configuredAgents,
     ];
   }
@@ -142,12 +146,19 @@ export default async function acpProvidersPlugin(
     const resolved = resolveConfiguredAcpAgents({
       settingValue,
       reservedProviderIds: RESERVED_ACP_PROVIDER_IDS,
-      shippedAgents: KNOWN_ACP_AGENTS,
+      shippedAgents,
     });
     for (const warning of resolved.warnings) {
       bb.log.warn(warning);
     }
     configuredAgents = resolved.agents;
+    for (const extra of extras) {
+      if (configuredAgents.some((agent) => agent.id === extra.id)) {
+        bb.log.info(
+          `Using custom ${extra.id}. Remove its customAgents entry to switch to the bundled adapter.`,
+        );
+      }
+    }
     reconcile(desiredAgents());
     if (resolved.agents.length > 0) {
       bb.log.info(
@@ -174,7 +185,7 @@ export default async function acpProvidersPlugin(
         .map((provider) => provider.id),
     );
     const configuredIds = new Set(configuredAgents.map((agent) => agent.id));
-    for (const shipped of PROBEABLE_ACP_AGENTS) {
+    for (const shipped of [...PROBEABLE_ACP_AGENTS, ...extras]) {
       if (signal.aborted) return;
       if (configuredIds.has(shipped.id) || disabledIds.has(shipped.id))
         continue;
