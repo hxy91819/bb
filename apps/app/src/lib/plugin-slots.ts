@@ -4,6 +4,7 @@ import { collectCoreContributionSlots } from "@/lib/core-contributions";
 import { setAppIcons } from "@bb/shared-ui/icon-registry";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
+import { threadCreationContextRegistry } from "./thread-creation-context";
 import type {
   ExperimentalTabRegistration,
   ComposerCustomization,
@@ -687,6 +688,7 @@ export function setPluginSlotRegistrations(
   registrations: PluginRegistrationSet,
 ): void {
   registrationsByPluginId.set(pluginId, registrations);
+  threadCreationContextRegistry.set(pluginId, registrations);
   const generation = (generationByPluginId.get(pluginId) ?? 0) + 1;
   generationByPluginId.set(pluginId, generation);
   flattenedByPluginId.set(
@@ -698,6 +700,7 @@ export function setPluginSlotRegistrations(
 
 export function removePluginSlotRegistrations(pluginId: string): void {
   if (!registrationsByPluginId.delete(pluginId)) return;
+  threadCreationContextRegistry.remove(pluginId);
   flattenedByPluginId.delete(pluginId);
   emitChange();
 }
@@ -830,6 +833,7 @@ export function useBuiltinPluginIds(): ReadonlySet<string> {
 
 export function resetPluginSlotStoreForTest(): void {
   setBuiltinPluginIds([]);
+  threadCreationContextRegistry.clear();
   setOfficialMarketplacePluginIds([]);
   registrationsByPluginId.clear();
   generationByPluginId.clear();
