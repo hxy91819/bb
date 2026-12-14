@@ -1,3 +1,11 @@
+export type { ExperimentalActivityEvidence } from "@bb/server-contract";
+import type {
+  ExperimentalThreadActivityInput,
+  ExperimentalThreadActivityResponse,
+} from "@bb/server-contract";
+export type ExperimentalThreadActivityArgs = ExperimentalThreadActivityInput;
+export type ExperimentalThreadActivityResult =
+  ExperimentalThreadActivityResponse;
 import type { OperationResponse } from "@bb/server-contract";
 import {
   type PromptInput,
@@ -796,6 +804,9 @@ export interface ThreadsArea {
   conversationOutline(
     args: ThreadConversationOutlineArgs,
   ): Promise<ThreadConversationOutlineResult>;
+  experimental_activity(
+    args: ExperimentalThreadActivityArgs,
+  ): Promise<ExperimentalThreadActivityResult>;
   /**
    * How many threads match every filter given, counted in the database
    * without listing them; `groupBy` adds a count per host, provider or
@@ -1616,6 +1627,19 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           },
           ...signalRequestArgs(input.signal),
         ),
+      );
+    },
+    async experimental_activity(input) {
+      if (
+        typeof input.metadata.equals === "number" &&
+        !Number.isFinite(input.metadata.equals)
+      ) {
+        throw new TypeError("metadata.equals must be a finite JSON number");
+      }
+      return transport.readJson(
+        transport.api.v1.threads["experimental-activity"].$post({
+          json: input,
+        }),
       );
     },
     async count(input) {
