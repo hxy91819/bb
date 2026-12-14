@@ -519,8 +519,6 @@ may drop it on save; older strict readers can reject the whole file, so keep a
 backup before rolling back to a build predating the tolerant-reader fix #5286.
 Settings → Files maps BB machines to local SSH config Host aliases for VS Code Remote-SSH. These mappings belong to this browser and BB origin; no local helper is required.
 
-
-
 ### Plugin thread grouping preferences
 
 The bundled Thread list accepts `organizationMode` values `chronological`
@@ -538,6 +536,8 @@ is `group`, `ungrouped` or `loading` (the latter two have an empty key).
 Labels can change without resetting state; keys from other providers remain stored.
 Read and change these through `bb thread-list prefs list/get/set/reset` or the
 plugin preferences RPC. Open windows receive changes through the existing sync.
+
+Account Pooler registers `codex-pool` for titles and commit messages when Codex routing has an available account. Automatic tries it after bb cloud and before local Codex; it needs no local Codex login and does not transcribe voice. Select it with `bb settings ai-services set thread-title codex-pool`.
 
 Outbound networking
 
