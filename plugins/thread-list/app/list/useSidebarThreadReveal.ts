@@ -199,7 +199,9 @@ export function resolveThreadRevealExpansion({
     organizationMode,
     isPinned: effectivePinnedThreadIds.has(thread.id),
     thread:
-      organizationMode === "chronological" ? (currentThread ?? thread) : thread,
+      organizationMode === "chronological" || organizationMode === "machine"
+        ? (currentThread ?? thread)
+        : thread,
     sidebarProjectId: resolveSidebarProjectId(thread, threadById),
     personalProjectId,
   });
@@ -239,7 +241,9 @@ export function useSidebarThreadRevealCore({
     rootThreadIds: candidateRoots.map((thread) => thread.id),
     groupingKey: providerKey,
   });
-  const revealContributionGroupKeys = useSetAtom(revealContributionGroupKeysAtom);
+  const revealContributionGroupKeys = useSetAtom(
+    revealContributionGroupKeysAtom,
+  );
   const expandThreadAncestors = useExpandThreadAncestors();
   const revealEnvironmentIds = useSetAtom(revealEnvironmentIdsAtom);
   const revealProjectIds = useSetAtom(revealProjectIdsAtom);
