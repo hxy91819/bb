@@ -187,6 +187,7 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 - `bb thread read`
 - `bb thread unread`
 - `bb thread reorder-pinned`
+- `bb thread experimental-activity`
 - `bb thread count`
 - `bb thread queue`
 - `bb thread queue list`
