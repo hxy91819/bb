@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createConnection,
+  getOwnerUserId,
   projects,
   threads,
   events,
@@ -46,6 +47,7 @@ function thread(
     .values({
       id,
       projectId: "project",
+      createdByUserId: getOwnerUserId(db),
       providerId: "codex",
       status: "idle",
       latestAttentionAt: 1,
