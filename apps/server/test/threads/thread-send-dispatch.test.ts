@@ -193,6 +193,7 @@ describe("queued message dispatch hook", () => {
       await expect(
         acceptThreadSendRequest(harness.deps, {
           thread,
+          senderUserId: null,
           payload: {
             input: textInput("use these updated instructions instead"),
             mode: "queue-if-active",
