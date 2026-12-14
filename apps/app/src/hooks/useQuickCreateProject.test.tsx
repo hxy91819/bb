@@ -19,13 +19,19 @@ const mocks = vi.hoisted(() => ({
   openPicker: vi.fn(),
 }));
 
-vi.mock("react-router-dom", () => ({
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-router-dom")>()),
   useLocation: () => ({ pathname: "/" }),
   useNavigate: () => mocks.navigate,
+  useMatch: () => null,
 }));
 
 vi.mock("@/hooks/mutations/project-mutations", () => ({
   useCreateProject: () => ({ isPending: false, mutate: mocks.mutate }),
+}));
+
+vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
+  useSidebarNavigation: () => ({ data: undefined }),
 }));
 
 vi.mock("@/hooks/queries/host-queries", async (importOriginal) => ({
