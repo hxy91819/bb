@@ -567,7 +567,6 @@ export function useThreadFileTabs({
     fixedPanelTabsState.secondary.tabs,
     updateFixedPanelTabsState,
   ]);
-  const fileOpenerPreference = useFileOpenerPreferenceValue();
   const { bbPluginIds, settledOnce } = useExclusiveBootState();
 
   const openResolvedTab = useCallback(
