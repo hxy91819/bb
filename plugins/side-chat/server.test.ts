@@ -167,6 +167,49 @@ describe("createSideChat rpc", () => {
     });
   });
 
+  it.each([
+    ["acp-agy", "provider-acp"],
+    ["acp-cursor-sdk", "provider-acp"],
+    ["acp-agy", "acp-extensions"],
+    ["acp-cursor-sdk", "acp-extensions"],
+  ])(
+    "never substitutes the tip for unavailable %s history via %s",
+    async (providerId, pluginId) => {
+      const unavailable = new experimental_BbHttpError({
+        status: 400,
+        code: "fork_source_session_unavailable",
+        message: "No session",
+        body: null,
+      });
+      const fork = vi.fn().mockRejectedValue(unavailable);
+      const { harness } = await loadPlugin({
+        fork,
+        get: async () => makeThreadResponse({ id: "thr_src", providerId }),
+      });
+      harness.sdk.stub("providers.catalog", async () => [
+        {
+          id: providerId,
+          pluginId,
+          info: {
+            capabilities: {
+              permissionModes: [
+                providerId === "acp-agy" ? "full" : "accept-edits",
+              ],
+            },
+          },
+        },
+      ]);
+      await expect(
+        harness.callRpc("createSideChat", {
+          sourceThreadId: "thr_src",
+          sourceSeqEnd: 5,
+          anchorText: "earlier",
+        }),
+      ).rejects.toThrow("No session");
+      expect(fork).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("falls back to a tip fork when the anchor predates any provider session", async () => {
     const sessionUnavailable = new experimental_BbHttpError({
       status: 400,
