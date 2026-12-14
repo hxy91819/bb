@@ -92,16 +92,21 @@ export function getChildThreadTurnAuthor(
 ): ChildThreadTurnAuthor | null {
   try {
     const requests = listStoredTurnRequestEventsForTurn(deps.db, args).map(
-      (row) => ({ request: parseStoredTurnRequestEvent(row), sequence: row.sequence }),
+      (row) => ({
+        request: parseStoredTurnRequestEvent(row),
+        sequence: row.sequence,
+      }),
     );
     const retryKeys = requests.flatMap(({ request, sequence }) =>
       request.retryOfRequestId === undefined
         ? []
-        : [{
-            requestId: request.retryOfRequestId,
-            threadId: args.threadId,
-            acceptedSequence: sequence,
-          }],
+        : [
+            {
+              requestId: request.retryOfRequestId,
+              threadId: args.threadId,
+              acceptedSequence: sequence,
+            },
+          ],
     );
     const retriedOriginals = new Map<
       ClientTurnRequestId,
@@ -141,14 +146,16 @@ export function getChildThreadTurnAuthor(
   }
 }
 
-
 const childThreadTurnNotificationBatchItemSchema = z.object({
-  author: z.object({
-    hasDirectUserInput: z.boolean(),
-    hasParentInput: z.boolean(),
-    hasOtherAgentInput: z.boolean(),
-    userInputExcerpt: z.string().nullable(),
-  }).nullable().default(null),
+  author: z
+    .object({
+      hasDirectUserInput: z.boolean(),
+      hasParentInput: z.boolean(),
+      hasOtherAgentInput: z.boolean(),
+      userInputExcerpt: z.string().nullable(),
+    })
+    .nullable()
+    .default(null),
   activeWorkflowCount: z.number().int().nonnegative(),
   childThread: z.object({
     id: z.string(),
@@ -213,7 +220,6 @@ const CHILD_THREAD_OUTCOME_BATCH_UPDATES_SLOT =
 const CHILD_THREAD_MENTION_SLOT = "__BB_CHILD_THREAD_MENTION__";
 const CHILD_THREAD_TERMINAL_OUTPUT_EXCERPT_CHAR_LIMIT = 12_000;
 const CHILD_THREAD_FAILURE_REASON_CHAR_LIMIT = 1_000;
-const CHILD_THREAD_OUTPUT_TRUNCATION_MARKER = "\n\n[... output truncated ...]";
 const CHILD_THREAD_USER_INPUT_TRUNCATION_MARKER =
   "\n\n[... input truncated ...]";
 const CHILD_THREAD_USER_INPUT_EXCERPT_CHAR_LIMIT = 1_000;
@@ -319,13 +325,14 @@ function formatChildThreadCompletionOutputExcerpt(args: {
 }
 
 function formatChildThreadUserInputExcerpt(excerpt: string): string {
-  return truncateChildThreadOutput(
+  if (excerpt.length <= CHILD_THREAD_USER_INPUT_EXCERPT_CHAR_LIMIT)
+    return excerpt;
+  const retained = sliceUtf16Head(
     excerpt,
-    CHILD_THREAD_USER_INPUT_EXCERPT_CHAR_LIMIT,
-  ).replace(
-    CHILD_THREAD_OUTPUT_TRUNCATION_MARKER,
-    CHILD_THREAD_USER_INPUT_TRUNCATION_MARKER,
+    CHILD_THREAD_USER_INPUT_EXCERPT_CHAR_LIMIT -
+      CHILD_THREAD_USER_INPUT_TRUNCATION_MARKER.length,
   );
+  return retained.trimEnd() + CHILD_THREAD_USER_INPUT_TRUNCATION_MARKER;
 }
 
 function formatChildThreadAuthorIntroduction(
@@ -546,7 +553,9 @@ function childThreadTurnStatusBatchTaxonomy(
   const outcomes: ChildThreadOutcome[] = items.map((item) => ({
     threadId: item.childThread.id,
     status: item.turnStatus,
-    ...(item.author?.hasDirectUserInput ? { directUserInput: true as const } : {}),
+    ...(item.author?.hasDirectUserInput
+      ? { directUserInput: true as const }
+      : {}),
     ...(item.interruption ? { interruption: item.interruption } : {}),
   }));
   const single = items.length === 1 ? items[0] : undefined;
@@ -664,13 +673,14 @@ async function queueChildThreadTurnNotificationBatchItem(
   const failureReason = getChildThreadFailureReason(deps, args);
   const item: ChildThreadTurnNotificationBatchItem = {
     activeWorkflowCount: getChildThreadActiveWorkflowCount(deps, args),
-    author: args.author === undefined && args.turnId !== null
-      ? getChildThreadTurnAuthor(deps, {
-          threadId: args.childThread.id,
-          turnId: args.turnId,
-          parentThreadId: args.parentThreadId,
-        })
-      : args.author ?? null,
+    author:
+      args.author === undefined && args.turnId !== null
+        ? getChildThreadTurnAuthor(deps, {
+            threadId: args.childThread.id,
+            turnId: args.turnId,
+            parentThreadId: args.parentThreadId,
+          })
+        : (args.author ?? null),
     childThread: args.childThread,
     terminalOutput: getChildThreadCompletionOutput(deps, args),
     turnStatus: args.turnStatus,

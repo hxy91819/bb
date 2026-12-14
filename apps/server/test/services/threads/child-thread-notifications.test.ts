@@ -290,6 +290,7 @@ describe("child thread notifications", () => {
       items: [
         {
           activeWorkflowCount: 0,
+          author: null,
           childThread: testThread({ id: "thr_child", title: "Long report" }),
           terminalOutput: report,
           turnStatus: "completed",
@@ -323,6 +324,7 @@ describe("child thread notifications", () => {
         items: [
           {
             activeWorkflowCount: 0,
+            author: null,
             childThread: testThread({ id: "thr_child", title: "Long report" }),
             terminalOutput: `${"x".repeat(lead)}\u{1F600}${"y".repeat(500)}`,
             turnStatus: "completed",
