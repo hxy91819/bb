@@ -115,7 +115,9 @@ describe("touch input typography", () => {
                     appRoot,
                     "node_modules/tw-animate-css/dist/tw-animate.css",
                   )
-                : resolve(base, id);
+                : id.startsWith("@bb/")
+                  ? require.resolve(id)
+                  : resolve(base, id);
           return {
             path,
             base: dirname(path),
