@@ -116,6 +116,10 @@ Agent 只需要在它停下时处理冲突或失败，不要自己把步骤拆�
 8. 删除被取代的 `aggregate-deploy-*` 检出：只删干净且既不是本次结果、也不是服务运行目录或上一次 `aggregate` 的那些。
 9. 打印聚合 SHA、部署检出路径和只读 cutover 计划生成命令。安装包服务先下载、校验并解压同一 SHA 的 Release，再生成计划；不把源码检出当成已安装包。实际切换走部署 skill，同步机级 CLI 和 shim 并核对干净 PATH 下的 CLI 版本；允许从 BB 内发起，由独立 systemd 任务完成停服、启动及失败回退，线程恢复后核验结果。
 
+使用默认测试范围升级稳定版时，若上次聚合不含快照固定的稳定 tag 提交，维护和契约测试后先运行 `upgrade-check`。它按包串行检查提供商约束、缓存恢复、数据库迁移、SDK 目录、ACP、侧栏及插件交互，收集各包失败后阻止后续阶段。上游移动或删除的文件会在预检日志中列出，升级时核对新位置。通过预检仍须执行全仓类型检查和原测试范围。普通同版本更新及缩小范围的定向验证不增加该阶段。
+
+安装后优先使用当前工作区 pnpm 可执行文件所在目录，让临时目录内的子命令沿用项目版本。测试入口将新建文件的 umask 固定为 `0022`，避免不同服务默认值影响插件目录哈希。收到 HUP、INT 或 TERM 时，打包脚本把本轮和当前阶段记为 `interrupted`，并记录信号及非零退出码。无法执行退出处理时沿用下次获锁后的恢复流程。
+
 修改分支后重新运行 `fork-package`，生成新候选并记录新的 previous 和测试范围；只有 `--resume <sha>` 保留原来的基线、输入快照、比较起点、测试范围和部署检出。Git common directory 的 `fork-package/` 保存阶段成功回执、日志和每轮 `runs/run.*` 记录，不写入产品 Git。旧格式缺少快照的记录须重新运行入口。
 
 回执身份包含源码、精确命令和过滤器、阶段依赖、实际 Node 文件内容/版本/ABI、pnpm 版本及入口内容、平台/libc、锁文件/工作区配置、资源脚本与流水线实现。只排除本轮锁描述符映射、快照路径、systemd 自动 INVOCATION_ID、shell 层数和工作目录等执行元数据；INVOCATION_ID 仍用于归属校验，其余未知环境变量只存摘要并继续使回执失效，不保存环境值。安装回执按 pnpm-lock.yaml 的 importers 覆盖根目录及每个 workspace 的 node_modules，以版本5回执记录存在性、成员、权限、链接和完整文件signature（dev/ino/size/mtime/ctime/mode），安装目录首次不再全读内容计算SHA；任何signature变化直接重装并使后续阶段失效，即使内容相同也不复用。此规则保持既有signature完全相同时不重读内容的边界，不接受mtime单字段或marker；没有 lockfile 的维护夹具用 Git package manifests 取目录。安装回执只排除各安装根下实际普通目录 `.vite/vitest/<40位小写十六进制>/results.json` 及同一 vitest 目录下普通单链接文件 CACHEDIR.TAG 的封闭缓存布局及其空容器，以及真实安装根下普通、完全为空的 `.vite-temp` 目录；目录中出现未知文件、其他层级或异常链接时不套用排除，`.cache` 等其他目录仍完整检查。目录成员仅扣除已确认的工具缓存子树，父目录继续记录设备/inode、mode、uid/gid；不使用会随缓存增删变化的目录mtime/ctime/大小/nlink。普通依赖文件和链接继续核对完整signature，目录的其他成员增删、权限或身份变化仍重装并级联。缓存中的符号链接及依赖链接指向被排除缓存的情况不复用。fork-package 通过 VITEST_FS_MODULE_CACHE_PATH 将 Vitest 5 转换模块缓存写到各检出的 .turbo/vitest-cache，不放宽 node_modules 下的依赖检查。此排除仅适用于安装回执，产物回执仍保留完整SHA。检查及构建从当前 Turbo 根配置、包配置的 outputs 取得产物根，包含 .bundled-runtime、生成文件及 bb-app 包装目录，并补充已经出现的 ignored dist/generated/bundled-types 根。不存在的声明根也记录；复用时重新枚举根清单并检查目录完整性和内容，新增根、缺根、workspace 链接变化均使回执失效。文件元信息未变时复用已计算的内容摘要；外部未知目录链接保守重跑。回执检查本身也计入阶段耗时，需结合真实仓库 benchmark 评估开销。

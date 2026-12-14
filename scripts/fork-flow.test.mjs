@@ -456,6 +456,101 @@ test("run records preserve their own coverage and distinguish tag publication fr
   }
 });
 
+test("a signal during a successful fetch interrupts the package run and its current phase", () => {
+  const f = fixture();
+  try {
+    const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    writeFileSync(
+      join(f.root, ".git/microbin/git"),
+      `#!/bin/bash\nif [[ $1 == fetch ]]; then kill -TERM "$PPID"; exit 0; fi\nexec "${git}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const result = spawnSync(
+      "bash",
+      [new URL("./fork-package", import.meta.url).pathname, "--verify-only"],
+      { cwd: f.root, env: f.env, encoding: "utf8", timeout: 20000 },
+    );
+    assert.notEqual(result.status, 0, result.stderr);
+    const runs = join(f.root, ".git/fork-package/runs");
+    const [record] = readdirSync(runs);
+    const run = JSON.parse(readFileSync(join(runs, record), "utf8"));
+    assert.equal(run.status, "interrupted");
+    assert.equal(run.exitCode, 143);
+    assert.equal(run.phases.at(-1).status, "interrupted");
+    assert.match(run.reason, /SIGTERM/);
+    assert.equal(run.running, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("only an upgrade with default coverage runs compatibility checks before full verification", () => {
+  const f = fixture();
+  const { root, git, commit, env } = f;
+  try {
+    git("checkout", "-q", "fix/a");
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(
+      join(root, "scripts/run-resource-isolated"),
+      `#!/bin/bash\nif [[ $* == *--upgrade-check* ]]; then exit 23; fi\n`,
+      { mode: 0o755 },
+    );
+    commit("fixture package runner");
+    git("checkout", "-q", "main");
+    writeFileSync(
+      join(root, ".git/microbin/pnpm"),
+      `#!/bin/sh\necho '${root}/.git/microbin'\n`,
+      { mode: 0o755 },
+    );
+    const verify = (...args) => {
+      const result = spawnSync(
+        "bash",
+        [
+          new URL("./fork-package", import.meta.url).pathname,
+          "--verify-only",
+          ...args,
+        ],
+        { cwd: root, env, encoding: "utf8", timeout: 30000 },
+      );
+      const path = result.stdout.match(/本轮结果：([^；\n]+)/)?.[1];
+      assert.ok(path, result.stderr);
+      const record = JSON.parse(readFileSync(path, "utf8"));
+      assert.equal(record.exitCode, result.status, result.stderr);
+      assert.ok(record.result, result.stderr);
+      return record;
+    };
+    const current = verify();
+    assert.equal(current.status, "success");
+    assert.equal(current.result.delivery.verification, "completed");
+    const next = git(
+      "commit-tree",
+      `${f.base}^{tree}`,
+      "-p",
+      f.base,
+      "-m",
+      "new stable",
+    );
+    git("tag", "desktop-v1.1.0", next);
+    git("branch", "fork-base/desktop-v1.1.0", next);
+    const upgrade = verify("--base", "desktop-v1.1.0");
+    assert.equal(upgrade.status, "failed");
+    assert.equal(upgrade.result.delivery.verification, "failed");
+    const state = JSON.parse(readFileSync(upgrade.verificationState, "utf8"));
+    assert.equal(state.events.at(-1).name, "upgrade-check");
+    assert.equal(state.completed.tests, undefined);
+    const limited = verify(
+      "--base",
+      "desktop-v1.1.0",
+      "--test-filter",
+      "@bb/db",
+    );
+    assert.equal(limited.status, "success");
+    assert.deepEqual(limited.result.filters, ["@bb/db"]);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("package entry synchronizes once and seals its snapshot before a missing build runner fails verification", () => {
   const f = fixture();
   try {

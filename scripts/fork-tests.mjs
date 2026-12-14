@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 
 const turbo = [
   "exec",
@@ -39,9 +40,64 @@ export function testBatches(tasks, filters) {
   return batches;
 }
 
-if (import.meta.main) {
-  const filters = process.argv.slice(2);
-  delete process.env.BB_CI_TEST_SHARD;
+const upgradeFiles = {
+  "packages/scripts": [
+    "test/provider-literal-ratchet.test.mjs",
+    "test/ci-performance.test.mjs",
+  ],
+  "packages/server-contract": ["test/contract.test.ts"],
+  "plugins/bb-harness": ["src/sdk-catalog.test.ts"],
+  "plugins/thread-list": ["app/list/useSidebarThreadReveal.test.tsx"],
+  "packages/db": ["test/migrate.test.ts"],
+  "packages/provider-bridge-acp": ["src/bridge/bridge.test.ts"],
+  "apps/server": [
+    "test/providers/bb-harness-sub-threads.test.ts",
+    "test/services/plugins/plugin-install.test.ts",
+  ],
+  "apps/app": [
+    "src/components/plugin/PluginPanelRightPanelHost.contract.test.tsx",
+    "src/components/promptbox/input-typography.test.tsx",
+    "src/components/sidebar/PluginThreadList.hidden.test.tsx",
+    "src/components/sidebar/PluginThreadList.row-isolation.test.tsx",
+    "src/components/thread/ThreadRequests.test.tsx",
+    "src/lib/plugin-bound-sdk.test.ts",
+    "src/views/thread-detail/ThreadCommandHandlers.test.tsx",
+    "src/views/thread-detail/ThreadDetailHeader.test.tsx",
+    "src/views/thread-detail/ThreadScreen.surface-contract.test.tsx",
+  ],
+};
+
+function runBatch(args, shard = "") {
+  const result = spawnSync("pnpm", [...turbo, ...args], {
+    stdio: "inherit",
+    env: shard ? { ...process.env, BB_CI_TEST_SHARD: shard } : process.env,
+  });
+  if (result.error) throw result.error;
+  if (result.signal) throw new Error("Test run terminated by " + result.signal);
+  if (result.status !== 0) process.exitCode = result.status;
+}
+
+function runUpgradeChecks() {
+  for (const [directory, candidates] of Object.entries(upgradeFiles)) {
+    const files = candidates.filter((file) => {
+      if (existsSync(`${directory}/${file}`)) return true;
+      console.warn(`Upgrade check moved or removed: ${directory}/${file}`);
+      return false;
+    });
+    if (files.length === 0) continue;
+    const args = [`--filter=./${directory}`, "--", ...files];
+    if (directory === "packages/provider-bridge-acp")
+      args.push("--testNamePattern=steer|resume");
+    if (directory === "apps/server")
+      args.push(
+        "--testNamePattern=an idle parent is told|keeps the content hash of a large nested plugin folder",
+      );
+    console.log("Upgrade check", ...args);
+    runBatch(args);
+  }
+}
+
+function runTests(filters) {
   const { tasks } = JSON.parse(
     execFileSync("pnpm", [...turbo, ...filters, "--dry=json"], {
       encoding: "utf8",
@@ -50,15 +106,13 @@ if (import.meta.main) {
   );
   for (const batch of testBatches(tasks, filters)) {
     console.log("Testing", ...batch.filters, batch.shard);
-    const result = spawnSync("pnpm", [...turbo, ...batch.filters], {
-      stdio: "inherit",
-      env: batch.shard
-        ? { ...process.env, BB_CI_TEST_SHARD: batch.shard }
-        : process.env,
-    });
-    if (result.error) throw result.error;
-    if (result.signal)
-      throw new Error("Test run terminated by " + result.signal);
-    if (result.status !== 0) process.exitCode = result.status;
+    runBatch(batch.filters, batch.shard);
   }
+}
+
+if (import.meta.main) {
+  process.umask(0o022);
+  delete process.env.BB_CI_TEST_SHARD;
+  if (process.argv[2] === "--upgrade-check") runUpgradeChecks();
+  else runTests(process.argv.slice(2));
 }

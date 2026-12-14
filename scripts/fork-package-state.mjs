@@ -31,6 +31,7 @@ const order = [
   "maintenance",
   "protocol",
   "plugin-contract",
+  "upgrade-check",
   "typecheck",
   "tests",
   "runtime",
@@ -320,10 +321,15 @@ if (
           ...state.running,
           ended: new Date(now).toISOString(),
           seconds: (now - Date.parse(state.running.started)) / 1000,
-          status: args[0] === "failed" ? "failed-or-interrupted" : "completed",
+          status:
+            args[0] === "interrupted"
+              ? "interrupted"
+              : args[0] === "failed"
+                ? "failed-or-interrupted"
+                : "completed",
         });
       delete state.running;
-      if (["success", "failed"].includes(args[0])) {
+      if (["success", "failed", "interrupted"].includes(args[0])) {
         state.status = args[0];
         state.ended = new Date(now).toISOString();
         state.seconds = (now - Date.parse(state.started)) / 1000;
@@ -342,9 +348,11 @@ if (
         }
         state.exitCode = Number(args[2] ?? 0);
         state.reason =
-          args[0] === "failed"
-            ? `process exited with status ${state.exitCode}`
-            : null;
+          args[0] === "interrupted"
+            ? `process interrupted by ${args[3]}`
+            : args[0] === "failed"
+              ? `process exited with status ${state.exitCode}`
+              : null;
       } else
         state.running = {
           name: args[0],
