@@ -325,14 +325,15 @@ function formatChildThreadCompletionOutputExcerpt(args: {
 }
 
 function formatChildThreadUserInputExcerpt(excerpt: string): string {
-  if (excerpt.length <= CHILD_THREAD_USER_INPUT_EXCERPT_CHAR_LIMIT)
-    return excerpt;
-  const retained = sliceUtf16Head(
-    excerpt,
-    CHILD_THREAD_USER_INPUT_EXCERPT_CHAR_LIMIT -
-      CHILD_THREAD_USER_INPUT_TRUNCATION_MARKER.length,
-  );
-  return retained.trimEnd() + CHILD_THREAD_USER_INPUT_TRUNCATION_MARKER;
+  const text =
+    excerpt.length <= CHILD_THREAD_USER_INPUT_EXCERPT_CHAR_LIMIT
+      ? excerpt
+      : sliceUtf16Head(
+          excerpt,
+          CHILD_THREAD_USER_INPUT_EXCERPT_CHAR_LIMIT -
+            CHILD_THREAD_USER_INPUT_TRUNCATION_MARKER.length,
+        ).trimEnd() + CHILD_THREAD_USER_INPUT_TRUNCATION_MARKER;
+  return `> ${text.replace(/\r\n|[\r\n\u2028\u2029]/gu, "\n> ")}`;
 }
 
 function formatChildThreadAuthorIntroduction(
