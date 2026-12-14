@@ -1,6 +1,6 @@
 # bb SDK: threads
 
-53 methods of `threads`: threads: read, start, send to, stop, organise.
+54 methods of `threads`: threads: read, start, send to, stop, organise.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -211,6 +211,41 @@ Returns: `{ ok: true; progress: "complete" | "in-progress"; }`
 Deeper fields are named only. The whole shape: `references/full/threads.editMessage.md`.
 
 Returns: `{ ok: true; operationId: string; requestSequence: number; }`
+
+## threads.experimental_activity
+
+`args`:
+
+```ts
+{
+  cursor?: string;
+  from: number;
+  limit?: number;
+  metadata: {
+    equals: string | number | boolean | null;
+    key: string;
+    pluginId: string;
+  };
+  mode: "summary";
+  projectId?: string;
+  to: number;
+} | {
+  cursor?: string;
+  from: number;
+  limit?: number;
+  metadata: {
+    equals: string | number | boolean | null;
+    key: string;
+    pluginId: string;
+  };
+  mode: "details";
+  projectId?: string;
+  threadId: string;
+  to: number;
+}
+```
+
+Returns: `{ totalThreads: number; items: { threadId: string; projectId: string; title: string; lastActivityAt: number; acceptedInputs: number; completedTurns: number; counts: { type: "acceptedInput" | "completedTurn" | "agentMessage" | "commandExecution" | "fileChange" | "toolCall"; status: "unknown" | "comp…`
 
 ## threads.experimental_export
 
