@@ -941,9 +941,10 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary:
           "Provide an agent people can pick in bb's model picker. With this, a plugin can:",
         bullets: [
-          "Bring any CLI agent into bb, with its own models and icon",
-          "Run every thread started with it through a bridge the plugin ships",
-          "Report context usage, service tiers, install status, and whether reasoning capabilities are known",
+          "Bring a CLI agent into bb with its own bridge, models and icon",
+          "Report context usage, service tiers, and install status",
+          "Resolve host-specific options and refresh model catalogs when external identities change",
+          "Distinguish unknown reasoning from confirmed models with no selectable levels",
         ],
         apiSymbols: [
           "contextSnapshotSchema",
@@ -951,6 +952,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "ContextCategory",
           "ContextEntry",
           "PluginProviderDeclaration",
+          "ExperimentalPluginProviderHostOptionsContext",
+          "ExperimentalNativeRootsResolveInput",
           "AvailableModel",
           "AvailableModel.reasoningDiscovery",
           "ModelServiceTier",
