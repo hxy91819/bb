@@ -877,6 +877,27 @@ describe("automations server plugin harness", () => {
     await harness.dispose();
   });
 
+  it("re-prompts a target thread without overriding the thread's permission mode", async () => {
+    const { harness } = await bootAutomationsPlugin();
+    try {
+      const automation = await createAgentAutomation(harness, {
+        targetThreadId: THREAD_ID,
+      });
+      await harness.callRpc("automations_run", {
+        projectId: PROJECT_ID,
+        automationId: automation.id,
+      });
+      await vi.waitFor(() => {
+        expect(harness.sdk.callsTo("threads.send")).toHaveLength(1);
+      });
+      const sent = harness.sdk.callsTo("threads.send")[0]?.[0];
+      expect(sent).toMatchObject({ threadId: THREAD_ID });
+      expect(sent).not.toHaveProperty("permissionMode");
+    } finally {
+      await harness.dispose();
+    }
+  });
+
   it.each(["agent", "script"] as const)(
     "allows a user thread to create %s work after its heartbeat settles, preserving history",
     async (mode) => {
