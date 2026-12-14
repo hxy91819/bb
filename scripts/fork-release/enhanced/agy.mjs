@@ -16,9 +16,18 @@ const run = (...args) =>
   }).trim();
 
 function installedHook() {
-  return JSON.parse(run("plugin", "list", "--json")).find(
-    (p) => p.name === "agy-acp-steer",
-  );
+  const entries = JSON.parse(run("plugin", "list", "--json"));
+  if (!Array.isArray(entries)) throw new Error("Invalid AGY plugin list");
+  const match = entries.find((entry) => entry?.name === "agy-acp-steer");
+  if (
+    match &&
+    (typeof match.enabled !== "boolean" ||
+      typeof match.path !== "string" ||
+      !match.path ||
+      !Array.isArray(match.hooks))
+  )
+    throw new Error("Invalid AGY plugin");
+  return match;
 }
 
 function ensureHook() {
@@ -38,8 +47,10 @@ function ensureHook() {
     return (
       existing?.enabled &&
       existing.hooks?.includes("agy-acp-steer") &&
-      ["steer-hook.ts", "schedule-hook.ts"].every((file) =>
-        existsSync(join(existing.path, file)),
+      ["hooks.json", "steer-hook.ts", "schedule-hook.ts"].every((file) =>
+        readFileSync(join(existing.path, file)).equals(
+          readFileSync(join(plugin, file)),
+        ),
       )
     );
   } catch {
@@ -99,7 +110,7 @@ if (action === "status" || action === "repair") {
     BB_AGY_BUN: bun,
     PATH: root + ":" + process.env.PATH,
   };
-  if (action !== "--version") ensureHook();
+  if (action !== "--version" && !ensureHook()) env.AGY_ACP_DISABLE_STEER = "1";
   execve(
     bun,
     [bun, join(launcher, "agy-entry.mjs"), ...process.argv.slice(2)],

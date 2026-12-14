@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile, cp } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -23,8 +24,7 @@ async function initialize(command, env) {
     );
     for await (const line of createInterface({ input: child.stdout })) {
       const response = JSON.parse(line);
-      if (response.id === 1)
-        return response.result.agentCapabilities.sessionCapabilities;
+      if (response.id === 1) return response.result;
     }
     throw new Error("No ACP initialize response from " + command);
   } finally {
@@ -45,6 +45,15 @@ export async function verifyEdition({
   const providers = list();
   const agy = providers.find((p) => p.id === "acp-agy");
   const cursor = providers.find((p) => p.id === "acp-cursor-sdk");
+  assert.deepEqual(
+    providers.find((p) => p.id === "acp-antigravity").info.capabilities
+      .permissionModes,
+    ["accept-edits", "full"],
+  );
+  assert.deepEqual(
+    providers.find((p) => p.id === "codex").info.capabilities.permissionModes,
+    ["accept-edits", "auto", "full"],
+  );
   if (manifest.edition !== "enhanced") {
     assert.equal(agy, undefined);
     assert.equal(cursor, undefined);
@@ -66,7 +75,13 @@ export async function verifyEdition({
     "not_installed",
   );
   const capabilities = await initialize(join(runtime, "bin/bb-cursor"), env);
-  assert.equal(capabilities.fork._meta["cursor-acp/checkpoint"], true);
+  assert.equal(
+    capabilities.agentCapabilities.sessionCapabilities.fork._meta[
+      "cursor-acp/checkpoint"
+    ],
+    true,
+  );
+  await verifyRecovery(runtime, env);
   invoke("bb", ["provider", "disable", "acp-cursor-sdk", "--json"]);
   const custom = JSON.stringify([
     { id: "agy", command: "custom-agy", displayName: "My AGY" },
@@ -81,7 +96,61 @@ export async function verifyEdition({
     "--json",
   ]);
   await restart();
+  const config = JSON.parse(
+    invoke("bb", ["plugin", "config", "provider-acp", "--json"]),
+  );
+  assert.equal(config.values.customAgents, custom);
+  assert.match(
+    config.schema.customAgents.description,
+    /switch to the bundled adapter/,
+  );
   const current = list();
   assert.equal(current.find((p) => p.id === agy.id)?.displayName, "My AGY");
   assert.equal(current.find((p) => p.id === cursor.id)?.enabled, false);
+}
+
+async function verifyRecovery(runtime, env) {
+  const binary = join(env.HOME, "agy");
+  const installed = join(env.HOME, "hook");
+  const plugin = join(
+    runtime,
+    "enhanced/agy-launch/node_modules/antigravity-acp/plugin",
+  );
+  const command = join(runtime, "bin/bb-agy");
+  const fake = { ...env, AGY_BIN: binary };
+  await cp(plugin, installed, { recursive: true });
+  await writeFile(join(installed, "hooks.json"), "{}");
+  await writeFile(
+    binary,
+    `#!/bin/sh
+case "$1 $2" in
+  "--version ") if [ -e "$HOME/new" ]; then echo 1.5.28; else echo 1.5.24; fi;;
+  "models ") echo 'model Model';;
+  "plugin list") printf '[{"name":"agy-acp-steer","enabled":true,"path":"%s/hook","hooks":["agy-acp-steer"]}]' "$HOME";;
+  "plugin install") /bin/cp "$3/hooks.json" "$HOME/hook/hooks.json";;
+  *) exit 1;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const status = (action) =>
+    JSON.parse(
+      execFileSync(command, [action], { env: fake, encoding: "utf8" }),
+    );
+  const degraded = status("status");
+  assert.equal(degraded.status, "ready");
+  assert.match(degraded.statusMessage, /1.5.28.*repair/);
+  const old = await initialize(command, fake);
+  assert.deepEqual(old.agentCapabilities.sessionCapabilities.fork, {});
+  assert.ok(!old._meta?.midTurnSteering);
+  await writeFile(join(env.HOME, "new"), "");
+  assert.equal(status("repair").statusMessage, null);
+  const healthy = await initialize(command, fake);
+  assert.equal(
+    healthy.agentCapabilities.sessionCapabilities.fork._meta[
+      "cursor-acp/checkpoint"
+    ],
+    true,
+  );
+  assert.equal(healthy._meta.midTurnSteering, true);
 }

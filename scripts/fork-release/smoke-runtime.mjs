@@ -1,7 +1,15 @@
 import { verifyEdition } from "./enhanced/smoke.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  mkdir,
+  symlink,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -55,7 +63,30 @@ try {
   delete env.AGY_BIN;
   env.HOME = join(temp, "home");
   env.BB_TELEMETRY = "false";
-  env.PATH = "/usr/bin:/bin";
+  env.npm_config_offline = "true";
+  env.npm_config_logs_max = "0";
+  env.PATH = join(temp, "tools");
+  await mkdir(env.PATH);
+  for (const tool of [
+    "sh",
+    "bash",
+    "dirname",
+    "uname",
+    "env",
+    "cat",
+    "readlink",
+    "which",
+    "ps",
+    "id",
+    "pwd",
+    "ls",
+    "mkdir",
+    "rm",
+  ]) {
+    await symlink("/usr/bin/" + tool, join(env.PATH, tool));
+  }
+  env.npm_config_registry = "http://127.0.0.1:1";
+  env.GIT_ALLOW_PROTOCOL = "file";
   const invoke = (bin, args = []) =>
     execFileSync(join(runtime, "bin", bin), args, {
       cwd: temp,
@@ -137,7 +168,7 @@ try {
   );
 } finally {
   await stop();
-  await rm(temp, { recursive: true, force: true });
+  await rm(temp, { recursive: true, force: true, maxRetries: 5 });
 }
 
 async function stop() {
