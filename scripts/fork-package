@@ -65,7 +65,16 @@ rm "$run_record"
 finish_run() {
   local code=$1 signal=${2:-} outcome=failed
   trap - EXIT
-  if [ -n "$signal" ]; then outcome=interrupted; elif [ "$code" = 0 ]; then outcome=success; fi
+  trap '' HUP INT TERM
+  if [ -n "$signal" ]; then
+    outcome=interrupted
+    if [ -n "${stage_pid:-}" ]; then
+      kill -s "$signal" "$stage_pid" 2>/dev/null || true
+      wait "$stage_pid" || true
+    fi
+  elif [ "$code" = 0 ]; then
+    outcome=success
+  fi
   node "$here/fork-package-state.mjs" journal "$run_record" "$outcome" "${state:-}" "$code" "$signal"
   echo "本轮结果：$run_record；Release 与安装状态须另行核验"
   exit "$code"
@@ -81,7 +90,12 @@ state_tool="$here/fork-package-state.mjs"
 state_root="$(git rev-parse --path-format=absolute --git-common-dir)/fork-package"
 run_stage() {
   [ "$(git -C "$wt" rev-parse HEAD)" = "$result" ] && [ -z "$(git -C "$wt" status --porcelain)" ] || { echo "聚合检出已改变，停止接续" >&2; exit 1; }
-  node "$state_tool" run "$state" "$1" "$wt" "${@:2}"
+  node "$state_tool" run "$state" "$1" "$wt" "${@:2}" &
+  stage_pid=$!
+  local code=0
+  wait "$stage_pid" || code=$?
+  stage_pid=""
+  return "$code"
 }
 
 if [ -z "$resume" ]; then

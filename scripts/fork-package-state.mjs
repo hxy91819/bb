@@ -238,6 +238,7 @@ async function executeStage(path, name, cwd, command, lock) {
       ended: new Date().toISOString(),
       seconds: (Date.now() - started) / 1000,
       status: interrupted ? "interrupted" : "failed",
+      signal: interrupted,
       cacheHit: false,
       reason: error.message,
     });
@@ -316,41 +317,45 @@ if (
         ? JSON.parse(readFileSync(path, "utf8"))
         : { started: new Date().toISOString(), phases: [] };
       const now = Date.now();
+      let [status, verificationState, exitCode, signal] = args;
+      const final = ["success", "failed", "interrupted"].includes(status);
+      if (final && verificationState && existsSync(verificationState)) {
+        const { source, base, previous, filters, snapshot, delivery, events } =
+          JSON.parse(readFileSync(verificationState, "utf8"));
+        state.result = { source, base, previous, filters, snapshot, delivery };
+        const last = events?.at(-1);
+        if (
+          status === "failed" &&
+          last?.status === "interrupted" &&
+          last.started >= state.running?.started
+        ) {
+          status = "interrupted";
+          signal = last.signal;
+        }
+      }
       if (state.running)
         state.phases.push({
           ...state.running,
           ended: new Date(now).toISOString(),
           seconds: (now - Date.parse(state.running.started)) / 1000,
           status:
-            args[0] === "interrupted"
+            status === "interrupted"
               ? "interrupted"
-              : args[0] === "failed"
+              : status === "failed"
                 ? "failed-or-interrupted"
                 : "completed",
         });
       delete state.running;
-      if (["success", "failed", "interrupted"].includes(args[0])) {
-        state.status = args[0];
+      if (final) {
+        state.status = status;
         state.ended = new Date(now).toISOString();
         state.seconds = (now - Date.parse(state.started)) / 1000;
-        state.verificationState = args[1] ?? null;
-        if (args[1] && existsSync(args[1])) {
-          const { source, base, previous, filters, snapshot, delivery } =
-            JSON.parse(readFileSync(args[1], "utf8"));
-          state.result = {
-            source,
-            base,
-            previous,
-            filters,
-            snapshot,
-            delivery,
-          };
-        }
-        state.exitCode = Number(args[2] ?? 0);
+        state.verificationState = verificationState ?? null;
+        state.exitCode = Number(exitCode ?? 0);
         state.reason =
-          args[0] === "interrupted"
-            ? `process interrupted by ${args[3]}`
-            : args[0] === "failed"
+          status === "interrupted"
+            ? `process interrupted by ${signal}`
+            : status === "failed"
               ? `process exited with status ${state.exitCode}`
               : null;
       } else

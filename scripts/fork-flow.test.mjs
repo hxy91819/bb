@@ -484,6 +484,79 @@ test("a signal during a successful fetch interrupts the package run and its curr
   }
 });
 
+for (const target of ["PACKAGE_SHELL", "PACKAGE_STAGE"]) {
+  test(`TERM sent only to ${target} interrupts both the install receipt and run journal`, () => {
+    const f = fixture();
+    const { git, root, commit, env } = f;
+    try {
+      git("checkout", "-q", "fix/a");
+      mkdirSync(join(root, "scripts"));
+      writeFileSync(
+        join(root, "scripts/run-resource-isolated"),
+        `#!/bin/bash\nset -eu\nkill -TERM "$${target}"\nsleep 3\n`,
+        { mode: 0o755 },
+      );
+      commit("signal during install");
+      git("checkout", "-q", "main");
+      writeFileSync(
+        join(root, ".git/microbin/node"),
+        `#!/bin/bash\nif [[ $2 == run && $4 == install ]]; then export PACKAGE_SHELL=$PPID PACKAGE_STAGE=$$; fi\nexec '${process.execPath}' "$@"\n`,
+        { mode: 0o755 },
+      );
+      const result = spawnSync(
+        "bash",
+        [new URL("./fork-package", import.meta.url).pathname, "--verify-only"],
+        { cwd: root, env, encoding: "utf8", timeout: 20000 },
+      );
+      const path = result.stdout.match(/本轮结果：([^；\n]+)/)?.[1];
+      assert.ok(path, result.stderr);
+      const run = JSON.parse(readFileSync(path, "utf8"));
+      assert.equal(run.status, "interrupted");
+      assert.match(run.reason, /SIGTERM/);
+      assert.equal(run.exitCode, result.status);
+      assert.notEqual(run.exitCode, 0);
+      assert.equal(run.phases.at(-1).status, "interrupted");
+      assert.equal(run.result.delivery.verification, "interrupted");
+      const state = JSON.parse(readFileSync(run.verificationState, "utf8"));
+      assert.equal(state.completed.install, undefined);
+      assert.equal(state.events.at(-1).status, "interrupted");
+    } finally {
+      f.cleanup();
+    }
+  });
+}
+
+test("upgrade tests use predictable fixture modes under a restrictive service umask", () => {
+  const f = fixture();
+  try {
+    const directory = join(f.root, "packages/db/test");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "migrate.test.ts"), "");
+    writeFileSync(
+      join(f.root, ".git/microbin/pnpm"),
+      "#!/bin/sh\nmkdir generated\ntouch generated/fixture\n",
+      { mode: 0o755 },
+    );
+    execFileSync(
+      "bash",
+      [
+        "-c",
+        'umask 0077; exec node "$1" --upgrade-check',
+        "bash",
+        new URL("./fork-tests.mjs", import.meta.url).pathname,
+      ],
+      { cwd: f.root, env: f.env, stdio: "pipe" },
+    );
+    assert.equal(statSync(join(f.root, "generated")).mode & 0o777, 0o755);
+    assert.equal(
+      statSync(join(f.root, "generated/fixture")).mode & 0o777,
+      0o644,
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("only an upgrade with default coverage runs compatibility checks before full verification", () => {
   const f = fixture();
   const { root, git, commit, env } = f;
@@ -492,14 +565,20 @@ test("only an upgrade with default coverage runs compatibility checks before ful
     mkdirSync(join(root, "scripts"));
     writeFileSync(
       join(root, "scripts/run-resource-isolated"),
-      `#!/bin/bash\nif [[ $* == *--upgrade-check* ]]; then exit 23; fi\n`,
+      `#!/bin/bash\nif [[ $* == *--upgrade-check* ]]; then exit 23; fi\nif [[ $4 == pnpm ]]; then cd /tmp && [[ $(pnpm --version) == 12.26.0 ]] || exit 42; fi\n`,
       { mode: 0o755 },
     );
+    writeFileSync(join(root, ".gitignore"), ".turbo/\n", { flag: "a" });
     commit("fixture package runner");
     git("checkout", "-q", "main");
     writeFileSync(
       join(root, ".git/microbin/pnpm"),
-      `#!/bin/sh\necho '${root}/.git/microbin'\n`,
+      `#!/bin/sh\necho '${root}/.git/microbin/pnpm-native'\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(root, ".git/microbin/pnpm-native"),
+      "#!/bin/sh\necho 12.26.0\n",
       { mode: 0o755 },
     );
     const verify = (...args) => {
