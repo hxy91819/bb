@@ -729,6 +729,9 @@ afterAll(() => {
 
 describe("bridge", () => {
   beforeEach(() => {
+    if (process.getuid) {
+      vi.spyOn(process, "getuid").mockReturnValue(1000);
+    }
     vi.clearAllMocks();
     contextQueryMock.mockImplementation(() => createControlledClaudeQuery());
     queryMock.mockReturnValue({
@@ -769,6 +772,7 @@ describe("bridge", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
     for (const tempDir of tempDirs.splice(0)) {
       rmSync(tempDir, { recursive: true, force: true });
