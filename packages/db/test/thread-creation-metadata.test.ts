@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getOwnerUserId } from "../src/data/users.js";
 import {
   createConnection,
   createProject,
@@ -44,6 +45,7 @@ describe("initial thread metadata transaction", () => {
             },
             {
               projectId: project.id,
+              createdByUserId: getOwnerUserId(db),
               providerId: "codex",
               initialPluginMetadata: [
                 { pluginId: "first", metadata: { memberId: "A" } },
