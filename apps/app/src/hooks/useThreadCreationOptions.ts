@@ -1,3 +1,8 @@
+import {
+  distinctProviderOptions,
+  selectReadyProvider,
+  showFixedPermission,
+} from "bb-plugin-provider-acp/enhanced-policy";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AvailableModel,
@@ -167,16 +172,6 @@ interface ResolveThreadCreationProviderRoutingArgs {
   scope: "component-local" | "new-thread";
 }
 
-function isEnhancedAgy(provider: ProviderInfo | undefined) {
-  return (
-    provider?.id === "acp-agy" &&
-    (provider.pluginId === "provider-acp" ||
-      provider.pluginId === "acp-extensions") &&
-    provider.capabilities.permissionModes.length === 1 &&
-    provider.capabilities.permissionModes[0] === "full"
-  );
-}
-
 function resolveThreadCreationProviderRouting({
   environmentId,
   environmentHostId,
@@ -211,7 +206,8 @@ interface ModelReasoningOptions {
 }
 
 type InitialReadyProviderResolution =
-  { status: "unresolved" } | { status: "resolved"; providerId: string | null };
+  | { status: "unresolved" }
+  | { status: "resolved"; providerId: string | null };
 
 const NO_PROMPT_MODEL_REASONING_OPTIONS: UsePromptModelReasoningOptions = {};
 
@@ -456,16 +452,7 @@ export function useThreadCreationOptions(
         (provider) => provider.providerId,
       ).filter((provider) => provider.status === "ready")
     : [];
-  const firstReady = readyProviders[0]?.providerId;
-  const queriedReadyProviderId =
-    firstReady === "acp-antigravity" &&
-    readyProviders.some(
-      (provider) =>
-        provider.providerId === "acp-agy" &&
-        provider.loginCommand === "agy login",
-    )
-      ? "acp-agy"
-      : firstReady;
+  const queriedReadyProviderId = selectReadyProvider(readyProviders);
   const readyProviderId =
     initialReadyProvider.status === "resolved"
       ? visibleProviderId(
@@ -507,13 +494,9 @@ export function useThreadCreationOptions(
       hiddenProviderIds,
       (provider) => provider.id,
     );
-    if (
-      !prefersVisibleProviderSelection ||
-      rawSelectedProviderId === "acp-antigravity" ||
-      !visible.some(isEnhancedAgy)
-    )
-      return visible;
-    return visible.filter((provider) => provider.id !== "acp-antigravity");
+    return prefersVisibleProviderSelection
+      ? distinctProviderOptions(visible, rawSelectedProviderId)
+      : visible;
   }, [
     providers,
     hiddenProviderIds,
@@ -722,7 +705,8 @@ export function useThreadCreationOptions(
     DEFAULT_SUPPORTED_PERMISSION_MODES;
   const supportsPermissionModeSelection =
     permissionModes.length > 1 ||
-    (isEnhancedAgy(selectedProviderInfo) && permissionModes[0] === "full");
+    (showFixedPermission(selectedProviderInfo) &&
+      permissionModes[0] === "full");
   const routedHostCeiling = useMemo(() => {
     const hosts = hostsQuery.data;
     if (!hosts) return null;

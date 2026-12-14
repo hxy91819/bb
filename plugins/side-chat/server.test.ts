@@ -44,6 +44,7 @@ async function loadPlugin(sdkThreads: Record<string, unknown>) {
   const host = createFakePluginHost({
     pluginId: PLUGIN_ID,
     sdk: {
+      providers: { catalog: async () => [] },
       threads: {
         get: async ({ threadId }: { threadId: string }) =>
           makeThreadResponse({
@@ -142,7 +143,9 @@ describe("createSideChat rpc", () => {
           id: providerId,
           pluginId,
           info: {
+            family: "acp",
             capabilities: {
+              supportsSessionRewind: true,
               permissionModes: [
                 providerId === "acp-agy" ? "full" : "accept-edits",
               ],
@@ -161,39 +164,55 @@ describe("createSideChat rpc", () => {
     },
   );
 
-  it("falls back to a tip fork when the anchor predates any provider session", async () => {
-    const sessionUnavailable = new experimental_BbHttpError({
-      status: 400,
-      code: "fork_source_session_unavailable",
-      message: "Cannot fork: source has no active session to clone",
-      body: null,
-    });
-    const fork = vi
-      .fn()
-      .mockRejectedValueOnce(sessionUnavailable)
-      .mockResolvedValueOnce(makeThreadResponse({ id: "thr_tip_fork" }));
-    const { harness } = await loadPlugin({
-      timeline: async () =>
-        timelineResult([
-          conversationRow("earlier answer"),
-          conversationRow("latest answer"),
-        ]),
-      fork,
-    });
+  it.each([
+    { family: "acp", supportsSessionRewind: false, permissionModes: ["full"] },
+    {
+      family: "acp",
+      supportsSessionRewind: true,
+      permissionModes: ["full", "accept-edits"],
+    },
+    { family: "other", supportsSessionRewind: true, permissionModes: ["full"] },
+  ])(
+    "falls back to a tip fork when the anchor predates a session for $family with $permissionModes",
+    async ({ family, ...capabilities }) => {
+      const sessionUnavailable = new experimental_BbHttpError({
+        status: 400,
+        code: "fork_source_session_unavailable",
+        message: "Cannot fork: source has no active session to clone",
+        body: null,
+      });
+      const fork = vi
+        .fn()
+        .mockRejectedValueOnce(sessionUnavailable)
+        .mockResolvedValueOnce(makeThreadResponse({ id: "thr_tip_fork" }));
+      const { harness } = await loadPlugin({
+        get: async () =>
+          makeThreadResponse({ id: "thr_src", providerId: "test-provider" }),
+        timeline: async () =>
+          timelineResult([
+            conversationRow("earlier answer"),
+            conversationRow("latest answer"),
+          ]),
+        fork,
+      });
 
-    const result = await harness.callRpc("createSideChat", {
-      sourceThreadId: "thr_src",
-      sourceSeqEnd: 1,
-      anchorText: "earlier answer",
-    });
+      harness.sdk.stub("providers.catalog", async () => [
+        { id: "test-provider", info: { family, capabilities } },
+      ]);
+      const result = await harness.callRpc("createSideChat", {
+        sourceThreadId: "thr_src",
+        sourceSeqEnd: 1,
+        anchorText: "earlier answer",
+      });
 
-    expect(result).toEqual({ threadId: "thr_tip_fork" });
-    expect(fork).toHaveBeenCalledTimes(2);
-    expect(fork.mock.calls[1]?.[0]).not.toHaveProperty("sourceSeqEnd");
-    expect(fork.mock.calls[1]?.[0].agentContextSeed?.[0]?.text).toContain(
-      "earlier answer",
-    );
-  });
+      expect(result).toEqual({ threadId: "thr_tip_fork" });
+      expect(fork).toHaveBeenCalledTimes(2);
+      expect(fork.mock.calls[1]?.[0]).not.toHaveProperty("sourceSeqEnd");
+      expect(fork.mock.calls[1]?.[0].agentContextSeed?.[0]?.text).toContain(
+        "earlier answer",
+      );
+    },
+  );
 
   it("rethrows point-fork failures that are not missing-session errors", async () => {
     const fork = vi.fn().mockRejectedValue(new Error("HTTP 403: forbidden"));

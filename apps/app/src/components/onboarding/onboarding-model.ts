@@ -1,3 +1,4 @@
+import { showReadyStatus } from "bb-plugin-provider-acp/enhanced-policy";
 import type { ProviderCliStatus } from "@bb/host-daemon-contract";
 import { terminalOutputToPlainText } from "@bb/text-utils";
 import type { HostProviderCheck } from "@/hooks/queries/host-provider-state-queries";
@@ -158,7 +159,7 @@ export function resolveAgentSetupState({
     const detail = [
       health.accountEmail,
       health.planLabel,
-      health.providerId === "acp-agy" ? health.statusMessage : null,
+      showReadyStatus(health.providerId) ? health.statusMessage : null,
     ]
       .filter((part): part is string => part !== null && part !== "")
       .join(" · ");

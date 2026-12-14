@@ -138,22 +138,14 @@ export default async function plugin(bb: BbPluginApi) {
           throw error;
         }
         const source = await bb.sdk.threads.get({ threadId: sourceThreadId });
+        const providers = await bb.sdk.providers.catalog();
+        const info = providers.find(({ id }) => id === source.providerId)?.info;
         if (
-          source.providerId === "acp-agy" ||
-          source.providerId === "acp-cursor-sdk"
-        ) {
-          const providers = await bb.sdk.providers.catalog();
-          if (
-            providers.some(
-              (provider) =>
-                provider.id === source.providerId &&
-                (provider.pluginId === "provider-acp" ||
-                  provider.pluginId === "acp-extensions") &&
-                provider.info?.capabilities.permissionModes.length === 1,
-            )
-          )
-            throw error;
-        }
+          info?.family === "acp" &&
+          info.capabilities.supportsSessionRewind &&
+          info.capabilities.permissionModes.length === 1
+        )
+          throw error;
         const fork = await bb.sdk.threads.fork(forkArgs);
         enqueue(fork.id, fork.createdAt);
         return { threadId: fork.id };
