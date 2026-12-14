@@ -669,8 +669,51 @@ describe("ThreadTimelineRows actions", () => {
     expect(composer.draft().text).toBe("> earlier answer\n\n");
   });
 
-  it("shows the floating selection menu on coarse pointers", async () => {
-    mockSelectionMenuMedia({ isPointerCoarse: true });
+  it.each([
+    [
+      "selectionchange",
+      () => fireEvent(document, new Event("selectionchange")),
+    ],
+    ["touchend", fireEvent.touchEnd],
+    ["touchcancel", fireEvent.touchCancel],
+  ] as const)(
+    "offers Add to chat for a touch selection reported through %s",
+    async (_, reportSelection) => {
+      mockSelectionMenuMedia({ isPointerCoarse: true });
+      const composer = testComposer();
+
+      renderWithRouter(
+        <PluginComposerHostProvider value={composer.host}>
+          <ThreadTimelineRows
+            timelineRows={[
+              conversationRow({
+                role: "assistant",
+                text: "Mobile selection should expose chat actions.",
+              }),
+            ]}
+            threadRuntimeDisplayStatus="idle"
+          />
+        </PluginComposerHostProvider>,
+      );
+      const message = screen.getByText(
+        "Mobile selection should expose chat actions.",
+      );
+      fireEvent.pointerDown(message, { pointerType: "touch" });
+      mockWindowSelection({ node: message.firstChild!, text: "chat actions" });
+      await act(async () => {
+        reportSelection(message);
+      });
+
+      const addToChat = await screen.findByRole("button", {
+        name: "Add to chat",
+      });
+      fireEvent.click(addToChat);
+      expect(composer.draft().text).toBe("> chat actions\n\n");
+    },
+  );
+
+  it("keeps the floating selection menu on compact fine-pointer viewports", async () => {
+    mockSelectionMenuMedia({ isCompactViewport: true });
     const composer = testComposer();
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       callback(performance.now());
@@ -684,7 +727,7 @@ describe("ThreadTimelineRows actions", () => {
           timelineRows={[
             conversationRow({
               role: "assistant",
-              text: "Mobile selection should expose chat actions.",
+              text: "Compact fine pointer keeps the floating selection menu.",
             }),
           ]}
           threadRuntimeDisplayStatus="idle"
@@ -692,23 +735,19 @@ describe("ThreadTimelineRows actions", () => {
       </PluginComposerHostProvider>,
     );
     const textNode = screen.getByText(
-      "Mobile selection should expose chat actions.",
+      "Compact fine pointer keeps the floating selection menu.",
     ).firstChild;
     expect(textNode).not.toBeNull();
     mockWindowSelection({
       node: textNode!,
-      text: "chat actions",
+      text: "floating selection menu",
     });
 
-    await act(async () => {
-      fireEvent(document, new Event("selectionchange"));
-    });
+    fireEvent(document, new Event("selectionchange"));
 
-    const addToChat = await screen.findByRole("button", {
-      name: "Add to chat",
-    });
-    fireEvent.click(addToChat);
-    expect(composer.draft().text).toBe("> chat actions\n\n");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add to chat" })).toBeTruthy(),
+    );
   });
 
   it("ignores thread-search scroll state for a different thread", () => {
