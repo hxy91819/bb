@@ -17,6 +17,7 @@ import {
   useContext,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentPropsWithoutRef,
   type CSSProperties,
@@ -1204,14 +1205,21 @@ const MARKDOWN_TABLE_CELL_CLASS =
 
 function MarkdownTableHeader({ children, style }: MarkdownTableHeaderProps) {
   return (
-    <th className={cn(MARKDOWN_TABLE_CELL_CLASS, "text-left font-medium")} style={style}>
+    <th
+      className={cn(MARKDOWN_TABLE_CELL_CLASS, "text-left font-medium")}
+      style={style}
+    >
       {children}
     </th>
   );
 }
 
 function MarkdownTableCell({ children, style }: MarkdownTableCellProps) {
-  return <td className={MARKDOWN_TABLE_CELL_CLASS} style={style}>{children}</td>;
+  return (
+    <td className={MARKDOWN_TABLE_CELL_CLASS} style={style}>
+      {children}
+    </td>
+  );
 }
 
 type ReservedMarkdownImageStyle = CSSProperties &
