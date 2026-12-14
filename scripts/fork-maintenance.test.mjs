@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { testBatches } from "./fork-tests.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
@@ -604,7 +605,10 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       /release (upload|edit|create)/,
     );
     for (const missing of [runtimeName, `${runtimeName}.sha256`]) {
-      state(false, assets.filter((asset) => asset.name !== missing));
+      state(
+        false,
+        assets.filter((asset) => asset.name !== missing),
+      );
       assert.notEqual(invoke().status, 0);
     }
     state(true);
@@ -913,4 +917,33 @@ exit 1
   assert.equal(readlinkSync(machine), "old");
   assert.equal(version(), "0.46.1");
   await assert.rejects(run("verify", config, target), /CLI version mismatch/);
+});
+
+test("package tests keep selected workspaces and cover every large-suite shard once", () => {
+  const tasks = ["@bb/server", "@bb/db", "@bb/app"].map((pkg) => ({
+    taskId: pkg + "#test",
+    package: pkg,
+    task: "test",
+  }));
+  const filters = ["--filter=[abc123]"];
+  const [normal, ...shards] = testBatches(tasks, filters);
+  assert.deepEqual(normal.filters, [
+    ...filters,
+    "--filter=!@bb/server",
+    "--filter=!@bb/app",
+  ]);
+  assert.deepEqual(
+    shards,
+    [
+      ["@bb/server", 12],
+      ["@bb/app", 8],
+    ].flatMap(([pkg, count]) =>
+      Array.from({ length: count }, (_, index) => ({
+        filters: ["--filter=" + pkg],
+        shard: index + 1 + "/" + count,
+      })),
+    ),
+  );
+  assert.deepEqual(testBatches([tasks[1]], filters), [{ filters, shard: "" }]);
+  assert.deepEqual(testBatches([tasks[0]], filters), shards.slice(0, 12));
 });

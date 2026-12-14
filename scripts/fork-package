@@ -165,7 +165,7 @@ run_stage typecheck "$iso" --profile package -- pnpm -C "$wt" exec turbo run typ
 step "测试"
 filter_args=()
 for f in "${test_filters[@]}"; do filter_args+=("--filter=$f"); done
-run_stage tests "$iso" --profile package -- pnpm -C "$wt" exec turbo run test --concurrency=1 --continue --output-logs=errors-only "${filter_args[@]}"
+run_stage tests "$iso" --profile package -- node "$wt/scripts/fork-tests.mjs" "${filter_args[@]}"
 
 node "$state_tool" result "$state" verification completed
 if [ "$verify_only" = 1 ]; then
