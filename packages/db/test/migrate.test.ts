@@ -1964,6 +1964,7 @@ describe("migrate", () => {
         summarizeShellCommands: true,
         resumeThreadsAfterRestart: false,
         providerOrder: [],
+        hiddenProviders: [],
         defaultProviderId: null,
         providerCompletedTurnDisplay: {},
         machineServerUrl: null,
