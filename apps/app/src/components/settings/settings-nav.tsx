@@ -33,12 +33,57 @@ export function filterSettingsNavSections({
 }: {
   serverRoutes: boolean;
 }): readonly SettingsNavSection[] {
-  return SETTINGS_NAV_SECTIONS.filter((section) => section.id !== "devices" || serverRoutes);
+  return SETTINGS_NAV_SECTIONS.filter(
+    (section) => section.id !== "devices" || serverRoutes,
+  );
+}
+
+export function resolveSettingsRoute({
+  pathname,
+  search,
+}: {
+  pathname: string;
+  search: string;
+}): Pick<
+  SettingsNavState,
+  "activePluginId" | "activeSection" | "hasUnknownSection"
+> {
+  const sectionMatch = matchPath(SETTINGS_SECTION_ROUTE_PATH, pathname);
+  const pluginMatch = matchPath(SETTINGS_PLUGIN_ROUTE_PATH, pathname);
+  const isInstalledDetail =
+    new URLSearchParams(search).get("view") === "installed";
+  const activePluginId = isInstalledDetail
+    ? null
+    : (pluginMatch?.params.pluginId ?? null);
+  const machineMatch = matchPath(SETTINGS_MACHINE_ROUTE_PATH, pathname);
+  const activeMachineId = machineMatch?.params.hostId ?? null;
+  const projectMatch = matchPath(SETTINGS_PROJECT_ROUTE_PATH, pathname);
+  const activeProjectId = projectMatch?.params.projectId ?? null;
+  const sectionParam = sectionMatch?.params.section;
+  const hasUnknownSection =
+    sectionParam !== undefined && !isSettingsSectionId(sectionParam);
+  const activeSection: SettingsSectionId | null =
+    isInstalledDetail && pluginMatch !== null
+      ? "plugins"
+      : activeMachineId !== null
+        ? "machines"
+        : activeProjectId !== null
+          ? "projects"
+          : activePluginId !== null
+            ? null
+            : sectionParam !== undefined && isSettingsSectionId(sectionParam)
+              ? sectionParam
+              : "general";
+  return { activePluginId, activeSection, hasUnknownSection };
 }
 
 export function useSettingsNavSections(): readonly SettingsNavSection[] {
-  const serverRoutes = useSystemConfig().data?.experiments.serverRoutes ?? false;
-  return useMemo(() => filterSettingsNavSections({ serverRoutes }), [serverRoutes]);
+  const serverRoutes =
+    useSystemConfig().data?.experiments.serverRoutes ?? false;
+  return useMemo(
+    () => filterSettingsNavSections({ serverRoutes }),
+    [serverRoutes],
+  );
 }
 
 export function useSettingsNavState(): SettingsNavState {
