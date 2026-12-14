@@ -2352,7 +2352,7 @@ describe("CommandPalette", () => {
     },
   );
 
-  it("only includes Files settings when local helper access is available", async () => {
+  it("opens Files settings without local helper access", async () => {
     renderPalette();
     await openPalette();
     await waitFor(() => expect(searchField()).toBeTruthy());
@@ -2361,20 +2361,11 @@ describe("CommandPalette", () => {
       target: { value: "files settings" },
     });
     await waitFor(() =>
-      expect(screen.queryAllByRole("option")).toHaveLength(0),
-    );
-
-    fireEvent.keyDown(searchField(), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
-    testState.filesAvailable = true;
-    await openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-    fireEvent.change(searchField(), {
-      target: { value: "files settings" },
-    });
-
-    await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Files settings"),
+    );
+    fireEvent.keyDown(searchField(), { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe("/settings/files"),
     );
   });
 
