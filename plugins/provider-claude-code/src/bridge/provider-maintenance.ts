@@ -307,7 +307,7 @@ function claudePlan(
 
 function accountFields(account: AccountInfo) {
   return {
-    accountEmail: account.email ?? null,
+    accountEmail: z.email().safeParse(account.email).data ?? null,
     planLabel: claudePlan(account)?.label ?? null,
   };
 }
@@ -332,7 +332,7 @@ function healthResult(
       minimumSupportedVersion: null,
       canInstall: true,
       canUpdate: status !== "not_installed",
-      loginCommand: "claude auth login",
+      loginCommand: process.env.CLAUDE_CONFIG_DIR ? null : "claude auth login",
     },
   };
 }
@@ -489,8 +489,7 @@ function normalizeUsage(raw: unknown, account: AccountInfo): ProviderUsage {
   const plan = claudePlan(account);
   return {
     status: "ok",
-    accountEmail: account.email ?? null,
-    planLabel: plan?.label ?? null,
+    ...accountFields(account),
     plan: plan ? { id: plan.id, multiplier: null } : null,
     windows,
   };
@@ -519,6 +518,16 @@ export async function getClaudeProviderUsage(
     };
   }
   const { usage } = probe;
+  if (
+    isSignedIn(probe.account) &&
+    !usage.rate_limits_available &&
+    args.env.CLAUDE_CONFIG_DIR
+  ) {
+    return {
+      supported: true,
+      usage: { status: "ok", ...accountFields(probe.account), windows: [] },
+    };
+  }
   if (!isSignedIn(probe.account) || !usage.rate_limits_available) {
     return { supported: true, usage: { status: "unauthenticated" } };
   }
