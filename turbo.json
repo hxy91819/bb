@@ -5,6 +5,10 @@
     "BB_TEST_DURATIONS_DIR",
     "npm_config_store_dir",
     "pnpm_config_store_dir",
+    "TMPDIR",
+    "npm_config_cache",
+    "WRANGLER_HOME",
+    "XDG_CONFIG_HOME",
     "PSModuleAnalysisCachePath"
   ],
   "tasks": {
