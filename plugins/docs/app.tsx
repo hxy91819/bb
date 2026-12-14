@@ -38,6 +38,7 @@ import {
   type DocumentState,
 } from "./document-session.js";
 import type { Proposal } from "./proposals.js";
+import { ActivityMotion } from "@/components/ui/activity-motion";
 import { Icon } from "@/components/ui/icon";
 import {
   Tooltip,
@@ -58,17 +59,19 @@ import {
   Node,
   mergeAttributes,
 } from "@tiptap/core";
-import StarterKit from "@tiptap/starter-kit";
-import Link from "@tiptap/extension-link";
-import Image from "@tiptap/extension-image";
-import TaskItem from "@tiptap/extension-task-item";
-import Placeholder from "@tiptap/extension-placeholder";
-import TableCell from "@tiptap/extension-table-cell";
-import TableHeader from "@tiptap/extension-table-header";
-import TableRow from "@tiptap/extension-table-row";
+import { TaskItem } from "@tiptap/extension-list";
+import { Placeholder } from "@tiptap/extensions";
+import { TableRow } from "@tiptap/extension-table";
 import { Markdown } from "tiptap-markdown";
-import { MarkdownTable, TightTaskList } from "./editor-extensions.js";
-import { markdownStorage } from "./markdown-storage.js";
+import {
+  MarkdownImage,
+  MarkdownLink,
+  MarkdownStarterKit,
+  MarkdownTableCell,
+  MarkdownTableHeader,
+  MarkdownTable,
+  TightTaskList,
+} from "./editor-extensions.js";
 import {
   loadMarkdownBlocks,
   saveMarkdownBlocks,
@@ -114,10 +117,7 @@ import {
 import { cn } from "@/lib/utils";
 import { usePortalScopeProps } from "@/lib/portal-scope";
 import { isNonImeKey } from "@/lib/ime-keyboard";
-import {
-  handleEditorLinkClick,
-  isAllowedEditorLink,
-} from "./editor-links.js";
+import { handleEditorLinkClick, isAllowedEditorLink } from "./editor-links.js";
 
 interface Vault {
   id: string;
@@ -504,7 +504,7 @@ function TiptapEditor(props: {
     else {
       const body = parseMarkdownDocument(latest.current.baseMarkdown).body;
       const root = new window.DOMParser().parseFromString(
-        markdownStorage(editor).parser.parse(display(body)),
+        editor.storage.markdown.parser.parse(display(body)),
         "text/html",
       ).body;
       baselineRef.current = ProseMirrorDOMParser.fromSchema(
@@ -542,15 +542,15 @@ function TiptapEditor(props: {
     editor = new Editor({
       element: rootRef.current,
       extensions: [
-        StarterKit,
+        MarkdownStarterKit,
         createProposalDiff({ getBaseDocument: () => baselineRef.current }),
-        Link.configure({
+        MarkdownLink.configure({
           openOnClick: false,
           autolink: true,
           isAllowedUri: (href, { defaultValidate }) =>
             isAllowedEditorLink(href, defaultValidate),
         }),
-        Image.configure({ allowBase64: false }),
+        MarkdownImage.configure({ allowBase64: false }),
         TightTaskList,
         TaskItem.configure({ nested: true }),
         MarkdownTable.configure({
@@ -558,8 +558,8 @@ function TiptapEditor(props: {
           lastColumnResizable: false,
         }),
         TableRow,
-        TableHeader,
-        TableCell,
+        MarkdownTableHeader,
+        MarkdownTableCell,
         MarkdownTaskInput,
         HtmlBlock,
         HtmlSource,
@@ -627,7 +627,7 @@ function TiptapEditor(props: {
     setBase(editor);
     const serializeNodes = (nodes: ProseMirrorNode[]) =>
       storedMarkdown(
-        markdownStorage(editor).serializer.serialize(
+        editor.storage.markdown.serializer.serialize(
           editor.schema.topNodeType.create(null, nodes),
         ),
         previewRef.current.baseUrl,
@@ -682,7 +682,8 @@ function TiptapEditor(props: {
     editorRef.current?.setEditable(!disabled, false);
   }, [disabled]);
   useEffect(() => {
-    if (active && !inline) editorRef.current?.commands.focus("end");
+    if (active && !inline)
+      editorRef.current?.commands.focus("end", { scrollIntoView: false });
   }, [active, inline]);
 
   const focusFromWhitespace = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -1139,7 +1140,11 @@ function InlineDocument({
               role="status"
               className="inline-flex size-5 shrink-0 items-center justify-center"
             >
-              <Icon name="Loading" className="size-3 animate-spin" />
+              <ActivityMotion
+                motion="spin"
+                icon="Loading"
+                iconClassName="size-3"
+              />
               <span className="sr-only">Updating document…</span>
             </span>
           )}

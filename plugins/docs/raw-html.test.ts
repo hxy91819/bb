@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
 import { Editor } from "@tiptap/core";
 import Link from "@tiptap/extension-link";
-import TaskItem from "@tiptap/extension-task-item";
-import TaskList from "@tiptap/extension-task-list";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "tiptap-markdown";
 import { describe, expect, it } from "vitest";
 import { HtmlBlock, HtmlSource } from "./raw-html";
-import { markdownStorage } from "./markdown-storage.js";
 
 function createEditor(content: string) {
   return new Editor({
     extensions: [
-      StarterKit.configure({ trailingNode: false }),
+      StarterKit.configure({
+        link: false,
+        listKeymap: false,
+        trailingNode: false,
+        underline: false,
+      }),
       Link.configure({ openOnClick: false, autolink: true }),
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -53,7 +56,7 @@ describe("raw HTML", () => {
       expect(editor.view.dom.querySelector("strong")?.textContent).toBe("bold");
       expect(editor.view.dom.textContent).toContain("<kbd>Ctrl</kbd>");
       editor.commands.insertContentAt(1, "Now ");
-      expect(markdownStorage(editor).getMarkdown()).toBe(
+      expect(editor.storage.markdown.getMarkdown()).toBe(
         "Now Press <kbd>Ctrl</kbd> and **bold**.",
       );
     } finally {
@@ -68,7 +71,7 @@ describe("raw HTML", () => {
     try {
       expect(editor.view.dom.querySelector("video")).toBeNull();
       editor.commands.insertContentAt(textPosition(editor, "/a.mp4") + 1, "b");
-      expect(markdownStorage(editor).getMarkdown()).toBe(
+      expect(editor.storage.markdown.getMarkdown()).toBe(
         'Intro.\n\n<div>\n  <video src="/ba.mp4"></video>\n</div>\n\n> <div>\n> <video src="/q.mp4"></video>\n> </div>',
       );
     } finally {
@@ -81,7 +84,7 @@ describe("raw HTML", () => {
     try {
       editor.commands.setTextSelection(editor.state.doc.content.size - 1);
       type(editor, " Press <kbd>K</kbd> if a < b.");
-      expect(markdownStorage(editor).getMarkdown()).toBe(
+      expect(editor.storage.markdown.getMarkdown()).toBe(
         "Escaped &lt;kbd&gt; stays. Press <kbd>K</kbd> if a &lt; b.",
       );
     } finally {
@@ -97,7 +100,7 @@ describe("raw HTML", () => {
           item.getAttribute("data-checked"),
         ),
       ).toEqual(["true", "false"]);
-      expect(markdownStorage(editor).getMarkdown()).not.toContain("<input");
+      expect(editor.storage.markdown.getMarkdown()).not.toContain("<input");
     } finally {
       editor.destroy();
     }
@@ -109,9 +112,30 @@ describe("raw HTML", () => {
     );
     try {
       editor.commands.insertContentAt(1, "Z");
-      expect(markdownStorage(editor).getMarkdown()).toBe(
+      expect(editor.storage.markdown.getMarkdown()).toBe(
         'ZA <strong style="color:red">W</strong> and <a href="x" target="_self">l</a> and <a name="top"></a> and **ok** <b>open',
       );
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("renders a standalone br tag as a hard break while keeping attributed br as raw HTML", () => {
+    const editor = createEditor(
+      'Before.\n\n<br>\n\n- <br>\n\n> <br>\n\n<br class="spacer">\n\nAfter.',
+    );
+    try {
+      expect(
+        [...editor.view.dom.querySelectorAll("pre[data-html-block]")].map(
+          (node) => node.textContent,
+        ),
+      ).toEqual(['<br class="spacer">']);
+      expect(
+        editor.view.dom.querySelector("span[data-html-source]"),
+      ).toBeNull();
+      expect(
+        editor.view.dom.querySelectorAll("br").length,
+      ).toBeGreaterThanOrEqual(3);
     } finally {
       editor.destroy();
     }
