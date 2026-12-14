@@ -221,6 +221,7 @@
     machine?: { hostId, type } | { inputs, machineProviderId, type };
     type: "provider";
   };
+  experimental_pluginContext?: { [key: string]: unknown };
   input?: ({
     mentions: { end, resource, start }[];
     text: string;
