@@ -355,6 +355,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
         <div className="flex shrink-0 items-center gap-2">
           {modeConfig.sessionOptionsControl}
           <PermissionModePicker
+            showWhenSingleOption
             value={modeConfig.permission.value}
             options={modeConfig.permission.options}
             onChange={modeConfig.permission.onChange}

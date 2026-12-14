@@ -121,6 +121,54 @@ afterEach(() => {
 });
 
 describe("useThreadCreationOptions with hiddenProviders", () => {
+  function seedEnhanced() {
+    seedConfig([]);
+    const enhanced = makeProviderInfo({
+      id: "acp-agy",
+      pluginId: "provider-acp",
+      displayName: "Antigravity (AGY)",
+      capabilities: {
+        ...provider("acp-agy").capabilities,
+        permissionModes: ["full"],
+      },
+      logoUrl: null,
+    });
+    mocks.executionOptions.mockResolvedValue(
+      executionOptionsResponse([provider("acp-antigravity"), enhanced]),
+    );
+  }
+
+  it("shows the bundled AGY once on new threads and retains the native choice on old ones", async () => {
+    seedEnhanced();
+    const fresh = renderCreationOptions();
+    await waitFor(() =>
+      expect(
+        fresh.result.current.providerOptions.map((item) => item.value),
+      ).toEqual(["acp-agy"]),
+    );
+    expect(fresh.result.current.selectedProviderId).toBe("acp-agy");
+    expect(fresh.result.current.supportsPermissionModeSelection).toBe(true);
+    expect(
+      fresh.result.current.permissionModeOptions.map((option) => option.value),
+    ).toEqual(["full"]);
+  });
+
+  it("keeps a stored native AGY choice and its model catalog", async () => {
+    seedEnhanced();
+    window.localStorage.setItem("bb.promptbox.provider", "acp-antigravity");
+    const stored = renderCreationOptions();
+    await waitFor(() =>
+      expect(stored.result.current.selectedProviderId).toBe("acp-antigravity"),
+    );
+    const old = renderCreationOptions({
+      scope: "component-local",
+      initialProviderId: "acp-antigravity",
+    });
+    await waitFor(() =>
+      expect(old.result.current.selectedProviderId).toBe("acp-antigravity"),
+    );
+  });
+
   it("keeps every provider selectable when nothing is hidden", async () => {
     seedConfig([]);
     const { result } = renderCreationOptions();
@@ -155,7 +203,9 @@ describe("useThreadCreationOptions with hiddenProviders", () => {
       providerId: "client-preference",
     });
     expect(window.localStorage.getItem("bb.promptbox.provider")).toBe("gamma");
-    expect(window.sessionStorage.getItem("bb.promptbox.provider")).toBe("gamma");
+    expect(window.sessionStorage.getItem("bb.promptbox.provider")).toBe(
+      "gamma",
+    );
   });
 
   it("submits the visible fallback when a hidden project default seeds a new thread", async () => {
