@@ -1,6 +1,7 @@
 import type { PickerOption } from "@bb/shared-ui/option-picker";
 
 export interface ProviderPickerOption extends PickerOption<string> {
+  pluginId?: string;
   brandPrefix?: string;
   planModeCopy?: string;
   installUrl?: string;
