@@ -1,4 +1,5 @@
 import { experimental_sliceUtf16Head as sliceUtf16Head } from "@get-bb/plugin-sdk";
+import type { ImportedProviderAccount } from "./provider-adapter.js";
 import {
   retryAvailabilitySchema,
   type RetryAvailability,
@@ -193,6 +194,13 @@ export class AccountPoolHub {
       request.headers.get("x-bb-account-pool-token") ??
       readBearer(request.headers.get("authorization"));
     return this.options.hubTokens.authenticate(token);
+  }
+
+  async importAccount(
+    provider: PoolProvider,
+    authFile: string | null,
+  ): Promise<ImportedProviderAccount> {
+    return this.adapter(provider).importAccount(authFile);
   }
 
   async replaceSecret(accountId: string, secret: AccountSecret): Promise<void> {
