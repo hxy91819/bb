@@ -6903,6 +6903,42 @@ own value, so plugins built against the old constant keep working.
 - **Core callers:** core's parent thread renders here as the banner part of its thread context item (see that entry), with `experimental_useThread` for its data, `navigate.experimental_threadHref` for the link, `experimental_threadDisplayTitle`, `experimental_ThreadTitleText` (`inline`) and `experimental_useThreadTitleDisplayText` for the title. `ThreadPromptContextBanner` (`apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx`) renders items' banner parts and adapted segments through `useThreadContextSegments` and `ThreadContextSegmentMount` (`apps/app/src/components/plugin/PluginThreadContextSegments.tsx`), and read-only history runs the same placement and visibility (`useVisibleThreadContextSegments`) over the parent thread alone. Every banner part, core's included, mounts through `PluginSlotMount`, so core gets the same crash boundary, summary group and in-place routing of plain `<a href>` clicks as plugins. Both banners hand focus through `useThreadContextSegmentDisclosure` (`PluginThreadContextSegments.tsx`), which supplies `isExpanded`, `onToggle`, `toggleRef` and `collapseRef` to core and plugin segments alike; core's parent thread and the Git plugin's changed files attach both refs and have no focus code of their own. The Git plugin's changed files segment shows only when its git status carries a workspace with changes (`useChangedFilesSegmentVisible`, `plugins/git/ui/segment/ChangedFilesSegment.tsx`; a non-git environment reports `not_applicable` and an unreachable one `unavailable`, neither with a workspace), and GitHub PR Status's only when the environment has a pull request, so neither needs the host to withhold non-git environments. Active child threads are a separate core row above the context row (`ThreadChildThreadsBanner`), not a segment. Contract tests: `ThreadPromptContextBanner.segments.test.tsx`, including one focus-handoff case table run against core's parent thread (writable and read-only), the Git segment and a plugin segment.
 - **Stabilization:** audit per-component mounts and crash recovery across reloads and plugin disable, `segments` stability while visibility settles, focus handoff when the collapse control renders after an asynchronous load, independent panes, and compact widths with several plugin segments. Then rename project-wide and remove this entry.
 
+## Thread creation context
+
+`PluginAppBuilder.experimental_threadCreationContext` and
+`experimental_AppThreadCreationContext` / `experimental_AppThreadCreationContextRegistration`
+capture one synchronous client-local JSON contribution per plugin generation.
+`BbPluginApi.experimental_threadCreationContext`, `experimental_ThreadCreationContext`,
+`experimental_ThreadCreationDescriptor` and `experimental_ThreadCreationPrepareArgs`
+validate and asynchronously prepare only that plugin's initial metadata, including
+absent-context inheritance chosen by the plugin. Create/fork SDK requests and
+`NewThreadRequest.experimental_pluginContext` carry a namespace map independent of
+origin. Explicit maps, including `{}`, suppress frontend capture, not backend handlers.
+Legacy seed keys may not overlap prepared keys. All namespaces commit with the
+thread, and disposed generations cannot commit late results. Preparation must not
+perform persistent side effects. This does not change daemon wire or core tables.
+
+Core uses the same request preparation for NewThreadComposer, useCreateThread,
+message forks before their first await, provider handoff, and plugin-bound browser
+spawn/fork. PluginNewThreadComposer forwards the captured request. Server create,
+fork and backend SDK creation share the same preparation and immediate DB transaction.
+Existing-thread start, delayed dispatch and retries do not recapture or prepare.
+CLI spawn/fork accept `--experimental-plugin-context`; no browser identity is inferred.
+Unknown creation responses are not replayed or deduplicated.
+
+The frontend test surface adds `experimental_createThreadCreationContextHost`,
+`experimental_ThreadCreationContextHost` and
+`RenderSlotOptions.experimental_threadCreationContextHost` for independent clients
+and managed registration lifetimes; backend fake hosts expose the same registration
+contract and preparation driver.
+
+Before stabilization, verify independent-client snapshots, all native/plugin
+entrances and RPC forwarding, strict JSON and UTF-8 limits, legacy compatibility,
+parent/source separation, concurrent preparation, timeout/disposal fences, second
+namespace rollback and postcommit notification visibility. Exercise delayed dispatch,
+provider retry and unknown response recovery, and validate web, desktop and mobile
+WebView behavior with independent third-party consumers. No list or activity surface
+is introduced by this creation-only interface.
 ## Collapsible stack card (`experimental_CollapsibleStackCard`)
 
 - **Surface:** `PluginSdkApp.experimental_CollapsibleStackCard`, `ExperimentalCollapsibleStackCardProps` and `ExperimentalCollapsibleStackCardDismiss`.

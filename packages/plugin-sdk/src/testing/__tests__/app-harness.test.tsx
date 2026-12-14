@@ -14,6 +14,7 @@ import type {
 import {
   installTestPluginRuntime,
   loadPluginApp,
+  experimental_createThreadCreationContextHost,
   mountPluginContentScripts,
   renderSlot,
 } from "../app.js";
