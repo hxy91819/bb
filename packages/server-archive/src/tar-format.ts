@@ -160,7 +160,15 @@ export class TarReader {
           throw corrupt("Archive is truncated");
         }
         await this.#skipPadding(size);
-        extended = Pax.parse(body.toString("utf8"), undefined, false);
+        try {
+          extended = Pax.parseBytes(body, undefined, false);
+        } catch (error) {
+          throw new ServerArchiveError(
+            "corrupt",
+            "Archive extended header is invalid",
+            { cause: error },
+          );
+        }
         continue;
       }
       this.#unreadBodyBytes = size;

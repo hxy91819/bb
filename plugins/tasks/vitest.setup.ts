@@ -14,12 +14,10 @@ if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
 }
 
 if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
+  const emptyRect = () => new DOMRect(0, 0, 0, 0);
   Object.defineProperties(Range.prototype, {
-    getClientRects: { configurable: true, value: () => [] },
-    getBoundingClientRect: {
-      configurable: true,
-      value: () => new DOMRect(0, 0, 0, 0),
-    },
+    getBoundingClientRect: { configurable: true, value: emptyRect },
+    getClientRects: { configurable: true, value: () => [emptyRect()] },
   });
 }
 
