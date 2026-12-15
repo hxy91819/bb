@@ -4,12 +4,12 @@ import { filterSettingsNavSections } from "./settings-nav";
 describe("filterSettingsNavSections", () => {
   it.each([
     {
-      name: "hides Files without a daemon, helper access or file opener, and Devices without the serverRoutes experiment",
+      name: "shows Files without a daemon, helper access or file opener, and hides Devices without the serverRoutes experiment",
       hasDaemon: false,
       accessState: "unavailable",
       fileOpenerCount: 0,
       serverRoutes: false,
-      showsFiles: false,
+      showsFiles: true,
       showsDevices: false,
     },
     {

@@ -158,6 +158,10 @@ export {
   type PluginMutationResponse,
 } from "./areas/plugins.js";
 export { createBuiltinPlanCommandTextInput } from "./core.js";
+export {
+  buildVsCodeRemoteUrl,
+  type VsCodeRemoteUrlArgs,
+} from "./vscode-remote-url.js";
 export { createGuideArea } from "./areas/guide.js";
 export { createRetiredEnvironmentMembers } from "./areas/retired-environment-members.js";
 export {
