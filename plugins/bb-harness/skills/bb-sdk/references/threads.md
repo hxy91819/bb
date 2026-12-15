@@ -378,6 +378,7 @@ Returns: `{ id: string; projectId: string; environmentId: string | null; provide
     machine?: { hostId, type } | { inputs, machineProviderId, type };
     type: "provider";
   };
+  experimental_pluginContext?: { [key: string]: unknown };
   input?: ({
     mentions: { end, resource, start }[];
     text: string;
@@ -764,6 +765,7 @@ Start a thread with its first message. `environment` says where it works. A prov
     reasoningLevel?: "client-preference" | "explicit";
     serviceTier?: "client-preference" | "explicit";
   };
+  experimental_pluginContext?: { [key: string]: unknown };
   input: ({
     mentions: { end, resource, start }[];
     text: string;
@@ -842,6 +844,7 @@ Start a thread with its first message. `environment` says where it works. A prov
     reasoningLevel?: "client-preference" | "explicit";
     serviceTier?: "client-preference" | "explicit";
   };
+  experimental_pluginContext?: { [key: string]: unknown };
   lifecycleOwnerThreadId?: string;
   model?: string;
   origin?: "app" | "cli" | "plugin" | "sdk";
