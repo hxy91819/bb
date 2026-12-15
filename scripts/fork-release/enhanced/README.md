@@ -1,6 +1,6 @@
 # BB Linux x64
 
-下载 `bb-<tag>-linux-x64.tar.gz`，在解压目录运行 `bin/bb-app`。Agent 运行时和插件随包升级，无需安装 Bun 或执行 npm。登录和模型调用需要联网。
+下载 `bb-<tag>-linux-x64.tar.gz`，在解压目录运行 `bin/bb-app`。Agent 运行时和内置插件随包升级，无需安装 Bun 或执行 npm。登录和模型调用需要联网。
 
 - AGY 需要自行安装并登录官方 CLI。用 `bin/bb-agy status` 检查能力。历史分叉需要 1.5.28 及以上版本。升级官方 CLI 后重启 BB 再检测。Hook 缺失时可运行 `bin/bb-agy repair`。增强版 AGY 使用 Full access，执行工具不会逐次询问。
 - Cursor 使用 SDK 账号。在 BB 首次引导或终端运行 `bin/bb-cursor login`。用 `bin/bb-cursor status` 检查登录。无需安装 cursor-agent。新会话默认 Auto Review。
@@ -21,7 +21,7 @@
 其他定制功能按需安装。在解压目录运行以下命令，将 `bookmarks` 替换成所需的安装名。
 
 ```sh
-bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@48a060fd24541abf07a688f8e42298f988cfe663 --plugin bookmarks
+bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@14cfd466ce76f7316846a088d381034d2d0fb759 --plugin bookmarks
 ```
 
 | 安装名 | 功能 |
@@ -29,10 +29,25 @@ bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@48a060fd245
 | bookmarks | 消息书签 |
 | thread-search | 会话全文查找 |
 | thread-list | 增强侧栏，先按集合的迁移说明处理原侧栏 |
-| composer-tools | 移动端编辑 |
+| composer-tools | 移动端编辑和 iPad 键盘重复唤起时的聚焦处理 |
 | file-download | 文件下载 |
 | todo | 待办 |
 | team | 团队身份，需配置成员 |
 | machine-gateway | 自托管网关，需配置访问地址和凭据 |
 
 详见[插件集合](https://github.com/hxy91819/bb-plugins)。增强版已经提供 ACP 接入，勿同时启用另一套同名提供方。
+
+### 会话切换与 iPad
+
+在运行 BB 的机器上安装两个外置插件。以下步骤适合全新环境。有自定义侧栏偏好时先按[迁移说明](https://github.com/hxy91819/bb-plugins/blob/14cfd466ce76f7316846a088d381034d2d0fb759/docs/migration.md#迁出的内置插件)保留设置。已安装 `thread-list-extras` 或 `composer-tools` 时按原来源更新对应插件。升级 BB 本身不会更新它们。
+
+```sh
+collection=git:https://github.com/hxy91819/bb-plugins.git@14cfd466ce76f7316846a088d381034d2d0fb759
+bin/bb plugin install "$collection" --plugin thread-list --yes
+bin/bb plugin install "$collection" --plugin composer-tools --yes
+bin/bb settings ui set sidebar.threadListProvider thread-list-extras/thread-list
+bin/bb plugin disable thread-list
+bin/bb settings experiment sidebarPagination true
+```
+
+刷新页面后在 Settings → Thread list extras → This device 调整 Reduce motion。触屏设备默认开启。侧栏按时间从新到旧排列且未按环境或未读分组时，可用 Show more 追加会话。
