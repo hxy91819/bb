@@ -1,3 +1,4 @@
+import { navigatePage } from "@/lib/page-start";
 import type {
   AccessCredential,
   AccessPairing,
@@ -294,7 +295,7 @@ export function DevicesSettingsSection() {
     meta: { errorMessage: "Could not revoke that device." },
     onSuccess: (_result, credential) => {
       if (credential.current) {
-        window.location.reload();
+        navigatePage("device-revoked");
         return;
       }
       invalidateAccessCredentials(queryClient);

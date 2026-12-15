@@ -38,6 +38,9 @@ import type {
   SystemVersionQuery,
   SystemVersionResponse,
   SystemVoiceTranscriptionResponse,
+  OperationResponse,
+  PageStart,
+  RecordedPageStart,
   RecordTelemetryEventRequest,
   TestAiServiceRequest,
   TestAiServiceResponse,
@@ -189,6 +192,8 @@ export interface SystemArea {
   installCliSkills(
     args: SystemInstallCliSkillsArgs,
   ): Promise<SystemInstallCliSkillsResult>;
+  experimental_recordPageStart(input: PageStart): Promise<OperationResponse>;
+  experimental_pageStarts(): Promise<RecordedPageStart[]>;
   experimental_recordTelemetryEvent(
     args: SystemRecordTelemetryEventArgs,
     options?: SystemRecordTelemetryEventOptions,
@@ -363,6 +368,17 @@ export function createSystemArea(args: CreateSdkAreaArgs): SystemArea {
       return transport.readJson(
         transport.api.v1.system["cli-skills"].install.$post({ json: input }),
       );
+    },
+    async experimental_recordPageStart(input) {
+      return transport.readJson(
+        transport.api.v1.system["page-starts"].$post(
+          { json: input },
+          { init: { keepalive: true } },
+        ),
+      );
+    },
+    async experimental_pageStarts() {
+      return transport.readJson(transport.api.v1.system["page-starts"].$get());
     },
     async experimental_recordTelemetryEvent(input, options) {
       return transport.readJson(
