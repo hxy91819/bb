@@ -78,3 +78,4 @@ fix/sidebar-implicit-full              fork-only                                
 fix/sidebar-create-refresh-dedupe       fork-only                                                  # 合并新建会话同批侧栏刷新，仅补刷在途查询，同批大纲按线程去重
 fix/sidebar-shortcut-check-visibility    fork-only                                                  # 侧栏快捷键在缺少 checkVisibility 时按布局与可见性筛选目标
 fix/url-canparse-fallback              fork-only                                                  # 浏览器标签说明页与 Mermaid 严格模式兼容缺少 URL.canParse 的引擎
+fix/reload-cause-diagnostics            fork-only                                                  # 记录整页启动与主动刷新来源，支持服务端日志和 bb diagnostics page-starts 查询
