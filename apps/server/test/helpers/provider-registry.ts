@@ -200,6 +200,7 @@ export function minimalProviderRegistration(args: {
     placement: "host",
     serverBridge: null,
     fallbackModels: [],
+    cacheModels: true,
     envPassthrough: [],
     nativeSkillRoots: EMPTY_PROVIDER_NATIVE_ROOTS,
     nativeCommandRoots: EMPTY_PROVIDER_NATIVE_ROOTS,
@@ -288,6 +289,10 @@ export function declaredNativeRootScan(
   const artifact = registration.resolvesNativeRoots
     ? deps.pluginHostArtifacts.get(registration.pluginId)
     : undefined;
+  const defaultProviderOptions: Record<string, JsonValue> =
+    providerId === "codex"
+      ? { codexExecution: { kind: "default", providerId } }
+      : {};
   return {
     providerId,
     declaredRoots: {
@@ -304,6 +309,9 @@ export function declaredNativeRootScan(
               digest: artifact.digest,
               byteLength: artifact.byteLength,
             },
+            ...(registration.deriveHostOptions === undefined
+              ? {}
+              : { providerOptions: defaultProviderOptions }),
           },
   };
 }
