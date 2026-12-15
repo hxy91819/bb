@@ -76,3 +76,5 @@ feature/provider-pi-cache-retention        fork-only                            
 fix/last-known-cache-hot-read           fork-only                                                  # 模型与 Provider 缓存热读跳过重复枚举，跨标签页新增同版本键后复查容量
 fix/sidebar-implicit-full              fork-only                                                  # 内置移动分组菜单复用分页侧栏数据，避免与增强侧栏共存时额外请求全量
 fix/sidebar-create-refresh-dedupe       fork-only                                                  # 合并新建会话同批侧栏刷新，仅补刷在途查询，同批大纲按线程去重
+fix/sidebar-shortcut-check-visibility    fork-only                                                  # 侧栏快捷键在缺少 checkVisibility 时按布局与可见性筛选目标
+fix/url-canparse-fallback              fork-only                                                  # 浏览器标签说明页与 Mermaid 严格模式兼容缺少 URL.canParse 的引擎
