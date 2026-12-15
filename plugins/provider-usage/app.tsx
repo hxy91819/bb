@@ -26,6 +26,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { combineAbortSignals } from "@/lib/abort-signals";
 import { cn } from "@/lib/utils";
 import {
   formatUsageReset,
@@ -135,17 +136,18 @@ function refreshUsage({
   activeRefreshCount += 1;
   updateStore({ ...storeSnapshot, error: null, isRefreshing: true });
   queuedRefresh = queuedRefresh.then(async () => {
+    let combined: ReturnType<typeof combineAbortSignals> | undefined;
     try {
+      if (signal?.aborted) return;
+      const timeout = AbortSignal.timeout(60_000);
+      if (signal) combined = combineAbortSignals([signal, timeout]);
       const response = await fetch(
         `/api/v1/plugins/${encodeURIComponent(pluginId)}/rpc/getUsage`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ force, machineIds, maxAgeMs, providerIds }),
-          signal:
-            signal === undefined
-              ? AbortSignal.timeout(60_000)
-              : AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+          signal: combined?.signal ?? timeout,
         },
       );
       if (!response.ok)
@@ -172,6 +174,7 @@ function refreshUsage({
         error: "Couldn’t refresh usage.",
       });
     } finally {
+      combined?.dispose();
       activeRefreshCount -= 1;
       if (activeRefreshCount === 0 && storeSnapshot.isRefreshing) {
         updateStore({ ...storeSnapshot, isRefreshing: false });
