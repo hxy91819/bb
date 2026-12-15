@@ -11,6 +11,7 @@ import { createStore, Provider } from "jotai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
+import type { ReactNode } from "react";
 import {
   installTestPluginRuntime,
   renderSlot,
@@ -36,6 +37,10 @@ const {
 afterEach(() => {
   cleanup();
 });
+
+function renderInApp(ui: ReactNode) {
+  return renderSlot({ component: () => <>{ui}</> }, {});
+}
 
 function setup(
   label = "Pinned",
