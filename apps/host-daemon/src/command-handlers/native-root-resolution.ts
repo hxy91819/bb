@@ -59,7 +59,13 @@ async function resolveNativeRoots(
       artifact: resolver.artifact,
       callId,
       method: "resolveNativeRoots",
-      input: { providerId: scan.providerId, cwd: args.cwd },
+      input: {
+        providerId: scan.providerId,
+        cwd: args.cwd,
+        ...(resolver.providerOptions === undefined
+          ? {}
+          : { experimental_providerOptions: resolver.providerOptions }),
+      },
       timeoutMs: args.resolution.timeoutMs,
     });
     return providerResolvedNativeRootsSchema.parse(result.output);
