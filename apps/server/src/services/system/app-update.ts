@@ -1,4 +1,5 @@
 import {
+  runningLinuxFork,
   isNightlyAppVersion,
   sourceUpdateCheckSchema,
   type AppRevision,
@@ -232,7 +233,10 @@ export function createAppUpdateService(
     if (args.mode === null || args.launcher === null || !launcherConnected) {
       return { kind: "unsupported", reason: "unmanaged" };
     }
-    return { kind: "supported", mode: args.mode };
+    return {
+      kind: "supported",
+      mode: args.mode === "npm" && runningLinuxFork ? "fork" : args.mode,
+    };
   };
 
   const refreshSourceCheck = (
@@ -295,7 +299,7 @@ export function createAppUpdateService(
     if (support.kind !== "supported" || args.launcher === null) {
       return { available: null, blocked: null };
     }
-    if (support.mode === "npm") {
+    if (support.mode !== "source") {
       const version = await args.appVersion.getSystemVersion({ forceRefresh });
       if (version.latestVersion === null) {
         return {
@@ -445,7 +449,7 @@ export function createAppUpdateService(
         );
       }
       const target: AppUpdateTarget | null =
-        status.support.kind === "supported" && status.support.mode === "npm"
+        status.support.kind === "supported" && status.support.mode !== "source"
           ? { kind: "npm", version: available.version }
           : available.commit === null
             ? null
