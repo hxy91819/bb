@@ -179,29 +179,49 @@ function refetchActiveQueriesWithoutCanceling({
   const active = queryClient
     .getQueryCache()
     .findAll({ exact, queryKey, type: "active" });
-  if (queryKey[0] !== sidebarNavigationQueryKey()[0]) {
-    if (active.some((query) => query.state.fetchStatus !== "idle")) {
-      scheduleTrailingActiveRefetch({ exact, queryClient, queryKey });
-    }
-  } else {
-    for (const query of active) {
-      if (query.state.fetchStatus !== "idle") {
-        scheduleTrailingActiveRefetch({
-          exact: true,
-          queryClient,
-          queryKey: query.queryKey,
-        });
-      } else {
-        cancelTrailingActiveRefetch({ queryClient, queryKey: query.queryKey });
-      }
-    }
-  }
+  const busy = new Set(
+    active.filter((query) => query.state.fetchStatus !== "idle"),
+  );
   void queryClient
     .refetchQueries(
       { exact, queryKey, type: "active" },
       { cancelRefetch: false },
     )
     .catch(() => {});
+  if (queryKey[0] !== sidebarNavigationQueryKey()[0]) {
+    if (busy.size > 0)
+      scheduleTrailingActiveRefetch({ exact, queryClient, queryKey });
+    return;
+  }
+  for (const query of active) {
+    const key = query.queryKey;
+    if (busy.has(query)) {
+      scheduleTrailingActiveRefetch({
+        exact: true,
+        queryClient,
+        queryKey: key,
+      });
+      continue;
+    }
+    if (!cancelTrailingActiveRefetch({ queryClient, queryKey: key })) continue;
+    const replacement = query.promise;
+    const entries = throttledActiveRefetchEntries.get(queryClient);
+    void replacement?.catch(() => {
+      if (
+        query.state.fetchStatus !== "idle" ||
+        query.state.status !== "error" ||
+        throttledActiveRefetchEntries.get(queryClient) !== entries ||
+        trailingActiveRefetchUnsubscribers
+          .get(queryClient)
+          ?.has(timelineInvalidationKey(key))
+      )
+        return;
+      void queryClient.refetchQueries(
+        { exact: true, queryKey: key, type: "active" },
+        { cancelRefetch: false },
+      );
+    });
+  }
 }
 
 function invalidateQueryKeyWithThrottledActiveRefetch({
@@ -280,17 +300,18 @@ function scheduleTrailingActiveRefetch({
 function cancelTrailingActiveRefetch({
   queryClient,
   queryKey,
-}: CancelTrailingActiveRefetchArgs): void {
+}: CancelTrailingActiveRefetchArgs): boolean {
   const unsubscribers = trailingActiveRefetchUnsubscribers.get(queryClient);
   if (!unsubscribers) {
-    return;
+    return false;
   }
   const scheduleKey = timelineInvalidationKey(queryKey);
   unsubscribers.get(scheduleKey)?.();
-  unsubscribers.delete(scheduleKey);
+  const cancelled = unsubscribers.delete(scheduleKey);
   if (unsubscribers.size === 0) {
     trailingActiveRefetchUnsubscribers.delete(queryClient);
   }
+  return cancelled;
 }
 
 function invalidateQueryKeyWithoutCancelingActiveFetch({

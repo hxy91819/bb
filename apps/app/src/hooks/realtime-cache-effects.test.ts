@@ -690,31 +690,81 @@ describe("createRealtimeCacheEffects", () => {
       expect(observer.getCurrentResult().data).toBe("renamed");
     });
 
-    it("uses the fresh create read to satisfy a pending sidebar catch-up", async () => {
+    it.each([false, true])(
+      "satisfies a pending catch-up even if the create read fails (%s)",
+      async (fails) => {
+        const { effects, observe, created } = setup();
+        const pending = createDeferredPromise<string>();
+        const read = vi
+          .fn(async () => "created")
+          .mockReturnValueOnce(pending.promise);
+        const observer = observe(
+          compactSidebarNavigationQueryKey(),
+          "before",
+          read,
+        );
+        void observer.refetch();
+        effects.handleChanged({
+          type: "changed",
+          entity: "thread",
+          id: "thr_other",
+          changes: ["pin-state-changed"],
+        });
+        await vi.advanceTimersByTimeAsync(250);
+        if (fails) read.mockRejectedValueOnce(new Error("offline"));
+        pending.resolve("pinned");
+        await vi.advanceTimersByTimeAsync(0);
+        created();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(observer.getCurrentResult().data).toBe("created");
+        expect(read).toHaveBeenCalledTimes(fails ? 3 : 2);
+      },
+    );
+
+    it("brings a throttled read forward on create without repeating it later", async () => {
       const { effects, observe, created } = setup();
-      const pending = createDeferredPromise<string>();
-      const read = vi
-        .fn(async () => "created")
-        .mockReturnValueOnce(pending.promise);
+      const read = vi.fn(async () => "created").mockResolvedValueOnce("edited");
       const observer = observe(
         compactSidebarNavigationQueryKey(),
         "before",
         read,
       );
-      void observer.refetch();
+      for (const change of ["title-changed", "read-state-changed"] as const) {
+        effects.handleChanged({
+          type: "changed",
+          entity: "thread",
+          id: "thr_other",
+          changes: [change],
+        });
+        await vi.advanceTimersByTimeAsync(200);
+      }
+      expect(observer.getCurrentResult().data).toBe("edited");
+      created();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(observer.getCurrentResult().data).toBe("created");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it("reconciles dispatch state when the create response follows an earlier list snapshot", async () => {
+      const { effects, observe, created } = setup();
+      const beforeDispatch = { id: "thr_new", queuedMessageCount: 0 };
+      const queued = { ...beforeDispatch, queuedMessageCount: 1 };
+      const read = vi
+        .fn(async () => [queued])
+        .mockResolvedValueOnce([beforeDispatch]);
+      const observer = observe(compactSidebarNavigationQueryKey(), [], read);
       effects.handleChanged({
         type: "changed",
         entity: "thread",
-        id: "thr_other",
-        changes: ["pin-state-changed"],
+        id: "thr_new",
+        changes: ["thread-created"],
       });
-      await vi.advanceTimersByTimeAsync(250);
-      pending.resolve("pinned");
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(observer.getCurrentResult().data).toEqual([beforeDispatch]);
       created();
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(observer.getCurrentResult().data).toBe("created");
-      expect(read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(observer.getCurrentResult().data).toEqual([queued]);
     });
 
     it("refreshes a batch of later list changes once without a composer callback", async () => {
