@@ -5,9 +5,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   collectLogPayloads,
   runCommand,
+  stubServerApi,
   setupCommandOutputTestEnvironment,
 } from "../helpers/command-output-harness.js";
 import { registerDiagnosticsCommands } from "../../commands/diagnostics.js";
+
+const register = (program: Parameters<typeof registerDiagnosticsCommands>[0]) =>
+  registerDiagnosticsCommands(program, () => "http://localhost");
+
+describe("bb diagnostics page-starts", () => {
+  setupCommandOutputTestEnvironment();
+
+  it("returns the server records including the reload reason", async () => {
+    const records = [
+      { cause: "app", marker: { reason: "app-update", at: 100 } },
+    ];
+    stubServerApi({ "v1.system.page-starts.$get": async () => records });
+    await runCommand(["diagnostics", "page-starts", "--json"], register);
+    expect(
+      JSON.parse(collectLogPayloads(vi.mocked(console.log)).at(-1) ?? "null"),
+    ).toEqual(records);
+  });
+});
 
 function logLine(overrides: Record<string, unknown>): string {
   return JSON.stringify({
@@ -50,7 +69,7 @@ describe("bb diagnostics cli-errors", () => {
 
     await runCommand(
       ["diagnostics", "cli-errors", "--since", "7d", "--json"],
-      registerDiagnosticsCommands,
+      register,
     );
 
     const payload = JSON.parse(
@@ -69,14 +88,8 @@ describe("bb diagnostics cli-errors", () => {
     writeFileSync(logPath, logLine({}));
     writeFileSync(`${logPath}.1`, logLine({}));
 
-    await runCommand(
-      ["diagnostics", "cli-errors", "--clear"],
-      registerDiagnosticsCommands,
-    );
-    await runCommand(
-      ["diagnostics", "cli-errors", "--json"],
-      registerDiagnosticsCommands,
-    );
+    await runCommand(["diagnostics", "cli-errors", "--clear"], register);
+    await runCommand(["diagnostics", "cli-errors", "--json"], register);
 
     expect(
       JSON.parse(collectLogPayloads(vi.mocked(console.log)).at(-1) ?? "{}")

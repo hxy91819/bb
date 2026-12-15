@@ -280,6 +280,40 @@ export type OnboardingFailureDetail = z.infer<
   typeof onboardingFailureDetailTelemetrySchema
 >;
 
+export const pageReloadMarkerSchema = z.strictObject({
+  reason: z.enum([
+    "app-update",
+    "stale-chunk",
+    "error-boundary",
+    "device-revoked",
+    "session-renewed",
+    "pairing",
+  ]),
+  at: z.int().nonnegative(),
+});
+export type PageReloadMarker = z.infer<typeof pageReloadMarkerSchema>;
+
+export const pageStartSchema = z.strictObject({
+  startedAt: z.int().nonnegative(),
+  navigationType: z.enum([
+    "navigate",
+    "reload",
+    "back_forward",
+    "prerender",
+    "unknown",
+  ]),
+  cause: z.enum(["app", "unmarked-reload", "navigation"]),
+  marker: pageReloadMarkerSchema.nullable(),
+  sincePreviousStartMs: z.int().nonnegative().nullable(),
+  userAgent: z.string().max(1024),
+  width: z.int().nonnegative(),
+  height: z.int().nonnegative(),
+  dpr: z.number().positive(),
+  entry: z.string().max(256).nullable(),
+});
+export type PageStart = z.infer<typeof pageStartSchema>;
+export type RecordedPageStart = PageStart & { appVersion: string };
+
 const telemetryResourceIdSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9_-]{0,127}$/);

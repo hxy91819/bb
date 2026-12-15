@@ -386,6 +386,8 @@ type ExpectedSystemKey =
   | "experimental_setAppUpdateAuto"
   | "experimental_cliCommand"
   | "experimental_installCliCommand"
+  | "experimental_recordPageStart"
+  | "experimental_pageStarts"
   | "experimental_recordTelemetryEvent"
   | "experimental_removeCliCommand"
   | "experimental_scheduleAppUpdate"

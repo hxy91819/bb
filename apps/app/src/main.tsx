@@ -22,6 +22,7 @@ import {
   showPairingScreen,
   watchSessionOnSocketLoss,
 } from "./lib/access-state";
+import { readPageStart } from "./lib/page-start";
 import { sdk } from "./lib/sdk";
 import { startInitialThreadReads } from "./lib/initial-thread-reads";
 import { wsManager } from "./lib/ws";
@@ -56,6 +57,10 @@ if (window.location.pathname === PAIR_ROUTE_PATH) {
 startInitialThreadReads(appQueryClient, {
   pathname: window.location.pathname,
   signedIn: getAccessState().signedIn,
+});
+const pageStart = readPageStart();
+void sdk.system.experimental_recordPageStart(pageStart).catch(() => {
+  console.info("[bb] page start", pageStart);
 });
 watchSessionOnSocketLoss({
   onSocketLost: (listener) => wsManager.onSocketLost(listener),

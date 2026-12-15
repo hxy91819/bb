@@ -1,3 +1,4 @@
+import { navigatePage } from "@/lib/page-start";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface AppErrorBoundaryProps {
@@ -47,7 +48,7 @@ export class AppErrorBoundary extends Component<
           <button
             type="button"
             className="mt-4 w-full cursor-pointer rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground"
-            onClick={() => window.location.reload()}
+            onClick={() => navigatePage("error-boundary")}
           >
             Reload bb
           </button>
