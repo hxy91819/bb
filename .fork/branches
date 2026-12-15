@@ -75,3 +75,4 @@ fix/selection-menu-bookmark-end             fork-only                           
 feature/provider-pi-cache-retention        fork-only                                                  # provider-pi 新增 promptCacheRetention 设置，long 时向 Pi 注入 PI_CACHE_RETENTION=long 并放行该环境变量
 fix/last-known-cache-hot-read           fork-only                                                  # 模型与 Provider 缓存热读跳过重复枚举，跨标签页新增同版本键后复查容量
 fix/sidebar-implicit-full              fork-only                                                  # 内置移动分组菜单复用分页侧栏数据，避免与增强侧栏共存时额外请求全量
+fix/sidebar-create-refresh-dedupe       fork-only                                                  # 合并新建会话同批侧栏刷新，仅补刷在途查询，同批大纲按线程去重
