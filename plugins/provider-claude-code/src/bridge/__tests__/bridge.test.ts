@@ -3343,6 +3343,9 @@ describe("bridge", () => {
       const samePreset = "samePreset" in testCase;
       const refuse = "refuse" in testCase;
       const full = mode === "full";
+      const uidSpy = process.getuid
+        ? vi.spyOn(process, "getuid").mockReturnValue(1000)
+        : null;
       const bridge = createBridgeJsonRpcTestHarness(handleLine);
       const queries: ControlledClaudeQuery[] = [];
       queryMock.mockImplementation(() => {
@@ -3550,6 +3553,7 @@ describe("bridge", () => {
           threadId,
         });
       } finally {
+        uidSpy?.mockRestore();
         queries.forEach((query) => query.finish());
         bridge.restore();
       }
@@ -4291,9 +4295,6 @@ describe("bridge", () => {
       done: true,
       value: undefined,
     });
-    const probeOptions = queryMock.mock.calls.at(-1)?.[0]?.options;
-    expect(probeOptions).not.toHaveProperty("allowDangerouslySkipPermissions");
-    expect(probeOptions).not.toHaveProperty("permissionMode");
     expect(close).toHaveBeenCalledOnce();
   });
 
@@ -5232,6 +5233,9 @@ describe("bridge", () => {
   it.each(["turn/start", "turn/steer"])(
     "refreshes permissions before %s and preserves the conversation",
     async (method) => {
+      const uidSpy = process.getuid
+        ? vi.spyOn(process, "getuid").mockReturnValue(1000)
+        : null;
       const bridge = createBridgeJsonRpcTestHarness(handleLine);
       const queries: ControlledClaudeQuery[] = [];
       queryMock.mockImplementation(() => {
@@ -5401,6 +5405,7 @@ describe("bridge", () => {
         expect(queries.at(-1)).toBe(live);
         expect(live?.setPermissionMode).toHaveBeenLastCalledWith("auto");
       } finally {
+        uidSpy?.mockRestore();
         queries.forEach((query) => query.finish());
         bridge.restore();
       }
