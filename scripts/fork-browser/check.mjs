@@ -79,6 +79,8 @@ async function check(runtime) {
     }
   } else if (stage === "safari-scan") {
     const { scan } = await import("./scan.mjs");
+    const { verifyScan } = await import("./verify-scan.mjs");
+    await verifyScan();
     const report = await scan(runtime);
     console.log(JSON.stringify(report));
     assert(report.appFiles > 0 && report.pluginFiles > 0);

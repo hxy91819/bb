@@ -41,12 +41,15 @@ export function validateSmoke(report) {
   }
   const [meta, control, usage, mermaid, browser] = report.results;
   for (const { labels } of [meta, control])
-    for (const digit of ["1", "2"])
-      assert(labels.some((label) => label.endsWith(digit)));
+    assert.deepEqual(
+      labels.map((label) => label.trim().at(-1)),
+      Array.from("123456789"),
+    );
   assert(control.jump);
   for (const row of [usage, mermaid, browser])
     assert.equal(row.missing, "undefined");
   assert(usage.usage.some((r) => r.status === 200 && r.maxAgeMs === 300000));
   assert.equal(mermaid.flowchart, true);
+  assert.equal(mermaid.link, "https://example.org/");
   assert.equal(browser.external, true);
 }

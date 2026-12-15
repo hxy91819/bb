@@ -179,7 +179,7 @@ scripts/fork-aggregate --promote            # 重新聚合并提升到 aggregate
 构建后按顺序运行四项，每项使用独立的 package scope。候选用临时目录链接构建出的 packages/bb-app 和配置的 Node，写入候选 SHA 和版本，沿用集合 fixture 的独立 HOME、数据库、112 个合成会话与本地服务。这里不验证归档安装，归档由 Release 流水线验收。
 
 - `safari-lint` 运行两仓 lint:safari，核对回归测试、浏览器源码数与 Oxlint 实际文件数。
-- `safari-scan` 枚举 app/dist 和内置插件 manifest 的 app 入口。固定 Playwright Core 1.35.1 的 WebKit 1860 解析模块，用无法解析的首个 import 阻止执行。Acorn 将压缩代码交给候选的 Safari 16.4 MDN BCD 规则，复用源码侧的能力检测。语法错误、无保护的直接全局调用和 checkVisibility 进入 blocked，无法确定接收者的方法等进入 review。静态扫描无法追踪所有别名或动态代码。已审例外按调用上下文限定并输出理由。
+- `safari-scan` 枚举 app/dist 和内置插件 manifest 的 app 入口。固定 Playwright Core 1.35.1 的 WebKit 1860 解析模块，用无法解析的首个 import 阻止执行。Acorn 将压缩代码交给候选的 Safari 16.4 MDN BCD 规则，复用源码侧的能力检测。语法错误、无保护的直接全局调用和 checkVisibility 进入 blocked，无法确定接收者的方法等进入 review。静态扫描无法追踪所有别名或动态代码。已审例外按调用上下文限定并输出理由。扫描先用同一引擎和候选规则验证缺失产物、语法、能力检测、阻断与豁免边界。维护 CI 单独运行不依赖浏览器的报告测试。
 - `webkit` 分页面断言冷启动、⌘ 与 Ctrl 长按编号、Ctrl+2 跳转、移除 URL.canParse 后的浏览器说明与 HTTPS click 流程图，以及移除 AbortSignal.any 后的 Provider Usage 刷新。
 - `sidebar` 执行集合的 `npm run --silent check:sidebar -- <runtime>`，核对场景、分页、全量请求、可见结果和运行时 SHA。
 
@@ -187,7 +187,7 @@ scripts/fork-aggregate --promote            # 重新聚合并提升到 aggregate
 
 ```bash
 for stage in safari-lint safari-scan webkit sidebar; do
-  scripts/run-resource-isolated --profile package -- node "$tooling/scripts/fork-browser/check.mjs" "$stage" "$plugins" || break
+  scripts/run-resource-isolated --profile package -- node "$tooling/scripts/fork-browser/check.mjs" "$stage" "$plugins" || exit 1
 done
 ```
 

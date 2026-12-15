@@ -2378,15 +2378,19 @@ test("browser stages reject empty successes and recheck external inputs on resum
     assert.equal(state.completed.webkit, undefined);
     assert.equal(state.delivery.runtime, "failed");
     assert.equal(state.events.at(-1).kind, "infrastructure");
-    await assert.rejects(
-      runStage(path, "webkit", root, [
-        process.execPath,
-        "-e",
-        "process.exit(137)",
-      ]),
-    );
-    state = JSON.parse(readFileSync(path));
-    assert.equal(state.events.at(-1).kind, "infrastructure");
+    for (const [child, kind] of [
+      ["process.exit(137)", "infrastructure"],
+      ["process.exit(1)", "infrastructure"],
+      ["console.log('FAIL product webkit');process.exitCode=1", "product"],
+    ]) {
+      await assert.rejects(
+        runStage(path, "webkit", root, [process.execPath, "-e", child]),
+      );
+      state = JSON.parse(readFileSync(path));
+      assert.equal(state.events.at(-1).kind, kind);
+      assert.equal(state.delivery.runtime, "failed");
+      assert.equal(state.completed.webkit, undefined);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

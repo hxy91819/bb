@@ -119,7 +119,7 @@ async function scenario(page, id, { origin, threadIds, projectId }, result) {
       ),
     );
 
-    assert(result.labels.length >= 2, "Missing shortcut labels");
+    assert.equal(result.labels.length, 9, "Missing shortcut labels");
     if (id === "Control") {
       await page.keyboard.press("2");
       await page.waitForURL(url(1));
@@ -145,6 +145,14 @@ async function scenario(page, id, { origin, threadIds, projectId }, result) {
         .waitFor();
       assert.equal(result.injected, true);
       result.flowchart = true;
+      result.link = await page
+        .locator('svg[aria-roledescription^="flowchart"] a')
+        .first()
+        .evaluate(
+          (anchor) =>
+            anchor.getAttribute("href") ?? anchor.getAttribute("xlink:href"),
+        );
+      assert.equal(result.link, "https://example.org/");
     } else if (id === "usage") {
       result.usage = usage;
       const response = page.waitForResponse(
