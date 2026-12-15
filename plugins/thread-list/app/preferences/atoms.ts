@@ -61,6 +61,14 @@ const collapsedMachines = createRevealableCollapsedAtoms(
 );
 export const sidebarCollapsedMachinesAtom = collapsedMachines.collapsed;
 export const revealMachineKeysAtom = collapsedMachines.reveal;
+export const sidebarContributionGroupOrderAtom = createSyncedPreferenceAtom(
+  "contributionGroupOrder",
+);
+const collapsedContributionGroups = createRevealableCollapsedAtoms(
+  createSyncedPreferenceAtom("collapsedContributionGroups"),
+);
+export const sidebarCollapsedContributionGroupsAtom = collapsedContributionGroups.collapsed;
+export const revealContributionGroupKeysAtom = collapsedContributionGroups.reveal;
 
 export const sidebarThreadLifecyclesAtom =
   createSyncedPreferenceAtom("threadLifecycles");
