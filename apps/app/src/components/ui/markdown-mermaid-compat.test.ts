@@ -4,6 +4,12 @@ import { expect, it } from "vitest";
 import { settleLazyModules } from "@/test/lazy-modules";
 import { loadMermaid } from "./markdown-mermaid-loader";
 
+it("preserves native URL validation when loading Mermaid", async () => {
+  const nativeCanParse = URL.canParse;
+  await settleLazyModules(loadMermaid());
+  expect(URL.canParse).toBe(nativeCanParse);
+});
+
 it("accepts linked flowcharts in strict mode without native URL.canParse", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(URL, "canParse");
   Object.defineProperty(URL, "canParse", {
