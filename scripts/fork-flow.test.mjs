@@ -1770,6 +1770,8 @@ test("quota drift reuses verified stages while worker changes and malformed budg
     delete env.BB_RESOURCE_VITEST_WORKERS;
     env.BB_RESOURCE_BUDGET = JSON.stringify(budget);
     env.SYSTEMD_EXEC_PID = "4212";
+    env.MEMORY_PRESSURE_WATCH =
+      "/sys/fs/cgroup/user.slice/run-u909.service/memory.pressure";
     const resumed = run();
     assert.equal(resumed.status, 0, resumed.stderr);
     const event = JSON.parse(readFileSync(state, "utf8")).events.at(-1);

@@ -157,6 +157,12 @@ export function executionIdentity(cwd, command, resources) {
     "PWD",
     "OLDPWD",
   ]);
+  if (
+    /^\/sys\/fs\/cgroup\/.*\/memory\.pressure$/.test(
+      process.env.MEMORY_PRESSURE_WATCH,
+    )
+  )
+    excluded.add("MEMORY_PRESSURE_WATCH");
   if (resources) {
     for (const name of [
       "BB_RESOURCE_BUDGET",
