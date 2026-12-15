@@ -14,11 +14,13 @@
   {
     "file": "packages/sdk/src/response.ts",
     "call": "AbortSignal.any([init.signal, timeoutSignal])",
-    "reason": "Shared transport must preserve caller cancellation and distinguish timeouts while reading the response body."
+    "reason": "Node only. packages/sdk/src/node.ts uses and exports createRequestTimeoutFetch for Node clients and server RPC. The browser entry shares response helpers but does not import or export this wrapper. Tree shaking removes it from dist/browser.js.",
+    "sha256": "f596eb58d3f167ed0c695443b0f20c18b44ae6627923038cac7aceed2d88baa6"
   },
   {
     "file": "plugins/provider-usage/app.tsx",
     "call": "AbortSignal.any([signal, AbortSignal.timeout(60_000)])",
-    "reason": "Queued usage requests need both caller cancellation and timeout with listener cleanup."
+    "reason": "Temporary until the #35 Provider Usage cancellation fallback reaches the branch base.",
+    "sha256": "361843f4df661362f778f8df2f77fcdf6fdc75fd463157f9a39da1df65de9033"
   }
 ]
