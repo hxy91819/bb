@@ -3,6 +3,7 @@ name: Check fork maintenance
 on:
   push:
     branches:
+      - "fork-tooling"
       - "refactor/fork-build-flow"
 
 permissions:

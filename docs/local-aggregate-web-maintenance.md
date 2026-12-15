@@ -33,7 +33,9 @@ git check-ignore -v config/local-aggregate-web.json
 `config/local-aggregate-web.<target>.json`。每个目标必须有独立的数据目录和
 服务单元，不得共享正在使用的数据目录。
 
-在 `machineCli.home` 填写运行系统级 `bb` 的账号 home，在 `machineCli.dataDir` 填写该 shim 默认指向的机器注册目录（通常为 `~/.bb-machines/<server-host>`，与 service.dataDir 分开）。部署任务用该账号更新 `npm/bin/bb` 和 `~/.local/bin/bb`，并用干净 PATH 核验版本。
+通过机器注册安装的 CLI，在 `machineCli.home` 填写运行系统级 `bb` 的账号 home，在 `machineCli.dataDir` 填写注册目录（通常为 `~/.bb-machines/<server-host>`）。部署任务更新注册目录的 `npm/bin/bb` 和 `~/.local/bin/bb`。
+
+如果 `~/.local/bin/bb` 直接执行 Release 的 `bin/bb`，配套入口是 BB 在 `service.dataDir/bin/bb` 生成的启动脚本。用该用户生成计划时可省略整个 `machineCli`，默认使用当前用户的 home 与 `service.dataDir`。其他账号代为生成计划时显式填写该用户的 home 和同一服务数据目录。旧服务停止后、新服务启动前执行计划里的 CLI `install`，以便保留新服务可能重写的旧入口。启动后用 `verify` 核对两个入口的目标包路径、干净 PATH 和服务版本。
 
 ## 服务模型
 

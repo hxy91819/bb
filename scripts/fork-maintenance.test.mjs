@@ -919,6 +919,95 @@ exit 1
   await assert.rejects(run("verify", config, target), /CLI version mismatch/);
 });
 
+test("Release CLI cutover detects the app launcher, checks same-version paths and rolls back both entries", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "bb-release-cli-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dataDir = join(home, "data");
+  const shim = join(home, ".local/bin/bb");
+  const launcher = join(dataDir, "bin/bb");
+  const old = join(home, "previous");
+  const target = join(home, "next");
+  const backup = join(home, "backup");
+  const config = join(home, "config.json");
+  const server = createServer((_, response) =>
+    response.end('{"currentVersion":"0.52.0"}'),
+  );
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  writeFileSync(
+    config,
+    JSON.stringify({ service: { dataDir, serverPort: server.address().port } }),
+  );
+  for (const dir of [old, target]) {
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    mkdirSync(join(dir, "node_modules/bb-app/dist"), { recursive: true });
+    writeFileSync(join(dir, "release.json"), '{"version":"0.52.0"}');
+    writeFileSync(join(dir, "bin/bb"), "#!/bin/sh\necho 0.52.0\n", {
+      mode: 0o755,
+    });
+    symlinkSync(process.execPath, join(dir, "bin/node"));
+    writeFileSync(
+      join(dir, "node_modules/bb-app/dist/bb.js"),
+      `console.log(process.argv[2] === '--version' ? '0.52.0' : process.env.BB_DATA_DIR);`,
+    );
+  }
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  mkdirSync(join(dataDir, "bin"), { recursive: true });
+  const wrapper = (dir) => `#!/bin/sh\nexec '${dir}/bin/bb' "$@"\n`;
+  const auto = (dir) => `#!/bin/sh
+# Written by bb: runs the bb command of the bb installed on this computer.
+data_dir='${dataDir}'
+export BB_DATA_DIR="\${BB_DATA_DIR:-$data_dir}"
+runtime='${dir}/bin/node'
+entry='${dir}/node_modules/bb-app/dist/bb.js'
+exec "$runtime" "$entry" "$@"
+`;
+  writeFileSync(shim, wrapper(old), { mode: 0o755 });
+  writeFileSync(launcher, auto(old), { mode: 0o755 });
+  const script = fileURLToPath(
+    new URL("./fork-machine-cli.mjs", import.meta.url),
+  );
+  const run = (action) =>
+    promisify(execFile)(
+      process.execPath,
+      [script, action, config, target, backup],
+      { env: { HOME: home, PATH: "/usr/bin:/bin" } },
+    );
+  await run("check");
+  assert.equal(readFileSync(shim, "utf8"), wrapper(old));
+  assert.equal(readFileSync(launcher, "utf8"), auto(old));
+  await run("install");
+  await run("verify");
+  assert.equal(readFileSync(shim, "utf8"), wrapper(target));
+  assert.equal(readFileSync(launcher, "utf8"), auto(target));
+  assert.equal(
+    execFileSync(launcher, [], { env: {}, encoding: "utf8" }).trim(),
+    dataDir,
+  );
+  writeFileSync(launcher, auto(old));
+  await assert.rejects(run("verify"), /target/i);
+  writeFileSync(launcher, auto(target));
+  writeFileSync(shim, wrapper(old));
+  await assert.rejects(run("verify"), /target/i);
+  await run("restore");
+  assert.equal(readFileSync(shim, "utf8"), wrapper(old));
+  assert.equal(readFileSync(launcher, "utf8"), auto(old));
+  await assert.rejects(run("install"), /Backup path already exists/);
+  rmSync(backup, { recursive: true });
+  writeFileSync(
+    join(target, "node_modules/bb-app/dist/bb.js"),
+    "console.log('0.51.0');",
+  );
+  await assert.rejects(run("install"), /CLI version mismatch/);
+  assert.equal(readFileSync(shim, "utf8"), wrapper(old));
+  assert.equal(readFileSync(launcher, "utf8"), auto(old));
+  writeFileSync(shim, "#!/bin/sh\necho custom\n");
+  await assert.rejects(run("check"), /shim|wrapper/i);
+  writeFileSync(shim, wrapper(old));
+  writeFileSync(launcher, "#!/bin/sh\necho unknown\n");
+  await assert.rejects(run("check"), /launcher/i);
+});
+
 test("package tests keep selected workspaces and cover every large-suite shard once", () => {
   const tasks = ["@bb/server", "@bb/db", "@bb/app"].map((pkg) => ({
     taskId: pkg + "#test",

@@ -11,7 +11,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { cliAccount } from "./fork-cutover.mjs";
 
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -38,6 +39,29 @@ function copyEntry(from, to) {
   }
 }
 
+function releaseLauncher(path, dataDir, target) {
+  if (!lstatSync(path).isFile())
+    throw new Error(`Invalid app launcher: ${path}`);
+  const text = readFileSync(path, "utf8");
+  const word = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
+  const header = `#!/bin/sh\n# Written by bb: runs the bb command of the bb installed on this computer.\ndata_dir=${word(dataDir)}\nexport BB_DATA_DIR="\${BB_DATA_DIR:-$data_dir}"\n`;
+  const paths = /^runtime='\/[^\n]+'\nentry='\/[^\n]+'\n/;
+  if (
+    !text.startsWith(header) ||
+    !paths.test(text.slice(header.length)) ||
+    !text.endsWith('exec "$runtime" "$entry" "$@"\n')
+  )
+    throw new Error(`Expected the BB app launcher for ${dataDir} at ${path}`);
+  const runtime = word(join(target, "bin/node"));
+  const entry = word(join(target, "node_modules/bb-app/dist/bb.js"));
+  return (
+    header +
+    text
+      .slice(header.length)
+      .replace(paths, () => `runtime=${runtime}\nentry=${entry}\n`)
+  );
+}
+
 async function main() {
   const [action, configPath, target, backup] = process.argv.slice(2);
   if (
@@ -51,24 +75,42 @@ async function main() {
     );
   }
   const { machineCli, service } = readJson(configPath);
-  const { home, dataDir } = machineCli ?? {};
-  if (
-    ![home, dataDir].every(
-      (path) =>
-        typeof path === "string" && isAbsolute(path) && !/[:\r\n]/.test(path),
-    )
-  ) {
-    throw new Error(
-      "Configure machineCli.home and machineCli.dataDir with absolute paths",
-    );
-  }
+  const { home, dataDir } = cliAccount({ machineCli, service });
   if (statSync(home).uid !== process.getuid()) {
     throw new Error(`Run as the owner of ${home}`);
   }
 
   const shimDir = join(home, ".local/bin");
   const shim = join(shimDir, "bb");
-  const machine = join(dataDir, "npm/bin/bb");
+  const originalShim = action === "restore" ? join(backup, "shim") : shim;
+  if (action === "restore" && !lstatSync(backup, { throwIfNoEntry: false }))
+    return;
+  if (!lstatSync(originalShim).isFile())
+    throw new Error(`Expected a regular CLI shim at ${originalShim}`);
+  const oldShim = readFileSync(originalShim, "utf8");
+  const direct =
+    /^#!\/bin\/sh\nexec '\/(?:[^'\r\n]|'\\'')+\/bin\/bb' "\$@"\n$/.test(
+      oldShim,
+    );
+  if (
+    direct &&
+    (!service.dataDir || resolve(dataDir) !== resolve(service.dataDir))
+  )
+    throw new Error("The Release wrapper requires the service data directory");
+  const machine = join(dataDir, direct ? "bin/bb" : "npm/bin/bb");
+  const header = /^#!\/bin\/sh\nPATH=.*:"\$PATH"\nexport PATH\n/;
+  if (
+    !direct &&
+    (!header.test(oldShim) ||
+      !oldShim.includes(
+        `if [ -x ${quote(machine)} ]; then exec ${quote(machine)} "$@"; fi\n`,
+      ) ||
+      !oldShim.includes("No installed bb machine CLI is available."))
+  ) {
+    throw new Error(
+      `Expected the machine installer shim for ${machine} at ${originalShim}`,
+    );
+  }
   const env = { HOME: home, PATH: `${shimDir}:/usr/bin:/bin` };
   const runVersion = (command, args = []) =>
     execFileSync(command, [...args, "--version"], {
@@ -78,7 +120,6 @@ async function main() {
       timeout: 15_000,
     }).trim();
   const restore = () => {
-    if (!lstatSync(backup, { throwIfNoEntry: false })) return;
     for (const [name, path] of [
       ["machine", machine],
       ["shim", shim],
@@ -107,12 +148,24 @@ async function main() {
     );
   }
 
+  if (direct && !release)
+    throw new Error("Expected a Release target for the installed wrapper");
+  const wrapper = `#!/bin/sh\nexec ${quote(join(target, "bin/bb"))} "$@"\n`;
+  const launcherText = direct
+    ? releaseLauncher(machine, dataDir, target)
+    : null;
   const assertInstalled = () => {
+    if (
+      direct &&
+      (readFileSync(shim, "utf8") !== wrapper ||
+        readFileSync(machine, "utf8") !== launcherText)
+    )
+      throw new Error(`CLI paths do not match target ${target}`);
     const actual = runVersion("bb");
-    const direct = runVersion(machine);
-    if (actual !== version || direct !== version) {
+    const machineVersion = runVersion(machine);
+    if (actual !== version || machineVersion !== version) {
       throw new Error(
-        `CLI version mismatch: clean PATH=${actual}, machine=${direct}, target=${version}`,
+        `CLI version mismatch: clean PATH=${actual}, machine=${machineVersion}, target=${version}`,
       );
     }
     return actual;
@@ -152,22 +205,6 @@ async function main() {
     throw new Error(`Target CLI reports ${cliVersion}, expected ${version}`);
   }
 
-  if (!lstatSync(shim).isFile()) {
-    throw new Error(`Expected a machine installer shim at ${shim}`);
-  }
-  const oldShim = readFileSync(shim, "utf8");
-  const header = /^#!\/bin\/sh\nPATH=.*:"\$PATH"\nexport PATH\n/;
-  if (
-    !header.test(oldShim) ||
-    !oldShim.includes(
-      `if [ -x ${quote(machine)} ]; then exec ${quote(machine)} "$@"; fi\n`,
-    ) ||
-    !oldShim.includes("No installed bb machine CLI is available.")
-  ) {
-    throw new Error(
-      `Expected the machine installer shim for ${machine} at ${shim}`,
-    );
-  }
   const machineEntry = lstatSync(machine);
   if (!machineEntry.isSymbolicLink() && !machineEntry.isFile()) {
     throw new Error(`Invalid machine CLI entry: ${machine}`);
@@ -191,13 +228,19 @@ async function main() {
   try {
     const publish = (path, body) =>
       replaceEntry(path, (tmp) => writeFileSync(tmp, body, { mode: 0o755 }));
-    publish(machine, `#!/bin/sh\nexec ${launcher.map(quote).join(" ")} "$@"\n`);
+    publish(
+      machine,
+      launcherText ?? `#!/bin/sh\nexec ${launcher.map(quote).join(" ")} "$@"\n`,
+    );
     publish(
       shim,
-      oldShim.replace(
-        header,
-        () => `#!/bin/sh\nPATH=${quote(dirname(node))}:"$PATH"\nexport PATH\n`,
-      ),
+      direct
+        ? wrapper
+        : oldShim.replace(
+            header,
+            () =>
+              `#!/bin/sh\nPATH=${quote(dirname(node))}:"$PATH"\nexport PATH\n`,
+          ),
     );
     assertInstalled();
   } catch (error) {

@@ -1,7 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+export function cliAccount({ machineCli, service }) {
+  const { home, dataDir } =
+    machineCli === undefined
+      ? { home: homedir(), dataDir: service.dataDir }
+      : (machineCli ?? {});
+  for (const [key, path] of Object.entries({ home, dataDir })) {
+    if (typeof path !== "string" || !isAbsolute(path) || /[:\r\n]/.test(path))
+      throw new Error(`Configure machineCli.${key} with an absolute path`);
+  }
+  return { home, dataDir };
+}
 
 export function replacementDropIn({ dropIn, oldDirectory, target, release }) {
   const starts = dropIn
@@ -72,10 +85,8 @@ if (
       service[key] > 65535
     )
       throw new Error(`Invalid service.${key}`);
-  for (const key of ["home", "dataDir"])
-    if (typeof machineCli?.[key] !== "string" || !isAbsolute(machineCli[key]))
-      throw new Error(`Configure machineCli.${key} with an absolute path`);
-  const cliUid = statSync(machineCli.home).uid;
+  const { home } = cliAccount({ machineCli, service });
+  const cliUid = statSync(home).uid;
   const target = resolve(targetArg);
   const show = (property) =>
     execFileSync(
@@ -133,6 +144,6 @@ if (
   const cliCommand = (action) =>
     `sudo -u '#${cliUid}' -- ${quote(cliNode)} ${quote(cliScript)} ${action} ${quote(resolve(configPath))} ${quote(target)}`;
   process.stdout.write(
-    `Read-only plan; this command does not apply it. A BB thread may initiate cutover through an independent systemd task after preparing upgrade-resume. Follow .bb/skills/local-aggregate-deploy/SKILL.md; the task must finish stop, backup, start, verification and rollback without BB.\nExpected source: ${source}\nBefore stopping the unit (set CLI_BACKUP to an unused absolute path under a private directory writable by the CLI account):\n${cliCommand("check")}\nNew drop-in:\n${replacement}\nApply after backup:\nprintf %s ${quote(replacement)} | sudo tee ${path} >/dev/null\nsudo systemctl daemon-reload\nsudo systemctl start ${unit}\nsystemctl show ${unit} -p ExecStart -p WorkingDirectory -p ActiveState -p NRestarts\ncurl -fsS http://127.0.0.1:${service.serverPort}/health\ncurl -fsS http://127.0.0.1:${service.hostDaemonPort}/health\n${cliCommand("install")} "$CLI_BACKUP"\n${cliCommand("verify")}\nRollback after stopping the new unit (restore both CLI entries and the old drop-in):\n${cliCommand("restore")} "$CLI_BACKUP"\nprintf %s ${quote(dropIn)} | sudo tee ${path} >/dev/null\nsudo systemctl daemon-reload\nsudo systemctl start ${unit}\n`,
+    `Read-only plan; this command does not apply it. A BB thread may initiate cutover through an independent systemd task after preparing upgrade-resume. Follow .bb/skills/local-aggregate-deploy/SKILL.md; the task must finish stop, backup, start, verification and rollback without BB.\nExpected source: ${source}\nBefore stopping the unit (set CLI_BACKUP to an unused absolute path under a private directory writable by the CLI account):\n${cliCommand("check")}\nNew drop-in:\n${replacement}\nAfter stopping the old unit and backing up, before starting the target:\n${cliCommand("install")} "$CLI_BACKUP"\nprintf %s ${quote(replacement)} | sudo tee ${path} >/dev/null\nsudo systemctl daemon-reload\nsudo systemctl start ${unit}\nsystemctl show ${unit} -p ExecStart -p WorkingDirectory -p ActiveState -p NRestarts\ncurl -fsS http://127.0.0.1:${service.serverPort}/health\ncurl -fsS http://127.0.0.1:${service.hostDaemonPort}/health\n${cliCommand("verify")}\nRollback after stopping the new unit (restore both CLI entries and the old drop-in):\n${cliCommand("restore")} "$CLI_BACKUP"\nprintf %s ${quote(dropIn)} | sudo tee ${path} >/dev/null\nsudo systemctl daemon-reload\nsudo systemctl start ${unit}\n`,
   );
 }

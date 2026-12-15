@@ -31,7 +31,7 @@
 | 管家会话、工作簿、要求帐、管家浮窗与检查 | BB 仓库 `plugins/steward`，ID `steward`；技能在 `mason-skills/common-skills/bb-steward` | 用户指定在 BB 仓库维护；独立 path 安装，不列官方商店。看门狗 register/unregister 自动同步；Git-ref 入口在插件内按 SHA 只读展示，历史流水账统计不适用，标准摘要读取 Python 检查结果 |
 | 订阅额度看板、Account Limits、多来源/账号池额度展示、重置预测、每周节奏 | [`bb-plugin-account-limits`](https://github.com/hxy91819/bb-plugin-account-limits)，ID `account-limits` | 该仓库 README 与架构说明；读取公共额度接口，不注册可执行 agent，也不改变账号或模型路由 |
 | 本地 token 用量、费用估算、Usage 采集与报表 | [`bb-plugin-usage`](https://github.com/hxy91819/bb-plugin-usage)，ID `usage` | 使用个人 fork 的安装来源与发布说明；AGY 采集支持 `transcript.jsonl` 与 `conversations/<cid>.db` 的 `steps.metadata` 回退；token/费用与订阅剩余额度是两个不同 owner |
-| fork 服务部署后机器级 `bb` 版本落后、shim 指向旧包 | 本仓库 `fork-tooling` | [部署技能](../.bb/skills/local-aggregate-deploy/SKILL.md)、`scripts/fork-cutover.mjs` 和 `scripts/fork-machine-cli.mjs`；机器注册安装入口为 `apps/server/src/assets/install-machine.sh` |
+| fork 服务部署后机器级 `bb` 版本落后、shim 指向旧包 | 本仓库 `fork-tooling` | [部署技能](../.bb/skills/local-aggregate-deploy/SKILL.md)、`scripts/fork-cutover.mjs` 和 `scripts/fork-machine-cli.mjs`；机器注册安装看 `apps/server/src/assets/install-machine.sh`，Release 直接启动脚本看 `packages/bb-app/src/cli-launcher.ts` 和 [CLI 配置](local-aggregate-web-maintenance.md#多目标配置) |
 | BB 升级、重启后恢复线程、升级继续消息、恢复批次 | [`bb-plugin-upgrade-resume`](https://github.com/hxy91819/bb-plugin-upgrade-resume)，ID `upgrade-resume` | `src/recovery.ts`、`src/store.ts`、`src/server.ts`；插件记录与续跑，实际服务替换走[部署技能](../.bb/skills/local-aggregate-deploy/SKILL.md) |
 | 账号池、Codex 凭据文件导入、`--auth-file`、额度路由、AI fallback | 本仓库 [`plugins/account-pool`](../plugins/account-pool) | `src/cli.ts`、`src/credentials.ts`、`src/operations.ts`、`src/hub.ts`；这是随 BB 打包的现有插件，随 BB 升级 |
 | 自动重试、子线程失败与父会话通知 | 本仓库 [`plugins/provider-retry`](../plugins/provider-retry) 与 [`apps/server/src/services/threads/child-thread-notifications.ts`](../apps/server/src/services/threads/child-thread-notifications.ts) | 重试策略归插件；核心等待异步决定后检查实际重试队列，重试期间不报失败，最终失败、完成或取消仍通知父会话；维护分支 `fix/retry-parent-notifications` |
@@ -41,6 +41,7 @@
 | 遇到的问题 | 维护仓库或目录 | 从这里查起 |
 | --- | --- | --- |
 | ACP resume/config、steer 投递、checkpoint/history、协议翻译、模型错误 | 本仓库 [`packages/provider-bridge-acp`](../packages/provider-bridge-acp)、[`packages/agent-runtime`](../packages/agent-runtime)、[`apps/server`](../apps/server) | 多个 agent 和原生界面共用的协议与状态修复；`fix/acp-explicit-model-enforcement` 强制显式模型 Fail-Fast 与运行中漂移 `provider.modelFallback` 上报；在 `.fork/branches` 对应核心分支维护，外置插件调用公共路径 |
+| 前端性能、切换会话、滚动与静置开销 | [插件集合的浏览器基准与回归](https://github.com/hxy91819/bb-plugins#开发与验证)、本仓库 `apps/app` | 实际外置侧栏与键盘联动在插件集合测。隔离源码环境造数用根目录 `seed:perf`，内置列表基准用 `apps/app` 的 `bench`，两者都不能替代外置插件验收 |
 | 原生触屏导航、持续阅读自动已读、输入框焦点、Add to chat、Queue/Steer、overlay 生命周期 | 本仓库 [`apps/app`](../apps/app) 及集合的 [`plugins/thread-list`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/thread-list) | 核心 `fix/focused-thread-read` 维护持续聚焦阅读的自动已读；只影响外置列表定制的布局与偏好时回到集合 |
 | 插件扩展点、创建上下文、列表贡献、活动查询、消息定位、常驻插件标签 | 本仓库 [`packages/plugin-sdk`](../packages/plugin-sdk)、[`packages/sdk`](../packages/sdk)、[`apps/server`](../apps/server)、[`apps/app`](../apps/app)、[`apps/cli`](../apps/cli) | 公共扩展及 CLI/SDK/UI 共用实现；API 契约与用法以 Plugin Guide 为准 |
 | Codex/Claude/Pi provider 本身、provider 选择器、公共额度接口 | 本仓库 [`plugins`](../plugins) 及实际公共界面 | 在既有 provider 插件和公共实现修复；独立 ACP 适配器本身的登录、模型和技能注入归适配器仓库，如 [cursor-acp](https://github.com/hxy91819/cursor-acp) |
