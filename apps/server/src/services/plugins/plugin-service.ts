@@ -774,6 +774,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     isSuppressedBySafeMode,
     listPluginCodeOwners,
     listPluginHooks,
+    listPluginThreadCreationContexts,
     listPluginEnvironmentCompositions,
     listPluginEnvironmentProviders,
     getPluginEnvironmentProvider,
@@ -1690,6 +1691,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
     hooks: {
       listHooks: listPluginHooks,
+      listThreadCreationContexts: listPluginThreadCreationContexts,
       invokeHook: invokeOwned,
       decisionTimeoutMs: DEFAULT_PLUGIN_HOOK_TIMEOUT_MS,
       isLoadingPlugins: () => loadPassActive,
