@@ -6,6 +6,7 @@ Start a thread, pick Pi, and let the Pi coding agent work in your repository fro
 - Checkpoint forks and manual compaction.
 - Pi skills from your home directory and project, listed next to bb skills.
 - Health and install status on each host, with an install or update action.
+- Longer prompt caching: set **Prompt cache retention** to Long to start Pi with `PI_CACHE_RETENTION=long`. Only some model providers support it; on Anthropic the prompt cache lasts 1 hour instead of 5 minutes. It applies from the next Pi session, without restarting bb.
 
 ## How it works
 
@@ -16,3 +17,4 @@ The plugin starts `pi` in RPC mode on the host and loads a small bb extension in
 - Install the Pi coding agent on the host machine: `npm install -g @earendil-works/pi-coding-agent`. Version 0.84.3 or newer is required.
 - Sign in with `pi` on that machine.
 - Optional: set `BB_PI_BRIDGE_COMMAND` and `BB_PI_BRIDGE_ARGS` on the host to use a Pi executable that is not on `PATH`.
+- Optional: `PI_CACHE_RETENTION` set on the host reaches Pi while Prompt cache retention is Default.
