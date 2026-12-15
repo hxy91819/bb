@@ -79,3 +79,4 @@ fix/sidebar-create-refresh-dedupe       fork-only                               
 fix/sidebar-shortcut-check-visibility    fork-only                                                  # 侧栏快捷键在缺少 checkVisibility 时按布局与可见性筛选目标
 fix/url-canparse-fallback              fork-only                                                  # 浏览器标签说明页与 Mermaid 严格模式兼容缺少 URL.canParse 的引擎
 fix/reload-cause-diagnostics            fork-only                                                  # 记录整页启动与主动刷新来源，支持服务端日志和 bb diagnostics page-starts 查询
+feature/safari-compat-lint             fork-only                                                  # #35/#33 浏览器源码用 Oxlint 与 MDN 数据拦截新增 Safari 16.4 不兼容调用
