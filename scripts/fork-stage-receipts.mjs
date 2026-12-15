@@ -78,7 +78,7 @@ function pnpmPayload(path, version) {
   return null;
 }
 
-export function executionIdentity(cwd, command) {
+export function executionIdentity(cwd, command, resources) {
   const usesPnpm =
     command.includes("pnpm") ||
     command.some(
@@ -144,23 +144,33 @@ export function executionIdentity(cwd, command) {
   const libc =
     process.report?.getReport().header.glibcVersionRuntime ??
     (process.platform === "linux" ? "unknown" : process.platform);
+  const excluded = new Set([
+    "BB_FORK_EXECUTION_TOKEN",
+    "BB_FORK_LOCKS",
+    "BB_FORK_CGROUP_PLAN",
+    "BB_FORK_EXECUTION_ACTIVE",
+    "BB_FORK_INPUT_SNAPSHOT",
+    "INVOCATION_ID",
+    "SYSTEMD_EXEC_PID",
+    "SHLVL",
+    "_",
+    "PWD",
+    "OLDPWD",
+  ]);
+  if (resources) {
+    for (const name of [
+      "BB_RESOURCE_BUDGET",
+      "BB_RESOURCE_CPU_QUOTA_PERCENT",
+      "BB_RESOURCE_MEMORY_HIGH_BYTES",
+      "BB_RESOURCE_MEMORY_MAX_BYTES",
+      "BB_RESOURCE_VITEST_WORKERS",
+      "VITEST_MAX_WORKERS",
+    ])
+      excluded.add(name);
+  }
   const environment = Object.fromEntries(
     Object.entries(process.env)
-      .filter(
-        ([name]) =>
-          ![
-            "BB_FORK_EXECUTION_TOKEN",
-            "BB_FORK_LOCKS",
-            "BB_FORK_CGROUP_PLAN",
-            "BB_FORK_EXECUTION_ACTIVE",
-            "BB_FORK_INPUT_SNAPSHOT",
-            "INVOCATION_ID",
-            "SHLVL",
-            "_",
-            "PWD",
-            "OLDPWD",
-          ].includes(name),
-      )
+      .filter(([name]) => !excluded.has(name))
       .sort(([a], [b]) => a.localeCompare(b)),
   );
   return {
@@ -203,19 +213,24 @@ export function executionIdentity(cwd, command) {
 function packageDirectories(cwd) {
   const lock = resolve(cwd, "pnpm-lock.yaml");
   if (existsSync(lock)) {
-    const block = readFileSync(lock, "utf8")
-      .split(/^importers:\s*$/m)[1]
-      ?.split(/^[^\s#]/m)[0];
-    if (!block)
+    const blocks = readFileSync(lock, "utf8")
+      .split(/^importers:[ \t]*\r?$/m)
+      .slice(1);
+    if (!blocks.length)
       throw new Error("pnpm lockfile 缺少 importers，不能复用安装回执");
-    return block.split("\n").flatMap((line) => {
-      const match = /^  ([^ ].*?):(?:\s*\{\})?\s*$/.exec(line);
-      if (!match) return [];
-      const path = match[1].replace(/^['"]|['"]$/g, "");
-      if (path.startsWith("/") || path.split("/").includes(".."))
-        throw new Error("无效的 workspace importer");
-      return [path];
-    });
+    const directories = blocks
+      .flatMap((block) => block.split(/^[^\s#]/m)[0].split("\n"))
+      .flatMap((line) => {
+        const match = /^  ([^ ].*?):(?:\s*\{\})?\s*$/.exec(line);
+        if (!match) return [];
+        const path = match[1].replace(/^['"]|['"]$/g, "");
+        if (path.startsWith("/") || path.split("/").includes(".."))
+          throw new Error("无效的 workspace importer");
+        return [path];
+      });
+    if (!directories.length)
+      throw new Error("pnpm lockfile 缺少 workspace importer");
+    return [...new Set(directories)];
   }
   const tracked = spawnSync("git", ["ls-files", "-z", "--", "*package.json"], {
     cwd,
@@ -393,6 +408,7 @@ function installationCaches(cwd, selected) {
 }
 
 function cacheLink(relative, selected) {
+  if (!relative.includes("/.vite")) return false;
   return selected.some((root) => {
     return [".vite", ".vite-temp"].some((name) => {
       const prefix = join(root, name);
@@ -426,7 +442,7 @@ export function receipt(cwd, install, cache = {}, selectedRoots) {
       stat = lstatSync(path);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
-      files[relative] = { missing: true };
+      if (installation || selectedRoots) files[relative] = { missing: true };
       return;
     }
     if (stat.isSymbolicLink()) {
@@ -475,13 +491,14 @@ export function receipt(cwd, install, cache = {}, selectedRoots) {
 export function validReceipt(cwd, files) {
   if (!files?.$receipt || ![2, 3, 4, 5].includes(files.$receipt.version))
     return false;
+  if (!["install", "outputs", "explicit"].includes(files.$receipt.kind))
+    return false;
   const signaturesOnly = files.$receipt.version >= 3;
   const cacheAware = files.$receipt.version >= 4;
   if (signaturesOnly && files.$receipt.kind !== "install") return false;
   if (
-    files.$receipt.kind !== "explicit" &&
-    JSON.stringify(roots(cwd, files.$receipt.kind === "install")) !==
-      JSON.stringify(files.$receipt.roots)
+    files.$receipt.kind === "install" &&
+    JSON.stringify(roots(cwd, true)) !== JSON.stringify(files.$receipt.roots)
   )
     return false;
   let ignored, ignoredTargets;

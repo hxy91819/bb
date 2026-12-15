@@ -28,6 +28,7 @@ function save(path, state) {
 
 const order = [
   "install",
+  "quick",
   "maintenance",
   "protocol",
   "plugin-contract",
@@ -102,7 +103,12 @@ async function executeStage(path, name, cwd, command, lock) {
   const hash = digest(
     JSON.stringify({
       command,
-      resources,
+      resources: resources && {
+        policy: resources.policy,
+        profile: resources.profile,
+        workers: resources.selected.workers,
+        vitestWorkers: resources.vitestWorkers,
+      },
       cwd,
       source: state.source,
       base: state.base,
@@ -129,7 +135,7 @@ async function executeStage(path, name, cwd, command, lock) {
         new URL("./fork-package", import.meta.url),
         "utf8",
       ),
-      identity: executionIdentity(cwd, command),
+      identity: executionIdentity(cwd, command, resources),
     }),
   );
   const previous = state.completed[name];

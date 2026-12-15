@@ -1,4 +1,5 @@
 import { verifyEdition } from "./enhanced/smoke.mjs";
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -9,10 +10,12 @@ import {
   rm,
   mkdir,
   symlink,
+  stat,
+  writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const [archiveArg] = process.argv.slice(2);
 if (!archiveArg)
@@ -54,7 +57,9 @@ try {
     throw new Error("Runtime platform mismatch");
   const name = `bb-${manifest.tag}-${manifest.platform}-${manifest.arch}`;
   if (entries[0] !== name || !archive.endsWith(`/${name}.tar.gz`))
-    throw new Error("Runtime archive and install directory must match the release");
+    throw new Error(
+      "Runtime archive and install directory must match the release",
+    );
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) =>
@@ -85,26 +90,53 @@ try {
     "ls",
     "mkdir",
     "rm",
+    "tar",
+    "gzip",
   ]) {
     await symlink("/usr/bin/" + tool, join(env.PATH, tool));
   }
   env.npm_config_registry = "http://127.0.0.1:1";
   env.GIT_ALLOW_PROTOCOL = "file";
-  const invoke = (bin, args = []) =>
+  const invoke = (bin, args = [], timeout = 30_000) =>
     execFileSync(join(runtime, "bin", bin), args, {
       cwd: temp,
       env,
       encoding: "utf8",
-      timeout: 30_000,
+      timeout,
+      stdio: ["ignore", "pipe", "pipe"],
     });
   const runtimeNode = invoke("node", ["--version"]).trim();
   if (runtimeNode !== manifest.node)
     throw new Error("Bundled Node version mismatch");
   for (const bin of ["bb", "bb-app", "bb-server", "bb-host-daemon"])
     invoke(bin, ["--help"]);
+  const linux = manifest.platform === "linux" && manifest.arch === "x64";
+  if (linux) {
+    env.FORK_SMOKE_RELEASE = JSON.stringify({
+      archive,
+      metadata: {
+        tag_name: manifest.tag,
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: basename(archive),
+            size: (await stat(archive)).size,
+            digest: "sha256:" + hash,
+          },
+        ],
+      },
+      candidate: join(temp, "data/fork-versions", manifest.updateVersion),
+      failure: join(temp, "fail-once"),
+    });
+    env.NODE_OPTIONS =
+      "--import=" +
+      new URL("../test-fixtures/linux-update.mjs", import.meta.url).href;
+  }
+  let daemonPort;
   async function start() {
     const serverPort = await freePort();
-    let daemonPort = await freePort();
+    daemonPort = await freePort();
     while (serverPort === daemonPort) daemonPort = await freePort();
     env.BB_SERVER_URL = `http://127.0.0.1:${serverPort}`;
     child = spawn(
@@ -122,6 +154,9 @@ try {
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
     child.on("error", (error) => (output += error.message));
+    await waitReady();
+  }
+  async function waitReady() {
     const deadline = Date.now() + 120_000;
     let ready = false;
     while (Date.now() < deadline) {
@@ -166,6 +201,64 @@ try {
     await start();
   }
   await verifyEdition({ runtime, manifest, invoke, env, restart });
+  if (linux) {
+    await stop();
+    const old = manifest.version + "-fork.20000101.1";
+    await writeFile(
+      join(runtime, "release.json"),
+      JSON.stringify({
+        ...manifest,
+        source: "0".repeat(40),
+        tag: "fork-v" + manifest.version + "-20000101.1",
+        updateVersion: old,
+      }),
+    );
+    await start();
+    const status = () =>
+      JSON.parse(invoke("bb", ["updates", "app", "status", "--json"]));
+    const apply = () =>
+      invoke(
+        "bb",
+        ["updates", "app", "apply", "--when-idle", "--json"],
+        180000,
+      );
+    const before = status();
+    assert.equal(before.current.version, old);
+    assert.equal(before.available.version, manifest.updateVersion);
+    await writeFile(join(temp, "fail-once"), "");
+    assert.throws(apply, { status: 1 });
+    await waitReady();
+    const restored = status();
+    assert.equal(restored.lastResult.outcome, "failed");
+    assert.equal(restored.lastResult.phase, "startup");
+    assert.equal(restored.current.version, old);
+    assert.equal(restored.available.version, manifest.updateVersion);
+    const updated = JSON.parse(apply());
+    assert.equal(updated.lastResult.outcome, "updated");
+    assert.equal(updated.current.version, manifest.updateVersion);
+    await waitReady();
+    await stop();
+    await start();
+    const current = status();
+    assert.equal(current.current.version, manifest.updateVersion);
+    assert.equal(current.available, null);
+    const response = await fetch(
+      new URL("/api/v1/system/version", env.BB_SERVER_URL),
+    );
+    assert.equal((await response.json()).currentCommit, manifest.source);
+    const providers = JSON.parse(
+      invoke("bb", ["provider", "list", "--all", "--json"]),
+    );
+    assert.equal(
+      providers.find((p) => p.id === "acp-cursor-sdk").enabled,
+      false,
+    );
+    assert.equal(
+      providers.find((p) => p.id === "acp-agy").displayName,
+      "My AGY",
+    );
+    console.log("Linux rollback, retry and restart passed", manifest.tag);
+  }
   process.stdout.write(
     `Standalone runtime passed: ${manifest.tag} ${manifest.platform}-${manifest.arch} ${manifest.source}\n`,
   );

@@ -109,12 +109,20 @@ Agent 只需要在它停下时处理冲突或失败，不要自己把步骤拆�
 1. `scripts/fork-base`：确保 `fork-base/<tag>` 已包含最新的 `security/baseline`；`fork-package` 会自动执行，单独聚合时需要先手动运行。
 2. `scripts/fork-aggregate`：先只读预检所有输入与 `fork-base/<tag>` 的冲突，集中报告；通过后从该分支开始依次 `merge --no-ff`，生成 `.worktrees/aggregate-next`，并在结束时断言 `security/baseline` 是结果的祖先。merge 提交的时间固定取基线、各分支 tip 和上一版 aggregate 中最新的提交时间。生成候选后用 ours merge 保留上一版 aggregate 为祖先，文件树仍完全取本次清单结果，使普通推送能够快进；文件树与上一版相同且基线已包含时复用上一版 SHA。相同输入得到同一个 SHA。
 3. 把 `aggregate-next` 改名为 `.worktrees/aggregate-deploy-<短 SHA>` 并 detach。之后的安装、验证、构建、服务切换都用这一个检出，不再第二次安装依赖。
-4. 显式 `CI=true NODE_ENV=development npm_config_production=false pnpm install --frozen-lockfile --prod=false` 后先运行维护脚本测试与上面的两个契约检查，再运行全仓 `typecheck --concurrency=1` 和相关包 `test`。全仓检查带 `--continue`，一次收集失败。包测试默认只跑 `--filter='[<上一次 aggregate>]'`；即使显式覆盖包过滤器，也不跳过前置契约检查。为控制共享 worker 的内存，脚本用 Turbo dry run 读取所选任务，只有选中 server 或 app 时才将其从普通批次分出，通过上游 BB_CI_TEST_SHARD 分别串行跑完 12 或 8 片。任一批次失败均不提升。
+4. 显式 `CI=true NODE_ENV=development npm_config_production=false pnpm install --frozen-lockfile --prod=false` 后先按改动范围跑定向预检，通过后运行维护脚本测试与上面的两个契约检查，再运行全仓 `typecheck --concurrency=1` 和相关包 `test`。全仓检查带 `--continue`，一次收集失败。包测试默认只跑 `--filter='[<上一次 aggregate>]'`；即使显式覆盖包过滤器，也不跳过前置契约检查。为控制共享 worker 的内存，脚本用 Turbo dry run 读取所选任务，只有选中 server 或 app 时才将其从普通批次分出，通过上游 BB_CI_TEST_SHARD 分别串行跑完 12 或 8 片。任一批次失败均不提升。
 5. `scripts/fork-aggregate --base <固定tag> --promote-only --result <已验证sha>`：把 `aggregate` 更新到已验证的提交并普通推送 origin，保留根目录 `main`，不依赖可能已被其他任务移动的 `aggregate-next`。
 6. 按 `config/local-aggregate-web.json` 的 Node 做运行时构建和原生模块检查（`--no-build` 跳过）。
 7. 按第 3 节给聚合 SHA 打 `fork-v*` tag 并推送；同一 SHA 已有 tag 则复用。
 8. 删除被取代的 `aggregate-deploy-*` 检出：只删干净且既不是本次结果、也不是服务运行目录或上一次 `aggregate` 的那些。
 9. 打印聚合 SHA、部署检出路径和只读 cutover 计划生成命令。安装包服务先下载、校验并解压同一 SHA 的 Release，再生成计划；不把源码检出当成已安装包。实际切换走部署 skill，同步机级 CLI 和 shim 并核对干净 PATH 下的 CLI 版本；允许从 BB 内发起，由独立 systemd 任务完成停服、启动及失败回退，线程恢复后核验结果。
+
+定向预检（`quick`）以固定的上次聚合为比较起点。CLI 源码改动先测启动依赖和版本，应用更新改动按影响范围检查 CLI、启动器、服务端或设置页。共享更新契约改动会检查四处。预检在首个失败包停止，仍保留后续正常测试范围。`--test-filter` 只改变后续包测试。
+
+在功能 worktree 的根目录也可以提交前运行同一预检。将 `tooling` 设为本地 fork-tooling 检出路径，`base` 设为该分支的起点。命令会包含已提交、未提交和未跟踪的源码。
+
+```bash
+"$tooling/scripts/run-resource-isolated" -- node "$tooling/scripts/fork-tests.mjs" --quick "$base"
+```
 
 使用默认测试范围升级稳定版时，若上次聚合不含快照固定的稳定 tag 提交，维护和契约测试后先运行 `upgrade-check`。它按包串行检查提供商约束、缓存恢复、数据库迁移、SDK 目录、ACP、侧栏及插件交互，收集各包失败后阻止后续阶段。上游移动或删除的文件会在预检日志中列出，升级时核对新位置。通过预检仍须执行全仓类型检查和原测试范围。普通同版本更新及缩小范围的定向验证不增加该阶段。
 
@@ -122,11 +130,11 @@ Agent 只需要在它停下时处理冲突或失败，不要自己把步骤拆�
 
 修改分支后重新运行 `fork-package`，生成新候选并记录新的 previous 和测试范围；只有 `--resume <sha>` 保留原来的基线、输入快照、比较起点、测试范围和部署检出。Git common directory 的 `fork-package/` 保存阶段成功回执、日志和每轮 `runs/run.*` 记录，不写入产品 Git。旧格式缺少快照的记录须重新运行入口。
 
-回执身份包含源码、精确命令和过滤器、阶段依赖、实际 Node 文件内容/版本/ABI、pnpm 版本及入口内容、平台/libc、锁文件/工作区配置、资源脚本与流水线实现。只排除本轮锁描述符映射、快照路径、systemd 自动 INVOCATION_ID、shell 层数和工作目录等执行元数据；INVOCATION_ID 仍用于归属校验，其余未知环境变量只存摘要并继续使回执失效，不保存环境值。安装回执按 pnpm-lock.yaml 的 importers 覆盖根目录及每个 workspace 的 node_modules，以版本5回执记录存在性、成员、权限、链接和完整文件signature（dev/ino/size/mtime/ctime/mode），安装目录首次不再全读内容计算SHA；任何signature变化直接重装并使后续阶段失效，即使内容相同也不复用。此规则保持既有signature完全相同时不重读内容的边界，不接受mtime单字段或marker；没有 lockfile 的维护夹具用 Git package manifests 取目录。安装回执只排除各安装根下实际普通目录 `.vite/vitest/<40位小写十六进制>/results.json` 及同一 vitest 目录下普通单链接文件 CACHEDIR.TAG 的封闭缓存布局及其空容器，以及真实安装根下普通、完全为空的 `.vite-temp` 目录；目录中出现未知文件、其他层级或异常链接时不套用排除，`.cache` 等其他目录仍完整检查。目录成员仅扣除已确认的工具缓存子树，父目录继续记录设备/inode、mode、uid/gid；不使用会随缓存增删变化的目录mtime/ctime/大小/nlink。普通依赖文件和链接继续核对完整signature，目录的其他成员增删、权限或身份变化仍重装并级联。缓存中的符号链接及依赖链接指向被排除缓存的情况不复用。fork-package 通过 VITEST_FS_MODULE_CACHE_PATH 将 Vitest 5 转换模块缓存写到各检出的 .turbo/vitest-cache，不放宽 node_modules 下的依赖检查。此排除仅适用于安装回执，产物回执仍保留完整SHA。检查及构建从当前 Turbo 根配置、包配置的 outputs 取得产物根，包含 .bundled-runtime、生成文件及 bb-app 包装目录，并补充已经出现的 ignored dist/generated/bundled-types 根。不存在的声明根也记录；复用时重新枚举根清单并检查目录完整性和内容，新增根、缺根、workspace 链接变化均使回执失效。文件元信息未变时复用已计算的内容摘要；外部未知目录链接保守重跑。回执检查本身也计入阶段耗时，需结合真实仓库 benchmark 评估开销。
+回执身份包含源码、精确命令和过滤器、阶段依赖、实际 Node 文件内容/版本/ABI、pnpm 版本及入口内容、平台/libc、锁文件/工作区配置、资源脚本与流水线实现。资源参数按下文的实际生效值比较。排除本轮锁描述符映射、快照路径、systemd 自动 INVOCATION_ID 和 SYSTEMD_EXEC_PID、shell 层数和工作目录等执行元数据；INVOCATION_ID 仍用于归属校验，其余未知环境变量只存摘要并继续使回执失效，不保存环境值。安装回执按 pnpm-lock.yaml 的 importers 覆盖根目录及每个 workspace 的 node_modules，以版本5回执记录存在性、成员、权限、链接和完整文件signature（dev/ino/size/mtime/ctime/mode），安装目录首次不再全读内容计算SHA；任何signature变化直接重装并使后续阶段失效，即使内容相同也不复用。此规则保持既有signature完全相同时不重读内容的边界，不接受mtime单字段或marker；没有 lockfile 的维护夹具用 Git package manifests 取目录。安装回执只排除各安装根下实际普通目录 `.vite/vitest/<40位小写十六进制>/results.json` 及同一 vitest 目录下普通单链接文件 CACHEDIR.TAG 的封闭缓存布局及其空容器，以及真实安装根下普通、完全为空的 `.vite-temp` 目录；目录中出现未知文件、其他层级或异常链接时不套用排除，`.cache` 等其他目录仍完整检查。目录成员仅扣除已确认的工具缓存子树，父目录继续记录设备/inode、mode、uid/gid；不使用会随缓存增删变化的目录mtime/ctime/大小/nlink。普通依赖文件和链接继续核对完整signature，目录的其他成员增删、权限或身份变化仍重装并级联。缓存中的符号链接及依赖链接指向被排除缓存的情况不复用。fork-package 通过 VITEST_FS_MODULE_CACHE_PATH 将 Vitest 5 转换模块缓存写到各检出的 .turbo/vitest-cache，不放宽 node_modules 下的依赖检查。此排除仅适用于安装回执，产物回执仍保留完整SHA。检查及构建从当前 Turbo 根配置、包配置的 outputs 取得产物根，包含 .bundled-runtime、生成文件及 bb-app 包装目录，并补充已经出现的 ignored dist/generated/bundled-types 根。不存在的声明根也记录；复用时重新枚举根清单并检查目录完整性和内容，新增根、缺根、workspace 链接变化均使回执失效。文件元信息未变时复用已计算的内容摘要；外部未知目录链接保守重跑。回执检查本身也计入阶段耗时，需结合真实仓库 benchmark 评估开销。
 
 安装阶段先执行 frozen development 安装，再以该 Node 执行现有 ensure-native-modules 准备当前 ABI、分离 hardlink，全部成功后才写安装回执。后续 native 检查不更新安装基线；native 文件仍逐项核对完整 signature，不列入缓存例外。配置的运行时若使用另一 ABI，原生检查仍会失败，不能将不同 ABI 的部分结果视为可复用。
 
-安装或工具身份变化、产物丢失/损坏、覆盖变化、阶段失败均重跑，并使后续阶段失效；失败和中断不写成功回执。运行时构建与原生检查也纳入同一回执和 package 资源 scope。接续要求检出仍为该 SHA 且干净，不支持手工在聚合顶端追加修复后跳过验证。锁覆盖 Git 操作和全部阶段，嵌套入口继承父锁；阶段写入另持独占锁。锁使用内核 flock（没有 flock 命令时使用 Perl Fcntl），锁文件永久保留，只关闭自身描述符，不删除或显式解锁共享描述符。
+安装回执覆盖 pnpm 锁文件各段 importers 的依赖目录。构建回执校验阶段完成时已有的产物，后续阶段新建独立输出目录不影响前序回执。安装或工具身份变化、已有产物丢失/损坏、覆盖变化、阶段失败均重跑，并使后续阶段失效；失败和中断不写成功回执。运行时构建与原生检查也纳入同一回执和 package 资源 scope。接续要求检出仍为该 SHA 且干净，不支持手工在聚合顶端追加修复后跳过验证。锁覆盖 Git 操作和全部阶段，嵌套入口继承父锁；阶段写入另持独占锁。锁使用内核 flock（没有 flock 命令时使用 Perl Fcntl），锁文件永久保留，只关闭自身描述符，不删除或显式解锁共享描述符。
 
 Linux 执行入口和阶段为每次命令保留独立 systemd user Slice 的内核归属，记录 boot ID、InvocationID、ControlGroup 和目录设备/inode。准入检查递归 cgroup.events 的 populated；Node 默认 spawn 丢弃额外 FD、detached 后代、命令和包装器同时 SIGKILL、writer 通过 systemd-run 重归组时，仍按整个 Slice 判断。资源 scope 通过 --slice-inherit 留在执行 Slice 内。启动 payload 前验证实际归属，不以 PID、PGID 或环境 token 判断 writer 是否已经结束。元数据查询失败保留归属并拒绝恢复；同名新 unit 不当成旧实例。只有全部 writer 退出后才能自动恢复，无需人工清锁；并发恢复仍由内核文件锁串行准入，失败竞争者不会释放其他执行锁。
 
@@ -138,7 +146,7 @@ Linux 执行入口和阶段为每次命令保留独立 systemd user Slice 的内
 
 资源scope不设置仅适用于service的 OOMPolicy；部署service的 OOMPolicy=continue drop-in保留。CI兼容回归在透明systemd-run夹具中拒绝scope的该属性，其余调用转发到真实systemd。
 
-资源预算不固定为旧的 5G/7G/300%。每轮按实际 affinity/祖先 CPU 限制、可用内存及祖先 headroom 选择，保留线上余量；查询失败拒绝执行。verification/package 两个显式 profile 继续接受，同轮预算冻结为 BB_RESOURCE_BUDGET，package 可嵌套 verification，反向升级拒绝。新一轮重新探测；嵌套不重新分配预算，并核验 scope 的实际 CPU、memory.high/max、swap 和 tasks 限额。实际选值及选择器实现进入阶段身份，选值变化使回执失效。runs/run.*.resources.json 与阶段 events 记录所选预算；环境中只传不含秘密的资源数字及策略摘要。BB_RESOURCE_VITEST_WORKERS 表示默认 worker 建议或显式预算覆盖，wrapper 将默认值桥接到 server/Turbo 已有的 VITEST_MAX_WORKERS。既有显式正整数请求保留到冻结 CPU/内存容量允许的上限；显式 BB_RESOURCE_VITEST_WORKERS 另作 worker 上限。嵌套只允许继续收紧，不重新探测容量或放宽已冻结值。实际传入值以预算的 vitestWorkers 字段记录。server worker 配置仍可按现场有效容量进一步收紧。`node scripts/resource-worker-check.mjs --server-repo <带 server-worker-budget 配置及依赖的检出>` 使用独立微型 scope 运行真实 createVitest，仅解析两个 project，不执行测试。资源策略、可用的显式覆盖及低容量拒绝见 [resource-profile.md](../scripts/resource-profile.md)。
+资源预算不固定为旧的 5G/7G/300%。每轮按实际 affinity/祖先 CPU 限制、可用内存及祖先 headroom 选择，保留线上余量；查询失败拒绝执行。verification/package 两个显式 profile 继续接受，同轮预算冻结为 BB_RESOURCE_BUDGET，package 可嵌套 verification，反向升级拒绝。新一轮重新探测；嵌套不重新分配预算，并核验 scope 的实际 CPU、memory.high/max、swap 和 tasks 限额。使用隔离执行器的阶段先验证新预算，再按资源策略、profile、worker 数和实际 Vitest 并发数比较。仅 CPU 或内存配额变化时可复用已有的成功回执，仍执行的阶段使用新预算。无效预算会先报错。runs/run.*.resources.json 与阶段 events 记录所选预算；环境中只传不含秘密的资源数字及策略摘要。BB_RESOURCE_VITEST_WORKERS 表示默认 worker 建议或显式预算覆盖，wrapper 将默认值桥接到 server/Turbo 已有的 VITEST_MAX_WORKERS。既有显式正整数请求保留到冻结 CPU/内存容量允许的上限；显式 BB_RESOURCE_VITEST_WORKERS 另作 worker 上限。嵌套只允许继续收紧，不重新探测容量或放宽已冻结值。实际传入值以预算的 vitestWorkers 字段记录。server worker 配置仍可按现场有效容量进一步收紧。`node scripts/resource-worker-check.mjs --server-repo <带 server-worker-budget 配置及依赖的检出>` 使用独立微型 scope 运行真实 createVitest，仅解析两个 project，不执行测试。资源策略、可用的显式覆盖及低容量拒绝见 [resource-profile.md](../scripts/resource-profile.md)。
 
 每轮结果分别记录验证、提升、运行时构建、tag；推送 tag 只表示已触发流水线，Release 和安装保留 `not-observed`，直到各自独立验收。`runs/run.*` 给出每段起止、耗时和失败状态；源码状态的 events 给出每次阶段执行/复用、耗时和失败/中断原因。
 
@@ -232,6 +240,12 @@ workflow 接受以 `fork-v` 和数字开头、后续只含字母、数字、点�
 | ------------------ | ----------------------------------------------------- |
 | `linux-x64.tar.gz` | Linux x86_64，glibc ≥ 2.35（Ubuntu 22.04 或同等系统），默认含 AGY、Cursor SDK 适配器及运行时，见[使用说明](../scripts/fork-release/enhanced/README.md) |
 | `.exe`             | Windows x64，按用户安装的 Electron 桌面版             |
+
+Linux x64 解压验收还会把临时副本标成旧版，用待发布归档模拟 GitHub 下载。候选启动首次故意失败，检查旧版恢复后再升级并重启，核对版本、来源 SHA、AGY 自定义配置和 Cursor 关闭状态。用已有归档在 fork-tooling 根目录可重跑同一流程，旁边需有同名 `.sha256` 文件。
+
+```bash
+scripts/run-resource-isolated --profile package -- node scripts/fork-release/smoke-runtime.mjs "$archive"
+```
 
 Linux 包包含 Node 24.15.0、生产依赖、网页、服务端、host daemon、CLI、SDK 和内置插件。Windows 安装器使用 Electron 自带运行时，包含同一聚合的界面和后台组件。两者均无需目标机器安装 Node、pnpm 或编译源码；Provider CLI 和登录仍由目标机器配置。
 

@@ -557,6 +557,55 @@ test("upgrade tests use predictable fixture modes under a restrictive service um
   }
 });
 
+test("quick checks select changed areas, include untracked sources and stop at the first failure", () => {
+  const f = fixture();
+  try {
+    const tool = new URL("./fork-tests.mjs", import.meta.url).pathname;
+    const check = (extra = {}) =>
+      spawnSync(process.execPath, [tool, "--quick", f.base], {
+        cwd: f.root,
+        env: { ...f.env, ...extra },
+        encoding: "utf8",
+      });
+    writeFileSync(
+      join(f.root, ".git/microbin/pnpm"),
+      '#!/bin/sh\necho "$@"\nexit "${TEST_EXIT:-0}"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(join(f.root, "README.md"), "docs");
+    const docs = check();
+    assert.equal(docs.status, 0, docs.stderr);
+    assert.doesNotMatch(docs.stdout, /turbo/);
+    mkdirSync(join(f.root, "apps/cli/src"), { recursive: true });
+    writeFileSync(join(f.root, "apps/cli/src/main.ts"), "");
+    const cli = check();
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.match(
+      cli.stdout,
+      /turbo run test .*--filter=.\/apps\/cli -- .*startup-graph.test.ts/,
+    );
+    assert.doesNotMatch(cli.stdout, /apps\/server|updates.test/);
+    mkdirSync(join(f.root, "packages/config/src"), { recursive: true });
+    writeFileSync(join(f.root, "packages/config/src/linux-fork.ts"), "");
+    f.commit("shared update contract");
+    const failure = check({ TEST_EXIT: "23" });
+    assert.equal(failure.status, 23);
+    assert.doesNotMatch(failure.stdout, /packages\/bb-app/);
+    const shared = check();
+    assert.equal(shared.status, 0, shared.stderr);
+    assert.equal(shared.stdout.match(/turbo run test/g).length, 4);
+    for (const name of [
+      "updates.test.ts",
+      "app-update-npm-revision.test.ts",
+      "restart-resume.test.ts",
+      "UpdatesSettingsSection.test.tsx",
+    ])
+      assert.ok(shared.stdout.includes(name));
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("only an upgrade with default coverage runs compatibility checks before full verification", () => {
   const f = fixture();
   const { root, git, commit, env } = f;
@@ -1665,7 +1714,7 @@ test("nested resource calls inherit a frozen budget and refuse profile upgrades 
   }
 });
 
-test("selected resource changes invalidate stage success and malformed budgets leave failed state", () => {
+test("quota drift reuses verified stages while worker changes and malformed budgets invalidate them", () => {
   const f = fixture();
   try {
     const { wrapper } = microResourceWrapper(f);
@@ -1713,6 +1762,20 @@ test("selected resource changes invalidate stage success and malformed budgets l
     );
     const budget = JSON.parse(env.BB_RESOURCE_BUDGET);
     budget.selected.cpuQuotaPercent = 50;
+    budget.selected.memoryHighBytes -= 64 * 1024 ** 2;
+    budget.selected.memoryMaxBytes -= 64 * 1024 ** 2;
+    env.BB_RESOURCE_MEMORY_HIGH_BYTES = String(budget.selected.memoryHighBytes);
+    env.BB_RESOURCE_MEMORY_MAX_BYTES = String(budget.selected.memoryMaxBytes);
+    env.BB_RESOURCE_CPU_QUOTA_PERCENT = "50";
+    delete env.BB_RESOURCE_VITEST_WORKERS;
+    env.BB_RESOURCE_BUDGET = JSON.stringify(budget);
+    env.SYSTEMD_EXEC_PID = "4212";
+    const resumed = run();
+    assert.equal(resumed.status, 0, resumed.stderr);
+    const event = JSON.parse(readFileSync(state, "utf8")).events.at(-1);
+    assert.equal(event.status, "reused");
+    assert.deepEqual(event.resources, budget);
+    budget.selected.workers = 2;
     env.BB_RESOURCE_BUDGET = JSON.stringify(budget);
     const changed = run();
     assert.equal(changed.status, 0, changed.stderr);
@@ -1824,7 +1887,7 @@ test("empty ownership cleanup cannot terminate a replacement created after its f
   }
 });
 
-test("independent execution scopes reuse one state while source, configuration, budget and unknown environment still invalidate", () => {
+test("independent scopes reuse one state while source, configuration and unwrapped command environment still invalidate", () => {
   const f = fixture();
   try {
     const state = join(f.root, ".git/state.json");
@@ -1895,6 +1958,62 @@ test("independent execution scopes reuse one state while source, configuration, 
       readFileSync(join(f.root, ".git/execution-count"), "utf8"),
       "xxxxx",
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("pnpm workspace dependencies in later lockfile documents still invalidate installation", () => {
+  const f = fixture();
+  try {
+    writeFileSync(
+      join(f.root, "pnpm-lock.yaml"),
+      "---\nimporters:\n  .: {}\npackages: {}\n---\nimporters:\n  .: {}\n  apps/cli: {}\n",
+    );
+    const dir = join(f.root, "apps/cli/node_modules");
+    mkdirSync(dir, { recursive: true });
+    const dep = join(dir, "local.js");
+    writeFileSync(dep, "initial");
+    const saved = receipt(f.root, true);
+    assert.equal(validReceipt(f.root, saved), true);
+    writeFileSync(dep, "changed");
+    assert.equal(validReceipt(f.root, saved), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("new build roots keep earlier checks reusable while changed files invalidate the producing stage", async () => {
+  const f = fixture();
+  try {
+    const state = join(f.root, ".git/state.json");
+    writeFileSync(state, JSON.stringify({ source: f.base, completed: {} }));
+    writeFileSync(
+      join(f.root, "turbo.json"),
+      JSON.stringify({ tasks: { build: { outputs: ["dist/**"] } } }),
+    );
+    const check = () =>
+      runStage(state, "maintenance", f.root, [
+        process.execPath,
+        "-e",
+        "require('fs').appendFileSync('.git/checks','x')",
+      ]);
+    const build = () =>
+      runStage(state, "tests", f.root, [
+        process.execPath,
+        "-e",
+        "const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/app','built');fs.appendFileSync('.git/builds','x')",
+      ]);
+    await check();
+    await build();
+    await check();
+    await build();
+    assert.equal(readFileSync(join(f.root, ".git/builds"), "utf8"), "x");
+    writeFileSync(join(f.root, "dist/app"), "broken");
+    await check();
+    await build();
+    assert.equal(readFileSync(join(f.root, ".git/checks"), "utf8"), "x");
+    assert.equal(readFileSync(join(f.root, ".git/builds"), "utf8"), "xx");
   } finally {
     f.cleanup();
   }
