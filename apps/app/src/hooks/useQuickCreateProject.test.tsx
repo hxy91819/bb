@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { Host } from "@bb/domain";
 import { makeHost } from "@bb/test-helpers/domain-fixtures";
@@ -19,9 +20,11 @@ const mocks = vi.hoisted(() => ({
   openPicker: vi.fn(),
 }));
 
-vi.mock("react-router-dom", () => ({
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-router-dom")>()),
   useLocation: () => ({ pathname: "/" }),
   useNavigate: () => mocks.navigate,
+  useMatch: () => null,
 }));
 
 vi.mock("@/hooks/mutations/project-mutations", () => ({
@@ -97,7 +100,12 @@ afterEach(() => {
 
 describe("useQuickCreateProject", () => {
   it("reports a create opened with an observer as started, then its outcome", () => {
-    const { result } = renderHook(() => useQuickCreateProject());
+    const client = new QueryClient();
+    const { result } = renderHook(() => useQuickCreateProject(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
     const submit = () =>
       submitArgs().submit({
         path: "/home/me/notes",
