@@ -21,7 +21,7 @@
 其他定制功能按需安装。在解压目录运行以下命令，将 `bookmarks` 替换成所需的安装名。
 
 ```sh
-bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@14cfd466ce76f7316846a088d381034d2d0fb759 --plugin bookmarks
+bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@aee0529b2e492ee7aa494ab8131062f4df732888 --plugin bookmarks
 ```
 
 | 安装名 | 功能 |
@@ -39,10 +39,10 @@ bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@14cfd466ce7
 
 ### 会话切换与 iPad
 
-在运行 BB 的机器上安装两个外置插件。以下步骤适合全新环境。有自定义侧栏偏好时先按[迁移说明](https://github.com/hxy91819/bb-plugins/blob/14cfd466ce76f7316846a088d381034d2d0fb759/docs/migration.md#迁出的内置插件)保留设置。已安装 `thread-list-extras` 或 `composer-tools` 时按原来源更新对应插件。升级 BB 本身不会更新它们。
+在运行 BB 的机器上安装两个外置插件。以下步骤适合全新环境。有自定义侧栏偏好时先按[迁移说明](https://github.com/hxy91819/bb-plugins/blob/aee0529b2e492ee7aa494ab8131062f4df732888/docs/migration.md#迁出的内置插件)保留设置。已安装 `thread-list-extras` 或 `composer-tools` 时按原来源更新对应插件。升级 BB 本身不会更新它们。
 
 ```sh
-collection=git:https://github.com/hxy91819/bb-plugins.git@14cfd466ce76f7316846a088d381034d2d0fb759
+collection=git:https://github.com/hxy91819/bb-plugins.git@aee0529b2e492ee7aa494ab8131062f4df732888
 bin/bb plugin install "$collection" --plugin thread-list --yes
 bin/bb plugin install "$collection" --plugin composer-tools --yes
 bin/bb settings ui set sidebar.threadListProvider thread-list-extras/thread-list
