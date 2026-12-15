@@ -48,7 +48,9 @@ export function acpProviderDeclaration(
     family: ACP_FAMILY,
     ...(agent.icon === undefined ? {} : { icon: agent.icon }),
     strings: acpStrings(agent),
-    serviceTiers: [...ACP_SERVICE_TIERS],
+    serviceTiers: agent.enhanced
+      ? [ACP_SERVICE_TIERS[0]]
+      : [...ACP_SERVICE_TIERS],
     ...(agent.visibility === undefined
       ? {}
       : { experimental_visibility: agent.visibility }),
@@ -76,7 +78,13 @@ export function acpProviderDeclaration(
     capabilities: {
       ...ACP_BASE_CAPABILITIES,
       fork: agent.fork ?? DEFAULT_FORK,
-      permissionModes: [...ACP_BASE_CAPABILITIES.permissionModes],
+      permissionModes:
+        agent.enhanced === "agy"
+          ? ["full"]
+          : agent.enhanced === "cursor"
+            ? ["accept-edits"]
+            : [...ACP_BASE_CAPABILITIES.permissionModes],
+      ...(agent.enhanced ? { supportsServiceTier: false } : {}),
       ...(agent.supportsManualCompaction === true
         ? { supportsManualCompaction: true }
         : {}),

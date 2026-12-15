@@ -103,6 +103,9 @@
       }
     ]
   },
+  "exports": {
+    "./enhanced-policy": "./src/enhanced-policy.ts"
+  },
   "keywords": [
     "bb-plugin"
   ],
