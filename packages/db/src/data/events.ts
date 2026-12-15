@@ -1478,6 +1478,12 @@ export interface ListStoredTurnInputAcceptedRowsByClientRequestIdsArgs {
   threadId: string;
 }
 
+export interface ListStoredTurnInputDeliveryRowsByClientRequestIdsArgs {
+  afterSequence: number;
+  clientRequestIds: readonly ClientTurnRequestId[];
+  threadId: string;
+}
+
 export interface ListStoredTurnRejectedRowsByClientRequestIdsArgs {
   afterSequence: number;
   clientRequestIds: readonly ClientTurnRequestId[];
@@ -2737,6 +2743,34 @@ export function listStoredTurnInputAcceptedRowsByClientRequestIds(
           [...args.clientRequestIds],
         ),
         gt(events.sequence, args.afterSequence),
+      ),
+    )
+    .orderBy(events.sequence)
+    .all();
+}
+
+export function listStoredTurnInputDeliveryRowsByClientRequestIds(
+  db: DbConnection,
+  args: ListStoredTurnInputDeliveryRowsByClientRequestIdsArgs,
+): StoredEventRow[] {
+  if (args.clientRequestIds.length === 0) {
+    return [];
+  }
+
+  const clientRequestIdConditions = args.clientRequestIds.map(
+    (clientRequestId) =>
+      sql`json_extract(${events.data}, '$.clientRequestId') = ${clientRequestId}`,
+  );
+
+  return db
+    .select(storedEventRowFields)
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, args.threadId),
+        eq(events.type, "turn/input/delivery"),
+        gt(events.sequence, args.afterSequence),
+        or(...clientRequestIdConditions),
       ),
     )
     .orderBy(events.sequence)
