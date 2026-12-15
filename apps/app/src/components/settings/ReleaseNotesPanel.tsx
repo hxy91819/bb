@@ -160,6 +160,43 @@ function IncomingCommits({ update }: { update: SourceUpdateNotes }) {
   );
 }
 
+export function ForkReleaseNotes({
+  id,
+  version,
+  release,
+}: {
+  id: string;
+  version: string;
+  release: { tag: string; notes: string };
+}) {
+  const href =
+    "https://github.com/hxy91819/bb/releases/tag/" +
+    encodeURIComponent(release.tag);
+  return (
+    <section
+      id={id}
+      aria-label={`bb ${version} changelog`}
+      data-updates-domain="release-notes"
+      className="bg-sidebar px-4 py-3 text-xs leading-relaxed text-muted-foreground"
+    >
+      <div className="mb-2 max-h-64 overflow-y-auto">
+        {release.notes.split(/\n\s*\n/u).map((text, index) => (
+          <p className="mb-2" key={index}>
+            <Inline text={text} />
+          </p>
+        ))}
+      </div>
+      <ExternalLink
+        href={href}
+        className={FOOTER_LINK_CLASS_NAME}
+        onOpen={() => openUrlInExternalBrowser(href)}
+      >
+        View {release.tag} on GitHub
+      </ExternalLink>
+    </section>
+  );
+}
+
 export interface ReleaseNotesPanelProps {
   id: string;
   version: string;
