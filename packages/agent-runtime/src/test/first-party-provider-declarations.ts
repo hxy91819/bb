@@ -45,6 +45,7 @@ export async function captureFirstPartyProviderDeclarations(
     pluginId,
     dataDir: firstPartyPluginRootDir("__no-such-data-dir__"),
     experimental_declaredIconNames: await declaredIconNames(pluginId),
+    sdk: { plugins: { list: async () => ({ plugins: [] }) } },
     ...(options.settings === undefined ? {} : { settings: options.settings }),
   });
   try {
