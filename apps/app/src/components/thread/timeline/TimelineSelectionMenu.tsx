@@ -131,6 +131,18 @@ interface SelectionMenuButton {
 
 const SELECTION_ICON_CLASS = "size-3.5 text-muted-foreground";
 
+function withBookmarkActionsLast(
+  actions: readonly ThreadTimelineMessageAction[],
+): readonly ThreadTimelineMessageAction[] {
+  const leading: ThreadTimelineMessageAction[] = [];
+  const trailing: ThreadTimelineMessageAction[] = [];
+  for (const action of actions) {
+    if (action.pluginId === "bookmarks") trailing.push(action);
+    else leading.push(action);
+  }
+  return trailing.length === 0 ? actions : [...leading, ...trailing];
+}
+
 function messageActionButton(
   action: ThreadTimelineMessageAction,
 ): SelectionMenuButton {
@@ -247,7 +259,7 @@ export function TimelineSelectionMenu({
           },
         ]
       : []),
-    ...actions.map(messageActionButton),
+    ...withBookmarkActionsLast(actions).map(messageActionButton),
   ];
   if (buttons.length === 0) return null;
 
