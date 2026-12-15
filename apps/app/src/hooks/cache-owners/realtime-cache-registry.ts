@@ -23,6 +23,7 @@ import {
   updateCachedThreadListStatusState,
   updateCachedThreadStatusState,
 } from "./query-cache";
+import { scheduleSidebarRefresh } from "./sidebar-refresh";
 import { markPluginShellSummaryChanged } from "./plugin-shell-summary-order";
 import { invalidateSystemExecutionOptions } from "./system-cache-effects";
 import { markThreadTimelineUnseenEvents } from "./thread-timeline-unseen-events";
@@ -41,6 +42,7 @@ import {
   allPluginSourceQueryKeyPrefix,
   pluginMarketplacesQueryKey,
   pluginSafeModeQueryKey,
+  projectsQueryKey,
   allProjectCommandsQueryKeyPrefix,
   allThreadStorageFilePreviewQueryKeyPrefix,
   allThreadStorageFilesQueryKeyPrefix,
@@ -174,16 +176,32 @@ function refetchActiveQueriesWithoutCanceling({
   queryClient,
   queryKey,
 }: ScheduleTrailingActiveRefetchArgs): void {
-  const hadActiveFetch = hasActiveFetchingQueries(queryClient, queryKey, exact);
+  const active = queryClient
+    .getQueryCache()
+    .findAll({ exact, queryKey, type: "active" });
+  if (queryKey[0] !== sidebarNavigationQueryKey()[0]) {
+    if (active.some((query) => query.state.fetchStatus !== "idle")) {
+      scheduleTrailingActiveRefetch({ exact, queryClient, queryKey });
+    }
+  } else {
+    for (const query of active) {
+      if (query.state.fetchStatus !== "idle") {
+        scheduleTrailingActiveRefetch({
+          exact: true,
+          queryClient,
+          queryKey: query.queryKey,
+        });
+      } else {
+        cancelTrailingActiveRefetch({ queryClient, queryKey: query.queryKey });
+      }
+    }
+  }
   void queryClient
     .refetchQueries(
       { exact, queryKey, type: "active" },
       { cancelRefetch: false },
     )
     .catch(() => {});
-  if (hadActiveFetch) {
-    scheduleTrailingActiveRefetch({ exact, queryClient, queryKey });
-  }
 }
 
 function invalidateQueryKeyWithThrottledActiveRefetch({
@@ -202,7 +220,8 @@ function invalidateQueryKeyWithThrottledActiveRefetch({
   }
   const entry = entries.get(scheduleKey);
   if (entry?.timer) {
-    return;
+    if (minIntervalMs > 0) return;
+    clearTimeout(entry.timer);
   }
   const run = () => {
     entries.set(scheduleKey, { lastRunAt: Date.now(), timer: null });
@@ -508,7 +527,10 @@ export const REALTIME_PROJECT_CHANGE_REGISTRY = {
   },
   "threads-changed": {
     dirty: [
-      getProjectListInvalidationQueryKeys,
+      ({ queryClient }: ProjectRealtimeDirtyContext) => {
+        scheduleSidebarRefresh(queryClient);
+        return [projectsQueryKey(), threadSearchQueryKeyPrefix()];
+      },
       dirtyProjectPromptHistoryQueries,
     ],
   },
@@ -747,7 +769,7 @@ function dirtyActiveThreadListQueries(
 }
 
 function invalidateThreadListQueries(
-  { projectId, queryClient }: ThreadRealtimeDirtyContext,
+  { projectId, queryClient, flushOnce }: ThreadRealtimeDirtyContext,
   includeArchived: boolean,
 ): void {
   const listQueryKeys = projectId
@@ -775,17 +797,31 @@ function invalidateThreadListQueries(
       queryKey,
     });
   }
-  for (const queryKey of [
-    sidebarNavigationQueryKey(),
-    threadSearchQueryKeyPrefix(),
-  ]) {
-    invalidateQueryKeyWithThrottledActiveRefetch({
-      exact: false,
-      minIntervalMs: THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
-      queryClient,
-      queryKey,
-    });
-  }
+  refreshSidebarOnce(
+    queryClient,
+    flushOnce,
+    THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
+  );
+  invalidateQueryKeyWithThrottledActiveRefetch({
+    exact: false,
+    minIntervalMs: THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
+    queryClient,
+    queryKey: threadSearchQueryKeyPrefix(),
+  });
+}
+
+export function refreshSidebarOnce(
+  queryClient: QueryClient,
+  flushOnce: ThreadRealtimeDirtyContext["flushOnce"],
+  minIntervalMs: number,
+): void {
+  if (!flushOnce("sidebar")) return;
+  invalidateQueryKeyWithThrottledActiveRefetch({
+    exact: false,
+    minIntervalMs,
+    queryClient,
+    queryKey: sidebarNavigationQueryKey(),
+  });
 }
 
 function dirtyThreadListQueriesForBackgroundActivity(
@@ -860,18 +896,21 @@ function dirtyThreadSearchQueriesForCompletedTurn({
   });
 }
 
-function dirtyThreadTimelineQueries({
-  eventTypes,
-  timelineSequence,
-  queryClient,
+function getOutlineQueryKeysOnce({
+  flushOnce,
   threadId,
-}: ThreadRealtimeDirtyContext): void {
+}: ThreadRealtimeDirtyContext) {
+  return flushOnce(`outline:${threadId}`)
+    ? getThreadConversationOutlineInvalidationQueryKeys({ threadId })
+    : [];
+}
+
+function dirtyThreadTimelineQueries(context: ThreadRealtimeDirtyContext): void {
+  const { eventTypes, timelineSequence, queryClient, threadId } = context;
   const timelineQueryKeys = getThreadTimelineWindowInvalidationQueryKeys({
     threadId,
   });
-  const outlineQueryKeys = getThreadConversationOutlineInvalidationQueryKeys({
-    threadId,
-  });
+  const outlineQueryKeys = getOutlineQueryKeysOnce(context);
   const outlineMayHaveChanged =
     eventTypes === undefined || eventTypes.includes("turn/completed");
   if (threadId !== undefined && timelineSequence !== undefined) {
@@ -919,9 +958,7 @@ function dirtyThreadTimelineQueriesForAppendedEvents(
   if (timelineSequence !== undefined) {
     markThreadTimelineUnseenEvents(queryClient, threadId, timelineSequence);
   }
-  const outlineQueryKeys = getThreadConversationOutlineInvalidationQueryKeys({
-    threadId,
-  });
+  const outlineQueryKeys = getOutlineQueryKeysOnce(context);
   if (eventTypes === undefined) {
     invalidateQueryKeysWithoutCancelingActiveFetches({
       queryClient,

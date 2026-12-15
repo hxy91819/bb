@@ -4,6 +4,8 @@ import {
   taggedQueryOptions,
 } from "@bb/query-tags";
 import {
+  compactSidebarNavigationQueryKey,
+  compactSidebarPagesQueryKey,
   machineEnvironmentQueryKey,
   archivedThreadsListQueryKey,
   environmentQueryKey,
@@ -42,10 +44,24 @@ import {
   pluginContributionsQueryKey,
   uiPreferencesQueryKey,
 } from "./queries/query-keys";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { QueryObserver, type QueryClient } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  QueryObserver,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import type { RealtimeSubscriptionTarget } from "@bb/server-contract";
-import { makeEnvironment } from "@bb/test-helpers/domain-fixtures";
+import { createDeferredPromise } from "@bb/test-helpers";
+import {
+  makeProjectWithThreadsResponse,
+  makeSidebarBootstrapResponse,
+} from "@/test/fixtures/projects";
+import { refetchThreadListsAfterComposerThreadCreate } from "./cache-owners/mutation-cache-effects";
+import { readCompactSidebarNavigation } from "./queries/compact-sidebar-pages";
+import {
+  makeEnvironment,
+  makeThreadListEntry,
+} from "@bb/test-helpers/domain-fixtures";
 import { createAppQueryClient } from "@/lib/query-client";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
 import { hasThreadTimelineUnseenEvents } from "./cache-owners/thread-timeline-unseen-events";
@@ -503,6 +519,278 @@ describe("createRealtimeCacheEffects", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe("sidebar refreshes", () => {
+    function setup() {
+      vi.useFakeTimers();
+      const { queryClient, effects } = createRealtimeEffectsTestContext();
+      const stops: (() => void)[] = [];
+      onTestFinished(() => {
+        for (const stop of stops) stop();
+        effects.dispose();
+        queryClient.clear();
+      });
+      function observe<T>(
+        queryKey: QueryKey,
+        initialData: T,
+        queryFn: () => Promise<T>,
+      ) {
+        const observer = new QueryObserver(queryClient, {
+          queryKey,
+          queryFn,
+          initialData,
+          staleTime: Infinity,
+        });
+        stops.push(observer.subscribe(() => {}));
+        return observer;
+      }
+      return {
+        queryClient,
+        effects,
+        observe,
+        created: () =>
+          refetchThreadListsAfterComposerThreadCreate({ queryClient }),
+      };
+    }
+
+    it.each([
+      { latency: 0, echoFirst: false },
+      { latency: 120, echoFirst: false },
+      { latency: 0, echoFirst: true },
+      { latency: 120, echoFirst: true },
+    ])(
+      "reads each active sidebar snapshot once for creation ($latency ms, echo first $echoFirst)",
+      async ({ latency, echoFirst }) => {
+        const { queryClient, effects, observe, created } = setup();
+        const row = (id: string) =>
+          makeThreadListEntry({ id, projectId: "proj_test" });
+        const first = row("thr_new");
+        const second = row("thr_previous");
+        const last = row("thr_last");
+        const navigation = (threads: (typeof first)[]) =>
+          makeSidebarBootstrapResponse({
+            projects: [makeProjectWithThreadsResponse({ threads })],
+            page: { nextCursor: "cursor", hasUnread: false, pendingCount: 0 },
+          });
+        const pages = (threads: (typeof first)[]) => ({
+          pages: [{ threads, nextCursor: null, startCursor: "cursor" }],
+          pageParams: [null],
+        });
+        const snapshot = <T>(queryKey: QueryKey, initial: T, updated: T) => {
+          const read = vi.fn(async () => {
+            await new Promise((resolve) => setTimeout(resolve, latency));
+            return updated;
+          });
+          observe(queryKey, initial, read);
+          return read;
+        };
+        const full = snapshot(
+          sidebarNavigationQueryKey(),
+          navigation([second, last]),
+          navigation([first, second, last]),
+        );
+        const compact = snapshot(
+          compactSidebarNavigationQueryKey(),
+          navigation([second]),
+          navigation([first]),
+        );
+        const extra = snapshot(
+          compactSidebarPagesQueryKey(),
+          pages([last]),
+          pages([second, last]),
+        );
+        if (!echoFirst) created();
+        await vi.advanceTimersByTimeAsync(5);
+        effects.handleChanged({
+          type: "changed",
+          entity: "thread",
+          id: first.id,
+          metadata: { projectId: first.projectId },
+          changes: ["thread-created"],
+        });
+        effects.handleChanged({
+          type: "changed",
+          entity: "project",
+          id: first.projectId,
+          changes: ["threads-changed"],
+        });
+        await vi.advanceTimersByTimeAsync(5);
+        if (echoFirst) created();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(
+          readCompactSidebarNavigation(queryClient)?.projects[0]?.threads.map(
+            ({ id }) => id,
+          ),
+        ).toEqual([first.id, second.id, last.id]);
+        expect([
+          full.mock.calls.length,
+          compact.mock.calls.length,
+          extra.mock.calls.length,
+        ]).toEqual([1, 1, 1]);
+      },
+    );
+
+    it.each(["success", "failure"])(
+      "only catches up the sidebar key that was still reading when the project changed (%s)",
+      async (outcome) => {
+        const { effects, observe, created } = setup();
+        const pending = createDeferredPromise<string>();
+        const slow = vi
+          .fn(async () => "renamed")
+          .mockReturnValueOnce(pending.promise);
+        const fast = vi
+          .fn(async () => "renamed")
+          .mockResolvedValueOnce("created");
+        const full = observe(sidebarNavigationQueryKey(), "before", fast);
+        const compact = observe(
+          compactSidebarNavigationQueryKey(),
+          "before",
+          slow,
+        );
+        created();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(full.getCurrentResult().data).toBe("created");
+        expect(compact.getCurrentResult().isFetching).toBe(true);
+        effects.handleChanged({
+          type: "changed",
+          entity: "project",
+          id: "proj_test",
+          changes: ["threads-changed"],
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        if (outcome === "failure") pending.reject(new Error("offline"));
+        else pending.resolve("created");
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(compact.getCurrentResult().data).toBe("renamed");
+        expect(full.getCurrentResult().data).toBe("renamed");
+        expect(slow).toHaveBeenCalledTimes(2);
+        expect(fast).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("keeps a newer sidebar response when the superseded request finishes last", async () => {
+      const { observe, created } = setup();
+      const pending = createDeferredPromise<string>();
+      const read = vi
+        .fn(async () => "renamed")
+        .mockReturnValueOnce(pending.promise);
+      const observer = observe(
+        compactSidebarNavigationQueryKey(),
+        "before",
+        read,
+      );
+      created();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(observer.getCurrentResult().isFetching).toBe(true);
+      await observer.refetch();
+      expect(observer.getCurrentResult().data).toBe("renamed");
+      pending.resolve("created");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(observer.getCurrentResult().data).toBe("renamed");
+    });
+
+    it("uses the fresh create read to satisfy a pending sidebar catch-up", async () => {
+      const { effects, observe, created } = setup();
+      const pending = createDeferredPromise<string>();
+      const read = vi
+        .fn(async () => "created")
+        .mockReturnValueOnce(pending.promise);
+      const observer = observe(
+        compactSidebarNavigationQueryKey(),
+        "before",
+        read,
+      );
+      void observer.refetch();
+      effects.handleChanged({
+        type: "changed",
+        entity: "thread",
+        id: "thr_other",
+        changes: ["pin-state-changed"],
+      });
+      await vi.advanceTimersByTimeAsync(250);
+      pending.resolve("pinned");
+      await vi.advanceTimersByTimeAsync(0);
+      created();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(observer.getCurrentResult().data).toBe("created");
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it("refreshes a batch of later list changes once without a composer callback", async () => {
+      const { effects, observe } = setup();
+      const read = vi.fn(async () => "updated");
+      const observer = observe(
+        compactSidebarNavigationQueryKey(),
+        "before",
+        read,
+      );
+      effects.handleChanged({
+        type: "changed",
+        entity: "thread",
+        id: "thr_existing",
+        changes: ["pin-state-changed", "read-state-changed", "title-changed"],
+      });
+      effects.handleChanged({
+        type: "changed",
+        entity: "thread",
+        id: "thr_child",
+        changes: ["parent-changed", "archived-changed"],
+      });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(observer.getCurrentResult().data).toBe("updated");
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("reads each outline role once when creation and turn completion flush together", async () => {
+    vi.useFakeTimers();
+    const { queryClient, effects } = createRealtimeEffectsTestContext();
+    const id = "thr_outline";
+    const timeline = new QueryObserver(queryClient, {
+      queryKey: threadTimelineQueryKey(id),
+      queryFn: async () => ({ rows: [] }),
+    });
+    const stop = timeline.subscribe(() => {});
+    const outlines = (["user", "assistant"] as const).map((role) => {
+      const read = vi.fn(async () => ({ items: [], maxSeq: 12 }));
+      const observer = new QueryObserver(queryClient, {
+        queryKey: threadConversationOutlineQueryKey(id, role),
+        initialData: { items: [], maxSeq: 1 },
+        queryFn: read,
+      });
+      return { read, observer, unsubscribe: observer.subscribe(() => {}) };
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      effects.handleChanged({
+        type: "changed",
+        entity: "thread",
+        id,
+        changes: ["thread-created"],
+      });
+      effects.handleChanged({
+        type: "changed",
+        entity: "thread",
+        id,
+        changes: ["events-appended"],
+        metadata: { eventTypes: ["turn/completed"], timelineSequence: 12 },
+      });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(
+        outlines.map(
+          ({ observer }) => observer.getCurrentResult().data?.maxSeq,
+        ),
+      ).toEqual([12, 12]);
+      expect(outlines.map(({ read }) => read.mock.calls.length)).toEqual([
+        1, 1,
+      ]);
+    } finally {
+      stop();
+      for (const outline of outlines) outline.unsubscribe();
+      effects.dispose();
+      queryClient.clear();
+    }
   });
 
   it("refreshes only the server move status when a move changes", () => {
