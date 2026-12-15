@@ -491,6 +491,33 @@ describe("UpdatesSettingsSection", () => {
       });
     }
 
+    it("shows the Linux release notes and links to the fork", () => {
+      const version = "0.52.0-fork.20261215.2";
+      const tag = "fork-v0.52.0-20261215.2";
+      useUpdateInventoryMock.mockReturnValue(
+        makeInventory({
+          systemVersion: {
+            currentVersion: version,
+            latestVersion: version,
+            currentCommit: null,
+            installKind: "fork",
+            source: "github",
+            updateAvailable: false,
+            isDevelopment: false,
+            upgradeCommand: "bb updates app apply",
+            forkRelease: { tag, notes: "New Linux adapters" },
+          },
+        }),
+      );
+      renderSection();
+      fireEvent.click(releaseNotesButton(version));
+      const panel = within(releaseNotesPanel(version)!);
+      expect(panel.getByText("New Linux adapters")).toBeDefined();
+      expect(panel.getByRole("link").getAttribute("href")).toBe(
+        "https://github.com/hxy91819/bb/releases/tag/" + tag,
+      );
+    });
+
     it("offers the newest release's notes on a nightly build", () => {
       const nightly = "0.48.2-nightly.40981326765.1";
       useUpdateInventoryMock.mockReturnValue(

@@ -6,6 +6,8 @@ import semver from "semver";
 import { z } from "zod";
 import {
   formatAppUpdateVersionsDir,
+  readLinuxFork,
+  runningLinuxFork,
   type NpmAppRevision,
 } from "@bb/config/app-update";
 import { runCheckedCommand, type RunCommand } from "./run-command.js";
@@ -46,9 +48,23 @@ export function readPackageVersion(packageRoot: string): string | null {
   }
 }
 
-export function isUsableNpmRevision(revision: NpmAppRevision): boolean {
+export function isUsableNpmRevision(
+  revision: NpmAppRevision,
+  fork = runningLinuxFork !== null,
+): boolean {
+  let version: string | null;
+  try {
+    version = readPackageVersion(revision.packageRoot);
+    if (fork) {
+      const release = readLinuxFork(join(revision.packageRoot, "../.."));
+      if (!release || release.version !== version) return false;
+      version = release.updateVersion;
+    }
+  } catch {
+    return false;
+  }
   return (
-    readPackageVersion(revision.packageRoot) === revision.version &&
+    version === revision.version &&
     NPM_REVISION_REQUIRED_FILES.every((file) =>
       existsSync(join(revision.packageRoot, file)),
     )
