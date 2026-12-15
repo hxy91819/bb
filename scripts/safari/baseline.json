@@ -1,0 +1,24 @@
+[
+  {
+    "file": "apps/app/src/components/sidebar/sidebarThreadShortcuts.ts",
+    "call": "element.checkVisibility({ visibilityProperty: true })",
+    "reason": "Temporary until https://github.com/hxy91819/bb/issues/35 sidebar fallback lands",
+    "sha256": "f5258de1c2ebf57d2e691d4ff15066a7fea8ea275ca4df75e708e5101135f2c7"
+  },
+  {
+    "file": "apps/app/src/components/secondary-panel/BrowserTabDeck.tsx",
+    "call": "URL.canParse(url)",
+    "reason": "Temporary until https://github.com/hxy91819/bb/issues/35 URL parsing fallback lands",
+    "sha256": "f42088add672097393a6e2e44fce68c7fe8d1a09c55dc8c9e8b836f098fcb6af"
+  },
+  {
+    "file": "packages/sdk/src/response.ts",
+    "call": "AbortSignal.any([init.signal, timeoutSignal])",
+    "reason": "Shared transport must preserve caller cancellation and distinguish timeouts while reading the response body."
+  },
+  {
+    "file": "plugins/provider-usage/app.tsx",
+    "call": "AbortSignal.any([signal, AbortSignal.timeout(60_000)])",
+    "reason": "Queued usage requests need both caller cancellation and timeout with listener cleanup."
+  }
+]

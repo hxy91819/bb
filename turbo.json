@@ -446,6 +446,7 @@
     "clean": {
       "cache": false
     },
+    "//#lint:safari": { "cache": false },
     "lint": {
       "inputs": [
         "$TURBO_DEFAULT$",
