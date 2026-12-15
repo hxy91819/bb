@@ -29,7 +29,7 @@ This page lists the names only. Before calling a method whose arguments you do n
 
 ## What a script cannot call
 
-9 of the 285 methods cannot work from a script. Calling one fails with the reason and what to use instead.
+9 of the 289 methods cannot work from a script. Calling one fails with the reason and what to use instead.
 
 - They subscribe to live events: `experimental_desktopBrowsers.subscribe`, `subscribe`.
 - They need a function as an argument: `experimental_access.pairDevice`.
@@ -123,7 +123,7 @@ Detail in `references/status.md`: `get`
 
 the server's settings, version and health.
 
-Detail in `references/system.md`: `acknowledgeAppUpdate`, `aiServices`, `applyAppUpdate`, `appUpdate`, `attention`, `cliSkillsStatus`, `config`, `deleteMachineEnvironmentVariable`, `executionOptions`, `experimental_cancelScheduledAppUpdate`, `experimental_cliCommand`, `experimental_installCliCommand`, `experimental_recordTelemetryEvent`, `experimental_removeCliCommand`, `experimental_scheduleAppUpdate`, `experimental_setAppUpdateAuto`, `installCliSkills`, `machineEnvironment`, `mobileAppDownloads`, `mobileAppReleases`, `providerStates`, `quitStatus`, `reloadConfig`, `replaceMachineEnvironment`, `setAiServiceSelection`, `setMachineEnvironmentVariable`, `testAiService`, ~~`transcribeVoice`~~, `uiPreferences.list`, `uiPreferences.reset`, `uiPreferences.set`, `updateExperiments`, `updateGeneralSettings`, `updateKeyboardSettings`, `usageLimits`, `version`
+Detail in `references/system.md`: `acknowledgeAppUpdate`, `aiServices`, `applyAppUpdate`, `appUpdate`, `attention`, `cliSkillsStatus`, `config`, `deleteMachineEnvironmentVariable`, `executionOptions`, `experimental_cancelScheduledAppUpdate`, `experimental_cliCommand`, `experimental_installCliCommand`, `experimental_pageStarts`, `experimental_recordPageStart`, `experimental_recordTelemetryEvent`, `experimental_removeCliCommand`, `experimental_scheduleAppUpdate`, `experimental_setAppUpdateAuto`, `installCliSkills`, `machineEnvironment`, `mobileAppDownloads`, `mobileAppReleases`, `providerStates`, `quitStatus`, `reloadConfig`, `replaceMachineEnvironment`, `setAiServiceSelection`, `setMachineEnvironmentVariable`, `testAiService`, ~~`transcribeVoice`~~, `uiPreferences.list`, `uiPreferences.reset`, `uiPreferences.set`, `updateExperiments`, `updateGeneralSettings`, `updateKeyboardSettings`, `usageLimits`, `version`
 
 ## terminals
 
@@ -147,7 +147,7 @@ Detail in `references/threadSections.md`: `create`, `delete`, `list`, `update`
 
 threads: read, start, send to, stop, organise.
 
-Detail in `references/threads.md`: `archive`, `archiveAll`, `cancelPlan`, `childSummary`, `clearContext`, `clearGoal`, `compact`, `context`, `conversationOutline`, `count`, `defaultExecutionOptions`, `delete`, `editMessage`, ~~`experimental_export`~~, `experimental_headState`, ~~`experimental_import`~~, `experimental_listAncestors`, `experimental_listCascade`, `experimental_listDescendants`, `experimental_listPluginMetadata`, `experimental_regenerateTitle`, `fork`, `get`, `getPluginMetadata`, `list`, `listRunning`, `markRead`, `markUnread`, `message`, `open`, `output`, `paneAction`, `pin`, `promptHistory`, `reorderPinned`, `resolveMentions`, `restoreEnvironment`, `retry`, `search`, `send`, `sidebarPage`, `spawn`, `stop`, `storageFiles`, `storageLocation`, `storagePaths`, `timeline`, `timelineTurnSummaryDetails`, `unarchive`, `unpin`, `update`, `updatePluginMetadata`, `wait`
+Detail in `references/threads.md`: `archive`, `archiveAll`, `cancelPlan`, `childSummary`, `clearContext`, `clearGoal`, `compact`, `context`, `conversationOutline`, `count`, `defaultExecutionOptions`, `delete`, `editMessage`, `experimental_activity`, ~~`experimental_export`~~, `experimental_headState`, ~~`experimental_import`~~, `experimental_listAncestors`, `experimental_listCascade`, `experimental_listDescendants`, `experimental_listPluginMetadata`, `experimental_regenerateTitle`, `experimental_searchMessages`, `fork`, `get`, `getPluginMetadata`, `list`, `listRunning`, `markRead`, `markUnread`, `message`, `open`, `output`, `paneAction`, `pin`, `promptHistory`, `reorderPinned`, `resolveMentions`, `restoreEnvironment`, `retry`, `search`, `send`, `sidebarPage`, `spawn`, `stop`, `storageFiles`, `storageLocation`, `storagePaths`, `timeline`, `timelineTurnSummaryDetails`, `unarchive`, `unpin`, `update`, `updatePluginMetadata`, `wait`
 
 Detail in `references/threads.events.md`: `events.list`, `events.wait`
 
