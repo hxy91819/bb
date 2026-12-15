@@ -10,12 +10,17 @@ vi.stubGlobal("window", browser);
 
 const bounded = { prefix: "bb.test", version: "1", schema, maxEntries: 8 };
 
-function notifyAddition(key: string, value: string) {
+function notifyStorage(
+  key: string | null,
+  value: string | null,
+  oldValue: string | null = null,
+  storageArea = localStorage,
+) {
   browser.dispatchEvent(
     Object.assign(new Event("storage"), {
       key,
-      storageArea: localStorage,
-      oldValue: null,
+      storageArea,
+      oldValue,
       newValue: value,
     }),
   );
@@ -55,9 +60,31 @@ describe("createLastKnownCache", () => {
     expect(cache.read(key)).toBeNull();
     const keys = vi.spyOn(localStorage, "key");
     localStorage.setItem("bb.test.10.other", "1");
-    notifyAddition("bb.test.10.other", "1");
+    notifyStorage("bb.test.10.other", "1");
     expect(cache.read(key)).toBeNull();
     expect(keys).not.toHaveBeenCalled();
+  });
+
+  it("reads replacements and clears without rescanning on non-addition events", () => {
+    const cache = createLastKnownCache(bounded);
+    const key = cache.key("current");
+    const original = JSON.stringify({ models: ["a"] });
+    const updated = JSON.stringify({ models: ["b"] });
+    localStorage.setItem(key, original);
+    expect(cache.read(key)).toEqual({ models: ["a"] });
+    const keys = vi.spyOn(localStorage, "key");
+    const lengths = vi.spyOn(localStorage, "length", "get");
+
+    localStorage.setItem(key, updated);
+    notifyStorage(key, updated, original);
+    expect(cache.read(key)).toEqual({ models: ["b"] });
+    notifyStorage(key, original, null, createMemoryStorage());
+    expect(cache.read(key)).toEqual({ models: ["b"] });
+    localStorage.clear();
+    notifyStorage(null, null);
+    expect(cache.read(key)).toBeNull();
+    expect(keys).not.toHaveBeenCalled();
+    expect(lengths).not.toHaveBeenCalled();
   });
 
   it("repairs cold overflow and later external additions while retaining the requested key", () => {
@@ -77,7 +104,7 @@ describe("createLastKnownCache", () => {
     localStorage.removeItem("other");
     const added = cache.key("added");
     localStorage.setItem(added, value);
-    notifyAddition(added, value);
+    notifyStorage(added, value);
     expect(cache.read(key)).toEqual({ models: ["updated"] });
     expect(cache.keys()).toHaveLength(2);
   });
