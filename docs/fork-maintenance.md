@@ -134,7 +134,7 @@ Agent 只需要在它停下时处理冲突或失败，不要自己把步骤拆�
 
 安装阶段先执行 frozen development 安装，再以该 Node 执行现有 ensure-native-modules 准备当前 ABI、分离 hardlink，全部成功后才写安装回执。后续 native 检查不更新安装基线；native 文件仍逐项核对完整 signature，不列入缓存例外。配置的运行时若使用另一 ABI，原生检查仍会失败，不能将不同 ABI 的部分结果视为可复用。
 
-安装回执覆盖 pnpm 锁文件各段 importers 的依赖目录。构建回执校验阶段完成时已有的产物，后续阶段新建独立输出目录不影响前序回执。安装或工具身份变化、已有产物丢失/损坏、覆盖变化、阶段失败均重跑，并使后续阶段失效；失败和中断不写成功回执。运行时构建与原生检查也纳入同一回执和 package 资源 scope。接续要求检出仍为该 SHA 且干净，不支持手工在聚合顶端追加修复后跳过验证。锁覆盖 Git 操作和全部阶段，嵌套入口继承父锁；阶段写入另持独占锁。锁使用内核 flock（没有 flock 命令时使用 Perl Fcntl），锁文件永久保留，只关闭自身描述符，不删除或显式解锁共享描述符。
+安装回执覆盖 pnpm 锁文件各段 importers 的依赖目录。构建回执校验阶段完成时已有的产物，只有后续成功回执已记录的新增独立输出目录才不影响前序回执。安装或工具身份变化、已有产物丢失/损坏、覆盖变化、阶段失败均重跑，并使后续阶段失效；失败和中断不写成功回执。运行时构建与原生检查也纳入同一回执和 package 资源 scope。接续要求检出仍为该 SHA 且干净，不支持手工在聚合顶端追加修复后跳过验证。锁覆盖 Git 操作和全部阶段，嵌套入口继承父锁；阶段写入另持独占锁。锁使用内核 flock（没有 flock 命令时使用 Perl Fcntl），锁文件永久保留，只关闭自身描述符，不删除或显式解锁共享描述符。
 
 Linux 执行入口和阶段为每次命令保留独立 systemd user Slice 的内核归属，记录 boot ID、InvocationID、ControlGroup 和目录设备/inode。准入检查递归 cgroup.events 的 populated；Node 默认 spawn 丢弃额外 FD、detached 后代、命令和包装器同时 SIGKILL、writer 通过 systemd-run 重归组时，仍按整个 Slice 判断。资源 scope 通过 --slice-inherit 留在执行 Slice 内。启动 payload 前验证实际归属，不以 PID、PGID 或环境 token 判断 writer 是否已经结束。元数据查询失败保留归属并拒绝恢复；同名新 unit 不当成旧实例。只有全部 writer 退出后才能自动恢复，无需人工清锁；并发恢复仍由内核文件锁串行准入，失败竞争者不会释放其他执行锁。
 

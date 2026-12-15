@@ -152,7 +152,15 @@ async function executeStage(path, name, cwd, command, lock) {
   if (
     previous?.hash === hash &&
     installed &&
-    validReceipt(cwd, previous.outputs)
+    validReceipt(
+      cwd,
+      previous.outputs,
+      index < 0
+        ? []
+        : order
+            .slice(index + 1)
+            .map((stage) => state.completed[stage]?.outputs),
+    )
   ) {
     state.events.push({
       ...event,

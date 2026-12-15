@@ -442,7 +442,7 @@ export function receipt(cwd, install, cache = {}, selectedRoots) {
       stat = lstatSync(path);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
-      if (installation || selectedRoots) files[relative] = { missing: true };
+      files[relative] = { missing: true };
       return;
     }
     if (stat.isSymbolicLink()) {
@@ -488,7 +488,7 @@ export function receipt(cwd, install, cache = {}, selectedRoots) {
   return files;
 }
 
-export function validReceipt(cwd, files) {
+export function validReceipt(cwd, files, downstream = []) {
   if (!files?.$receipt || ![2, 3, 4, 5].includes(files.$receipt.version))
     return false;
   if (!["install", "outputs", "explicit"].includes(files.$receipt.kind))
@@ -496,11 +496,22 @@ export function validReceipt(cwd, files) {
   const signaturesOnly = files.$receipt.version >= 3;
   const cacheAware = files.$receipt.version >= 4;
   if (signaturesOnly && files.$receipt.kind !== "install") return false;
-  if (
-    files.$receipt.kind === "install" &&
-    JSON.stringify(roots(cwd, true)) !== JSON.stringify(files.$receipt.roots)
-  )
-    return false;
+  const added = new Set();
+  if (files.$receipt.kind === "outputs") {
+    for (const later of downstream) {
+      if (later?.$receipt?.kind !== "outputs") continue;
+      for (const root of later.$receipt.roots)
+        if (later[root + "/"]?.directory) added.add(root);
+    }
+  }
+  if (files.$receipt.kind !== "explicit") {
+    const saved = new Set(files.$receipt.roots);
+    const current = roots(cwd, files.$receipt.kind === "install").filter(
+      (root) => saved.has(root) || !added.has(root),
+    );
+    if (JSON.stringify(current) !== JSON.stringify(files.$receipt.roots))
+      return false;
+  }
   let ignored, ignoredTargets;
   try {
     ignored = cacheAware
@@ -523,7 +534,10 @@ export function validReceipt(cwd, files) {
         if (error.code === "ENOENT" && expected.missing) continue;
         return false;
       }
-      if (expected.missing) return false;
+      if (expected.missing) {
+        if (stat.isDirectory() && added.has(name)) continue;
+        return false;
+      }
       if (expected.directory) {
         if (
           !stat.isDirectory() ||
