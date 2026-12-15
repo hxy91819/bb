@@ -4,7 +4,14 @@ import { experimental_probeAcpAgent } from "@get-bb/plugin-sdk/provider-bridge/a
 import { acpHostContract } from "./contract.js";
 import { resolveAcpNativeRoots } from "./native-roots/index.js";
 
-export { experimental_acpProviderBridge as experimental_providerBridge } from "@get-bb/plugin-sdk/provider-bridge/acp";
+import { experimental_acpProviderBridge } from "@get-bb/plugin-sdk/provider-bridge/acp";
+import { enhancedBin } from "./enhanced.js";
+import { withEnhancedMaintenance } from "./enhanced-maintenance.js";
+
+export const experimental_providerBridge = withEnhancedMaintenance(
+  experimental_acpProviderBridge,
+  enhancedBin(),
+);
 
 export default experimental_defineHostEntry({
   contract: acpHostContract,
