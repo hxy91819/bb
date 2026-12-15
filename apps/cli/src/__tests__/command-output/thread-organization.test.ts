@@ -47,6 +47,74 @@ describe("bb thread organization commands", () => {
   const register: CommandRegistrar = (program) =>
     registerThreadCommands(program, () => "http://server");
 
+  it("searches a thread's complete message history with bounded pagination", async () => {
+    const search = vi.fn(async () => ({ total: 9, matches: [] }));
+    stubServerApi({ "v1.threads.:id.search.$get": search });
+    await runCommand(
+      [
+        "thread",
+        "search",
+        "中文 %_",
+        "--thread",
+        "thread-1",
+        "--limit",
+        "2",
+        "--offset",
+        "4",
+        "--json",
+      ],
+      register,
+    );
+    expect(search).toHaveBeenCalledWith({
+      param: { id: "thread-1" },
+      query: { query: "中文 %_", limit: "2", offset: "4" },
+    });
+    expect(console.log).toHaveBeenCalledWith(
+      JSON.stringify({ total: 9, matches: [] }, null, 2),
+    );
+  });
+
+  it("creates a named thread section", async () => {
+    const create = vi.fn(async () => ({
+      id: "section-review",
+      name: "Review",
+      createdAt: 1,
+      updatedAt: 1,
+    }));
+    stubServerApi({ "v1.thread-sections.$post": create });
+
+    await runCommand(["thread", "section", "create", "Review"], register);
+
+    expect(create).toHaveBeenCalledWith({ json: { name: "Review" } });
+  });
+
+  it("creates an explicitly queued message", async () => {
+    const create = vi.fn(async () => ({
+      id: "queued-1",
+      threadId: "thread-1",
+      position: 1,
+      groupBoundary: false,
+      payload: {
+        input: [{ type: "text", text: "next task", mentions: [] }],
+      },
+      createdAt: 1,
+      updatedAt: 1,
+    }));
+    stubServerApi({ "v1.threads.:id.queued-messages.$post": create });
+
+    await runCommand(
+      ["thread", "queue", "create", "thread-1", "next task"],
+      register,
+    );
+
+    expect(create).toHaveBeenCalledWith({
+      param: { id: "thread-1" },
+      json: {
+        input: [{ type: "text", text: "next task", mentions: [] }],
+      },
+    });
+  });
+
   it("queues existing attachment tokens with text and a model without uploading", async () => {
     const create = vi.fn(async () => queuedMessage({}));
     stubServerApi({ "v1.threads.:id.queued-messages.$post": create });
