@@ -812,3 +812,75 @@ it("keeps a measured refresh when an older snapshot response arrives late", asyn
   expect(slot.getByText("37%")).toBeTruthy();
   await mounted.lifecycle.dispose();
 });
+
+it("cancels the in-flight inventory and skips queued refreshes on unmount without AbortSignal.any", async ({
+  onTestFinished,
+}) => {
+  const app = await loadPluginApp(() => import("./app"));
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  onTestFinished(() => {
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+  });
+  const requests: AbortSignal[] = [];
+  vi.stubGlobal("fetch", (_input: RequestInfo | URL, init: RequestInit) => {
+    const signal = init.signal;
+    if (!signal) throw new Error("missing signal");
+    requests.push(signal);
+    return new Promise<Response>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+    });
+  });
+  const mounted = await mountPluginContentScripts(app, {
+    pluginId: "bb--provider-usage",
+  });
+  try {
+    expect(requests).toHaveLength(1);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    window.dispatchEvent(new Event("blur"));
+    now.mockReturnValue(5 * 60_000 + 1001);
+    window.dispatchEvent(new Event("focus"));
+  } finally {
+    await mounted.lifecycle.dispose();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(requests[0]?.aborted).toBe(true);
+  expect(requests).toHaveLength(1);
+});
+
+it("keeps cancellation through the response body and releases it after inventory completes", async ({
+  onTestFinished,
+}) => {
+  const app = await loadPluginApp(() => import("./app"));
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  onTestFinished(() => {
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+  });
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const add = vi.spyOn(deadline.signal, "addEventListener");
+  const remove = vi.spyOn(deadline.signal, "removeEventListener");
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const json = vi.fn(async () => {
+    await pending;
+    return { ok: true, result: { machines: [] } };
+  });
+  vi.stubGlobal("fetch", async () => ({ ok: true, json }));
+  const mounted = await mountPluginContentScripts(app, {
+    pluginId: "bb--provider-usage",
+  });
+  try {
+    await waitFor(() => expect(json).toHaveBeenCalledOnce());
+    expect(add).toHaveBeenCalledOnce();
+    expect(remove).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(remove.mock.calls).toEqual(add.mock.calls));
+  } finally {
+    finish();
+    await mounted.lifecycle.dispose();
+  }
+});
