@@ -38,6 +38,23 @@ describe("buildPiSessionParams", () => {
     });
   });
 
+  it("adds PI_CACHE_RETENTION=long to Pi's environment only for long retention", () => {
+    const piEnv = (providerOptions?: Record<string, unknown>) =>
+      buildPiSessionParams({
+        threadId: "bb-thread-1",
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        options: { providerOptions },
+      }).piEnv;
+
+    expect(piEnv({ promptCacheRetention: "long" })).toEqual({
+      PI_CACHE_RETENTION: "long",
+    });
+    expect(piEnv({ promptCacheRetention: "default" })).toEqual({});
+    expect(piEnv()).toEqual({});
+    expect(piEnv({ promptCacheRetention: "short" })).toEqual({});
+  });
+
   it("maps the bb reasoning ladder onto Pi thinking levels", () => {
     const params = (reasoningLevel: "none" | "high" | "ultracode") =>
       buildPiSessionParams({

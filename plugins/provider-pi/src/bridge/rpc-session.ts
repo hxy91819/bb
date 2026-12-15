@@ -21,6 +21,7 @@ export interface PiRpcSessionOptions {
   thinkingLevel?: string;
   additionalSkillPaths?: readonly string[];
   shellEnvOverrides?: Record<string, string>;
+  piEnv?: Record<string, string>;
   dynamicTools?: readonly DynamicToolDefinition[];
   sessionFilePath: string;
   sessionDir: string;
@@ -345,6 +346,7 @@ export class PiRpcSession {
       cwd: this.options.cwd,
       env: buildProviderCliEnv({
         ...(this.options.shellEnvOverrides ?? {}),
+        ...(this.options.piEnv ?? {}),
         PI_BB_TOOLS_FILE: toolsFilePath,
       }),
       args,
