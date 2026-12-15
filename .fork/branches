@@ -73,3 +73,4 @@ fix/automation-target-permission              needs-feedback                    
 fix/dependency-security-20261210            pr-open         https://github.com/get-bb/bb/pull/9254   # css-what 6.2.2 强制 8.1.0：解析/序列化 DoS 与 CSS 注入；已合入 security/baseline；上游 PR 可能因贡献者准入自动关闭
 fix/selection-menu-bookmark-end             fork-only                                                  # 选区菜单把 Add bookmark 放到最右侧
 feature/provider-pi-cache-retention        fork-only                                                  # provider-pi 新增 promptCacheRetention 设置，long 时向 Pi 注入 PI_CACHE_RETENTION=long 并放行该环境变量
+fix/last-known-cache-hot-read           fork-only                                                  # 模型与 Provider 缓存热读跳过重复枚举，跨标签页新增同版本键后复查容量
