@@ -1,4 +1,3 @@
-import { runningLinuxFork } from "@bb/config/app-update";
 import { Command, CommanderError } from "commander";
 import { maybeReexecViaBbCli } from "./bb-cli-reexec.js";
 import {
@@ -7,7 +6,7 @@ import {
   pluginProxyCandidate,
   selectCommandGroups,
 } from "./command-groups.js";
-import { resolveBbCliVersion } from "./version.js";
+import { resolveBbCliVersion, resolveBbDisplayVersion } from "./version.js";
 import type { CliRuntimeContext } from "./context-env.js";
 
 maybeReexecViaBbCli();
@@ -20,7 +19,7 @@ program
   .enablePositionalOptions()
   .exitOverride()
   .showSuggestionAfterError(false)
-  .version(runningLinuxFork?.updateVersion ?? resolveBbCliVersion());
+  .version(resolveBbDisplayVersion());
 
 const KNOWN_COMMAND_NAMES: ReadonlySet<string> = new Set([
   ...CORE_COMMAND_GROUPS.map((group) => group.name),
