@@ -16,6 +16,19 @@ const register = (program: Parameters<typeof registerDiagnosticsCommands>[0]) =>
 describe("bb diagnostics page-starts", () => {
   setupCommandOutputTestEnvironment();
 
+  it("keeps the rest of the report readable for an invalid timestamp", async () => {
+    stubServerApi({
+      "v1.system.page-starts.$get": async () => [
+        { cause: "navigation", startedAt: Number.MAX_SAFE_INTEGER },
+        { cause: "unmarked-reload", startedAt: 100 },
+      ],
+    });
+    await runCommand(["diagnostics", "page-starts"], register);
+    expect(collectLogPayloads(vi.mocked(console.log)).join(" ")).toContain(
+      "unmarked-reload",
+    );
+  });
+
   it("returns the server records including the reload reason", async () => {
     const records = [
       { cause: "app", marker: { reason: "app-update", at: 100 } },

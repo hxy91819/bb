@@ -1,8 +1,9 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { withTestHarness } from "../helpers/test-app.js";
 
 it("retains the most recent 100 page starts with the server version and rejects extra fields", async () => {
   await withTestHarness(async ({ app, deps }) => {
+    const info = vi.spyOn(deps.logger, "info");
     const url = "/api/v1/system/page-starts";
     const start = {
       cause: "unmarked-reload",
@@ -26,6 +27,13 @@ it("retains the most recent 100 page starts with the server version and rejects 
     }
     expect(
       (await post({ ...start, startedAt: 101, url: "/private" })).status,
+    ).toBe(400);
+    expect(info).toHaveBeenCalledWith(
+      { ...start, startedAt: 100, appVersion: deps.config.appVersion },
+      "BB page start",
+    );
+    expect(
+      (await post({ ...start, startedAt: Number.MAX_SAFE_INTEGER })).status,
     ).toBe(400);
     const response = await app.request(url);
     expect(response.status).toBe(200);

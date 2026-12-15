@@ -280,6 +280,8 @@ export type OnboardingFailureDetail = z.infer<
   typeof onboardingFailureDetailTelemetrySchema
 >;
 
+const pageTimestampSchema = z.int().nonnegative().max(8_640_000_000_000_000);
+
 export const pageReloadMarkerSchema = z.strictObject({
   reason: z.enum([
     "app-update",
@@ -289,12 +291,12 @@ export const pageReloadMarkerSchema = z.strictObject({
     "session-renewed",
     "pairing",
   ]),
-  at: z.int().nonnegative(),
+  at: pageTimestampSchema,
 });
 export type PageReloadMarker = z.infer<typeof pageReloadMarkerSchema>;
 
 export const pageStartSchema = z.strictObject({
-  startedAt: z.int().nonnegative(),
+  startedAt: pageTimestampSchema,
   navigationType: z.enum([
     "navigate",
     "reload",

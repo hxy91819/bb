@@ -74,9 +74,12 @@ export function registerDiagnosticsCommands(
         if (outputJson(opts, starts)) return;
         if (starts.length === 0) console.log("No page starts recorded.");
         for (const start of starts) {
+          const date = new Date(start.startedAt);
           console.log(
             [
-              new Date(start.startedAt).toISOString(),
+              Number.isNaN(date.getTime())
+                ? "unknown time"
+                : date.toISOString(),
               start.marker?.reason ?? start.cause,
               start.navigationType,
               start.sincePreviousStartMs === null

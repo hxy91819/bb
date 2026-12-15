@@ -1,11 +1,16 @@
 import {
   pageReloadMarkerSchema,
+  pageStartSchema,
   type PageReloadMarker,
   type PageStart,
+  type OperationResponse,
 } from "@bb/server-contract";
+import { BbHttpError } from "@bb/sdk/browser";
 
 const RELOAD_KEY = "bb.page-reload";
 const START_KEY = "bb.page-start";
+const PENDING_KEY = "bb.pending-page-starts";
+const MAX_PENDING = 5;
 const MARKER_MAX_AGE_MS = 60_000;
 
 export function navigatePage(
@@ -75,7 +80,7 @@ export function readPageStart(): PageStart {
   const navigationType = readNavigationType();
   const marker = consumeMarker(startedAt);
   const src = document.querySelector<HTMLScriptElement>(
-    'script[type="module"][src]',
+    'script[type="module"][src]:not([src^="/@vite/client"])',
   )?.src;
   return {
     startedAt,
@@ -93,4 +98,50 @@ export function readPageStart(): PageStart {
     dpr: window.devicePixelRatio,
     entry: src?.split(/[?#]/)[0].split("/").pop() || null,
   };
+}
+
+function pendingStarts(): PageStart[] {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_KEY);
+    if (raw !== null)
+      return pageStartSchema.array().max(MAX_PENDING).parse(JSON.parse(raw));
+  } catch {}
+  return [];
+}
+
+function savePending(starts: PageStart[]) {
+  try {
+    if (starts.length === 0) window.sessionStorage.removeItem(PENDING_KEY);
+    else
+      window.sessionStorage.setItem(
+        PENDING_KEY,
+        JSON.stringify(starts.slice(-MAX_PENDING)),
+      );
+  } catch {}
+}
+
+export async function reportPageStart(
+  signedIn: boolean,
+  send: (start: PageStart) => Promise<OperationResponse>,
+) {
+  const starts = pendingStarts();
+  const current = readPageStart();
+  starts.push(current);
+  if (!signedIn) {
+    savePending(starts);
+    console.info("[bb] page start", current);
+    return;
+  }
+  for (const [index, start] of starts.entries()) {
+    try {
+      await send(start);
+    } catch (error) {
+      console.info("[bb] page start", start);
+      if (error instanceof BbHttpError && error.status === 401) {
+        savePending(starts.slice(index));
+        return;
+      }
+    }
+    if (start !== current) savePending(starts.slice(index + 1, -1));
+  }
 }

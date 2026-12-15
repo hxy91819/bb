@@ -65,7 +65,8 @@ server version, client timestamps and milliseconds since the previous start
 in the tab. An `app` start carries a one-use reason and timestamp valid for
 60 seconds. An `unmarked-reload` could be a manual refresh, browser recovery
 or a missing marker. It does not establish a crash. Other starts are
-`navigation`. If the request fails, check the browser console.
+`navigation`. Signed-out tabs keep up to five starts in session storage for
+the next authenticated start. If reporting fails, check the browser console.
 
 To make a repo work with bb worktrees, run `bb guide environments` for the
 repo-level `.bb-env-setup.sh` and `.bb-env-teardown.sh` hooks. Run `bb guide
