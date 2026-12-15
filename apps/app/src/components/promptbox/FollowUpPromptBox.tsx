@@ -645,6 +645,7 @@ function FollowUpPromptBoxWithComposer({
   const permissionControl = useMemo(
     () => (
       <PermissionModePicker
+        showWhenSingleOption
         value={permission.value}
         options={permission.options}
         onChange={permission.onChange}
