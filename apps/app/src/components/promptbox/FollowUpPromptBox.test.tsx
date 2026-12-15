@@ -19,7 +19,10 @@ import {
   FollowUpPromptBox,
   type FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
-import { composerDraftStore } from "@/test/fixtures/composer-draft";
+import {
+  composerDraft,
+  composerDraftStore,
+} from "@/test/fixtures/composer-draft";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createInertScrollPositionKeeper } from "@/test/scroll-position-keeper";
 import { testTypeaheadConfig } from "@/test/fixtures/composer-search";
@@ -781,6 +784,26 @@ describe("FollowUpPromptBox", () => {
         disabled: true,
       }),
     );
+  });
+
+  it("expands a quoted draft on mobile", () => {
+    mocks.isCompactViewport = true;
+    mocks.isPointerCoarse = true;
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    const { rerender } = render(
+      <FollowUpPromptBox {...props} focusEndKey={0} />,
+    );
+    const promptBox = screen.getByTestId("prompt-box");
+    expect(promptBox.dataset.compact).toBe("true");
+    const { composer } = props;
+    if (!composer) throw new Error("Missing composer");
+    act(() => composer.draft.setDraft(composerDraft("> selected text\n\n")));
+    rerender(<FollowUpPromptBox {...props} focusEndKey={1} />);
+
+    expect(promptBox.dataset.compact).toBe("false");
+    expect(
+      promptBox.closest("[data-follow-up-composer-expanded]"),
+    ).not.toBeNull();
   });
 
   it("shows the full editor immediately for message edits on mobile", () => {

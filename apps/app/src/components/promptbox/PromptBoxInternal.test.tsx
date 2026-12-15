@@ -58,6 +58,7 @@ import { ComposerTestProviders } from "@/test/fixtures/composer-test-providers";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { ThreadContextWindowIndicator } from "@/components/thread/timeline/ThreadContextWindowIndicator";
 import {
+  appendQuoteToDraftText,
   emptyPromptDraftState,
   promptInputToDraft,
   type PromptDraftState,
@@ -1501,7 +1502,7 @@ describe("ComposerBox controlled value sync", () => {
     try {
       const view = render(
         <div hidden>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
 
@@ -1513,7 +1514,7 @@ describe("ComposerBox controlled value sync", () => {
 
       view.rerender(
         <div>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
       act(() => deferred.fire());
@@ -1537,7 +1538,7 @@ describe("ComposerBox controlled value sync", () => {
     try {
       render(
         <div style={{ visibility: "hidden" }}>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
 
@@ -1556,7 +1557,7 @@ describe("ComposerBox controlled value sync", () => {
     try {
       render(
         <div hidden>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
 
@@ -1575,7 +1576,7 @@ describe("ComposerBox controlled value sync", () => {
     try {
       render(
         <div hidden>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
 
@@ -1596,7 +1597,7 @@ describe("ComposerBox controlled value sync", () => {
       first.focus();
       const view = render(
         <div hidden>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
 
@@ -1605,7 +1606,7 @@ describe("ComposerBox controlled value sync", () => {
       second.focus();
       view.rerender(
         <div>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
       act(() => deferred.fire());
@@ -1625,7 +1626,7 @@ describe("ComposerBox controlled value sync", () => {
     try {
       const view = render(
         <div hidden>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
 
@@ -1636,7 +1637,7 @@ describe("ComposerBox controlled value sync", () => {
       });
       view.rerender(
         <div>
-          <ComposerBox {...createPromptBoxProps()} />
+          <ControlledComposerBox {...createPromptBoxProps()} />
         </div>,
       );
       act(() => deferred.fire());
@@ -1649,22 +1650,20 @@ describe("ComposerBox controlled value sync", () => {
     }
   });
 
-  it("does not honor focus-end requests on coarse pointers", async () => {
+  it("does not honor imperative focus calls on coarse pointers", async () => {
     const restoreMatchMedia = mockPointerCoarse(true);
     try {
       const promptBoxRef = createRef<PromptBoxHandle>();
       const baseProps = createPromptBoxProps({
-        focusEndKey: 0,
         promptBoxRef,
       });
-      const view = render(<ControlledComposerBox {...baseProps} />);
+      render(<ControlledComposerBox {...baseProps} />);
 
       await waitFor(() => expect(promptBoxRef.current).not.toBeNull());
       const outsideTarget = document.createElement("button");
       document.body.append(outsideTarget);
       outsideTarget.focus();
 
-      view.rerender(<ControlledComposerBox {...baseProps} focusEndKey={1} />);
       promptBoxRef.current?.focusEnd();
 
       expect(document.activeElement).toBe(outsideTarget);
@@ -1868,32 +1867,88 @@ describe("ComposerBox controlled value sync", () => {
     expect(draft.getCurrent().text).toBe("> selected text\n\nreply");
   });
 
-  it("places focus-end insertion below an added quote", async () => {
-    const onChange = vi.fn();
-    const promptBoxRef = createRef<PromptBoxHandle>();
-    const baseProps = createPromptBoxProps({
-      onChange,
-      promptBoxRef,
-      value: "",
-      focusEndKey: 0,
-    });
-    const view = render(<ControlledComposerBox {...baseProps} />);
+  it("defers focus-end until the compact composer expands", async () => {
+    const restoreMatchMedia = mockPointerCoarse(true);
+    try {
+      const onChange = vi.fn();
+      const promptBoxRef = createRef<PromptBoxHandle>();
+      const baseProps = createPromptBoxProps({
+        onChange,
+        promptBoxRef,
+        value: "",
+        autoFocus: false,
+        focusEndKey: 0,
+        compact: { when: "always", placeholder: "Ask a follow-up" },
+      });
+      const renderComposer = (props: PromptBoxProps) => (
+        <>
+          <button>Selection action</button>
+          <ControlledComposerBox {...props} />
+        </>
+      );
+      const view = render(renderComposer(baseProps));
+      const action = screen.getByRole("button", { name: "Selection action" });
+      action.focus();
+      const quoteProps = {
+        ...baseProps,
+        value: "> selected text\n\n",
+        focusEndKey: 1,
+      };
+      view.rerender(renderComposer(quoteProps));
+      expect(document.activeElement).toBe(action);
 
-    view.rerender(
-      <ControlledComposerBox
-        {...baseProps}
-        value={"> selected text\n"}
-        focusEndKey={1}
-      />,
-    );
-
-    await waitForPromptFocus();
-    await act(async () => {
-      promptBoxRef.current?.voice?.deliverTranscript("reply", "insert");
-    });
-
-    expect(onChange).toHaveBeenLastCalledWith("> selected text\n\nreply", []);
+      view.rerender(renderComposer({ ...quoteProps, compact: undefined }));
+      await waitForPromptFocus();
+      await act(async () => {
+        promptBoxRef.current?.voice?.deliverTranscript("reply", "insert");
+      });
+      expect(onChange).toHaveBeenLastCalledWith("> selected text\n\nreply", []);
+    } finally {
+      restoreMatchMedia();
+    }
   });
+
+  it.each([false, true])(
+    "focuses below an added quote (coarse pointer: %s)",
+    async (isPointerCoarse) => {
+      const restoreMatchMedia = mockPointerCoarse(isPointerCoarse);
+      try {
+        const onChange = vi.fn();
+        const promptBoxRef = createRef<PromptBoxHandle>();
+        const baseProps = createPromptBoxProps({
+          onChange,
+          promptBoxRef,
+          value: "",
+          autoFocus: false,
+          focusEndKey: 0,
+        });
+        const view = render(<ControlledComposerBox {...baseProps} />);
+
+        view.rerender(
+          <ControlledComposerBox
+            {...baseProps}
+            value={
+              appendQuoteToDraftText(emptyPromptDraftState(), "selected text")
+                .text
+            }
+            focusEndKey={1}
+          />,
+        );
+
+        await waitForPromptFocus();
+        await act(async () => {
+          promptBoxRef.current?.voice?.deliverTranscript("reply", "insert");
+        });
+
+        expect(onChange).toHaveBeenLastCalledWith(
+          "> selected text\n\nreply",
+          [],
+        );
+      } finally {
+        restoreMatchMedia();
+      }
+    },
+  );
 });
 
 describe("ComposerBox programmatic submit", () => {
