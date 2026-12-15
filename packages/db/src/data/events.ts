@@ -5841,12 +5841,14 @@ export function listOwnerStoppedBackgroundTaskRowsForHost(
     "item/backgroundTask/completed" satisfies ThreadEventType;
   const rows = db
     .select({
-      data: events.data,
-      itemId: events.itemId,
-      sequence: events.sequence,
-      threadId: events.threadId,
+      data: sql<string>`${events.data}`,
+      itemId: sql<string | null>`${events.itemId}`,
+      sequence: sql<number>`${events.sequence}`,
+      threadId: sql<string>`${events.threadId}`,
     })
-    .from(events)
+    .from(
+      sql`${events} INDEXED BY events_background_task_thread_type_item_sequence_idx`,
+    )
     .innerJoin(threads, eq(events.threadId, threads.id))
     .innerJoin(environments, eq(threads.environmentId, environments.id))
     .where(
