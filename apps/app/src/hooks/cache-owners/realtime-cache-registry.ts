@@ -175,7 +175,8 @@ function refetchActiveQueriesWithoutCanceling({
   exact,
   queryClient,
   queryKey,
-}: ScheduleTrailingActiveRefetchArgs): void {
+  replacedTimer,
+}: ScheduleTrailingActiveRefetchArgs & { replacedTimer: boolean }): void {
   const active = queryClient
     .getQueryCache()
     .findAll({ exact, queryKey, type: "active" });
@@ -203,14 +204,22 @@ function refetchActiveQueriesWithoutCanceling({
       });
       continue;
     }
-    if (!cancelTrailingActiveRefetch({ queryClient, queryKey: key })) continue;
+    const replacedTrailing = cancelTrailingActiveRefetch({
+      queryClient,
+      queryKey: key,
+    });
+    if (!replacedTrailing && !replacedTimer) continue;
     const replacement = query.promise;
-    const entries = throttledActiveRefetchEntries.get(queryClient);
+    const scheduleKey = timelineInvalidationKey(queryKey);
+    const currentRun = throttledActiveRefetchEntries
+      .get(queryClient)
+      ?.get(scheduleKey);
     void replacement?.catch(() => {
       if (
         query.state.fetchStatus !== "idle" ||
         query.state.status !== "error" ||
-        throttledActiveRefetchEntries.get(queryClient) !== entries ||
+        throttledActiveRefetchEntries.get(queryClient)?.get(scheduleKey) !==
+          currentRun ||
         trailingActiveRefetchUnsubscribers
           .get(queryClient)
           ?.has(timelineInvalidationKey(key))
@@ -245,7 +254,12 @@ function invalidateQueryKeyWithThrottledActiveRefetch({
   }
   const run = () => {
     entries.set(scheduleKey, { lastRunAt: Date.now(), timer: null });
-    refetchActiveQueriesWithoutCanceling({ exact, queryClient, queryKey });
+    refetchActiveQueriesWithoutCanceling({
+      exact,
+      queryClient,
+      queryKey,
+      replacedTimer: Boolean(entry?.timer),
+    });
   };
   const lastRunAt = entry?.lastRunAt ?? Number.NEGATIVE_INFINITY;
   const delayMs = Math.max(0, lastRunAt + minIntervalMs - Date.now());

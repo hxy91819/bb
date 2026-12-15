@@ -721,30 +721,48 @@ describe("createRealtimeCacheEffects", () => {
       },
     );
 
-    it("brings a throttled read forward on create without repeating it later", async () => {
-      const { effects, observe, created } = setup();
-      const read = vi.fn(async () => "created").mockResolvedValueOnce("edited");
-      const observer = observe(
-        compactSidebarNavigationQueryKey(),
-        "before",
-        read,
-      );
-      for (const change of ["title-changed", "read-state-changed"] as const) {
-        effects.handleChanged({
-          type: "changed",
-          entity: "thread",
-          id: "thr_other",
-          changes: [change],
-        });
-        await vi.advanceTimersByTimeAsync(200);
-      }
-      expect(observer.getCurrentResult().data).toBe("edited");
-      created();
-      await vi.advanceTimersByTimeAsync(100);
-      expect(observer.getCurrentResult().data).toBe("created");
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(read).toHaveBeenCalledTimes(2);
-    });
+    it.each(["success", "failure", "later change"])(
+      "brings a throttled read forward on create and recovers exactly once (%s)",
+      async (outcome) => {
+        const { effects, observe, created } = setup();
+        const read = vi
+          .fn(async () => "created")
+          .mockResolvedValueOnce("edited");
+        const observer = observe(
+          compactSidebarNavigationQueryKey(),
+          "before",
+          read,
+        );
+        for (const change of ["title-changed", "read-state-changed"] as const) {
+          effects.handleChanged({
+            type: "changed",
+            entity: "thread",
+            id: "thr_other",
+            changes: [change],
+          });
+          await vi.advanceTimersByTimeAsync(200);
+        }
+        expect(observer.getCurrentResult().data).toBe("edited");
+        const pending = createDeferredPromise<string>();
+        if (outcome !== "success") read.mockReturnValueOnce(pending.promise);
+        created();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(read).toHaveBeenCalledTimes(2);
+        if (outcome === "later change") {
+          effects.handleChanged({
+            type: "changed",
+            entity: "thread",
+            id: "thr_new",
+            changes: ["title-changed"],
+          });
+          await vi.advanceTimersByTimeAsync(100);
+        }
+        if (outcome !== "success") pending.reject(new Error("offline"));
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(observer.getCurrentResult().data).toBe("created");
+        expect(read).toHaveBeenCalledTimes(outcome === "success" ? 2 : 3);
+      },
+    );
 
     it("reconciles dispatch state when the create response follows an earlier list snapshot", async () => {
       const { effects, observe, created } = setup();
