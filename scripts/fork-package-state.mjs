@@ -26,6 +26,7 @@ function save(path, state) {
   renameSync(temporary, path);
 }
 
+const browserChecks = ["safari-lint", "safari-scan", "webkit", "sidebar"];
 const order = [
   "install",
   "quick",
@@ -37,6 +38,8 @@ const order = [
   "tests",
   "runtime",
   "native",
+  "browser-runtime",
+  ...browserChecks,
 ];
 
 export async function runStage(path, name, cwd, command) {
@@ -66,6 +69,7 @@ async function executeStage(path, name, cwd, command, lock) {
     delete state.running;
   }
   const index = order.indexOf(name);
+  const browserCheck = browserChecks.includes(name);
   const dependencies = Object.fromEntries(
     order
       .slice(0, Math.max(index, 0))
@@ -150,6 +154,7 @@ async function executeStage(path, name, cwd, command, lock) {
     !existsSync(resolve(cwd, "pnpm-lock.yaml")) ||
     existsSync(resolve(cwd, "node_modules/.modules.yaml"));
   if (
+    !browserCheck &&
     previous?.hash === hash &&
     installed &&
     validReceipt(
@@ -208,8 +213,11 @@ async function executeStage(path, name, cwd, command, lock) {
       ]),
     );
     for (const [signal, handler] of handlers) process.on(signal, handler);
+    let tail = "";
     for (const stream of [child.stdout, child.stderr])
       stream.on("data", (data) => {
+        if (browserCheck && stream === child.stdout)
+          tail = (tail + data).slice(-256);
         appendFileSync(log, data);
         (stream === child.stdout ? process.stdout : process.stderr).write(data);
       });
@@ -221,6 +229,14 @@ async function executeStage(path, name, cwd, command, lock) {
           : accept(status),
       );
     });
+    if (
+      browserCheck &&
+      code === 1 &&
+      tail.endsWith("FAIL product " + name + "\n")
+    )
+      event.kind = "product";
+    if (browserCheck && code === 0 && !tail.endsWith("PASS " + name + "\n"))
+      throw new Error("Missing report for " + name);
     if (code !== 0 || interrupted)
       throw new Error(
         `${name} failed (exit ${code}${interrupted ? `, ${interrupted}` : ""})`,
@@ -245,8 +261,9 @@ async function executeStage(path, name, cwd, command, lock) {
     state.delivery ??= {};
     if (index >= 0 && index <= order.indexOf("tests"))
       state.delivery.verification = interrupted ? "interrupted" : "failed";
-    else if (["runtime", "native"].includes(name))
+    else if (index >= order.indexOf("runtime"))
       state.delivery.runtime = interrupted ? "interrupted" : "failed";
+    if (browserCheck) event.kind ??= "infrastructure";
     state.events.push({
       ...event,
       ended: new Date().toISOString(),

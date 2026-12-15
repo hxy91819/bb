@@ -2357,3 +2357,37 @@ test("install receipt is written after native preparation and failed native repa
     f.cleanup();
   }
 });
+
+test("browser stages reject empty successes and recheck external inputs on resume", async () => {
+  const { root, base } = fixture();
+  const path = join(root, ".git", "state");
+  try {
+    writeFileSync(path, JSON.stringify({ source: base, completed: {} }));
+    const command = [
+      process.execPath,
+      "-e",
+      "if (!require('node:fs').existsSync('.git/skip')) console.log('PASS webkit')",
+    ];
+    await runStage(path, "webkit", root, command);
+    writeFileSync(join(root, ".git/skip"), "");
+    await assert.rejects(
+      runStage(path, "webkit", root, command),
+      /missing.*webkit/i,
+    );
+    let state = JSON.parse(readFileSync(path));
+    assert.equal(state.completed.webkit, undefined);
+    assert.equal(state.delivery.runtime, "failed");
+    assert.equal(state.events.at(-1).kind, "infrastructure");
+    await assert.rejects(
+      runStage(path, "webkit", root, [
+        process.execPath,
+        "-e",
+        "process.exit(137)",
+      ]),
+    );
+    state = JSON.parse(readFileSync(path));
+    assert.equal(state.events.at(-1).kind, "infrastructure");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

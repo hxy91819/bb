@@ -111,7 +111,7 @@ Agent 只需要在它停下时处理冲突或失败，不要自己把步骤拆�
 3. 把 `aggregate-next` 改名为 `.worktrees/aggregate-deploy-<短 SHA>` 并 detach。之后的安装、验证、构建、服务切换都用这一个检出，不再第二次安装依赖。
 4. 显式 `CI=true NODE_ENV=development npm_config_production=false pnpm install --frozen-lockfile --prod=false` 后先按改动范围跑定向预检，通过后运行维护脚本测试与上面的两个契约检查，再运行全仓 `typecheck --concurrency=1` 和相关包 `test`。全仓检查带 `--continue`，一次收集失败。包测试默认只跑 `--filter='[<上一次 aggregate>]'`；即使显式覆盖包过滤器，也不跳过前置契约检查。为控制共享 worker 的内存，脚本用 Turbo dry run 读取所选任务，只有选中 server 或 app 时才将其从普通批次分出，通过上游 BB_CI_TEST_SHARD 分别串行跑完 12 或 8 片。任一批次失败均不提升。
 5. `scripts/fork-aggregate --base <固定tag> --promote-only --result <已验证sha>`：把 `aggregate` 更新到已验证的提交并普通推送 origin，保留根目录 `main`，不依赖可能已被其他任务移动的 `aggregate-next`。
-6. 按 `config/local-aggregate-web.json` 的 Node 做运行时构建和原生模块检查（`--no-build` 跳过）。
+6. 按 `config/local-aggregate-web.json` 的 Node 做运行时构建和原生模块检查，再用 Turbo 构建 bb-app，运行下方四项浏览器验证（`--no-build` 跳过构建与发布）。
 7. 按第 3 节给聚合 SHA 打 `fork-v*` tag 并推送；同一 SHA 已有 tag 则复用。
 8. 删除被取代的 `aggregate-deploy-*` 检出：只删干净且既不是本次结果、也不是服务运行目录或上一次 `aggregate` 的那些。
 9. 打印聚合 SHA、部署检出路径和只读 cutover 计划生成命令。安装包服务先下载、校验并解压同一 SHA 的 Release，再生成计划；不把源码检出当成已安装包。实际切换走部署 skill，同步机级 CLI 和 shim 并核对干净 PATH 下的 CLI 版本；允许从 BB 内发起，由独立 systemd 任务完成停服、启动及失败回退，线程恢复后核验结果。
@@ -171,6 +171,25 @@ scripts/fork-aggregate --promote            # 重新聚合并提升到 aggregate
 全仓 typecheck 必须用 `--profile package --concurrency=1`：默认 verification 档（3G）加 turbo 默认并发会让 tsc 被内存限流卡住。
 `run-resource-isolated` 启动前会释放上一次遗留的空 scope；scope 里仍有进程时它会拒绝并列出 pid，说明另一个验证还在跑。
 提升、推送到 origin 和打包后的 tag 发布不需要再询问；替换本机运行中的 BB 服务需要用户明确授权，走 [local-aggregate-deploy](../.bb/skills/local-aggregate-deploy/SKILL.md)。
+
+### 浏览器兼容与侧栏门槛
+
+适用于 0.52 Linux x64。用 Node 24，在 tooling 检出执行 `npm ci --ignore-scripts --prefix scripts/fork-browser`，再执行 `node scripts/fork-browser/node_modules/playwright-core/cli.js install webkit` 并备齐该版系统库。按集合 README 安装 bb-plugins 依赖及 Chromium，默认与 BB 根目录同级，可用绝对路径 `BB_PLUGINS_DIR` 指定。维护机已有独立的旧 WebKit 缓存和兼容库时，设置 `BB_WEBKIT_HOME` 指向含 `pw/webkit-1860` 和 `libs/usr/lib/x86_64-linux-gnu` 的目录，仅旧 WebKit 使用它。
+
+构建后按顺序运行四项，每项使用独立的 package scope。候选用临时目录链接构建出的 packages/bb-app 和配置的 Node，写入候选 SHA 和版本，沿用集合 fixture 的独立 HOME、数据库、112 个合成会话与本地服务。这里不验证归档安装，归档由 Release 流水线验收。
+
+- `safari-lint` 运行两仓 lint:safari，核对回归测试、浏览器源码数与 Oxlint 实际文件数。
+- `safari-scan` 枚举 app/dist 和内置插件 manifest 的 app 入口。固定 Playwright Core 1.35.1 的 WebKit 1860 解析模块，用无法解析的首个 import 阻止执行。Acorn 将压缩代码交给候选的 Safari 16.4 MDN BCD 规则，复用源码侧的能力检测。语法错误、无保护的直接全局调用和 checkVisibility 进入 blocked，无法确定接收者的方法等进入 review。静态扫描无法追踪所有别名或动态代码。已审例外按调用上下文限定并输出理由。
+- `webkit` 分页面断言冷启动、⌘ 与 Ctrl 长按编号、Ctrl+2 跳转、移除 URL.canParse 后的浏览器说明与 HTTPS click 流程图，以及移除 AbortSignal.any 后的 Provider Usage 刷新。
+- `sidebar` 执行集合的 `npm run --silent check:sidebar -- <runtime>`，核对场景、分页、全量请求、可见结果和运行时 SHA。
+
+缺失或空报告、浏览器启动失败、OOM 也停止发布。日志及回执区分 product 和 infrastructure。修复后用 `scripts/fork-package --resume <sha>`，外部插件、浏览器和检查脚本可能变化，四项重跑。只复跑检查时，在已构建 bb-app 的聚合检出执行以下命令。将 tooling 和 plugins 设为两个检出的绝对路径。后三项可追加已解压的 Linux 发布目录来检查旧包。
+
+```bash
+for stage in safari-lint safari-scan webkit sidebar; do
+  scripts/run-resource-isolated --profile package -- node "$tooling/scripts/fork-browser/check.mjs" "$stage" "$plugins" || break
+done
+```
 
 ### 冲突怎么解决
 
@@ -254,6 +273,16 @@ Windows 构建将桌面应用版本映射为 `<上游版本>-fork.<日期>.<序�
 Windows 自动更新使用本 fork 的独立 `fork-desktop-latest` Release，构建时固定 `BB_DESKTOP_UPDATE_BASE_URL`，不会拉取上游安装包。CI 在不可变 fork Release 发布并回读 Windows 字节后，串行更新该频道：先追加每个版本的独立水位（不覆盖旧水位），再上传带版本名的二进制，最后更新 feeds 和来源记录，保留旧二进制。中途中断后水位仍阻止旧任务回退频道；同 tag 重跑复用已公开的原始资产，不要求重新构建的安装器字节相同。该频道是更新指针，实际发布来源以其 `bb-fork-windows.json` 指向的不可变 fork tag 为准。
 
 流程仅使用 GitHub 自带的 `GITHUB_TOKEN`，发布 job 获得 `contents: write`；无需 npm token、Apple 签名证书或上游的 Blacksmith runner。Fork 的 Actions 需已启用。
+
+### 发布后复核侧栏
+
+公开 Linux 包后，在已登录且能运行集合 Actions 的维护机执行以下命令。把 `tag` 设为刚核验的不可变 fork tag，跟踪该次运行的 **Check sidebar coexistence on the selected release** 步骤至成功并保存日志链接。集合工作流自行下载并核对归档 SHA256，SDK 沿用集合锁文件。若要让每次 push 也跑指定发布包，将集合 Actions 变量 `BB_SIDEBAR_RUNTIME_TAG` 设为同一 tag。手动输入优先。
+
+```bash
+gh workflow run ci.yml -R hxy91819/bb-plugins --ref main -f sidebar_runtime="$tag"
+gh run list -R hxy91819/bb-plugins -w ci.yml -e workflow_dispatch -L 5
+gh run watch -R hxy91819/bb-plugins "$run_id" --exit-status
+```
 
 ### 独立插件开发使用 SDK
 
