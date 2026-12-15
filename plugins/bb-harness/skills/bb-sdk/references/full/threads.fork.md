@@ -114,6 +114,7 @@ The whole shape of its arguments.
     };
     type: "provider";
   };
+  experimental_pluginContext?: { [key: string]: unknown };
   input?: ({
     mentions: {
       end: number;
@@ -306,6 +307,7 @@ The whole shape of its arguments.
     };
     type: "provider";
   };
+  experimental_pluginContext?: { [key: string]: unknown };
   input?: ({
     mentions: {
       end: number;
