@@ -60,6 +60,20 @@ export async function verifyEdition({
     return;
   }
   assert.equal(manifest.edition, "enhanced");
+  assert.equal(invoke("bb", ["--version"]).trim(), manifest.updateVersion);
+  const response = await fetch(
+    new URL("/api/v1/system/version", env.BB_SERVER_URL),
+  );
+  assert.equal(response.status, 200);
+  const version = await response.json();
+  assert.equal(version.source, "github");
+  assert.equal(version.currentVersion, manifest.updateVersion);
+  assert.equal(version.upgradeCommand, "bb updates app apply");
+  const status = JSON.parse(
+    invoke("bb", ["updates", "app", "status", "--json"]),
+  );
+  assert.equal(status.support.mode, "fork");
+  assert.equal(status.current.version, manifest.updateVersion);
   assert.deepEqual(
     manifest.adapters,
     JSON.parse(await readFile(join(runtime, "enhanced/versions.json"), "utf8")),

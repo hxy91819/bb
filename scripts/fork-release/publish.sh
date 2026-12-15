@@ -26,6 +26,8 @@ assets+=("${windows_assets[@]}")
 cat > release-notes.md <<EOF
 Prebuilt BB fork aggregate from commit ${GITHUB_SHA}.
 
+For Linux x64, use Settings → Updates or bb updates app apply --when-idle to upgrade from this fork. Older packages showing npm as their source need one manual upgrade.
+
 The Linux x64 archive includes AGY and Cursor SDK adapters, Bun and the AGY hook. Install and sign in to the official agy CLI for AGY (Full access), or run bin/bb-cursor login for Cursor (Auto Review). See [optional plugins and setup](https://github.com/${GH_REPO}/blob/${RELEASE_TAG}/scripts/fork-release/enhanced/README.md).
 
 The universal Plugin SDK npm tarball and provenance JSON come from the same commit. They are for plugin development; SDK package names and versions retain their upstream values.

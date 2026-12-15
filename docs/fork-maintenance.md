@@ -295,7 +295,9 @@ tar -xzf "$asset" -C "$HOME/.local/opt/bb"
 
 历史 Release 的其他平台包继续保留；今后新增平台需明确修改 workflow 和资产校验，不加入默认发布依赖。保持解压目录完整，直接调用其中的 `bin/bb-app`、`bin/bb-server`、`bin/bb-host-daemon`、`bin/bb`；可以把该目录的 `bin` 加入 `PATH`，不要把启动脚本软链接到别处。脚本始终用包内的 Node，因此不受系统 Node 版本影响。
 
-升级时下载并解压新包，停下旧实例，再让现有 service 的启动命令指向新包的 `bin/bb-app`（或原先使用的单独 server/host-daemon 启动入口）。默认仍使用 `~/.bb`；原有启动参数、数据目录和 service 环境变量应保留。包不会安装或重启服务，也不会更新已有的机器注册 CLI；切换时由部署流程处理。数据库 schema 变化时沿用部署流程的备份与迁移规则，同一个数据目录只运行一个实例。本机现有服务的切换仍按 [local-aggregate-deploy](../.bb/skills/local-aggregate-deploy/SKILL.md) 执行。
+Linux x64 单机以 `bin/bb-app` 启动，且 `release.json` 含 `updateVersion` 时，从本 fork 的 GitHub Releases 获取完整包。用 Settings → Updates 或 `bb updates app status` 查看，`bb updates app apply --when-idle` 等待线程空闲后升级。按上游版本、日期、序号比较，跳过草稿、预发布和缺少 Linux 包或 SHA-256 的版本。新运行时存放在数据目录的 `fork-versions` 下，保留原启动入口；候选进程就绪前退出时尝试恢复上一版程序。用 `--bundled` 可临时运行解压包自带的版本。程序切换不会回滚数据库迁移。线程恢复沿用 BB 的现有设置。
+
+旧包首次切换、独立 server/host-daemon 或手动升级时下载并解压新包，停下旧实例，再让现有 service 的启动命令指向新包的 `bin/bb-app`（或原先使用的单独 server/host-daemon 启动入口）。默认仍使用 `~/.bb`；原有启动参数、数据目录和 service 环境变量应保留。包不会安装或重启服务，也不会更新已有的机器注册 CLI；切换时由部署流程处理。数据库 schema 变化时沿用部署流程的备份与迁移规则，同一个数据目录只运行一个实例。本机现有服务的切换仍按 [local-aggregate-deploy](../.bb/skills/local-aggregate-deploy/SKILL.md) 执行。
 
 ### 失败后重跑
 

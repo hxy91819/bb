@@ -139,7 +139,7 @@ async function main() {
     if (error.code !== "ENOENT") throw error;
   }
   const version = release
-    ? release.version
+    ? (release.updateVersion ?? release.version)
     : readJson(join(target, "packages/bb-app/package.json")).version;
   const node = release ? join(target, "bin/node") : service.nodeExecutable;
   if (typeof version !== "string" || !version || !isAbsolute(node ?? "")) {

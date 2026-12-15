@@ -2,6 +2,8 @@
 
 下载 `bb-<tag>-linux-x64.tar.gz`，在解压目录运行 `bin/bb-app`。Agent 运行时和内置插件随包升级，无需安装 Bun 或执行 npm。登录和模型调用需要联网。
 
+在 Settings → Updates 或 `bin/bb updates app status` 查看本 fork 的新版本。用 `bin/bb updates app apply --when-idle` 等待线程空闲后安装并重启。保留当前解压目录和启动命令。旧版如果仍显示 npm，先手动换到带有 GitHub 更新通道的包。
+
 - AGY 需要自行安装并登录官方 CLI。用 `bin/bb-agy status` 检查能力。历史分叉需要 1.5.28 及以上版本。升级官方 CLI 后重启 BB 再检测。Hook 缺失时可运行 `bin/bb-agy repair`。增强版 AGY 使用 Full access，执行工具不会逐次询问。
 - Cursor 使用 SDK 账号。在 BB 首次引导或终端运行 `bin/bb-cursor login`。用 `bin/bb-cursor status` 检查登录。无需安装 cursor-agent。新会话默认 Auto Review。
 - 在 Settings → Providers 分别关闭或重新启用。内置 ACP 和已启用的 acp-extensions 插件中已有的同名 customAgents 条目优先。使用内置 ACP 时，如需切换，在 ACP 插件设置里备份并移除对应的 agy 或 cursor-sdk 条目，保留其他条目，然后重启 BB。原生 Antigravity 和增强版 AGY 各有独立会话，已有会话请继续使用原提供方。

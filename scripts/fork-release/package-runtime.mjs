@@ -1,3 +1,4 @@
+import { desktopVersion } from "./windows-desktop.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -102,6 +103,9 @@ try {
       runtime,
     ]);
     manifest.edition = "enhanced";
+    manifest.updateVersion = desktopVersion(tag);
+    if (manifest.updateVersion.split("-")[0] !== manifest.version)
+      throw new Error("Linux release tag and bb-app version disagree");
     manifest.adapters = JSON.parse(
       await readFile(join(runtime, "enhanced/versions.json"), "utf8"),
     );
