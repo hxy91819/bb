@@ -1,3 +1,4 @@
+import { runningLinuxFork } from "@bb/config/app-update";
 import { Command, CommanderError } from "commander";
 import { maybeReexecViaBbCli } from "./bb-cli-reexec.js";
 import {
@@ -19,7 +20,7 @@ program
   .enablePositionalOptions()
   .exitOverride()
   .showSuggestionAfterError(false)
-  .version(resolveBbCliVersion());
+  .version(runningLinuxFork?.updateVersion ?? resolveBbCliVersion());
 
 const KNOWN_COMMAND_NAMES: ReadonlySet<string> = new Set([
   ...CORE_COMMAND_GROUPS.map((group) => group.name),

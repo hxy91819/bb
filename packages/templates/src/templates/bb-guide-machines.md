@@ -199,6 +199,10 @@ CLI counterpart of Settings → Updates.
                                           for 15 minutes
   bb updates app dismiss                  Mark the last update result as seen
 
+For hxy91819 Linux x64 archives these commands check the fork's GitHub
+Releases and update the complete runtime. Keep using the original launcher
+after updating. Run `bb updates app status --json` to see the active version.
+
 The sidebar update button counts provider CLI updates alongside bb and plugin
 updates. To leave them out, for example when an organization manages agent
 CLIs, turn off "Show provider CLI updates in the sidebar" on Settings → Updates
