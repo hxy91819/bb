@@ -1641,8 +1641,8 @@ unregistered id resolves to the generic dialect. bb's own dialects resolve
 through the same registry (`resolveAcpDialect`).
 
 `@get-bb/plugin-sdk/provider-bridge/acp-next`, the subpath the kit was
-previewed under (2026-10-09), re-exports this kit unchanged and is
-deprecated. Each subpath is bundled with its own dialect registry, so a
+previewed under (2026-10-09), preserves the original kit and is deprecated.
+The steering entry is available only on `/acp`. Each subpath is bundled with its own dialect registry, so a
 plugin must import every member from one of them. Remove it at the next
 major.
 

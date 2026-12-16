@@ -749,12 +749,12 @@ function buildContextWindowUsage(
   }).contextWindowUsage;
 }
 
-function buildTimelineRows(
+function buildTimeline(
   events: ThreadEventWithMeta[],
   threadStatus: BuildTimelineRowsThreadStatus = "idle",
   workspaceRoot: string | null = null,
   acceptedClientRequestContext: AcceptedClientRequestContext = EMPTY_ACCEPTED_CLIENT_REQUEST_CONTEXT,
-): TimelineRow[] {
+) {
   return buildThreadTimelineFromEvents({
     acceptedClientRequestContext,
     contextWindowEvents: [],
@@ -770,7 +770,13 @@ function buildTimelineRows(
       threadName: "",
       workspaceRoot,
     },
-  }).rows;
+  });
+}
+
+function buildTimelineRows(
+  ...args: Parameters<typeof buildTimeline>
+): TimelineRow[] {
+  return buildTimeline(...args).rows;
 }
 
 function collectFileChangeRows(
@@ -1949,7 +1955,7 @@ describe("buildThreadTimelineFromEvents", () => {
       target: { kind: "steer", expectedTurnId: "turn-1" },
       text: "Check the queue",
     });
-    const rows = buildTimelineRows(
+    const { pendingSteers } = buildTimeline(
       [
         ...fromRows([started, request]),
         {
@@ -1966,9 +1972,7 @@ describe("buildThreadTimelineFromEvents", () => {
       ],
       "active",
     );
-    expect(
-      rows.find((row) => row.kind === "conversation" && row.role === "user"),
-    ).toMatchObject({
+    expect(pendingSteers[0]).toMatchObject({
       text: "Check the queue",
       turnRequest: { kind: "steer", delivery: "queued" },
     });
