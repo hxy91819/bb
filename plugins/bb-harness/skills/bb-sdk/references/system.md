@@ -1,6 +1,6 @@
 # bb SDK: system
 
-36 methods of `system`: the server's settings, version and health.
+38 methods of `system`: the server's settings, version and health.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -136,6 +136,36 @@ Returns: `{ installedPath: string | null; onPath: boolean; shadowedBy: { path: s
 Takes no arguments.
 
 Returns: `{ installedPath: string | null; onPath: boolean; shadowedBy: { path: string; source: "machine" | "other" | "npm"; } | null; supported: boolean; }`
+
+## system.experimental_pageStarts
+
+Takes no arguments.
+
+Returns: `RecordedPageStart[]`
+
+## system.experimental_recordPageStart
+
+`input`:
+
+```ts
+{
+  cause: "abnormal-termination" | "app" | "navigation" | "unmarked-reload";
+  dpr: number;
+  entry: string | null;
+  height: number;
+  marker: {
+    at: number;
+    reason: "app-update" | "device-revoked" | "error-boundary" | "pairing" | "session-renewed" | "stale-chunk";
+  } | null;
+  navigationType: "back_forward" | "navigate" | "prerender" | "reload" | "unknown";
+  sincePreviousStartMs: number | null;
+  startedAt: number;
+  userAgent: string;
+  width: number;
+}
+```
+
+Returns: `{ ok: true; progress: "complete" | "in-progress"; }`
 
 ## system.experimental_recordTelemetryEvent
 
