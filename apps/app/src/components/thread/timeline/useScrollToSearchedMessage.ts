@@ -392,13 +392,13 @@ export function useScrollToSearchedMessage(
     !canLoadOlderTarget &&
     !isLoadingOlderRows &&
     !isCatchingUpRows;
+  const appliesToThread =
+    target !== null && searchTargetAppliesToThread(target, threadId);
   const hasDeferredMessage =
     targetLeafRow === null &&
     targetMatch === "message" &&
     targetSeq !== null &&
-    (threadId === undefined ||
-      targetThreadId === null ||
-      threadId === targetThreadId) &&
+    appliesToThread &&
     collectSearchedMessageAncestorRowIds(rows, targetSeq, targetMatch).size > 0;
   if (
     (targetIsNotFound || hasDeferredMessage) &&
@@ -422,11 +422,7 @@ export function useScrollToSearchedMessage(
     ) {
       return;
     }
-    if (threadId !== undefined && targetThreadId !== null) {
-      if (threadId !== targetThreadId) {
-        return;
-      }
-    }
+    if (!appliesToThread) return;
     if (targetLeafRow === null) {
       if (hasDeferredMessage) return;
       const olderLoadAttemptKey =
@@ -516,6 +512,7 @@ export function useScrollToSearchedMessage(
       cancelAnimationFrame(scheduled.frame);
     };
   }, [
+    appliesToThread,
     bottomAnchor,
     canLoadOlderTarget,
     hasDeferredMessage,
@@ -531,7 +528,6 @@ export function useScrollToSearchedMessage(
     targetThreadId,
     targetIsNotFound,
     targetLeafRow,
-    threadId,
   ]);
   return isInitialRevealPending;
 }

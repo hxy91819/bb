@@ -1347,6 +1347,13 @@ describe("public project skills route", () => {
               "/home/.codex/skills/cx/SKILL.md",
             ),
           ],
+          "acp-cursor": [
+            discovered(
+              "cursor-project",
+              "provider-project",
+              "/cwd/.cursor/skills/cursor-project/SKILL.md",
+            ),
+          ],
           "acp-grok": [
             {
               ...discovered(
@@ -1375,6 +1382,17 @@ describe("public project skills route", () => {
           scope: "bb-user",
           pluginId: null,
           filePath: "/data/skills/bb-helper/SKILL.md",
+          manageable: true,
+          registrySkillId: null,
+        },
+        {
+          id: skillId("/cwd/.cursor/skills/cursor-project/SKILL.md"),
+          name: "cursor-project",
+          description: "cursor-project skill",
+          providers: ["acp-cursor"],
+          scope: "provider-project",
+          pluginId: null,
+          filePath: "/cwd/.cursor/skills/cursor-project/SKILL.md",
           manageable: true,
           registrySkillId: null,
         },
