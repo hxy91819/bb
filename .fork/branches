@@ -81,4 +81,5 @@ fix/url-canparse-fallback              fork-only                                
 fix/reload-cause-diagnostics            fork-only                                                  # 记录整页启动与主动刷新来源，支持服务端日志和 bb diagnostics page-starts 查询
 feature/safari-compat-lint             fork-only                                                  # #35/#33 浏览器源码用 Oxlint 与 MDN 数据拦截新增 Safari 16.4 不兼容调用
 fix/abort-signal-any-fallback           fork-only                                                  # 旧版 Safari 缺少 AbortSignal.any 时保留 Provider Usage 刷新和 BB Box 可见长轮询的取消能力
+fix/dependency-security-20261216       fork-only                                                  # semver 7.x 强制 7.8.6：范围解析 ReDoS（GHSA-rfgr-cjwv-66j6）；已合入 security/baseline
 fix/aggregate-sdk-catalog              internal                                                   # 最后合并：保存按完整聚合生成的 bb harness SDK 目录；多个分支各自生成的计数会无冲突地合并成错误值，SDK 组成变化时在聚合上重新生成并更新本分支
