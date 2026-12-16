@@ -304,7 +304,12 @@ export const pageStartSchema = z.strictObject({
     "prerender",
     "unknown",
   ]),
-  cause: z.enum(["app", "unmarked-reload", "navigation"]),
+  cause: z.enum([
+    "app",
+    "abnormal-termination",
+    "unmarked-reload",
+    "navigation",
+  ]),
   marker: pageReloadMarkerSchema.nullable(),
   sincePreviousStartMs: z.int().nonnegative().nullable(),
   userAgent: z.string().max(1024),

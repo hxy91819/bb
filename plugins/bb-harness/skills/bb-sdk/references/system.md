@@ -149,7 +149,7 @@ Returns: `RecordedPageStart[]`
 
 ```ts
 {
-  cause: "app" | "navigation" | "unmarked-reload";
+  cause: "abnormal-termination" | "app" | "navigation" | "unmarked-reload";
   dpr: number;
   entry: string | null;
   height: number;

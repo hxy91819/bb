@@ -8,6 +8,7 @@ import {
 import { BbHttpError } from "@bb/sdk/browser";
 
 const RELOAD_KEY = "bb.page-reload";
+const LIVE_KEY = "bb.page-live";
 const START_KEY = "bb.page-start";
 const PENDING_KEY = "bb.pending-page-starts";
 const MAX_PENDING = 5;
@@ -38,6 +39,33 @@ function consumeMarker(now: number): PageReloadMarker | null {
     if (age >= 0 && age <= MARKER_MAX_AGE_MS) return marker;
   } catch {}
   return null;
+}
+
+function markPageLive() {
+  try {
+    window.sessionStorage.setItem(LIVE_KEY, "1");
+  } catch {}
+}
+
+function markPageHidden() {
+  try {
+    window.sessionStorage.removeItem(LIVE_KEY);
+  } catch {}
+}
+
+function restorePage(event: PageTransitionEvent) {
+  if (event.persisted) markPageLive();
+}
+
+function trackPageLifetime(): boolean {
+  let wasLive = false;
+  try {
+    wasLive = window.sessionStorage.getItem(LIVE_KEY) === "1";
+  } catch {}
+  markPageLive();
+  window.addEventListener("pagehide", markPageHidden);
+  window.addEventListener("pageshow", restorePage);
+  return wasLive;
 }
 
 function elapsedSinceStart(now: number): number | null {
@@ -79,6 +107,7 @@ export function readPageStart(): PageStart {
   const startedAt = Date.now();
   const navigationType = readNavigationType();
   const marker = consumeMarker(startedAt);
+  const wasLive = trackPageLifetime();
   const src = document.querySelector<HTMLScriptElement>(
     'script[type="module"][src]:not([src^="/@vite/client"])',
   )?.src;
@@ -88,9 +117,11 @@ export function readPageStart(): PageStart {
     marker,
     cause: marker
       ? "app"
-      : navigationType === "reload"
-        ? "unmarked-reload"
-        : "navigation",
+      : wasLive
+        ? "abnormal-termination"
+        : navigationType === "reload"
+          ? "unmarked-reload"
+          : "navigation",
     sincePreviousStartMs: elapsedSinceStart(startedAt),
     userAgent: navigator.userAgent.slice(0, 1024),
     width: window.innerWidth,

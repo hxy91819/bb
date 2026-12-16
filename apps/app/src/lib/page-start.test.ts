@@ -10,7 +10,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   sessionStorage.clear();
+  const page = new EventTarget();
   vi.stubGlobal("window", {
+    addEventListener: page.addEventListener.bind(page),
+    dispatchEvent: page.dispatchEvent.bind(page),
     location: { reload, replace },
     innerWidth: 1194,
     innerHeight: 834,
@@ -44,6 +47,7 @@ it("reports a normal first navigation and elapsed time on an unmarked reload", (
     height: 834,
     dpr: 2,
   });
+  window.dispatchEvent(new Event("pagehide"));
   vi.advanceTimersByTime(10500);
   navigation("reload");
   expect(readPageStart()).toMatchObject({
@@ -53,8 +57,40 @@ it("reports a normal first navigation and elapsed time on an unmarked reload", (
   });
 });
 
+it.each(["navigate", "reload", "back_forward", "unknown"])(
+  "reports a missing pagehide even on %s",
+  (type) => {
+    navigation("navigate");
+    readPageStart();
+    vi.advanceTimersByTime(2000);
+    navigation(type);
+    expect(readPageStart()).toMatchObject({
+      cause: "abnormal-termination",
+      marker: null,
+      navigationType: type,
+      sincePreviousStartMs: 2000,
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    navigation("navigate");
+    expect(readPageStart().cause).toBe("navigation");
+  },
+);
+
+it("tracks a page restored from the back-forward cache until its next pagehide", () => {
+  navigation("navigate");
+  readPageStart();
+  window.dispatchEvent(
+    new PageTransitionEvent("pagehide", { persisted: true }),
+  );
+  window.dispatchEvent(
+    new PageTransitionEvent("pageshow", { persisted: true }),
+  );
+  expect(readPageStart().cause).toBe("abnormal-termination");
+});
+
 it("attributes only the next reload to the app", () => {
   navigation("reload");
+  readPageStart();
   const at = Date.now();
   navigatePage("app-update");
   expect(reload).toHaveBeenCalledOnce();
@@ -63,6 +99,7 @@ it("attributes only the next reload to the app", () => {
     cause: "app",
     marker: { reason: "app-update", at },
   });
+  window.dispatchEvent(new Event("pagehide"));
   expect(readPageStart()).toMatchObject({
     cause: "unmarked-reload",
     marker: null,
@@ -77,6 +114,7 @@ it("recognizes an app replacement even when the browser calls it navigation", ()
     cause: "app",
     marker: { reason: "pairing" },
   });
+  window.dispatchEvent(new Event("pagehide"));
   expect(readPageStart().cause).toBe("navigation");
 });
 
@@ -88,6 +126,7 @@ it("ignores expired or corrupt markers and falls back to legacy WebKit timing", 
   navigatePage("app-update");
   vi.advanceTimersByTime(120000);
   expect(readPageStart().cause).toBe("unmarked-reload");
+  window.dispatchEvent(new Event("pagehide"));
   sessionStorage.setItem("bb.page-reload", "{");
   expect(readPageStart().cause).toBe("unmarked-reload");
 });
@@ -126,6 +165,7 @@ it("delivers a signed-out reload once after pairing, in startup order", async ()
   navigation("navigate");
   navigatePage("pairing", "/");
   await reportPageStart(true, send);
+  window.dispatchEvent(new Event("pagehide"));
   await reportPageStart(true, send);
   expect(send.mock.calls).toMatchObject([
     [{ marker: { reason: "device-revoked" } }],
@@ -147,10 +187,24 @@ it("preserves a reload if the session expires before the server accepts it", asy
     }),
   );
   await reportPageStart(true, send);
+  window.dispatchEvent(new Event("pagehide"));
   await reportPageStart(true, send);
   expect(send.mock.calls).toMatchObject([
     [{ marker: { reason: "app-update" } }],
     [{ marker: { reason: "app-update" } }],
     [{ cause: "unmarked-reload", marker: null }],
+  ]);
+});
+
+it("replays an abnormal signed-out start before the next clean navigation", async () => {
+  navigation("navigate");
+  readPageStart();
+  const send = vi.fn(async () => ({ ok: true, progress: "complete" }) as const);
+  await reportPageStart(false, send);
+  window.dispatchEvent(new Event("pagehide"));
+  await reportPageStart(true, send);
+  expect(send.mock.calls).toMatchObject([
+    [{ cause: "abnormal-termination", marker: null }],
+    [{ cause: "navigation", marker: null }],
   ]);
 });

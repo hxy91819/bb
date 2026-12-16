@@ -46,3 +46,28 @@ it("retains the most recent 100 page starts with the server version and rejects 
     );
   });
 });
+
+it("accepts an abnormal termination reported on navigation", async () => {
+  await withTestHarness(async ({ app }) => {
+    const url = "/api/v1/system/page-starts";
+    const start = {
+      cause: "abnormal-termination",
+      navigationType: "navigate",
+      marker: null,
+      startedAt: 12000,
+      sincePreviousStartMs: 10000,
+      userAgent: "WebKit",
+      width: 725,
+      height: 506,
+      dpr: 2,
+      entry: null,
+    };
+    const response = await app.request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(start),
+    });
+    expect(response.status).toBe(200);
+    expect(await (await app.request(url)).json()).toMatchObject([start]);
+  });
+});

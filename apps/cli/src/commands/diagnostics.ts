@@ -64,7 +64,7 @@ export function registerDiagnosticsCommands(
   diagnostics
     .command("page-starts")
     .description(
-      "Show the last 100 app page starts received by this server, newest first",
+      "Show the last 100 page starts, newest first. Causes include app (shows the reason), abnormal-termination (missing pagehide), unmarked-reload and navigation.",
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
