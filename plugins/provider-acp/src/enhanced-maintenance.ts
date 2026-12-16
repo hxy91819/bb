@@ -28,7 +28,7 @@ export function withEnhancedMaintenance(
   const io = createBridgeIo({ write });
   return experimental_defineProviderBridge({
     ...delegate,
-    async handleLine(line) {
+    handleLine(line) {
       let raw: unknown;
       try {
         raw = JSON.parse(line);
@@ -56,51 +56,53 @@ export function withEnhancedMaintenance(
       );
       if (!launch.success || launch.data.command !== command)
         return delegate.handleLine(line);
-      try {
-        const { stdout } = await experimental_execHostFile(
-          command,
-          [usage ? "usage" : "status"],
-          {
-            timeout: 25000,
-            env: withoutBridgeRuntimeEnv({
-              ...process.env,
-              ...params.data.envVars,
-              ...launch.data.env,
-            }),
-          },
-        );
-        const value: unknown = JSON.parse(stdout);
-        if (usage) {
-          io.sendResult(id, providerUsageResultSchema.parse(value));
-          return;
-        }
-        const health = statusSchema.parse(value);
-        io.sendResult(
-          id,
-          providerHealthResultSchema.parse({
-            supported: true,
-            health: {
-              ...health,
-              accountEmail: null,
-              planLabel: null,
-              minimumSupportedVersion: null,
-              canInstall: false,
-              canUpdate: false,
-              loginCommand: cursor
-                ? "'" + command.replaceAll("'", "'\\''") + "' login"
-                : "agy login",
+      void (async () => {
+        try {
+          const { stdout } = await experimental_execHostFile(
+            command,
+            [usage ? "usage" : "status"],
+            {
+              timeout: 25000,
+              env: withoutBridgeRuntimeEnv({
+                ...process.env,
+                ...params.data.envVars,
+                ...launch.data.env,
+              }),
             },
-          }),
-        );
-      } catch {
-        io.sendError(
-          id,
-          -32000,
-          "Could not read enhanced provider status. Run " +
-            command +
-            " status.",
-        );
-      }
+          );
+          const value: unknown = JSON.parse(stdout);
+          if (usage) {
+            io.sendResult(id, providerUsageResultSchema.parse(value));
+            return;
+          }
+          const health = statusSchema.parse(value);
+          io.sendResult(
+            id,
+            providerHealthResultSchema.parse({
+              supported: true,
+              health: {
+                ...health,
+                accountEmail: null,
+                planLabel: null,
+                minimumSupportedVersion: null,
+                canInstall: false,
+                canUpdate: false,
+                loginCommand: cursor
+                  ? "'" + command.replaceAll("'", "'\\''") + "' login"
+                  : "agy login",
+              },
+            }),
+          );
+        } catch {
+          io.sendError(
+            id,
+            -32000,
+            "Could not read enhanced provider status. Run " +
+              command +
+              " status.",
+          );
+        }
+      })();
     },
   });
 }

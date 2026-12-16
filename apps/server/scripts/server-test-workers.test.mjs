@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { serverTestWorkers } from "./server-test-workers.mjs";
 
 const G = 1024 ** 3;
-test("worker selection keeps legacy default, validates explicit values and caps effective capacity", () => {
+await test("worker selection keeps legacy default, validates explicit values and caps effective capacity", () => {
   const detect = () => ({ effectiveCpus: 32, availableBytes: 40 * G });
   assert.equal(serverTestWorkers({ env: {}, detect }), 1);
   assert.equal(
@@ -38,7 +38,7 @@ test("worker selection keeps legacy default, validates explicit values and caps 
     );
 });
 
-test("real createVitest resolves all projects with environment, CI shard, and restricted affinity", () => {
+await test("real createVitest resolves all projects with environment, CI shard, and restricted affinity", () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const cwd = path.resolve(root, "../..");
   const code = `import {createVitest} from 'vitest/node';const c=await createVitest('test',{root:${JSON.stringify(root)},watch:false});try{console.log('CONFIG_RESULT='+JSON.stringify({root:c.config.maxWorkers,shard:c.config.shard,projects:c.projects.map(p=>({name:p.name,maxWorkers:p.config.maxWorkers,isolate:p.config.isolate})),files:(await c.globTestSpecifications()).map(s=>[s.project.name,s.moduleId,s.project.config.isolate]).sort()}))}finally{await c.close()}`;

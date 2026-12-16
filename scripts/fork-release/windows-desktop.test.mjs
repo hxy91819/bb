@@ -13,7 +13,7 @@ import { writeDesktopFixture } from "../test-fixtures/windows-desktop.mjs";
 const tag = "fork-v1.0.0-20261030.2",
   source = "a".repeat(40);
 
-test("fork desktop versions advance within an upstream version", () => {
+await test("fork desktop versions advance within an upstream version", () => {
   assert.equal(desktopVersion(tag), "1.0.0-fork.20261030.2");
   assert.ok(
     compareDesktopVersions("1.0.0-fork.20261030.10", "1.0.0-fork.20261030.2") >
@@ -27,7 +27,7 @@ test("fork desktop versions advance within an upstream version", () => {
   assert.throws(() => compareDesktopVersions("1.0.0", "1.0.0-fork.20261030.1"));
 });
 
-test("Windows publication rejects changed bytes, wrong sources, and incomplete bundles", async () => {
+await test("Windows publication rejects changed bytes, wrong sources, and incomplete bundles", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bb-windows-artifact-"));
   try {
     const assets = writeDesktopFixture(dir, tag, source);
@@ -80,7 +80,7 @@ for (const scenario of [
   "different-bytes",
   "wrong-immutable-source",
 ])
-  test(`Windows update promotion: ${scenario}`, async () => {
+  await test(`Windows update promotion: ${scenario}`, async () => {
     const root = await mkdtemp(join(tmpdir(), "bb-windows-publish-"));
     try {
       await mkdir(join(root, "bin"));
@@ -154,7 +154,7 @@ for (const scenario of [
     }
   });
 
-test("an interrupted metadata promotion reserves its version against an older job", async () => {
+await test("an interrupted metadata promotion reserves its version against an older job", async () => {
   const root = await mkdtemp(join(tmpdir(), "bb-windows-interrupted-"));
   try {
     await mkdir(join(root, "bin"));
@@ -213,7 +213,7 @@ test("an interrupted metadata promotion reserves its version against an older jo
   }
 });
 
-test("a failed newer watermark upload preserves an earlier incomplete promotion", async () => {
+await test("a failed newer watermark upload preserves an earlier incomplete promotion", async () => {
   const root = await mkdtemp(join(tmpdir(), "bb-windows-watermark-"));
   try {
     await mkdir(join(root, "bin"));

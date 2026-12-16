@@ -35,10 +35,15 @@ async function listen(server: http.Server): Promise<number> {
 it.each([false, true])(
   "routes AI requests through HTTP_PROXY unless NO_PROXY bypasses it (%s)",
   async (bypass) => {
-    const origin = http.createServer(async (request, response) => {
+    const origin = http.createServer((request, response) => {
       let body = "";
-      for await (const chunk of request) body += chunk;
-      response.end(`${request.method} ${request.url}: ${body}`);
+      request.setEncoding("utf8");
+      request.on("data", (chunk: string) => {
+        body += chunk;
+      });
+      request.on("end", () =>
+        response.end(`${request.method} ${request.url}: ${body}`),
+      );
     });
     const originPort = await listen(origin);
     let tunnels = 0;

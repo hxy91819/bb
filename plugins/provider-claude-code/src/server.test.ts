@@ -3,9 +3,9 @@ import type { PluginProviderOptionsContext } from "@get-bb/plugin-sdk";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import claudeCodePlugin from "../server.js";
 
-function loadClaudeCodePlugin() {
+async function loadClaudeCodePlugin() {
   const host = createFakePluginHost({ pluginId: "provider-claude-code" });
-  claudeCodePlugin(host.bb);
+  await claudeCodePlugin(host.bb);
   const declaration = host.harness.registrations.providerRegistrations.find(
     (entry) => entry.id === "claude-code",
   );
@@ -16,7 +16,7 @@ function loadClaudeCodePlugin() {
 }
 
 function providerOptions(
-  declaration: ReturnType<typeof loadClaudeCodePlugin>["declaration"],
+  declaration: Awaited<ReturnType<typeof loadClaudeCodePlugin>>["declaration"],
   settings: PluginProviderOptionsContext["settings"],
 ) {
   const deriveProviderOptions = declaration.deriveProviderOptions;
@@ -33,8 +33,8 @@ function providerOptions(
 }
 
 describe("the Claude Code provider settings", () => {
-  it("keeps the Claude Code sandbox on by default and derives an explicit opt-out", () => {
-    const { declaration, host } = loadClaudeCodePlugin();
+  it("keeps the Claude Code sandbox on by default and derives an explicit opt-out", async () => {
+    const { declaration, host } = await loadClaudeCodePlugin();
 
     expect(
       host.harness.registrations.settingsDescriptors.sandboxEnabled,

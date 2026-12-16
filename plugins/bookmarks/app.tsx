@@ -91,16 +91,15 @@ function BookmarkRow({
       {editing ? (
         <form
           className="space-y-2"
-          onSubmit={async (event) => {
+          onSubmit={(event) => {
             event.preventDefault();
-            if (
-              await run(
-                () => rpc.call("note", { id: bookmark.id, note }),
-                m.noteSaved,
-                m.noteError,
-              )
-            )
-              setEditing(false);
+            void run(
+              () => rpc.call("note", { id: bookmark.id, note }),
+              m.noteSaved,
+              m.noteError,
+            ).then((saved) => {
+              if (saved) setEditing(false);
+            });
           }}
         >
           <textarea

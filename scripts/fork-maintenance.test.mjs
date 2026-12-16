@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { replacementDropIn } from "./fork-cutover.mjs";
-test("installed cutover changes both pointers and retains data, flags and other directives", () => {
+await test("installed cutover changes both pointers and retains data, flags and other directives", () => {
   const oldDirectory = "/opt/old";
   const dropIn =
     "[Service]\nWorkingDirectory=/opt/old\nExecStart=\nExecStart=/opt/old/bin/bb-app --data-dir /opt/old/data --server-port 1234\nEnvironment=HOME=/root\nOOMPolicy=continue\n";
@@ -32,7 +32,7 @@ test("installed cutover changes both pointers and retains data, flags and other 
   );
 });
 
-test("source cutover retains Node and launcher arguments", () => {
+await test("source cutover retains Node and launcher arguments", () => {
   const dropIn =
     "[Service]\nWorkingDirectory=/src/old\nExecStart=\nExecStart=/usr/bin/node --import tsx /src/old/scripts/start-bb.mjs --data-dir /data/bb\n";
   assert.equal(
@@ -56,7 +56,7 @@ test("source cutover retains Node and launcher arguments", () => {
   );
 });
 
-test("cutover rejects a stale working directory and installed-to-source mismatch", () => {
+await test("cutover rejects a stale working directory and installed-to-source mismatch", () => {
   const dropIn =
     "[Service]\nWorkingDirectory=/opt/old\nExecStart=\nExecStart=/opt/old/bin/bb-app --data-dir /data/bb\n";
   assert.throws(
@@ -82,7 +82,7 @@ test("cutover rejects a stale working directory and installed-to-source mismatch
 });
 
 for (const dataDirectory of ["/data/bb", "/src/old/data"]) {
-  test(`documented relative source launcher preserves ${dataDirectory}`, () => {
+  await test(`documented relative source launcher preserves ${dataDirectory}`, () => {
     const command = `ExecStart=/usr/bin/node --conditions=source --import tsx packages/bb-app/src/bin/bb-app.ts --data-dir ${dataDirectory}\n`;
     const dropIn = `[Service]\nWorkingDirectory=/src/old\nExecStart=\n${command}`;
     assert.equal(
@@ -97,7 +97,7 @@ for (const dataDirectory of ["/data/bb", "/src/old/data"]) {
   });
 }
 
-test("SDK source identity rejects wrong SHA, tag and dirty input while allowing ignored build outputs", async () => {
+await test("SDK source identity rejects wrong SHA, tag and dirty input while allowing ignored build outputs", async () => {
   const { checkSource } = await import("./fork-release/sdk-artifact.mjs");
   const root = mkdtempSync(join(tmpdir(), "bb-sdk-source-"));
   const env = {
@@ -140,7 +140,7 @@ test("SDK source identity rejects wrong SHA, tag and dirty input while allowing 
   }
 });
 
-test("release publication requires both Linux runtimes and SDK identity and completes drafts without overwriting published assets", async () => {
+await test("release publication requires both Linux runtimes and SDK identity and completes drafts without overwriting published assets", async () => {
   const { createHash } = await import("node:crypto");
   const { copyFileSync, chmodSync, readdirSync } = await import("node:fs");
   const root = mkdtempSync(join(tmpdir(), "bb-sdk-publish-"));
@@ -365,7 +365,7 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
   }
 });
 
-test("a cutover updates the clean-PATH machine CLI, rejects server drift, and restores the old entries", async (t) => {
+await test("a cutover updates the clean-PATH machine CLI, rejects server drift, and restores the old entries", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "bb-fork-machine-cli-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const dataDir = join(home, ".bb-machines/server");
@@ -444,7 +444,7 @@ exit 1
   await assert.rejects(run("verify", config, target), /CLI version mismatch/);
 });
 
-test("Release CLI cutover detects the app launcher, checks same-version paths and rolls back both entries", async (t) => {
+await test("Release CLI cutover detects the app launcher, checks same-version paths and rolls back both entries", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "bb-release-cli-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const dataDir = join(home, "data");

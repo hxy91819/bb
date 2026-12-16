@@ -5,7 +5,7 @@ import plugin from "./server.js";
 test("bb todo and panel RPC share notes, order and bulk actions across reload", async () => {
   let { bb, harness } = createFakePluginHost({ pluginId: "todo" });
   try {
-    await plugin(bb);
+    plugin(bb);
     for (const title of ["One", "Two", "Three"]) {
       const result = await harness.behavior.runCli([
         "add",
@@ -42,7 +42,7 @@ test("bb todo and panel RPC share notes, order and bulk actions across reload", 
 test("a list-scoped acceptance leaves unrelated proposals pending", async () => {
   const { bb, harness } = createFakePluginHost({ pluginId: "todo" });
   try {
-    await plugin(bb);
+    plugin(bb);
     for (const list of ["Alpha", "Beta"]) {
       const result = await harness.behavior.runCli([
         "propose",
@@ -71,7 +71,7 @@ test("a list-scoped acceptance leaves unrelated proposals pending", async () => 
 test("bulk acceptance matches the current list and the proposed destination", async () => {
   const { bb, harness } = createFakePluginHost({ pluginId: "todo" });
   try {
-    await plugin(bb);
+    plugin(bb);
     for (const [title, listName] of [
       ["Move", "Beta"],
       ["Edit", "Alpha"],
@@ -120,7 +120,7 @@ test("bulk acceptance matches the current list and the proposed destination", as
 test("undo cannot overwrite a later change if its affected items cannot be decoded", async () => {
   const { bb, harness } = createFakePluginHost({ pluginId: "todo" });
   try {
-    await plugin(bb);
+    plugin(bb);
     await harness.behavior.callRpc("quickAdd", { title: "First" });
     const db = bb.storage.database();
     db.prepare(

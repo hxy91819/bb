@@ -206,7 +206,9 @@ describe("useThreadFileTabs recently closed tabs", () => {
           url: "https://older.example",
         })?.id ?? "";
     });
-    act(() => first.result.current.closeTab(browserId));
+    act(() => {
+      first.result.current.closeTab(browserId);
+    });
     let secretsId = "";
     let docsId = "";
     act(() => {
@@ -288,14 +290,18 @@ describe("useThreadFileTabs recently closed tabs", () => {
             url: "https://older.example",
           })?.id ?? "";
       });
-      act(() => result.current.closeTab(olderTabId));
+      act(() => {
+        result.current.closeTab(olderTabId);
+      });
 
       let latestTabId = "";
       act(() => {
         latestTabId = result.current.openTab(request)?.id ?? "";
       });
       expect(result.current.activeTab?.id).toBe(latestTabId);
-      act(() => result.current.closeTab(latestTabId));
+      act(() => {
+        result.current.closeTab(latestTabId);
+      });
 
       act(() => {
         expect(result.current.reopenClosedTab()).toBe(true);
@@ -439,7 +445,9 @@ describe("useThreadFileTabs recently closed tabs", () => {
     act(() => {
       fileTabId = result.current.openTab(fileRequest)?.id ?? "";
     });
-    act(() => result.current.closeTab(fileTabId));
+    act(() => {
+      result.current.closeTab(fileTabId);
+    });
     act(() => {
       result.current.openTab(fileRequest);
     });
@@ -549,7 +557,9 @@ describe("useThreadFileTabs recently closed tabs", () => {
           tab: { lineRange: null, path: "still-here.md" },
         })?.id ?? "";
     });
-    act(() => result.current.closeTab(storageTabId));
+    act(() => {
+      result.current.closeTab(storageTabId);
+    });
 
     let didReopen = false;
     act(() => {
@@ -665,7 +675,9 @@ describe("useThreadFileTabs recently closed tabs", () => {
             },
           })?.id ?? "";
       });
-      act(() => result.current.closeTab(workspaceTabId));
+      act(() => {
+        result.current.closeTab(workspaceTabId);
+      });
       act(() => {
         context = changedContext;
         rerender();
@@ -709,7 +721,9 @@ describe("useThreadFileTabs recently closed tabs", () => {
             },
           })?.id ?? "";
       });
-      act(() => result.current.closeTab(tabId));
+      act(() => {
+        result.current.closeTab(tabId);
+      });
     };
 
     openAndCloseWorkspaceFile("src/env-one.ts");
@@ -1667,7 +1681,9 @@ describe("pinned plugin thread panels", () => {
       expect(result.current.activeTab?.id).toBe(info.id);
       const id = saved!.id;
       expect(result.current.pinnedPluginPanelTabIds.has(id)).toBe(true);
-      act(() => expect(result.current.closeTab(id)).toBe(false));
+      act(() => {
+        expect(result.current.closeTab(id)).toBe(false);
+      });
       expect(
         result.current.orderedSecondaryFileTabs.some((tab) => tab.id === id),
       ).toBe(true);
@@ -1698,7 +1714,9 @@ describe("pinned plugin thread panels", () => {
       const siblingId = result.current.activeTab!.id;
       expect(siblingId).not.toBe(id);
       expect(result.current.pinnedPluginPanelTabIds.has(siblingId)).toBe(false);
-      act(() => result.current.closeTab(siblingId));
+      act(() => {
+        result.current.closeTab(siblingId);
+      });
       expect(
         result.current.orderedSecondaryFileTabs.some(
           (tab) => tab.id === siblingId,
@@ -1715,7 +1733,9 @@ describe("pinned plugin thread panels", () => {
       act(() => resetPluginSlotStoreForTest());
       rerender();
       expect(result.current.pinnedPluginPanelTabIds.size).toBe(0);
-      act(() => result.current.closeTab(id));
+      act(() => {
+        result.current.closeTab(id);
+      });
       expect(
         result.current.orderedSecondaryFileTabs.some((tab) => tab.id === id),
       ).toBe(false);

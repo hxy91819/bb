@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { enhancedAgents } from "./enhanced.js";
 import { acpProviderDeclaration } from "./declaration.js";
 import { applyAcpAgentProbe } from "./probe-capabilities.js";
@@ -68,9 +68,10 @@ it("offers SDK login on missing credentials without invoking an overridden provi
           },
         },
       });
-    await bridge.handleLine(request("/custom"));
+    bridge.handleLine(request("/custom"));
     expect(results).toEqual(["native"]);
-    await bridge.handleLine(request(adapter));
+    bridge.handleLine(request(adapter));
+    await vi.waitFor(() => expect(results).toHaveLength(2));
     expect(JSON.parse(results[1] ?? "{}").result.health).toMatchObject({
       status: "unauthenticated",
       loginCommand: "'" + adapter + "' login",

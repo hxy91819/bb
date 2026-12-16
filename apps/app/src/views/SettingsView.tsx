@@ -555,7 +555,7 @@ export function LocalOpenTargetSettingsSection({
   );
 
   const handleRequestAccess = () =>
-    requestLocalOpenTargetAccess(onRequestAccess, setAccessRequestPending);
+    void requestLocalOpenTargetAccess(onRequestAccess, setAccessRequestPending);
 
   if (!hasDaemon && accessState !== "unavailable") {
     const accessDenied = accessState === "denied";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { selectResources, detectResources } from "./resource-profile.mjs";
 const G = 1024 ** 3;
 const host = { effectiveCpus: 32, totalBytes: 62 * G, availableBytes: 42 * G };
-test("large and small hosts retain reserve and use effective capacity", () => {
+await test("large and small hosts retain reserve and use effective capacity", () => {
   const large = selectResources(host);
   assert.equal(large.cpuQuotaPercent, 1600);
   assert.equal(large.workers, 4);
@@ -21,7 +21,7 @@ test("large and small hosts retain reserve and use effective capacity", () => {
     /memory/,
   );
 });
-test("overrides cannot bypass effective limits or reserve", () => {
+await test("overrides cannot bypass effective limits or reserve", () => {
   assert.equal(
     selectResources(host, { BB_RESOURCE_VITEST_WORKERS: "2" }).workers,
     2,
@@ -34,7 +34,7 @@ test("overrides cannot bypass effective limits or reserve", () => {
   ])
     assert.throws(() => selectResources(host, env));
 });
-test("ancestor quotas and memory usage constrain selection even if child is unlimited", () => {
+await test("ancestor quotas and memory usage constrain selection even if child is unlimited", () => {
   const read = (p) => {
     if (p === "/proc/meminfo") return "MemAvailable: 44040192 kB\n";
     if (p === "/proc/self/cgroup") return "0::/parent/child\n";
@@ -59,7 +59,7 @@ test("ancestor quotas and memory usage constrain selection even if child is unli
   assert.ok(chosen.memoryMaxBytes <= 3.2 * G);
 });
 
-test("ancestor memory high and unavailable headroom are enforced", () => {
+await test("ancestor memory high and unavailable headroom are enforced", () => {
   const selected = selectResources({ ...host, cgroupHeadroomBytes: 2 * G });
   assert.ok(selected.memoryMaxBytes <= 1.6 * G);
   assert.throws(
@@ -68,7 +68,7 @@ test("ancestor memory high and unavailable headroom are enforced", () => {
   );
 });
 
-test("disabled child controllers inherit verifiable ancestor limits while unreadable metadata refuses detection", () => {
+await test("disabled child controllers inherit verifiable ancestor limits while unreadable metadata refuses detection", () => {
   const read = (p) => {
     if (p === "/proc/meminfo") return "MemAvailable: 44040192 kB\n";
     if (p === "/proc/self/cgroup") return "0::/parent/child\n";

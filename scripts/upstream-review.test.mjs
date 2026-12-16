@@ -40,7 +40,7 @@ function fixture(t) {
   return { root, write, commit };
 }
 
-test("directory split can block merging without any conflicted paths", (t) => {
+await test("directory split can block merging without any conflicted paths", (t) => {
   const { root, write, commit } = fixture(t);
   write("z/b", "b");
   write("z/c", "c");
@@ -67,7 +67,7 @@ test("directory split can block merging without any conflicted paths", (t) => {
   );
 });
 
-test("pinned upstream facts are reproducible across clones without ref changes", (t) => {
+await test("pinned upstream facts are reproducible across clones without ref changes", (t) => {
   const { root, write, commit } = fixture(t);
   const paths = [
     "domain",

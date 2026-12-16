@@ -31,7 +31,7 @@ test("the CLI and panel share saved selections, notes and message anchors after 
     },
   });
   try {
-    await plugin(bb);
+    plugin(bb);
     const input = {
       threadId: "thread",
       messageSeq: 42,

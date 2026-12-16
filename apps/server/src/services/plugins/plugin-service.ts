@@ -1561,12 +1561,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
     events: {
       emitEnvironmentRemoved(removal) {
-        emitThreadEvent("experimental_environment.removed", () => ({
+        void emitThreadEvent("experimental_environment.removed", () => ({
           removal,
         }));
       },
       emitThreadEvents(threadId) {
-        emitThreadEvent("experimental_thread.events", () => {
+        void emitThreadEvent("experimental_thread.events", () => {
           const thread = getThread(deps.db, threadId);
           return thread === null
             ? null
@@ -1577,76 +1577,78 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         });
       },
       emitTerminalInput(terminal) {
-        emitThreadEvent("experimental_terminal.input", () => ({ terminal }));
+        void emitThreadEvent("experimental_terminal.input", () => ({
+          terminal,
+        }));
       },
       emitHostDeleted(host) {
-        emitThreadEvent("experimental_host.deleted", () => ({
+        void emitThreadEvent("experimental_host.deleted", () => ({
           host: toHostRecord(host, "disconnected"),
         }));
       },
       emitThreadCreated(thread) {
-        emitThreadEvent("thread.created", () => ({
+        void emitThreadEvent("thread.created", () => ({
           thread: buildThreadDto(thread),
         }));
       },
       emitThreadActive(thread) {
-        emitThreadEvent("thread.active", () => ({
+        void emitThreadEvent("thread.active", () => ({
           thread: buildThreadDto(thread),
         }));
       },
       emitThreadIdle(thread) {
-        emitThreadEvent("thread.idle", () => ({
+        void emitThreadEvent("thread.idle", () => ({
           thread: buildThreadDto(thread),
           lastAssistantText: getLatestTurnFinalOutput(deps.db, thread.id),
         }));
-        emitThreadEvent("experimental_thread.settled", () => ({
+        void emitThreadEvent("experimental_thread.settled", () => ({
           outcome: "completed",
           thread: buildThreadDto(thread),
           lastAssistantText: getLatestTurnFinalOutput(deps.db, thread.id),
         }));
       },
       emitThreadFailed(thread) {
-        emitThreadEvent("thread.failed", () => ({
+        void emitThreadEvent("thread.failed", () => ({
           thread: buildThreadDto(thread),
           error: getLastThreadErrorMessage(deps.db, thread.id),
         }));
-        emitThreadEvent("experimental_thread.settled", () => ({
+        void emitThreadEvent("experimental_thread.settled", () => ({
           outcome: "failed",
           thread: buildThreadDto(thread),
           error: getLastThreadErrorMessage(deps.db, thread.id),
         }));
       },
       emitThreadArchived(thread) {
-        emitThreadEvent("thread.archived", () => ({
+        void emitThreadEvent("thread.archived", () => ({
           thread: buildThreadDto(thread),
         }));
-        emitThreadEvent("experimental_thread.settled", () => ({
+        void emitThreadEvent("experimental_thread.settled", () => ({
           outcome: "archived",
           thread: buildThreadDto(thread),
         }));
       },
       emitThreadUnarchived(thread) {
-        emitThreadEvent("thread.unarchived", () => ({
+        void emitThreadEvent("thread.unarchived", () => ({
           thread: buildThreadDto(thread),
         }));
       },
       emitThreadParentChanged(thread, previousParentThreadId) {
-        emitThreadEvent("experimental_thread.parentChanged", () => ({
+        void emitThreadEvent("experimental_thread.parentChanged", () => ({
           thread: buildThreadDto(thread),
           previousParentThreadId,
         }));
       },
       emitThreadDeleted(thread) {
-        emitThreadEvent("thread.deleted", () => ({
+        void emitThreadEvent("thread.deleted", () => ({
           thread: buildThreadDto(thread),
         }));
-        emitThreadEvent("experimental_thread.settled", () => ({
+        void emitThreadEvent("experimental_thread.settled", () => ({
           outcome: "deleted",
           thread: buildThreadDto(thread),
         }));
       },
       emitThreadRead(threadId) {
-        emitThreadEvent("experimental_thread.read", () => {
+        void emitThreadEvent("experimental_thread.read", () => {
           const thread = getThread(deps.db, threadId);
           if (
             thread === null ||
@@ -1658,7 +1660,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         });
       },
       emitInteractionPending(thread, interaction) {
-        emitThreadEvent("interaction.pending", () => ({
+        void emitThreadEvent("interaction.pending", () => ({
           thread: buildThreadDto(thread),
           interaction,
         }));
@@ -1668,7 +1670,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         buildQueuedMessageEventEmitter("message.dispatched"),
       emitMessageCancelled(entry) {
         buildQueuedMessageEventEmitter("message.cancelled")(entry);
-        emitThreadEvent("experimental_thread.settled", () => {
+        void emitThreadEvent("experimental_thread.settled", () => {
           const thread = getThread(deps.db, entry.threadId);
           return thread === null || thread.deletedAt !== null
             ? null

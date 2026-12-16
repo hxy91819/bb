@@ -1202,7 +1202,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     event: Extract<PluginThreadEventName, `message.${string}`>,
   ): (entry: ThreadQueuedMessage) => void {
     return (entry) => {
-      emitThreadEvent(event, () => ({ entry }));
+      void emitThreadEvent(event, () => ({ entry }));
     };
   }
 

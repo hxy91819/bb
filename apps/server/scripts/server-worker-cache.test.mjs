@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import ts from "typescript";
 
-test("resource policy invalidates the actual server task input contract without invalidating unrelated tests", () => {
+await test("resource policy invalidates the actual server task input contract without invalidating unrelated tests", () => {
   const repo = fileURLToPath(new URL("../../../", import.meta.url));
   const parsed = ts.parseConfigFileTextToJson(
     "turbo.json",

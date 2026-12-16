@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("a retry tags only the validated checkout even after main advances", (t) => {
+await test("a retry tags only the validated checkout even after main advances", (t) => {
   const root = mkdtempSync(join(tmpdir(), "bb-release-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { git, source, later } = releaseCheckout(root);

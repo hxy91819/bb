@@ -238,7 +238,7 @@ describe("deferred timeline details", () => {
         const navigate = useNavigate();
         return (
           <>
-            <button onClick={() => navigate("/threads/thr_main#msg=12")}>
+            <button onClick={() => void navigate("/threads/thr_main#msg=12")}>
               Open selected message
             </button>
             <ThreadTimelineRows

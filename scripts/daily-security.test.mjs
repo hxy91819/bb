@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("daily security proposes a lockfile fix from remote main without moving either main", (t) => {
+await test("daily security proposes a lockfile fix from remote main without moving either main", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "bb-daily-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const env = {
