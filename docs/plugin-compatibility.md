@@ -1,12 +1,14 @@
 # Plugin compatibility baseline
 
-We support the stable public plugin contract of [get-bb/bb desktop-v0.52.0](https://github.com/get-bb/bb/releases/tag/desktop-v0.52.0) (`d7a3c5d715c00f32decdbaf309e9b74e1ae89de7`, SDK 0.6.255). This is the nearest upstream desktop tag in the history of our verified release `fork-v0.52.0-20261216.3` (`4909806832737a1332a0f2edb9d640218100f9f3`). It is a published, non-prerelease ancestor of both that release and the candidate. Advancing it requires new evidence.
+Our required compatibility baseline is the stable public plugin contract of [get-bb/bb desktop-v0.52.0](https://github.com/get-bb/bb/releases/tag/desktop-v0.52.0) (`d7a3c5d715c00f32decdbaf309e9b74e1ae89de7`, SDK 0.6.255). This is the nearest upstream desktop tag in the history of our verified release `fork-v0.52.0-20261216.3` (`4909806832737a1332a0f2edb9d640218100f9f3`). It is a published, non-prerelease ancestor of both that release and the candidate. Advancing it requires new evidence.
+
+**Merge blocker for the consolidated product.** An exhaustive consumer of the public `ThreadDeltaKind` type passes on 0.6.255 and fails on 0.6.256. The candidate falls short of the baseline here. The successful host examples below do not clear this failure.
 
 ## What authors can rely on
 
 - Preserve valid plugin manifests, engine checks, installation, activation, disable and reload, settings and stored data. Preserve documented stable SDK entry points and the types and behavior reachable through them. This includes server registration, CLI commands, storage and migrations, RPC, events, SDK calls, app contributions and composer handles, host and process APIs, provider contracts and public testing helpers. Preserve accepted inputs, return guarantees, defaults, ordering and cleanup. Stable regressions block merge under [ADR 0003](adr/0003-plugin-compatibility.md).
 - Use the [baseline SDK](https://github.com/get-bb/bb/tree/d7a3c5d715c00f32decdbaf309e9b74e1ae89de7/packages/plugin-sdk) and [audit list](https://github.com/get-bb/bb/blob/d7a3c5d715c00f32decdbaf309e9b74e1ae89de7/docs/api_to_audit.md) together. Report experimental APIs separately, including `experimental_` members, associated experimental types and documented previews such as prompt history, panel tabs and provider bridge registration. Official plugins can use these too. Private workspace modules, internal SDK paths and DOM structure are outside the public contract.
-- Distribution extensions include experimental thread creation context, list grouping and row decorations, activity queries, provider host option derivation and native root provider options. Detect them and provide a fallback or declare a dependency on this distribution. The distribution also adds the `input.delivery` bridge delta and `turn/input/delivery` event. Exhaustive consumers and older strict decoders deserve separate testing. Never assume upstream accepts these values.
+- Distribution extensions include experimental thread creation context, list grouping and row decorations, activity queries, provider host option derivation and native root provider options. Detect them and provide a fallback or declare a dependency on this distribution. The distribution also adds the `input.delivery` and `input.rejected` bridge deltas and `turn/input/delivery` event. Never assume upstream accepts these values.
 
 ## Verification record
 
@@ -26,7 +28,7 @@ All five upstream packages below typechecked against candidate declarations and 
 | External Remote Bridge       | 0.1.0   | Installed from path, lifecycle service running, token list returned success and an empty array               |
 | External File Download       | 0.1.0   | Installed from path, disabled and enabled back to running. Server entry is empty, browser downloads untested |
 
-These observations cover selected server workflows. They leave UI rendering, daemon execution, provider interoperability, other platforms, packaged release binaries, old prebuilt bundles and upgrades from existing databases unverified. External packages used workspace dependencies. This run cannot establish compatibility for every consumer or resolve the exhaustive union risk. See the [pending analyzer proposal](plugin-compatibility-proposal.md).
+These observations cover selected server workflows. They leave UI rendering, daemon execution, provider interoperability, other platforms, packaged release binaries, old prebuilt bundles and upgrades from existing databases unverified. External packages used workspace dependencies. This run cannot establish compatibility for every consumer. See the [pending analyzer proposal](plugin-compatibility-proposal.md).
 
 ## Reproduction
 
@@ -94,7 +96,38 @@ candidate tasks create --project PROD --title baseline63
 candidate tasks list --project PROD
 ```
 
-Stop only the temporary Node server identified by its unique `BB_DATA_DIR`, wait for `$server_job` and remove the temporary directory after the scratch checks.
+Stop only the temporary Node server identified by its unique `BB_DATA_DIR`, wait for `$server_job` to exit before starting another scoped job and remove the temporary directory after the scratch checks.
+
+## Stable bridge regression
+
+The [public bridge facade](../packages/plugin-sdk/src/provider-bridge.ts) exports `ThreadDeltaKind` without an experimental marker. The experimental registration hook does not mark that type experimental. Commit `753c369f14` expanded the union. A baseline lookup table compiled with the upstream SDK but failed with TS2739 on the candidate because it lacks both new keys. This establishes a source break even though an existing bridge emitting only old deltas may still run. Preserve the old public vocabulary and expose the extension separately, or resolve a baseline change and migration before merge. Consumers adopting the new vocabulary need handlers for both keys.
+
+Run this independent probe from the candidate checkout using the variables above.
+
+```bash
+git clone --shared . "$d/up"
+git -C "$d/up" checkout --detach "$tag"
+(cd "$d/up" && pnpm install --frozen-lockfile)
+scripts/run-resource-isolated -- bash -c 'cd "$1" && pnpm exec turbo run build:types --filter=@get-bb/plugin-sdk' _ "$d/up"
+mkdir "$d/fixture"
+cat >"$d/fixture/bridge.ts" <<'TS'
+import type { ThreadDeltaKind } from "@get-bb/plugin-sdk/provider-bridge";
+type Known = "input.accepted" | "input.provider" | "turn.open" | "turn.mainRun"
+  | "turn.boundary" | "item.open" | "item.close" | "item.progress"
+  | "item.textDelta" | "item.textClose" | "item.outputDelta"
+  | "command.outputSnapshot" | "usage" | "contextWindow" | "context.compacted"
+  | "context.cleared" | "turn.diff" | "thread.started" | "thread.identity"
+  | "thread.name" | "extension.state" | "provider.rateLimits" | "provider.error"
+  | "provider.modelFallback" | "provider.warning" | "unhandled" | "session.ended"
+  | "session.reset";
+declare const labels: Record<Known, string>;
+const exhaustive: Record<ThreadDeltaKind, string> = labels;
+TS
+for root in "$d/up" "$PWD"; do
+  ln -sfn "$root/plugins/prompt-library/node_modules" "$d/fixture/node_modules"
+  node_modules/.bin/tsrs --ignoreConfig --noEmit --skipLibCheck --strict --module esnext --moduleResolution bundler "$d/fixture/bridge.ts" || echo "consumer=$?"
+done
+```
 
 ## Scratch controls
 
@@ -110,7 +143,7 @@ In a disposable clone, each case started at the candidate. The workflow checks c
 The workflow detects edits to listed files without a version file edit. It cannot classify a break, and even a real bump can accompany one. The consumer only detects what it uses. No scratch edits ship.
 
 ```bash
-git clone --local . "$d/scratch"
+git clone --shared . "$d/scratch"
 ln -s "$PWD/packages/plugin-sdk/node_modules" "$d/scratch/packages/plugin-sdk/"
 cat >"$d/check.json" <<'JSON'
 {"extends":"./plugins/prompt-library/tsconfig.json","compilerOptions":{
