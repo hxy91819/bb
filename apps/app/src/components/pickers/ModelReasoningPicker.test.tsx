@@ -371,11 +371,11 @@ describe("ModelReasoningPicker", () => {
           const work = await screen.findByRole("button", {
             name: "Codex · Work",
           });
-          expect(work.textContent).toContain("Codex · Work");
+          expect(work.textContent).toBe(compact ? "Work" : "Codex · Work");
           expect(
             screen.getByRole("button", { name: "Codex · Personal" })
               .textContent,
-          ).toContain("Codex · Personal");
+          ).toBe(compact ? "Personal" : "Codex · Personal");
           fireEvent.click(work);
           expect(onSelectedProviderChange).toHaveBeenCalledWith("codex-work");
           await act(async () => {});

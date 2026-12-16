@@ -7,6 +7,7 @@ export const acpHostContract = defineRpcContract({
   probeAgent: {
     input: z
       .object({
+        cwd: z.string().min(1).optional(),
         command: z.string().min(1),
         args: z.array(z.string()),
         env: z.record(z.string(), z.string()),

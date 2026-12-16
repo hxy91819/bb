@@ -1,3 +1,4 @@
+import { resolveCursorNativeRoots } from "./native-roots/cursor.js";
 import type { AcpAgentDefinition } from "./agents.js";
 import { resolveAntigravityNativeRoots } from "./native-roots/antigravity.js";
 import { resolveFxNativeRoots } from "./native-roots/fx.js";
@@ -34,7 +35,83 @@ function ancestorRoots(entries: readonly RootEntry[]) {
   return entries.map((entry) => ({ ...entryOf(entry), ancestors: true }));
 }
 
+const CURSOR_PRIMARY_MODELS = [
+  "default",
+  "grok-4.6",
+  "gpt-5.6-sol",
+  "claude-opus-5",
+  "claude-fable-5",
+  "composer-2.5",
+];
+
 export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
+  {
+    id: "acp-cursor",
+    displayName: "Cursor",
+    icon: declaredIcon("registry-cursor"),
+    iconTint: { light: "#111827", dark: "#F5F5F5" },
+    signInCommand: "cursor-agent login",
+    installUrl: "https://cursor.com/docs/cli/installation",
+    dialect: "cursor",
+    providerUsage: true,
+    providerInstallation: true,
+    parameterizedModelPicker: true,
+    primaryModels: CURSOR_PRIMARY_MODELS,
+    reasoningProbePriorityModelIds: ["grok-4.6", "grok-4.5"],
+    fork: "none",
+    launch: {
+      displayName: "Cursor",
+      command: "cursor-agent",
+      args: ["acp"],
+      env: {},
+      modelCli: {
+        listArgs: ["--list-models"],
+        primaryModels: [...CURSOR_PRIMARY_MODELS],
+      },
+      nativeSkillRoots: {
+        user: recursiveRoots([
+          ".cursor/skills",
+          ".agents/skills",
+          CLAUDE_SKILLS_ROOT,
+          ".codex/skills",
+        ]),
+        project: ancestorRoots(
+          recursiveRoots([
+            ".cursor/skills",
+            ".agents/skills",
+            CLAUDE_SKILLS_ROOT,
+            ".codex/skills",
+          ]),
+        ),
+      },
+    },
+    nativeRootsResolver: resolveCursorNativeRoots,
+  },
+  {
+    id: "acp-dsh",
+    displayName: "DeepSeek Harness",
+    iconTint: { light: "#4D6BFE", dark: "#4D6BFE" },
+    installUrl: "https://github.com/deepseek-ai/deepseek-harness",
+    visibility: "installed",
+    fork: "none",
+    reasoningLevels: ["none", "low", "high", "max"],
+    launch: {
+      displayName: "DeepSeek Harness",
+      command: "dsh",
+      args: ["--profile", "acp"],
+      env: {},
+      nativeReasoning: {
+        configId: "reasoning_effort",
+        supportedLevels: ["none", "low", "high", "max"],
+        levelValues: { none: "off" },
+        defaultLevel: "high",
+      },
+      nativeSkillRoots: {
+        user: [".agents/skills"],
+        project: ancestorRoots([".agents/skills"]),
+      },
+    },
+  },
   {
     id: "acp-opencode",
     displayName: "opencode",
@@ -106,6 +183,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     signInCommand: "grok login",
     installUrl: "https://grok.com/product/build",
     dialect: "grok",
+    reasoningProbePriorityModelIds: ["grok-4.6", "grok-4.5"],
     providerUsage: true,
     providerInstallation: true,
     supportsManualCompaction: true,
@@ -228,6 +306,9 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
 
 export const RESERVED_ACP_PROVIDER_IDS: ReadonlySet<string> = new Set(
   KNOWN_ACP_AGENTS.filter(
-    (agent) => (agent.visibility ?? "always") === "always",
+    (agent) =>
+      (agent.visibility ?? "always") === "always" &&
+      agent.id !== "acp-grok" &&
+      agent.id !== "acp-cursor",
   ).map((agent) => agent.id),
 );

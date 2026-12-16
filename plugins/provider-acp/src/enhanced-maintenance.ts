@@ -1,6 +1,5 @@
-import { execFile } from "node:child_process";
+import { experimental_execHostFile } from "@get-bb/plugin-sdk/process";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import {
   bridgeRequestEnvelopeSchema,
   createBridgeIo,
@@ -58,7 +57,7 @@ export function withEnhancedMaintenance(
       if (!launch.success || launch.data.command !== command)
         return delegate.handleLine(line);
       try {
-        const { stdout } = await promisify(execFile)(
+        const { stdout } = await experimental_execHostFile(
           command,
           [usage ? "usage" : "status"],
           {
@@ -66,6 +65,7 @@ export function withEnhancedMaintenance(
             env: withoutBridgeRuntimeEnv({
               ...process.env,
               ...params.data.envVars,
+              ...launch.data.env,
             }),
           },
         );

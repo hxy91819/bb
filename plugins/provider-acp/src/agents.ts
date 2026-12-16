@@ -25,6 +25,12 @@ export interface AcpAgentDefinition {
   iconTint?: { light: string; dark: string };
   supportsManualCompaction?: boolean;
   fork?: "none" | "tip" | "checkpoint";
+  steeringMode?: "auto" | "interrupt" | "prompt";
+  parameterizedModelPicker?: boolean;
+  primaryModels?: readonly string[];
+  reasoningProbePriorityModelIds?: readonly string[];
+  permissionModes?: readonly ("accept-edits" | "auto" | "full")[];
+  supportsServiceTier?: boolean;
   enhanced?: "agy" | "cursor";
   reasoningLevels?: readonly PluginProviderReasoningLevel[];
   providerUsage?: boolean;
@@ -42,18 +48,48 @@ export const customAcpAgentSchema = z
   .object({
     id: z.string().regex(SLUG_PATTERN),
     displayName: z.string().min(1),
+    icon: z.string().trim().min(1).optional(),
+    iconTint: z
+      .object({
+        light: z.string().trim().min(1),
+        dark: z.string().trim().min(1),
+      })
+      .strict()
+      .optional(),
     command: z.string().min(1),
     args: z.array(z.string()).default([]),
     env: z.record(z.string().regex(ENV_NAME_PATTERN), z.string()).default({}),
     cwd: z.string().min(1).optional(),
     dialect: z.string().min(1).optional(),
+    steeringMode: z.enum(["auto", "interrupt", "prompt"]).optional(),
     modelCli: launchSpecFields.modelCli,
     reasoningCli: launchSpecFields.reasoningCli,
     nativeReasoning: launchSpecFields.nativeReasoning,
     nativeSkillRoots: launchSpecFields.nativeSkillRoots,
     permissionCli: launchSpecFields.permissionCli,
+    fork: z.enum(["none", "tip", "checkpoint"]).optional(),
     supportsManualCompaction: z.boolean().default(false),
     providerUsage: z.boolean().optional(),
+    permissionModes: z
+      .array(z.enum(["accept-edits", "auto", "full"]))
+      .min(1)
+      .optional(),
+    reasoningLevels: z
+      .array(
+        z.enum([
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra",
+          "ultracode",
+        ]),
+      )
+      .min(1)
+      .optional(),
+    supportsServiceTier: z.boolean().optional(),
   })
   .strict();
 export type CustomAcpAgent = z.infer<typeof customAcpAgentSchema>;
@@ -74,7 +110,9 @@ export function customAcpAgentDefinition(
   return {
     id: formatCustomAcpProviderId(agent.id),
     displayName: agent.displayName,
-    icon: registryAgentIcon(agent.id) ?? CUSTOM_AGENT_GLYPH,
+    icon: agent.icon?.startsWith("acp-extensions/")
+      ? (shipped?.icon ?? CUSTOM_AGENT_GLYPH)
+      : (agent.icon ?? registryAgentIcon(agent.id) ?? CUSTOM_AGENT_GLYPH),
     launch: {
       displayName: agent.displayName,
       command: agent.command,
@@ -103,7 +141,12 @@ export function customAcpAgentDefinition(
       ? { modelCatalogScope: "workspace" as const }
       : {}),
     visibility: "always",
-    fork: "none",
+    fork: agent.fork,
+    iconTint: agent.iconTint,
+    permissionModes: agent.permissionModes,
+    reasoningLevels: agent.reasoningLevels,
+    supportsServiceTier: agent.supportsServiceTier,
+    steeringMode: agent.steeringMode,
     supportsManualCompaction: agent.supportsManualCompaction,
   };
 }

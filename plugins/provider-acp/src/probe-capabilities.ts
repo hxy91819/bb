@@ -13,6 +13,11 @@ export function applyAcpAgentProbe(
   if (!probe.reachable) {
     return null;
   }
+  if (agent.fork === undefined && probe.fork)
+    return {
+      agent: { ...agent, fork: probe.checkpointFork ? "checkpoint" : "tip" },
+      reason: "discovered session/fork",
+    };
   const declaredFork = agent.fork ?? "none";
   if (declaredFork === "checkpoint" && probe.fork && !probe.checkpointFork) {
     return {
