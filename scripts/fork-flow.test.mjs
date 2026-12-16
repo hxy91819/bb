@@ -1741,6 +1741,26 @@ function microResourceWrapper(f) {
   return { wrapper, unit };
 }
 
+test("a low-priority agent can launch package work without raising its priority", () => {
+  const f = fixture();
+  try {
+    const { wrapper } = microResourceWrapper(f);
+    const result = spawnSync(
+      "nice",
+      ["-n", "10", wrapper, "--profile", "package", "--", "nice"],
+      {
+        cwd: f.root,
+        env: managerEnv(f.env),
+        encoding: "utf8",
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(Number(result.stdout.trim()) >= 10, result.stdout);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("the actual resource wrapper preserves Slice ownership and refuses a recursively populated micro scope", async () => {
   const f = fixture();
   const state = join(f.root, ".git/state.json");

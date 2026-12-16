@@ -133,10 +133,16 @@ if [[ -n "${BB_FORK_CGROUP_PLAN:-}" ]]; then
   slice_args=(--slice-inherit)
 fi
 
+nice_level=5
+if [[ "$profile" == package ]]; then
+  inherited_nice="$(nice)"
+  if (( inherited_nice > nice_level )); then nice_level="$inherited_nice"; fi
+fi
+
 exec systemd-run --user --scope --collect --quiet "${slice_args[@]}" \
   --unit="${unit_name}" \
   --description='BB local verification resource boundary' \
-  --nice=5 \
+  --nice="$nice_level" \
   -p "MemoryHigh=${memory_high}" \
   -p "MemoryMax=${memory_max}" \
   -p MemorySwapMax=0 \
