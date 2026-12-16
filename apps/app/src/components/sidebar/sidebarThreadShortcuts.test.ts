@@ -42,6 +42,49 @@ describe("sidebar thread shortcuts", () => {
     }
   });
 
+  it("numbers visible shortcuts and navigates virtual rows without checkVisibility", () => {
+    Reflect.deleteProperty(Element.prototype, "checkVisibility");
+    const root = document.createElement("aside");
+    document.body.append(root);
+    try {
+      const hidden = document.createElement("div");
+      hidden.style.visibility = "hidden";
+      const overflow = document.createElement("div");
+      overflow.dataset.sidebarOverflow = "true";
+      root.append(hidden, overflow);
+      appendShortcutTarget(hidden, "hidden");
+      appendShortcutTarget(overflow, "overflow");
+      const collapsed = appendShortcutTarget(root, "collapsed");
+      appendShortcutTarget(root, "first");
+      const placeholder = document.createElement("div");
+      placeholder.dataset.sidebarWindowedNav = "virtual:project";
+      root.append(placeholder);
+      appendShortcutTarget(root, "last");
+      for (const row of root.querySelectorAll("*")) {
+        if (row !== collapsed) {
+          Object.defineProperty(row, "getClientRects", {
+            value: () => [new DOMRect()],
+          });
+        }
+      }
+
+      expect(
+        getSidebarThreadShortcutTargets(root).map(({ key, threadId }) => [
+          key,
+          threadId,
+        ]),
+      ).toEqual([
+        ["1", "first"],
+        ["2", "last"],
+      ]);
+      expect(
+        getSidebarThreadNavigationTargets(root).map((row) => row.threadId),
+      ).toEqual(["first", "virtual", "last"]);
+    } finally {
+      root.remove();
+    }
+  });
+
   it("skips invisible rows and windowed placeholders before numbering targets", () => {
     const root = document.createElement("aside");
     const hidden = appendShortcutTarget(root, "thr_hidden");
