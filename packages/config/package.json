@@ -128,6 +128,11 @@
       "types": "./src/app-surface.ts",
       "default": "./src/app-surface.ts"
     },
+    "./fork-release": {
+      "source": "./src/fork-release.ts",
+      "types": "./src/fork-release.ts",
+      "default": "./src/fork-release.ts"
+    },
     "./skill-storage-paths": {
       "source": "./src/skill-storage-paths.ts",
       "types": "./src/skill-storage-paths.ts",

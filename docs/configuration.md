@@ -199,7 +199,7 @@ do not set it yourself.
 
 ## In-App Updates
 
-The hxy91819 Linux x64 and ARM64 archives check GitHub Releases for builds
+The invclaw Linux x64 and ARM64 archives check GitHub Releases for builds
 matching the installed architecture. Settings → Updates,
 `bb updates app status` and `sdk.system.appUpdate({ force: true })` show the
 full fork revision. Use `bb updates app apply --when-idle` or the same
