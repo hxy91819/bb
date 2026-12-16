@@ -11,6 +11,9 @@ import type { BridgeMcpServer } from "@get-bb/plugin-sdk/provider-bridge";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { homedir } from "node:os";
+import { readCodexWorkspaceWriteRoots } from "../workspace-write-roots.js";
+import { resolveCodexHome } from "../codex-home.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   isStandaloneBuiltinCompactCommand,
@@ -623,6 +626,20 @@ function decodeCodexOptions(
 function requestedDaybreak(options: BridgeExecutionOptions): boolean | null {
   const requested = options.sessionOptions?.[CODEX_DAYBREAK_OPTION_ID];
   return typeof requested === "boolean" ? requested : null;
+}
+
+function workspaceWriteRootsForOptions(decoded: DecodedCodexOptions): string[] {
+  if (decoded.sessionOptions.permissionScope !== "workspace") {
+    return decoded.additionalWorkspaceWriteRoots;
+  }
+  const env = codexExecutionEnv(
+    decoded.sessionOptions.codexExecution,
+    buildProviderCliEnv(decoded.sessionOptions.envVars),
+  );
+  return [
+    ...decoded.additionalWorkspaceWriteRoots,
+    ...readCodexWorkspaceWriteRoots(resolveCodexHome(homedir(), env)),
+  ];
 }
 
 function environmentHash(
@@ -1403,8 +1420,9 @@ async function constructThreadSession(
   const decoded = decodeCodexOptions(args.options);
   sessionSerialCounter += 1;
   const serial = sessionSerialCounter;
+  const additionalWorkspaceWriteRoots = workspaceWriteRootsForOptions(decoded);
   const translator = createCodexEventTranslator({
-    additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+    additionalWorkspaceWriteRoots,
   });
   translator.configureInjectedTools(
     (args.dynamicTools ?? []).map((tool) => ({
@@ -1440,10 +1458,10 @@ async function constructThreadSession(
       decoded.sessionOptions,
       envHash,
     ),
-    grantedWriteRoots: decoded.additionalWorkspaceWriteRoots,
+    grantedWriteRoots: additionalWorkspaceWriteRoots,
     environmentHash: envHash,
     turnPermissionSettings: toCodexPermissionSettings({
-      additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+      additionalWorkspaceWriteRoots,
       gitWritableRoots: [],
       options: decoded.sessionOptions,
     }),
@@ -1641,17 +1659,17 @@ async function constructThreadSession(
       args.threadId,
     );
     session.turnPermissionSettings = toCodexPermissionSettings({
-      additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+      additionalWorkspaceWriteRoots,
       gitWritableRoots,
       options: decoded.sessionOptions,
     });
     session.grantedWriteRoots = [
       ...new Set([
-        ...decoded.additionalWorkspaceWriteRoots,
+        ...additionalWorkspaceWriteRoots,
         ...(result.sandbox?.writableRoots ?? []).filter(
           (root) =>
             !gitWritableRoots.includes(root) &&
-            !decoded.additionalWorkspaceWriteRoots.includes(root),
+            !additionalWorkspaceWriteRoots.includes(root),
         ),
       ]),
     ];
@@ -1964,7 +1982,7 @@ async function requireLiveSessionForTurn(
   );
   const revokesWriteRoot = (candidate: CodexBridgeSession): boolean =>
     candidate.grantedWriteRoots.some(
-      (root) => !decoded.additionalWorkspaceWriteRoots.includes(root),
+      (root) => !workspaceWriteRootsForOptions(decoded).includes(root),
     );
   const forkWithoutRevokedRoots = (
     candidate: CodexBridgeSession,
@@ -2001,7 +2019,7 @@ async function requireLiveSessionForTurn(
   session.grantedWriteRoots = [
     ...new Set([
       ...session.grantedWriteRoots,
-      ...decoded.additionalWorkspaceWriteRoots,
+      ...workspaceWriteRootsForOptions(decoded),
     ]),
   ];
   return { session, connection: session.connection };
@@ -2354,7 +2372,7 @@ async function handleTurnStart(
       });
     } else {
       const permissionSettings = toCodexPermissionSettings({
-        additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+        additionalWorkspaceWriteRoots: workspaceWriteRootsForOptions(decoded),
         gitWritableRoots: session.translator.getThreadGitWritableRoots(
           params.threadId,
         ),
@@ -2437,7 +2455,7 @@ async function handleTurnSteer(
   try {
     const decoded = decodeCodexOptions(params.options);
     const permissionSettings = toCodexPermissionSettings({
-      additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+      additionalWorkspaceWriteRoots: workspaceWriteRootsForOptions(decoded),
       gitWritableRoots: session.translator.getThreadGitWritableRoots(
         params.threadId,
       ),
