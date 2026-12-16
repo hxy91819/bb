@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import * as pluginSdk from "@get-bb/plugin-sdk/app";
+import { useState } from "react";
+import {
+  act,
+  waitFor,
+  render,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import {
   loadPluginApp,
+  mountPluginContentScripts,
   renderSlot,
   type RenderSlotOptions,
 } from "@get-bb/plugin-sdk/testing/app";
@@ -433,4 +445,444 @@ describe("thread-list plugin", () => {
       );
     },
   );
+});
+
+it("groups Custom by date and keeps project labels on narrow screens", async () => {
+  renderSlot(
+    registration,
+    { ...props(), isCompactViewport: true },
+    {
+      sidebarThreads: {
+        projects: PROJECTS,
+        sections: [],
+        threads: [
+          makeSidebarThread({
+            id: "thr_now",
+            title: "Now",
+            latestAttentionAt: Date.now(),
+            projectId: "proj_app",
+          }),
+        ],
+      },
+      rpc: {
+        listPreferences: () => ({
+          preferences: {
+            ...defaultPreferences(),
+            organizationMode: "chronological",
+            dateGrouping: true,
+          },
+        }),
+      },
+    },
+  );
+  expect(await screen.findByText("Today")).toBeTruthy();
+  expect(screen.getByText("App")).toBeTruthy();
+});
+
+it("separates automation roots with descendants and dates, leaving continued threads in place", async () => {
+  renderList(
+    { organizationMode: "chronological" },
+    {
+      sidebarThreads: {
+        projects: PROJECTS,
+        sections: [],
+        threads: [
+          makeSidebarThread({
+            projectId: "proj_app",
+            id: "thr_run",
+            originPluginId: "automations",
+            title: "Run",
+            createdAt: 1234,
+            latestAttentionAt: 1234,
+          }),
+          makeSidebarThread({
+            projectId: "proj_app",
+            id: "thr_sub",
+            parentThreadId: "thr_run",
+            title: "Sub",
+          }),
+          makeSidebarThread({
+            projectId: "proj_app",
+            id: "thr_normal",
+            title: "Normal",
+          }),
+        ],
+      },
+    },
+  );
+  const header = await screen.findByText("Automations");
+  expect(threadIds()).toEqual(["thr_normal"]);
+  expect(header).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Expand Automations section" }),
+  );
+  expect(threadIds()).toEqual(["thr_run", "thr_sub", "thr_normal"]);
+  expect(document.querySelector("time")?.dateTime).toBe(
+    new Date(1234).toISOString(),
+  );
+});
+function renderActivity(icon = "animate-spin", shine = "animate-shine") {
+  const { container: panel, getByText } = render(
+    <>
+      <style>{`.${icon} { animation: spin 1s linear infinite; }
+        .${shine} { mask-image: linear-gradient(red, blue); }`}</style>
+      <div data-bb-plugin="thread-list">
+        <span className={icon}>Running</span>
+      </div>
+      <div data-thread-window="test">
+        <span className={shine}>Working</span>
+      </div>
+      <span className={icon}>Unrelated</span>
+    </>,
+  );
+  const activity = () => ({
+    animation: getComputedStyle(getByText("Running")).animation,
+    mask: getComputedStyle(getByText("Working")).maskImage,
+  });
+  const original = activity();
+  expect(original.animation).toContain("spin");
+  expect(original.mask).toContain("gradient");
+  return { panel, getByText, activity, original };
+}
+
+const still = { animation: "none", mask: "none" };
+it("applies the local motion switch immediately and remembers it after reload", async () => {
+  const pluginId = "motion-test";
+  const section = app.settingsSections.find((item) => item.id === "motion");
+  if (!section) throw new Error("Missing motion settings");
+  const { activity, original } = renderActivity();
+  for (const enabled of [false, true]) {
+    const scripts = await mountPluginContentScripts(app, { pluginId });
+    const slot = renderSlot(section, {}, { pluginId });
+    try {
+      const control = slot.getByRole("switch", { name: "Reduce motion" });
+      expect(control.getAttribute("aria-checked")).toBe(String(enabled));
+      expect(activity()).toEqual(enabled ? still : original);
+      fireEvent.click(control);
+      expect(control.getAttribute("aria-checked")).toBe(String(!enabled));
+      expect(activity()).toEqual(enabled ? original : still);
+    } finally {
+      slot.lifecycle.unmount();
+      await scripts.lifecycle.dispose();
+    }
+    expect(activity()).toEqual(original);
+  }
+  localStorage.removeItem(`bb.${pluginId}.reduceMotion`);
+});
+
+it("defaults to reduced motion on touch and follows other tabs without overriding system reduction", async () => {
+  const pluginId = "motion-touch";
+  const key = `bb.${pluginId}.reduceMotion`;
+  const section = app.settingsSections.find((item) => item.id === "motion");
+  if (!section) throw new Error("Missing motion settings");
+  const { activity, original } = renderActivity();
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: media === "(pointer: coarse)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const scripts = await mountPluginContentScripts(app, { pluginId });
+  const slot = renderSlot(section, {}, { pluginId });
+  const matchingStyles = document.createElement("style");
+  const applyMedia = (query: string) => {
+    matchingStyles.textContent = Array.from(document.styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules))
+      .filter(
+        (rule) =>
+          rule instanceof CSSMediaRule &&
+          Array.from(rule.media).includes(query),
+      )
+      .flatMap((rule) =>
+        rule instanceof CSSMediaRule
+          ? Array.from(rule.cssRules, (item) => item.cssText)
+          : [],
+      )
+      .join("\n");
+  };
+  try {
+    document.head.appendChild(matchingStyles);
+    const control = slot.getByRole("switch", { name: "Reduce motion" });
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    applyMedia("(pointer: coarse)");
+    expect(activity()).toEqual(still);
+    fireEvent.click(control);
+    applyMedia("(pointer: coarse)");
+    expect(activity()).toEqual(original);
+    applyMedia("(prefers-reduced-motion: reduce)");
+    expect(activity()).toEqual(still);
+    matchingStyles.remove();
+    localStorage.setItem(key, "true");
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", { key, newValue: "true" }),
+      );
+    });
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    expect(activity()).toEqual(still);
+  } finally {
+    matchingStyles.remove();
+    slot.lifecycle.unmount();
+    await scripts.lifecycle.dispose();
+    vi.unstubAllGlobals();
+    localStorage.removeItem(key);
+  }
+});
+
+it("keeps the motion switch usable when browser storage rejects writes", async () => {
+  const pluginId = "motion-private";
+  const section = app.settingsSections.find((item) => item.id === "motion");
+  if (!section) throw new Error("Missing motion settings");
+  const scripts = await mountPluginContentScripts(app, { pluginId });
+  const slot = renderSlot(section, {}, { pluginId });
+  const write = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+  try {
+    const control = slot.getByRole("switch", { name: "Reduce motion" });
+    fireEvent.click(control);
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    expect(slot.getByRole("status").textContent).toContain("until you reload");
+  } finally {
+    write.mockRestore();
+    slot.lifecycle.unmount();
+    await scripts.lifecycle.dispose();
+  }
+});
+
+it.each([
+  ["animate-spin", "animate-shine"],
+  ["bb-motion-spin", "bb-motion-shine"],
+  ["bb-motion-pulse", "bb-motion-shine"],
+])(
+  "stops hidden %s and %s and restores host motion on reopen and unload",
+  async (icon, shine) => {
+    const { panel, getByText, activity, original } = renderActivity(
+      icon,
+      shine,
+    );
+    const unrelated = getComputedStyle(getByText("Unrelated")).animation;
+    const scripts = await mountPluginContentScripts(app, {
+      pluginId: "thread-list",
+    });
+    try {
+      panel.setAttribute("inert", "");
+      expect(activity()).toEqual({ animation: "none", mask: "none" });
+      expect(getComputedStyle(getByText("Unrelated")).animation).toBe(
+        unrelated,
+      );
+      panel.removeAttribute("inert");
+      expect(activity()).toEqual(original);
+      panel.dataset.state = "collapsed";
+      expect(activity()).toEqual({ animation: "none", mask: "none" });
+    } finally {
+      await scripts.lifecycle.dispose();
+    }
+    expect(activity()).toEqual(original);
+  },
+);
+it("loads more on demand and keeps the first page visible while retrying", async () => {
+  setPreferencesMirrorStorageForTest(null);
+  const useThreads = pluginSdk.experimental_useSidebarThreads;
+  let failPage!: () => void;
+  const firstFetch = new Promise<void>((resolve) => {
+    failPage = resolve;
+  });
+  const request = vi.fn(() => firstFetch);
+  const hook = vi
+    .spyOn(pluginSdk, "experimental_useSidebarThreads")
+    .mockImplementation(function usePagedThreads(options) {
+      const state = useThreads(options);
+      const [phase, setPhase] = useState("ready");
+      if (
+        !options ||
+        !("experimental_paginateActive" in options) ||
+        !options.experimental_paginateActive
+      )
+        return state;
+      return {
+        ...state,
+        threads:
+          phase === "done"
+            ? [
+                ...state.threads,
+                makeSidebarThread({
+                  id: "thr_next",
+                  projectId: "proj_app",
+                  originPluginId: "automations",
+                }),
+              ]
+            : state.threads,
+        experimental_page: {
+          hasNextPage: phase !== "done",
+          isFetchingNextPage: phase === "loading",
+          isFetchNextPageError: phase === "failed",
+          async fetchNextPage() {
+            setPhase("loading");
+            await request();
+            setPhase(phase === "failed" ? "done" : "failed");
+          },
+        },
+      };
+    });
+  try {
+    renderList({
+      organizationMode: "chronological",
+      separateAutomationThreads: true,
+    });
+    const more = await screen.findByRole("button", {
+      name: "Load more threads",
+    });
+    expect(more.textContent).toBe("Show more");
+    expect(request).not.toHaveBeenCalled();
+    expect(threadIds()).toContain("thr_parent");
+    fireEvent.click(more);
+    expect(more.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(more);
+    expect(request).toHaveBeenCalledTimes(1);
+    await act(async () => failPage());
+    expect(more.textContent).toBe("Retry loading");
+    expect(threadIds()).toContain("thr_parent");
+    fireEvent.click(more);
+    await screen.findByText("Automations");
+    expect(threadIds()).toContain("thr_parent");
+
+    expect(
+      screen.queryByRole("button", { name: "Load more threads" }),
+    ).toBeNull();
+    expect(hook.mock.calls.every(([options]) => options !== undefined)).toBe(
+      true,
+    );
+  } finally {
+    hook.mockRestore();
+  }
+});
+
+it.each([
+  { organizationMode: "project" },
+  { organizationMode: "machine" },
+  { groupByReadStatus: true },
+  { sortDirection: "ascending" },
+  { chronologicalSort: "created" },
+  { threadLifecycles: ["active", "archived"] },
+] satisfies Partial<PreferenceValues>[])(
+  "requests full data for %o",
+  async (preferences) => {
+    setPreferencesMirrorStorageForTest(null);
+    const hook = vi.spyOn(pluginSdk, "experimental_useSidebarThreads");
+    try {
+      renderList(preferences);
+      await waitFor(() => expect(threadIds()).toContain("thr_parent"));
+      expect(hook).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          experimental_paginateActive: false,
+          experimental_enabled: true,
+        }),
+      );
+    } finally {
+      hook.mockRestore();
+    }
+  },
+);
+
+it("honors the old motion choice until an official choice is saved", async () => {
+  const pluginId = "thread-list";
+  localStorage.setItem("bb.thread-list-extras.reduceMotion", "true");
+  const scripts = await mountPluginContentScripts(app, { pluginId });
+  try {
+    const control = renderSlot(
+      app.settingsSections.find((item) => item.id === "motion")!,
+      {},
+      { pluginId },
+    ).getByRole("switch");
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(control);
+    expect(localStorage.getItem("bb.thread-list.reduceMotion")).toBe("false");
+  } finally {
+    await scripts.lifecycle.dispose();
+    localStorage.removeItem("bb.thread-list-extras.reduceMotion");
+    localStorage.removeItem("bb.thread-list.reduceMotion");
+  }
+});
+it("classifies a thread through missing archived ancestors without rendering them or flashing the child in the main list", async () => {
+  setPreferencesMirrorStorageForTest(null);
+  const child = makeSidebarThread({
+    id: "thr_visible",
+    projectId: "proj_app",
+    title: "Visible descendant",
+    parentThreadId: "thr_archived_middle",
+  });
+  const archived = makeSidebarThread({
+    id: "thr_archived",
+    projectId: "proj_app",
+    title: "Archived automation in this page",
+    originPluginId: "automations",
+    archivedAt: 500,
+  });
+  const hidden = makeSidebarThread({
+    id: "thr_archived_hidden",
+    projectId: "proj_app",
+    title: "Hidden archived automation",
+    originPluginId: "automations",
+    archivedAt: 400,
+    isHidden: true,
+  });
+  let resolveRoot!: (row: ReturnType<typeof makeThreadResponse>) => void;
+  const pendingRoot = new Promise<ReturnType<typeof makeThreadResponse>>(
+    (resolve) => {
+      resolveRoot = resolve;
+    },
+  );
+  renderList(
+    { threadLifecycles: ["active", "archived"] },
+    {
+      sidebarThreads: {
+        projects: PROJECTS,
+        threads: [archived, child, hidden, THREADS[1]!],
+        experimental_archived: {
+          status: "ready",
+          hasNextPage: true,
+          isFetchingNextPage: false,
+          isFetchNextPageError: false,
+          fetchNextPage: vi.fn(),
+        },
+      },
+      sdk: {
+        threads: {
+          get: async ({ threadId }) =>
+            threadId === "thr_archived_middle"
+              ? makeThreadResponse({
+                  id: threadId,
+                  archivedAt: 400,
+                  parentThreadId: "thr_archived_root",
+                })
+              : pendingRoot,
+        },
+      },
+    },
+  );
+  const expand = await screen.findByRole("button", {
+    name: "Expand Automations section",
+  });
+  expect(threadIds()).toEqual([THREADS[1]!.id]);
+  fireEvent.click(expand);
+  expect(threadIds()).toEqual([archived.id, THREADS[1]!.id]);
+  await act(async () =>
+    resolveRoot(
+      makeThreadResponse({
+        id: "thr_archived_root",
+        archivedAt: 400,
+        originPluginId: "automations",
+      }),
+    ),
+  );
+  expect(await screen.findByText(child.displayTitle)).toBeTruthy();
+  expect(threadIds().sort()).toEqual(
+    [child.id, archived.id, THREADS[1]!.id].sort(),
+  );
+  expect(
+    screen.getByRole("button", { name: "Load more archived threads" }),
+  ).not.toBeNull();
 });

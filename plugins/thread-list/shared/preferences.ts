@@ -100,6 +100,8 @@ function isLegacyThreadRowActionId(
 }
 
 function migrateThreadRowActionKey(value: string): string {
+  if (value === "thread-list-extras/move")
+    return LEGACY_THREAD_ROW_ACTION_KEYS.move;
   if (isLegacyThreadRowActionId(value)) {
     return LEGACY_THREAD_ROW_ACTION_KEYS[value];
   }
@@ -142,6 +144,18 @@ export const preferenceDefinitions = {
     z.boolean(),
     true,
     "Show each thread's agent provider icon before its title.",
+    null,
+  ),
+  dateGrouping: definePreference(
+    z.boolean(),
+    true,
+    "Show date groups in Custom's Threads section when sorted by updated or created time.",
+    null,
+  ),
+  separateAutomationThreads: definePreference(
+    z.boolean(),
+    true,
+    "Show automation threads and their descendants separately from the main list.",
     null,
   ),
   showRowMetadata: definePreference(
@@ -288,6 +302,12 @@ export type PreferenceKey = keyof typeof preferenceDefinitions;
 export const PREFERENCE_KEYS = Object.keys(
   preferenceDefinitions,
 ) as PreferenceKey[];
+
+export function conflictingGroupingPreference(key: PreferenceKey) {
+  if (key === "dateGrouping") return "groupByReadStatus";
+  if (key === "groupByReadStatus") return "dateGrouping";
+  return null;
+}
 
 export type PreferenceValue<Key extends PreferenceKey> = z.infer<
   (typeof preferenceDefinitions)[Key]["schema"]

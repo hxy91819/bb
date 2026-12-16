@@ -1,3 +1,7 @@
+import { AutomationThreadsSection } from "./AutomationThreadsSection.js";
+import { useAutomationThreadPartition } from "../model/automation-threads.js";
+import { sidebarSeparateAutomationThreadsAtom } from "../preferences/atoms.js";
+import { SidebarDayProvider, AutomationRows } from "../rows/sidebar-day.js";
 import { ThreadListRowContext } from "./ThreadListRowContext.js";
 import {
   ThreadListVisibility,
@@ -104,7 +108,6 @@ import {
   sidebarOrganizationModeAtom,
   sidebarCollapsedContributionGroupsAtom,
   sidebarEnvironmentGroupingAtom,
-
   sidebarShowEmptyProjectsAtom,
 } from "../preferences/atoms.js";
 import { builtInOrganizationModeSchema } from "../../shared/preferences.js";
@@ -1457,17 +1460,32 @@ function ProjectListComponent({
   const {
     status,
     sections,
-    projects,
+    projects: loadedProjects,
     personalProject,
     archived,
     page,
     projectNamesById,
   } = useSidebarData();
   const personalProjectId = personalProject?.id ?? null;
-  const threads = useMemo<SidebarThread[]>(
-    () => projects.flatMap((project) => project.threads),
-    [projects],
+  const loaded = useMemo(
+    () => loadedProjects.flatMap((project) => project.threads),
+    [loadedProjects],
   );
+  const separate = useAtomValue(sidebarSeparateAutomationThreadsAtom);
+  const { regular, automation, checkingAncestry } =
+    useAutomationThreadPartition(loaded, separate);
+  const threads = useMemo(
+    () => (regular === loaded ? loaded : [...regular]),
+    [regular, loaded],
+  );
+  const projects = useMemo(() => {
+    if (threads.length === loaded.length) return loadedProjects;
+    const included = new Set(threads);
+    return loadedProjects.map((project) => ({
+      ...project,
+      threads: project.threads.filter((thread) => included.has(thread)),
+    }));
+  }, [loadedProjects, threads, loaded]);
   const preferencesReady = usePreferencesReady();
   const threadListStatus = toThreadListStatus(status);
   const selectedThreadId = activeThreadId ?? undefined;
@@ -1765,7 +1783,7 @@ function ProjectListComponent({
     collapsedThreadIds,
     toggleThreadCollapsed,
   } = useReadStatusGrouping({
-    threads,
+    threads: loaded,
     selectedThreadId,
     comparator: baseThreadComparator,
   });
@@ -1922,7 +1940,22 @@ function ProjectListComponent({
         }}
       >
         <ProjectListShell>
-          <SidebarDraftPresenceSync threads={threads} />
+          <SidebarDraftPresenceSync threads={loaded} />
+          <AutomationRows.Provider value={true}>
+            <AutomationThreadsSection
+              threads={automation}
+              compareThreads={sidebarThreadComparator}
+              selectedThreadId={selectedThreadId}
+              collapsedThreadIds={collapsedThreadIds}
+              collapsedEnvironmentIds={collapsedEnvironmentIds}
+              onProjectSelect={onProjectSelect}
+              onToggleThreadCollapsed={toggleThreadCollapsed}
+              onToggleEnvironmentCollapsed={toggleEnvironmentCollapsed}
+            />
+          </AutomationRows.Provider>
+          {checkingAncestry && (
+            <div role="status">Checking thread ancestry…</div>
+          )}
           {providerKey && !contributedProjection ? (
             <div role="status">
               Grouping unavailable; showing Custom. Your selection is saved.
@@ -2052,21 +2085,21 @@ function ProjectListComponent({
               />
             )}
           />
-        {page?.hasNextPage && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={page.isFetchingNextPage}
-            onClick={() => void page.fetchNextPage()}
-            aria-label="Load more threads"
-          >
-            {page.isFetchingNextPage
-              ? "Loading…"
-              : page.isFetchNextPageError
-                ? "Retry loading"
-                : "Load more threads"}
-          </Button>
-        )}
+          {page?.hasNextPage && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={page.isFetchingNextPage}
+              onClick={() => void page.fetchNextPage()}
+              aria-label="Load more threads"
+            >
+              {page.isFetchingNextPage
+                ? "Loading…"
+                : page.isFetchNextPageError
+                  ? "Retry loading"
+                  : "Show more"}
+            </Button>
+          )}
 
           {archived !== null && (
             <>
@@ -2101,11 +2134,13 @@ function ProjectListComponent({
     </ThreadListRowContext.Provider>
   );
   return (
-    <SidebarProjectNamesContext.Provider value={projectNamesById}>
-      <SidebarProvidersContext.Provider value={providers}>
-        {content}
-      </SidebarProvidersContext.Provider>
-    </SidebarProjectNamesContext.Provider>
+    <SidebarDayProvider>
+      <SidebarProjectNamesContext.Provider value={projectNamesById}>
+        <SidebarProvidersContext.Provider value={providers}>
+          {content}
+        </SidebarProvidersContext.Provider>
+      </SidebarProjectNamesContext.Provider>
+    </SidebarDayProvider>
   );
 }
 

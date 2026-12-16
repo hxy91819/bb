@@ -7,7 +7,7 @@ description: "Inspect or change the sidebar thread list's layout preferences: or
 
 The Thread list plugin owns the sidebar's layout state. Read it with
 `bb thread-list prefs list --json`; keys are `showProviderIcons`, `showRowMetadata`, `showEmptyProjects`, `threadLifecycles`, `organizationMode`,
-`environmentGrouping`, `groupByReadStatus`, `chronologicalSort`, `sortDirection`, `sectionOrder`,
+`dateGrouping`, `separateAutomationThreads`, `environmentGrouping`, `groupByReadStatus`, `chronologicalSort`, `sortDirection`, `sectionOrder`,
 `manualSectionOrder`, `machineSectionOrder`, `contributionGroupOrder`, `hiddenGroups` (including the
 built-in `threads` group), `rowActions`,
 `collapsedSections`, `collapsedProjects`, `collapsedThreads`,
@@ -137,3 +137,7 @@ canonical keys: `contribution:` followed by
 `group`, `ungrouped` or `loading`; the latter two use an empty `groupKey`.
 Use IDs returned by preferences rather than constructing keys by joining
 delimiters. Renaming a label keeps its state; other providers retain their state.
+
+In Custom, `bb thread-list prefs set dateGrouping true` groups loose threads by local calendar day when sorted by update or creation time. Enabling read grouping disables date grouping and vice versa. Use `bb thread-list prefs set separateAutomationThreads false` to mix automation runs and their descendants back into the main list. Both settings also accept the plugin's `setPreference` RPC.
+
+Use `bb thread list --include-hidden --json` or SDK `threads.list` with `includeHidden: true`, `archived: false`, `originKind: "fork"` and `originPluginId: "side-chat"` to inspect side chats by source thread. Opening Side chats lists them. Selecting a chat opens ThreadChat for read tracking. Reduce motion in Thread list settings is local to this device.

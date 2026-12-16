@@ -603,7 +603,11 @@ describe("ThreadRow", () => {
         icon: "AiContentGenerator01",
         label: "Plugin improving draft",
       },
-      thread: createThread({ status: "active", runtimeStatus: "active" }),
+      thread: createThread({
+        status: "active",
+        runtimeStatus: "active",
+        isUnread: false,
+      }),
     });
 
     expect(renderedIndicators()).toEqual(["runtime"]);
@@ -738,6 +742,7 @@ describe("ThreadRow", () => {
   it("shows runtime work before workflow and background work", () => {
     renderThreadRow({
       thread: createThread({
+        isUnread: false,
         activity: activity({
           workflows: 1,
           backgroundAgents: 1,
@@ -778,31 +783,23 @@ describe("ThreadRow", () => {
     expect(renderedIndicators()).toEqual(["background-agent"]);
   });
 
-  it("shows the unread dot over background work but not over a workflow", () => {
-    const background = renderThreadRow({
-      thread: createThread({
-        activity: activity({ backgroundAgents: 1, backgroundCommands: 1 }),
-      }),
-    });
-    expect(renderedIndicators()).toEqual(["unread-success"]);
-    background.unmount();
-
-    renderThreadRow({
-      thread: createThread({
-        activity: activity({ workflows: 1, backgroundCommands: 1 }),
-      }),
-    });
-    expect(renderedIndicators()).toEqual(["workflow"]);
-  });
-
+  it.each([{ backgroundAgents: 1 }, { workflows: 1 }])(
+    "combines parent unread with work %o",
+    (flags) => {
+      renderThreadRow({ thread: createThread({ activity: activity(flags) }) });
+      expect(
+        screen.getByRole("img", { name: "Thread working with unread replies" }),
+      ).toBeTruthy();
+    },
+  );
   it.each([
     { flag: "workflows" as const, indicator: "workflow" },
     { flag: "backgroundAgents" as const, indicator: "background-agent" },
     { flag: "backgroundCommands" as const, indicator: "background-command" },
     { flag: "planMode" as const, indicator: "plan-mode" },
   ])(
-    "shows the $indicator indicator for collapsed parent rows with hidden child activity",
-    ({ flag, indicator }) => {
+    "identifies child work ($indicator) for collapsed parent rows with hidden child activity",
+    ({ flag }) => {
       renderThreadRow({
         thread: createThread({ lastReadAt: 1, latestAttentionAt: 1 }),
         options: {
@@ -822,7 +819,9 @@ describe("ThreadRow", () => {
         },
       });
 
-      expect(renderedIndicators()).toEqual([indicator]);
+      expect(
+        screen.getByRole("img", { name: "Child threads working" }),
+      ).toBeTruthy();
     },
   );
 
@@ -1094,4 +1093,70 @@ describe("ThreadRow", () => {
       else expect(editor).toBeNull();
     },
   );
+});
+
+it("distinguishes child-only work and gives the unread parent priority", () => {
+  const options: ThreadRowOptions = {
+    kind: "parent",
+    depth: 0,
+    isCompact: false,
+    isCollapsed: true,
+    childCount: 1,
+    hiddenThreads: [
+      createThread({
+        id: "thr_sub",
+        parentThreadId: "thr_test",
+        runtimeStatus: "active",
+      }),
+    ],
+    onToggleCollapsed: vi.fn(),
+  };
+  const slot = renderThreadRow({
+    thread: createThread({ isUnread: false }),
+    options,
+  });
+  expect(
+    screen.getByRole("img", { name: "Child threads working" }),
+  ).toBeTruthy();
+  slot.rerenderThreadRow(createThread({ isUnread: true }));
+  expect(
+    screen.getByRole("img", { name: "Thread working with unread replies" }),
+  ).toBeTruthy();
+});
+
+it("shows a collapsed child's unread side chat independently of the parent's read state", async () => {
+  const { sideChatsAtom } = await import("../model/side-chats.js");
+  const store = getDefaultStore();
+  store.set(sideChatsAtom, [
+    {
+      id: "side",
+      sourceThreadId: "thr_sub",
+      title: "Chat",
+      titleFallback: null,
+      lastReadAt: 0,
+      latestAttentionAt: 1,
+    },
+  ]);
+  try {
+    const slot = renderThreadRow({
+      thread: createThread({ isUnread: false }),
+      options: {
+        kind: "parent",
+        depth: 0,
+        isCompact: false,
+        isCollapsed: true,
+        childCount: 1,
+        hiddenThreads: [
+          createThread({ id: "thr_sub", parentThreadId: "thr_test" }),
+        ],
+        onToggleCollapsed: vi.fn(),
+      },
+    });
+    expect(renderedIndicators()).toEqual(["unread-success"]);
+    slot.rerenderThreadRow(createThread({ isUnread: false, archivedAt: 2 }));
+    expect(renderedIndicators()).toEqual([]);
+    slot.unmount();
+  } finally {
+    store.set(sideChatsAtom, []);
+  }
 });

@@ -1,3 +1,14 @@
+import { ActivityMotion } from "@/components/ui/activity-motion";
+import { useUnreadSideChats } from "../model/side-chats.js";
+import { SidebarDay, AutomationRows } from "./sidebar-day.js";
+import {
+  sidebarOrganizationModeAtom,
+  sidebarChronologicalSortAtom,
+} from "../preferences/atoms.js";
+import {
+  formatThreadCompactDate,
+  getThreadDateTimestamp,
+} from "./thread-date.js";
 import { ThreadListRowContext } from "../list/ThreadListRowContext.js";
 import {
   memo,
@@ -254,6 +265,33 @@ function renderThreadRowContainer({
   );
 }
 
+function UnreadWorkingGlyph({ label }: { label: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      className="relative size-4 text-muted-foreground"
+    >
+      <ActivityMotion
+        motion="spin"
+        className="absolute inset-0 rounded-full border border-current border-r-transparent"
+        aria-hidden
+      />
+      <svg
+        viewBox="0 0 20 20"
+        className="size-4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        aria-hidden
+      >
+        <rect x="5" y="6.5" width="10" height="7" rx="1" />
+        <path d="m5.5 7 4.5 3.5 4.5-3.5" />
+      </svg>
+    </span>
+  );
+}
+
 function ThreadTrailingIndicator({
   status,
   hideIdleDraftLabel,
@@ -341,6 +379,18 @@ function ThreadRowComponent({
   const labelTitle = thread.displayTitle;
   const groupingKey = useContext(ThreadListRowContext);
   const rowProjectId = groupingKey ? thread.projectId : crossProjectId;
+  const automation = useContext(AutomationRows);
+  const mode = useAtomValue(sidebarOrganizationModeAtom);
+  const now = useContext(SidebarDay);
+  const sort = useAtomValue(sidebarChronologicalSortAtom);
+  const stamp = automation ? getThreadDateTimestamp(thread, sort) : null;
+  const date = stamp === null ? null : formatThreadCompactDate(stamp, now);
+  const badge = useSidebarProjectName(
+    (automation || mode === "chronological") &&
+      (!thread.parentThreadId || crossProjectId)
+      ? thread.projectId
+      : null,
+  );
   const crossProjectName = useSidebarProjectName(rowProjectId);
   const crossProjectLabel =
     rowProjectId === null
@@ -437,12 +487,44 @@ function ThreadRowComponent({
       ? parentOptions.hiddenThreads
       : NO_HIDDEN_THREADS;
   const hiddenChildrenHaveDraft = useThreadsHaveDraft(hiddenThreads);
-  const trailingStatus = experimental_resolveThreadStatus({
+  const chatUnread = useUnreadSideChats(thread.id, hiddenThreads);
+  const unread =
+    !thread.isArchived &&
+    (chatUnread || (thread.parentThreadId === null && thread.isUnread));
+  const resolved = experimental_resolveThreadStatus({
     thread,
     hiddenThreads,
     hasUnsubmittedDraft: hasComposerDraft || hiddenChildrenHaveDraft,
     rowStatus: pluginThreadRowStatus,
   });
+  const trailingStatus: PluginThreadStatus =
+    chatUnread && unread && resolved.indicator === "none" && !resolved.rowStatus
+      ? { ...resolved, indicator: "unread-success", label: "Unread side chat" }
+      : resolved;
+  const working =
+    trailingStatus.isWorking &&
+    !trailingStatus.rowStatus &&
+    ![
+      "unread-error",
+      "waiting-for-input",
+      "working-draft",
+      "queued-failed",
+    ].includes(trailingStatus.indicator);
+  const childOnly =
+    working &&
+    hasHiddenChildren &&
+    !experimental_resolveThreadStatus({
+      thread,
+      hiddenThreads: NO_HIDDEN_THREADS,
+      hasUnsubmittedDraft: false,
+      rowStatus: pluginThreadRowStatus,
+    }).isWorking;
+  const special =
+    working && unread
+      ? "Thread working with unread replies"
+      : childOnly
+        ? "Child threads working"
+        : null;
   const splitIndicatorLabel = trailingStatus.label
     ? `${labelTitle} — open in split; ${trailingStatus.label}`
     : `${labelTitle} — open in split`;
@@ -550,7 +632,8 @@ function ThreadRowComponent({
       openInSplit();
       return;
     }
-    const isMouseClick = titlePointerType.current === "mouse" && event.detail > 0;
+    const isMouseClick =
+      titlePointerType.current === "mouse" && event.detail > 0;
     if (!isMouseClick) lastSidebarTitleClick = null;
     if (
       isMouseClick &&
@@ -748,6 +831,23 @@ function ThreadRowComponent({
             />
           ) : null}
         </span>
+        {badge && (
+          <span
+            title={`Project: ${badge}`}
+            className="min-w-0 max-w-[38%] shrink-0 truncate rounded bg-muted px-1 text-ui-xs text-muted-foreground"
+          >
+            {badge}
+          </span>
+        )}
+        {date && (
+          <time
+            dateTime={date.iso}
+            title={date.full}
+            className="shrink-0 text-ui-xs text-muted-foreground"
+          >
+            {date.compact}
+          </time>
+        )}
         {renderDecorations("trailing")}
         {!showRowMetadata || isEditing || isCustomizingActions ? null : (
           <span
@@ -834,7 +934,33 @@ function ThreadRowComponent({
                   "absolute inset-0 flex items-center justify-center",
                 )}
               >
-                {miniMap ? (
+                {special ? (
+                  <span
+                    data-sidebar-thread-trailing-indicator=""
+                    className={cn(
+                      SIDEBAR_ROW_GLYPH_SLOT_CLASS,
+                      SIDEBAR_STATUS_GLYPH_BOX_CLASS,
+                    )}
+                  >
+                    {unread ? (
+                      <UnreadWorkingGlyph label={special} />
+                    ) : (
+                      <span role="img" aria-label={special}>
+                        <ActivityMotion
+                          motion="shine"
+                          icon="ChildThread"
+                          className="size-4"
+                          aria-hidden
+                        />
+                      </span>
+                    )}
+                  </span>
+                ) : miniMap &&
+                  !(
+                    unread &&
+                    trailingStatus.indicator === "unread-success" &&
+                    !trailingStatus.rowStatus
+                  ) ? (
                   <span
                     data-sidebar-thread-trailing-indicator=""
                     className={cn(

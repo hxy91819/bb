@@ -19,6 +19,8 @@ import {
   sidebarThreadLifecyclesAtom,
   sidebarOrganizationModeAtom,
   sidebarChronologicalSortAtom,
+  sidebarDateGroupingAtom,
+  sidebarSeparateAutomationThreadsAtom,
   sidebarSortDirectionAtom,
   sidebarGroupThreadsByEnvironmentAtom,
   sidebarEnvironmentGroupingAtom,
@@ -143,6 +145,8 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
     rootThreadIds: [],
     groupingKey: null,
   });
+  const [dates, setDates] = useAtom(sidebarDateGroupingAtom);
+  const [separate, setSeparate] = useAtom(sidebarSeparateAutomationThreadsAtom);
   const [sort, setSort] = useAtom(sidebarChronologicalSortAtom);
   const [savedDirection, setDirection] = useAtom(sidebarSortDirectionAtom);
   const setEnvironmentGrouping = useSetAtom(sidebarEnvironmentGroupingAtom);
@@ -265,6 +269,34 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
             By read status
             <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
               {groupByReadStatus && <Icon name="Check" className="size-4" />}
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            role="menuitemcheckbox"
+            aria-checked={dates && !groupByReadStatus}
+            onSelect={(event) => {
+              event.preventDefault();
+              setDates(!(dates && !groupByReadStatus));
+            }}
+          >
+            By date
+            <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
+              {dates && !groupByReadStatus && (
+                <Icon name="Check" className="size-4" />
+              )}
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            role="menuitemcheckbox"
+            aria-checked={separate}
+            onSelect={(event) => {
+              event.preventDefault();
+              setSeparate(!separate);
+            }}
+          >
+            Separate automation threads
+            <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
+              {separate && <Icon name="Check" className="size-4" />}
             </span>
           </DropdownMenuItem>
         </DropdownMenuGroup>

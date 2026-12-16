@@ -113,7 +113,11 @@ function readMirror(storage: Storage | null): Partial<PreferenceValues> | null {
   if (storage === null || storageKey === null) return null;
   let raw: string | null;
   try {
-    raw = storage.getItem(storageKey);
+    raw =
+      storage.getItem(storageKey) ??
+      (state.pluginId === "thread-list"
+        ? storage.getItem(preferencesMirrorStorageKey("thread-list-extras"))
+        : null);
   } catch {
     return null;
   }

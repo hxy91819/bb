@@ -67,8 +67,10 @@ export const sidebarContributionGroupOrderAtom = createSyncedPreferenceAtom(
 const collapsedContributionGroups = createRevealableCollapsedAtoms(
   createSyncedPreferenceAtom("collapsedContributionGroups"),
 );
-export const sidebarCollapsedContributionGroupsAtom = collapsedContributionGroups.collapsed;
-export const revealContributionGroupKeysAtom = collapsedContributionGroups.reveal;
+export const sidebarCollapsedContributionGroupsAtom =
+  collapsedContributionGroups.collapsed;
+export const revealContributionGroupKeysAtom =
+  collapsedContributionGroups.reveal;
 
 export const sidebarThreadLifecyclesAtom =
   createSyncedPreferenceAtom("threadLifecycles");
@@ -78,3 +80,8 @@ export const sidebarShowRowMetadataAtom =
   createSyncedPreferenceAtom("showRowMetadata");
 export const sidebarShowEmptyProjectsAtom =
   createSyncedPreferenceAtom("showEmptyProjects");
+export const sidebarDateGroupingAtom =
+  createSyncedPreferenceAtom("dateGrouping");
+export const sidebarSeparateAutomationThreadsAtom = createSyncedPreferenceAtom(
+  "separateAutomationThreads",
+);

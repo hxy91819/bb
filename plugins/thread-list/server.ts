@@ -7,6 +7,7 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
+  conflictingGroupingPreference,
   defaultPreferences,
   describePreference,
   getPreferenceDefault,
@@ -94,6 +95,9 @@ export function createPreferenceStore(bb: BbPluginApi) {
     if (!parsed.success) {
       throw new PreferenceValidationError(key, parsed.message);
     }
+    const conflict = conflictingGroupingPreference(key);
+    if (parsed.value === true && conflict !== null)
+      await write(conflict, false, origin);
     await bb.storage.kv.set(kvKey(key), parsed.value);
     bb.realtime.publish(PREFERENCES_CHANGED_CHANNEL, {
       key,
@@ -106,8 +110,10 @@ export function createPreferenceStore(bb: BbPluginApi) {
   async function reset<Key extends PreferenceKey>(
     key: Key,
   ): Promise<PreferenceValue<Key>> {
-    await bb.storage.kv.delete(kvKey(key));
     const value = getPreferenceDefault(key);
+    const conflict = conflictingGroupingPreference(key);
+    if (value === true && conflict !== null) await write(conflict, false, null);
+    await bb.storage.kv.delete(kvKey(key));
     bb.realtime.publish(PREFERENCES_CHANGED_CHANNEL, {
       key,
       value,

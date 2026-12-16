@@ -78,3 +78,34 @@ describe("live plugin frontend reconcile", () => {
     expect(onChanges).toHaveBeenCalledTimes(1);
   });
 });
+
+it("loads one thread list with extras installed and restores extras when official is disabled", async () => {
+  const state = createPluginFrontendReconcileState();
+  const extras = candidate("thread-list-extras", "old");
+  let current = [extras, candidate("thread-list", "official")];
+  const runtime = deps(() => current);
+  const fetchBundle = vi.fn(async () => ({
+    default: definePluginApp((app) =>
+      app.slots.experimental_threadList({
+        id: "thread-list",
+        title: "Threads",
+        component: () => null,
+      }),
+    ),
+  }));
+  runtime.importModule = fetchBundle;
+  const lists = new Set<string>();
+  runtime.setRegistrations = (id, set) => {
+    if (set.threadLists?.length) lists.add(id);
+  };
+  runtime.removeRegistrations = (id) => {
+    lists.delete(id);
+  };
+  await reconcilePluginFrontends(state, runtime);
+  await reconcilePluginFrontends(state, runtime);
+  expect([...lists]).toEqual(["thread-list"]);
+  expect(fetchBundle).toHaveBeenCalledTimes(1);
+  current = [extras];
+  await reconcilePluginFrontends(state, runtime);
+  expect([...lists]).toEqual(["thread-list-extras"]);
+});

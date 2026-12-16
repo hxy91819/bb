@@ -452,3 +452,49 @@ it("persists namespaced organization and canonical group state through CLI and R
     "beta/owners",
   );
 });
+
+it("reads transferred extras KV alongside official-only layout settings", async () => {
+  const { bb, harness } = setup();
+  for (const [key, value] of Object.entries({
+    "preference:dateGrouping": false,
+    "preference:separateAutomationThreads": false,
+    "preference:collapsedProjects": ["proj_app"],
+    "preference:rowActions": ["thread-list-extras/move"],
+    "preference:showRowMetadata": true,
+    "migration:ui-preferences:v1": true,
+  })) {
+    await bb.storage.kv.set(key, value);
+  }
+  await plugin(bb);
+  await expect(
+    harness.behavior.callRpc("listPreferences", null),
+  ).resolves.toMatchObject({
+    preferences: {
+      dateGrouping: false,
+      separateAutomationThreads: false,
+      collapsedProjects: ["proj_app"],
+      rowActions: ["thread-list/move"],
+      showRowMetadata: true,
+    },
+  });
+});
+
+it("switches between read and date grouping via RPC and reset", async () => {
+  const { bb, harness } = setup();
+  await plugin(bb);
+  await harness.behavior.callRpc("setPreference", {
+    key: "groupByReadStatus",
+    value: true,
+  });
+  await expect(
+    harness.behavior.callRpc("listPreferences", null),
+  ).resolves.toMatchObject({
+    preferences: { dateGrouping: false, groupByReadStatus: true },
+  });
+  await harness.behavior.callRpc("resetPreference", { key: "dateGrouping" });
+  await expect(
+    harness.behavior.callRpc("listPreferences", null),
+  ).resolves.toMatchObject({
+    preferences: { dateGrouping: true, groupByReadStatus: false },
+  });
+});

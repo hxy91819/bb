@@ -1,3 +1,10 @@
+import { SidebarDay } from "../rows/sidebar-day.js";
+import { getDateGroupLabels } from "./dateGroups.js";
+import {
+  sidebarDateGroupingAtom,
+  sidebarGroupByReadStatusAtom,
+  sidebarChronologicalSortAtom,
+} from "../preferences/atoms.js";
 import {
   ThreadCreationPlacementScope,
   useThreadCreationPlacement,
@@ -28,6 +35,7 @@ import {
   useCallback,
   useMemo,
   useState,
+  useContext,
   type CSSProperties,
   type MouseEventHandler,
   type ReactNode,
@@ -1644,6 +1652,7 @@ function ThreadTreeLoadingSkeleton() {
 }
 
 interface SectionThreadTreeItemsProps {
+  dateGroups?: boolean;
   items: readonly ProjectThreadItem[];
   sectionDnd: SectionThreadDndState | null;
   projectId?: string;
@@ -1742,6 +1751,7 @@ function useWindowedThreadItems({
 }
 
 function SectionThreadTreeItems({
+  dateGroups = false,
   items,
   sectionDnd,
   projectId,
@@ -1756,6 +1766,17 @@ function SectionThreadTreeItems({
   onCreateThreadInSection,
   onRemoveSection,
 }: SectionThreadTreeItemsProps) {
+  const now = useContext(SidebarDay);
+  const dates = useAtomValue(sidebarDateGroupingAtom);
+  const unread = useAtomValue(sidebarGroupByReadStatusAtom);
+  const sort = useAtomValue(sidebarChronologicalSortAtom);
+  const labels = useMemo(
+    () =>
+      dateGroups && dates && !unread
+        ? getDateGroupLabels(items, sort, now)
+        : null,
+    [items, sort, now, dateGroups, dates, unread],
+  );
   const { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys } =
     useWindowedThreadItems({
       items,
@@ -1777,6 +1798,11 @@ function SectionThreadTreeItems({
         const itemKey = getSidebarItemKey(item);
         return (
           <Fragment key={itemKey}>
+            {labels?.[index] && (
+              <div className="px-4 py-1 text-ui-xs text-muted-foreground">
+                {labels[index]}
+              </div>
+            )}
             <SectionDndItemRow
               projectId={projectId ?? getItemProjectId(item)}
               item={item}
@@ -1968,6 +1994,7 @@ export const ChronologicalSectionThreadSections = memo(
 
     const renderItems = (items: readonly ProjectThreadItem[]) => (
       <SectionThreadTreeItems
+        dateGroups={items === looseItems}
         items={items}
         sectionDnd={renderedSectionDnd}
         selectedThreadId={selectedThreadId}

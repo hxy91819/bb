@@ -754,7 +754,16 @@ export async function reconcilePluginFrontends(
   onChanges?: () => void,
 ): Promise<void> {
   if (state.discarded) return;
-  const { candidates, startingPluginIds } = await deps.fetchCandidates();
+  const { candidates: available, startingPluginIds } =
+    await deps.fetchCandidates();
+  const candidates = available.some(
+    (candidate) =>
+      candidate.pluginId === "thread-list" && candidate.bundle.compatible,
+  )
+    ? available.filter(
+        (candidate) => candidate.pluginId !== "thread-list-extras",
+      )
+    : available;
   if (state.discarded) return;
   const candidateIds = new Set(candidates.map((c) => c.pluginId));
   if (
