@@ -2,7 +2,7 @@
 
 本 fork 的原生 Claude Code provider 支持 `homeBindings`。一个 binding 对应一个独立的 `CLAUDE_CONFIG_DIR`，在 BB 的同一模型选择器里显示为 `Claude Code · <displayName>`，用途类似 Codex 的多 home。下面以 `Claude Code · Ollama` 接入 GLM 5.3 Flash 为例，保留原来的 Claude Code 入口。
 
-本方案已于 2026-11-02 在 [fork-v0.47.0-20261102.1](https://github.com/invclaw/bb/releases/tag/fork-v0.47.0-20261102.1)、Claude Code 2.1.316 上验证，包括 BB 内原生 Read/Edit、模型与思考档位、上下文用量和技能发现。
+Verified native Read/Edit, model selection, reasoning, context usage and skill discovery with [fork-v0.47.0-20261102.1](https://github.com/invclaw/bb/releases/tag/fork-v0.47.0-20261102.1) and Claude Code 2.1.316 on 2026-11-02.
 
 ## 配置分工与隔离范围
 

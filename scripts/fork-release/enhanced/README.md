@@ -22,3 +22,13 @@ Check Settings → Updates or `bin/bb updates app status`. Use
 `bin/bb updates app apply --when-idle` to install and restart. Older installations
 showing npm need a manual upgrade first. Keep the old directory for rollback.
 Configure agents on the host even when connecting from mobile.
+
+## Optional plugins
+
+The [external collection](https://github.com/hxy91819/bb-plugins) offers
+`file-download` for file transfers and `machine-gateway` for self-hosted access.
+The gateway requires an address and credentials. Install only the plugin you need.
+
+```sh
+bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@aee0529b2e492ee7aa494ab8131062f4df732888 --plugin file-download
+```

@@ -48,8 +48,8 @@ jobs:
           EXPECTED_PLATFORM: ${{ matrix.platform }}
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
+          bash scripts/fork-release/tag.sh --check
           node --input-type=module -e '
-            if (!/^fork-v[0-9][A-Za-z0-9._-]*$/u.test(process.env.RELEASE_TAG)) throw new Error("Invalid fork release tag");
             if (process.platform !== process.env.EXPECTED_PLATFORM || process.arch !== process.env.EXPECTED_ARCH) throw new Error("Unexpected runner architecture");
           '
       - name: Install workspace dependencies

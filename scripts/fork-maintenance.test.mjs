@@ -1,3 +1,4 @@
+import { releaseCheckout } from "./test-fixtures/release-checkout.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
@@ -141,14 +142,14 @@ test("SDK source identity rejects wrong SHA, tag and dirty input while allowing 
 
 test("release publication requires both Linux runtimes and SDK identity and completes drafts without overwriting published assets", async () => {
   const { createHash } = await import("node:crypto");
-  const { copyFileSync, chmodSync, readdirSync, symlinkSync } =
-    await import("node:fs");
+  const { copyFileSync, chmodSync, readdirSync } = await import("node:fs");
   const root = mkdtempSync(join(tmpdir(), "bb-sdk-publish-"));
   const tag = "fork-v1.0.0-20261030.1";
-  const source = "a".repeat(40);
+
   const digest = (file) =>
     createHash("sha256").update(readFileSync(file)).digest("hex");
   try {
+    const { git, source, later } = releaseCheckout(root);
     mkdirSync(join(root, "scripts/fork-release"), { recursive: true });
     mkdirSync(join(root, "packages/plugin-sdk"), { recursive: true });
     mkdirSync(join(root, "package"));
@@ -222,33 +223,20 @@ test("release publication requires both Linux runtimes and SDK identity and comp
       size: 1,
     }));
     writeFileSync(
-      join(root, "bin/git"),
-      '#!/bin/sh\nif [ "$1" = rev-parse ]; then echo "$GITHUB_SHA"; fi\n',
-    );
-    writeFileSync(
       join(root, "bin/gh"),
       `#!/bin/sh
 printf '%s\\n' "$*" >> "$FIXTURE_ROOT/calls"
 if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
 `,
     );
-    for (const bin of ["git", "gh"]) chmodSync(join(root, "bin", bin), 0o755);
-    for (const [name, target] of Object.entries({
-      bash: "/bin/bash",
-      cat: "/bin/cat",
-      node: process.execPath,
-      gzip: execFileSync("which", ["gzip"], { encoding: "utf8" }).trim(),
-      tar: execFileSync("which", ["tar"], { encoding: "utf8" }).trim(),
-      awk: execFileSync("which", ["awk"], { encoding: "utf8" }).trim(),
-    }))
-      symlinkSync(target, join(root, "bin", name));
+    chmodSync(join(root, "bin/gh"), 0o755);
     const env = {
       ...process.env,
       GH_REPO: "invclaw/bb",
       RELEASE_TAG: tag,
       GITHUB_SHA: source,
       FIXTURE_ROOT: root,
-      PATH: join(root, "bin"),
+      PATH: join(root, "bin") + ":" + process.env.PATH,
     };
     const invoke = () =>
       spawnSync("bash", ["scripts/fork-release/publish.sh"], {
@@ -267,8 +255,27 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       );
       writeFileSync(join(root, "calls"), "");
     };
-    state(false);
+    state(true);
+    const partial = join(root, "release", runtimeName("arm64"));
+    rmSync(partial + ".sha256");
+    writeFileSync(partial, "incomplete");
+    assert.notEqual(invoke().status, 0);
+    assert.equal(git("ls-remote", "origin", "refs/tags/*"), "");
+    assert.equal(readFileSync(join(root, "calls"), "utf8"), "");
+    writeRuntime("arm64");
     let result = invoke();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      git("ls-remote", "origin", "refs/tags/" + tag),
+      source + "\trefs/tags/" + tag,
+    );
+    assert.equal(
+      git("ls-remote", "origin", "refs/heads/main"),
+      later + "\trefs/heads/main",
+    );
+    assert.match(readFileSync(join(root, "calls"), "utf8"), /--draft=false/);
+    state(false);
+    result = invoke();
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(
       readFileSync(join(root, "calls"), "utf8"),

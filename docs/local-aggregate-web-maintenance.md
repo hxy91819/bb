@@ -1,6 +1,6 @@
-# 本机网页服务维护
+# Local web service maintenance
 
-本说明适用于把 a verified main revision 作为本机 Tailnet 网页服务运行的场景。
+Use a verified main revision for a local Tailnet web service.
 
 ## 文件与保密边界
 
@@ -38,7 +38,7 @@ git check-ignore -v config/local-aggregate-web.json
 
 ## 服务模型
 
-- 先检查实际 unit 的 ExecStart 和 WorkingDirectory，区分源码运行与 Release 包运行。源码服务从通过隔离构建的worktree 启动 `packages/bb-app/src/bin/bb-app.ts`；Release 服务使用校验和安装 smoke 通过的包内 `bin/bb-app`。切换计划必须同时核对两个指针，按 [local-aggregate-deploy](../.bb/skills/local-aggregate-deploy/SKILL.md) 生成。`scripts/start-bb.mjs` 会重新构建，不用于这个常驻服务入口。
+- Inspect ExecStart and WorkingDirectory in the service unit. Use the isolated build of `packages/bb-app/src/bin/bb-app.ts` for source installs or the verified `bin/bb-app` from the release. Check both paths in the [deployment plan](../.bb/skills/local-aggregate-deploy/SKILL.md). Avoid `scripts/start-bb.mjs` because it rebuilds on startup.
 - 服务使用既有数据目录；升级代码不会迁移或复制该目录。
 - Tailscale Serve 仅反向代理 loopback 的网页端口。保持 Tailnet-only，绝不使用 Funnel。
 - `scripts/run-resource-isolated -- scripts/bb-dev-app current` 使用受限资源、隔离端口和隔离数据目录，只用于开发验证；不要把正式 Tailnet 网页入口指向它。
@@ -52,7 +52,7 @@ git check-ignore -v config/local-aggregate-web.json
 
 ## 首次配置
 
-以下步骤用于首次建立源码服务。Release 包安装使用 [Fork 维护的安装流程](fork-maintenance.md#installation-and-rollback)，服务替换仍按部署技能执行。
+These steps cover first-time source installation. See [release installation](fork-maintenance.md#installation-and-rollback) for packages. Use the deployment skill for service replacement.
 
 1. 安装满足 `package.json` engines 的持久 Node 运行时，并把绝对二进制路径写进本机 JSON。systemd 不会加载交互 shell 的 `nvm`，因此不要让单元依赖 `nvm use` 或 `/tmp` 下的运行时。
 2. 在 Node 的 `bin` 目录为项目锁定的 pnpm 启用 Corepack：
@@ -61,7 +61,7 @@ git check-ignore -v config/local-aggregate-web.json
    <node-bin-directory>/corepack enable --install-directory <node-bin-directory>
    ```
 
-3. 在要部署的 main 检出（干净的 worktree）里安装依赖并执行运行时预构建：
+3. Install dependencies and build the runtime in a clean worktree at the selected commit.
 
    ```bash
    scripts/run-resource-isolated --profile package -- <node-bin-directory>/pnpm install --frozen-lockfile
@@ -118,7 +118,7 @@ git check-ignore -v config/local-aggregate-web.json
 
 Use the [bundled Cursor SDK adapter](../scripts/fork-release/enhanced/README.md) on enhanced installations. Preserve existing custom agents when upgrading.
 
-在 ACP providers 插件的 `customAgents` 设置中登记下列条目；保留原有条目。设置保存后立即生效，无需重启 BB。`nativeSkillRoots` 只决定 composer `/` 菜单列出哪些技能；全局提示词和技能是否进入 SDK 模型上下文由适配器负责。技能根不写 `recursive`：BB 的递归扫描会跳过软链接技能目录，非递归的用户根才会跟随软链接；`.agents/skills/.system` 因此单独列出。
+For a custom adapter, add the following entry to ACP providers customAgents, keeping existing entries. Changes take effect immediately. The adapter controls model context. nativeSkillRoots controls composer discovery. List symlinked roots separately, including `.agents/skills/.system`, because recursive discovery skips symlinks.
 
 ```json
 {

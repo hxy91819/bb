@@ -1,6 +1,6 @@
 # 功能维护与插件更新索引
 
-新增功能、改变职责、插件 ID 或迁仓时，同步本页的维护位置。安装版本和路径查目标实例。
+Update ownership here when features, responsibilities, plugin IDs or repositories change. Check installed paths and versions on the target.
 
 ## 按功能找维护位置
 
@@ -30,7 +30,7 @@
 | --- | --- | --- |
 | 订阅额度看板、Account Limits、多来源/账号池额度展示、重置预测、每周节奏 | [`bb-plugin-account-limits`](https://github.com/hxy91819/bb-plugin-account-limits)，ID `account-limits` | 该仓库 README 与架构说明；读取公共额度接口，不注册可执行 agent，也不改变账号或模型路由 |
 | 本地 token 用量、费用估算、Usage 采集与报表 | [`bb-plugin-usage`](https://github.com/hxy91819/bb-plugin-usage)，ID `usage` | 使用个人 fork 的安装来源与发布说明；AGY 采集支持 `transcript.jsonl` 与 `conversations/<cid>.db` 的 `steps.metadata` 回退；token/费用与订阅剩余额度是两个不同 owner |
-| fork 服务部署后机器级 `bb` 版本落后、shim 指向旧包 | 本仓库 `main` | [部署技能](../.bb/skills/local-aggregate-deploy/SKILL.md)、`scripts/fork-cutover.mjs` 和 `scripts/fork-machine-cli.mjs`；机器注册安装看 `apps/server/src/assets/install-machine.sh`，Release 直接启动脚本看 `packages/bb-app/src/cli-launcher.ts` 和 [CLI 配置](local-aggregate-web-maintenance.md#多目标配置) |
+| Machine CLI points to an older installation | [Deployment skill](../.bb/skills/local-aggregate-deploy/SKILL.md) | Check both launchers with `scripts/fork-cutover.mjs` and `scripts/fork-machine-cli.mjs`. |
 | BB 升级、重启后恢复线程、升级继续消息、恢复批次 | [`bb-plugin-upgrade-resume`](https://github.com/hxy91819/bb-plugin-upgrade-resume)，ID `upgrade-resume` | `src/recovery.ts`、`src/store.ts`、`src/server.ts`；插件记录与续跑，实际服务替换走[部署技能](../.bb/skills/local-aggregate-deploy/SKILL.md) |
 | 账号池、Codex 凭据文件导入、`--auth-file`、额度路由、AI fallback | 本仓库 [`plugins/account-pool`](../plugins/account-pool) | `src/cli.ts`、`src/credentials.ts`、`src/operations.ts`、`src/hub.ts`；这是随 BB 打包的现有插件，随 BB 升级 |
 | 自动重试、子线程失败与父会话通知 | 本仓库 [`plugins/provider-retry`](../plugins/provider-retry) 与 [`apps/server/src/services/threads/child-thread-notifications.ts`](../apps/server/src/services/threads/child-thread-notifications.ts) | 重试策略归插件；核心等待异步决定后检查实际重试队列，重试期间不报失败，最终失败、完成或取消仍通知父会话；维护分支 `fix/retry-parent-notifications` |
@@ -39,13 +39,13 @@
 
 | 遇到的问题 | 维护仓库或目录 | 从这里查起 |
 | --- | --- | --- |
-| ACP resume/config、steer 投递、checkpoint/history、协议翻译、模型错误 | 本仓库 [`packages/provider-bridge-acp`](../packages/provider-bridge-acp)、[`packages/agent-runtime`](../packages/agent-runtime)、[`apps/server`](../apps/server) | 多个 agent 和原生界面共用的协议与状态修复；`fix/acp-explicit-model-enforcement` 强制显式模型 Fail-Fast 与运行中漂移 `provider.modelFallback` 上报；在主干维护，外置插件调用公共路径 |
+| ACP resume, configuration, steering, checkpoints, history, protocol translation and model errors | `packages/provider-bridge-acp`, `packages/agent-runtime`, `apps/server` | Keep shared behavior in core, including explicit model enforcement and `provider.modelFallback` reporting. |
 | 整页白屏重载、主动刷新来源 | 本仓库 `fix/reload-cause-diagnostics`，[`apps/app/src/lib/page-start.ts`](https://github.com/hxy91819/bb/blob/fix/reload-cause-diagnostics/apps/app/src/lib/page-start.ts)、`apps/server/src/routes/system.ts` | 用 `bb diagnostics page-starts --json`、SDK `system.experimental_pageStarts()` 查询最近 100 条启动记录，或查服务端日志 `BB page start`。无标记重载无法单独区分用户刷新和进程退出 |
 | 前端性能、切换会话、滚动与静置开销 | [插件集合 `scripts/browser-benchmark.mjs`](https://github.com/hxy91819/bb-plugins/blob/main/scripts/browser-benchmark.mjs)、本仓库 `apps/app` | 实际外置侧栏与键盘联动在插件集合测。发布包对比用集合的 [每周发布包趋势](https://github.com/hxy91819/bb-plugins/blob/main/README.md#每周发布包趋势)（`benchmark:trend`），由 BB 脚本自动化每周运行。隔离源码环境造数用根目录 `seed:perf`，内置列表基准用 `apps/app` 的 `bench`，两者都不能替代外置插件验收 |
 | 原生触屏导航、持续阅读自动已读、输入框焦点、Add to chat、Queue/Steer、overlay 生命周期 | 本仓库 [`apps/app`](../apps/app) 及集合的 [`plugins/thread-list`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/thread-list) | 核心 `fix/focused-thread-read` 维护持续聚焦阅读的自动已读；只影响外置列表定制的布局与偏好时回到集合 |
 | 插件扩展点、创建上下文、列表贡献、活动查询、消息定位、常驻插件标签 | 本仓库 [`packages/plugin-sdk`](../packages/plugin-sdk)、[`packages/sdk`](../packages/sdk)、[`apps/server`](../apps/server)、[`apps/app`](../apps/app)、[`apps/cli`](../apps/cli) | 公共扩展及 CLI/SDK/UI 共用实现；API 契约与用法以 Plugin Guide 为准 |
 | Codex/Claude/Pi provider 本身、provider 选择器、公共额度接口 | 本仓库 [`plugins`](../plugins) 及实际公共界面 | 在既有 provider 插件和公共实现修复；独立 ACP 适配器本身的登录、模型和技能注入归适配器仓库，如 [cursor-acp](https://github.com/hxy91819/cursor-acp) |
-| Mermaid、Markdown、依赖漏洞、server/daemon、wire 协议、环境切换后继续 | 本仓库对应 `apps/`、`packages/` | “切换环境后继续”属于核心，与上面的“升级重启后续跑”分开维护 |
+| Mermaid, Markdown, dependencies, server, daemon, wire and resuming after environment changes | `apps/` and `packages/` | Core owns environment changes. Upgrade recovery has a separate lifecycle. |
 | AGY ACP 执行、模型列表预热、同轮 steer、原生 hook 插件 | [`hxy91819/antigravity-acp`](https://github.com/hxy91819/antigravity-acp)，第三方 ACP 的个人 fork | 启动预热入口及锁定依赖由集合 [`tools/agy-launch`](https://github.com/hxy91819/bb-plugins/tree/main/tools/agy-launch) 管理；适配器源码 `src/acp/agent.ts`、`src/acp/adapter.ts`、`src/acp/steering.ts`、`plugin/`；显式模型绑定、`AGY_ACP_STATE_DIR` 隔离及 `conversations/<cid>.db` 的 `steps.metadata` 模型回读见 [AGY ACP 配置](agy-acp.md)；通过 PreInvocation/PostInvocation 注入同轮输入，以 SQLite 用户行确认回执。PreToolUse 拦截 BB 会话中的原生 `schedule`；`acp-agy` 在手动安装时的注册、模型和用量桥接由集合 `plugins/provider-acp` 持有，不属于账号反代池 |
 | 账号池对外调用、香港 Responses 入口、外部 Codex Key | 运维仓库 `workspace/docs/operations/bb-pool-gateway/` | 复用现有 Caddy 与内置账号池；只开放模型目录及 Responses，OAuth 仍由 BB 管理，不导入到 Magpie 或其他服务 |
 | Enhanced Linux packages | [Distribution](enhanced-distribution.md) and [ADR 0001](adr/0001-enhanced-distribution.md) | One archive per architecture with offline dependencies |
@@ -53,25 +53,25 @@
 | Windows x64 desktop | `.github/workflows/fork-release.yml` | NSIS installer and `fork-desktop-latest` |
 | Release, SDK and recovery | [Release bb from main](fork-maintenance.md) | GitHub Actions |
 
-原生 Codex 多 home 入口（`Codex`、`Codex · L`）由内置 `provider-codex` 与核心参数传递共同实现。
+The built-in `provider-codex` and host argument handling support multiple Codex homes and independent launcher commands. Keep paths and credentials on the host.
 
-原生 Claude Code 多配置目录入口由内置 `provider-claude-code` 的 `homeBindings` 维护。每个入口使用独立 `CLAUDE_CONFIG_DIR`，可声明自定义 endpoint 的思考档位和 Fast 能力；机器路径、endpoint 凭据与模型窗口参数保存在主机原生设置，不进入源码。跨环境配置、GLM 5.3 Flash / Ollama Cloud 的完整示例、500K 压缩窗口与验证步骤见 [Claude Code 多 profile 配置指南](claude-code-profiles.md)。
+Use `provider-claude-code` homeBindings for separate CLAUDE_CONFIG_DIR values, endpoints, reasoning and Fast settings. See [Claude Code profiles](claude-code-profiles.md).
 
-`/side` 主输入框快捷入口与原生侧聊入口一起保留。移动端使用原生长按 Queue/Steer，不恢复常驻第二排队按钮。迁出决定、旧分支映射和验收历史见[插件迁出说明](steward/plugin-extraction.md)。
+Keep the `/side` shortcut and native side chat together. Use long press for Queue and Steer on mobile. See [migration decisions](migration/capability-disposition.md).
 
 ## 相关维护资料
 
 AGY 启动器、hook、完整 provider 模板、定时续办与模型目录排查见 [AGY ACP 配置](agy-acp.md)。BB 内使用指向原线程的 agent automation 定时续办。
 
-## 环境中的 Account Limits
+## Account Limits
 
-Account Limits（ID `account-limits`）是个人 BB 环境的外置插件，维护来源为上表的独立仓库。新环境首次安装：
+Install the external `account-limits` plugin from its own repository.
 
 ```sh
 bb plugin install 'git:https://github.com/hxy91819/bb-plugin-account-limits.git@main' --yes
 ```
 
-安装后用 `bb plugin source account-limits --json` 核对实际来源，并用 `bb plugin list --json` 确认运行状态。已安装环境按下方流程保留配置更新；Git 跟踪 `main` 的安装可使用 `bb plugin update account-limits --yes`，本地路径安装按对应路径流程更新。BB 安装包本身不包含该插件；插件代码和配置继续由独立仓库及目标实例管理。
+Verify with `bb plugin source account-limits --json` and `bb plugin list --json`. Preserve settings when updating. For Git installations tracking main use `bb plugin update account-limits --yes`. For local installations follow the path update instructions below.
 
 未配置 CLI Proxy 的环境仍可显示 BB Account Pooler 提供的额度，不显示空的 CLI Proxy 分组。Account Limits 只读取额度，不改变账号或模型路由。
 
