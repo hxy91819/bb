@@ -1,3 +1,4 @@
+import { ThreadListContributionVisibility } from "@get-bb/plugin-sdk/internal/thread-contribution-runtime";
 import {
   Component,
   createContext,
@@ -214,7 +215,9 @@ export function ThreadActionSurfaceVisibility({
 }) {
   return (
     <ThreadActionSurfaceVisibleContext.Provider value={visible}>
-      {children}
+      <ThreadListContributionVisibility visible={visible}>
+        {children}
+      </ThreadListContributionVisibility>
     </ThreadActionSurfaceVisibleContext.Provider>
   );
 }
