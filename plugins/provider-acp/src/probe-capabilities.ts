@@ -14,6 +14,12 @@ export function applyAcpAgentProbe(
     return null;
   }
   const declaredFork = agent.fork ?? "none";
+  if (declaredFork === "checkpoint" && probe.fork && !probe.checkpointFork) {
+    return {
+      agent: { ...agent, fork: "tip" },
+      reason: "only tip forks are supported",
+    };
+  }
   if (declaredFork === "none" || probe.fork) {
     return null;
   }
