@@ -4,6 +4,10 @@ import {
   type InstructionMode,
   type ReasoningLevel,
 } from "@get-bb/plugin-sdk/provider-bridge";
+import {
+  parsePiPromptCacheRetention,
+  piPromptCacheRetentionEnv,
+} from "./prompt-cache-retention.js";
 
 type PiReasoningLevel = "off" | "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -29,6 +33,7 @@ interface PiSessionOptions {
   reasoningLevel?: ReasoningLevel | undefined;
   instructions?: string | undefined;
   envVars?: Record<string, string> | undefined;
+  providerOptions?: Readonly<Record<string, unknown>> | undefined;
 }
 
 interface BuildPiSessionParamsArgs {
@@ -47,6 +52,7 @@ export interface PiSessionParams {
   cwd: string;
   dynamicTools?: readonly DynamicTool[];
   model?: string;
+  piEnv: Record<string, string>;
   shellEnvOverrides: Record<string, string>;
   thinkingLevel?: PiReasoningLevel;
 }
@@ -70,6 +76,11 @@ export function buildPiSessionParams(
   const thinkingLevel = toPiThinkingLevel(args.options.reasoningLevel);
   return {
     cwd: args.cwd,
+    piEnv: piPromptCacheRetentionEnv(
+      parsePiPromptCacheRetention(
+        args.options.providerOptions?.promptCacheRetention,
+      ),
+    ),
     shellEnvOverrides: {
       BB_THREAD_ID: args.threadId,
       ...buildShellEnvOverrides(args.options.envVars),

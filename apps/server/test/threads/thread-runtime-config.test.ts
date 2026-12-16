@@ -656,7 +656,9 @@ describe("thread runtime config", () => {
       });
 
       const pi = await build("pi");
-      expect(pi.options.providerOptions).toEqual({});
+      expect(pi.options.providerOptions).toEqual({
+        promptCacheRetention: "default",
+      });
     });
   });
 
