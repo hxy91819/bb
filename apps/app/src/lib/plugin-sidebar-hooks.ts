@@ -1,3 +1,4 @@
+import { useResolveNewThreadProjectId } from "@/hooks/useOpenNewThread";
 import { useCallback, useMemo } from "react";
 import { useStore } from "jotai";
 import {
@@ -305,6 +306,7 @@ export function useSidebarThreadActions(): PluginSidebarThreadActions {
   const hostActions = useThreadActions();
   const threadRequests = useThreadRequests();
   const entries = useSidebarThreadEntriesStore();
+  const getDefaultProjectId = useResolveNewThreadProjectId();
   const { mutateAsync: pinThreadAsync } = usePinThread();
   const { mutateAsync: unpinThreadAsync } = useUnpinThread();
   const { mutateAsync: updateThreadAsync } = useUpdateThread();
@@ -339,9 +341,7 @@ export function useSidebarThreadActions(): PluginSidebarThreadActions {
           navigate,
           store,
           isCompact,
-          ...(options?.projectId !== undefined
-            ? { projectId: options.projectId }
-            : {}),
+          projectId: options?.projectId ?? getDefaultProjectId(),
           placement: options?.experimental_placement ?? {
             sectionId: options?.sectionId ?? null,
             pinned: false,
@@ -382,6 +382,7 @@ export function useSidebarThreadActions(): PluginSidebarThreadActions {
       },
     }),
     [
+      getDefaultProjectId,
       entries,
       hostActions,
       isCompact,
