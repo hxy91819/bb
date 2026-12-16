@@ -17,8 +17,6 @@ BB 团队协作的管家工作簿在 [docs/steward/team-collaboration.md](docs/s
 
 会话消息书签插件的管家工作簿在 [docs/steward/message-bookmarks.md](docs/steward/message-bookmarks.md)，推进此目标时存在则先读，只报未完成的用户待办。
 
-Steward 插件本机安装的工作簿在 [docs/steward/steward-plugin-install.md](docs/steward/steward-plugin-install.md)，推进此目标时存在则先读，只报未完成的用户待办。
-
 ## Code And Contracts
 
 - When renaming a domain concept, search project-wide for stale names in variables, files, query keys, constants, tests, and docs; TypeScript only catches type references.

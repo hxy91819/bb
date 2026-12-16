@@ -109,8 +109,6 @@ bb plugin install 'git:https://github.com/hxy91819/bb-plugin-account-limits.git@
 - 更新失败时回到已保存的源码 commit 或原路径并按原启停状态加载，保留迁移回执和用户数据；若版本含数据库迁移，按插件自己的迁移/回退契约处理。
 - 验收读回插件状态、关键配置、书签数据、侧栏偏好和 ACP provider，核对恢复批次实际结果。交付各仓库/插件的更新前后 commit/版本、更新结果及尚未完成的项目。只有 BB 包已换新、插件源码仍旧，不能宣称整个环境更新完成。
 
-本机 Steward 插件安装与技能核验见[安装工作簿](steward/steward-plugin-install.md)。
-
 2026-11-05 本地遗留目录已收口：旧 local-agents、注册 provider 的 account-limits 0.5.0 与停用的 local-providers 源码保存于集合 [archive/unmanaged-local-20261105](https://github.com/hxy91819/bb-plugins/tree/archive/unmanaged-local-20261105)，不再作为安装来源。CodeBuddy 沿用集合 acp-compat；当前独立 Account Limits 看板的仓库和安装源保持原样。
 
 2026-12-16 管家插件（steward）按用户要求改为非必装并从本机卸载；源码分支 `feature/steward` 保留，需要时按插件 README 手动 path 安装，不再随聚合。
