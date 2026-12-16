@@ -15,7 +15,7 @@ node scripts/upstream-review.mjs "$project" "$tag" "$release"
 
 ## Facts
 
-Report the pins and merge base. Inspect both patches (`apiDiff` upstream and `localApiDiff` project) for exports, signatures, defaults and event changes in the SDK, contracts and provider bridge protocol. Identify public changes separately from internal edits and distinguish stable from experimental behavior. Source diffs alone cannot prove compatibility.
+Report the pins and merge base. Inspect both patches (`apiDiff` upstream and `localApiDiff` project) for exports, signatures, defaults and event changes in the SDK, contracts, provider bridge protocol and supporting packages. Trace re-exports such as provider types from `@bb/domain`. Check for new dependencies outside the tool’s path list. Identify public changes separately from internal edits and distinguish stable from experimental behavior. Source diffs alone cannot prove compatibility.
 
 Report `conflicts` from the isolated merge-tree trial and `overlap` from paths changed on both sides. Look for the same behavior under different names. Inspect `candidateFixes` by SHA, including dependencies and equivalent local fixes. This list filters upstream-only non-merge subjects for fix, bugfix, regression, revert, security or hotfix wording. Check release notes for omissions.
 

@@ -52,6 +52,8 @@ try {
   git(scratch, "init", "--bare", "-q", "--template=");
   writeFileSync(join(scratch, "objects/info/alternates"), objects + "\n");
   const run = (...args) => git(scratch, ...args);
+  if (run("cat-file", "-t", project).trim() !== "commit")
+    throw new Error("Expected a project commit");
   const base = run("merge-base", project, release).trim();
   const paths = (tip) =>
     run("diff", "--no-renames", "--name-only", "-z", base, tip)
@@ -80,6 +82,13 @@ try {
       "packages/plugin-sdk",
       ":(glob)packages/*-contract/**",
       "packages/provider-bridge-protocol",
+      "packages/domain",
+      "packages/sdk",
+      "packages/provider-bridge-acp",
+      "packages/query-tags",
+      "packages/skill-index",
+      "packages/process-utils",
+      "packages/text-utils",
     );
   const candidateFixes = run(
     "log",

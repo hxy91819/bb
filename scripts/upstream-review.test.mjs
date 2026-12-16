@@ -13,11 +13,14 @@ test("pinned upstream facts are reproducible across clones without ref changes",
   git(root, "init", "-q", "-b", "main");
   git(root, "config", "user.name", "Fixture");
   git(root, "config", "user.email", "test@example.org");
+  const domain = "packages/domain/src/index.ts";
+  mkdirSync(join(root, "packages/domain/src"), { recursive: true });
   const api = "packages/plugin-sdk/src/index.ts";
   const contract = "packages/server-contract/src/index.ts";
   mkdirSync(join(root, "packages/server-contract/src"), { recursive: true });
   mkdirSync(join(root, "packages/plugin-sdk/src"), { recursive: true });
   function commit(value, subject) {
+    writeFileSync(join(root, domain), `export type Status = "${value}";`);
     writeFileSync(join(root, contract), value);
     writeFileSync(join(root, api), `export type Mode = "${value}";\n`);
     git(root, "add", ".");
@@ -38,24 +41,29 @@ test("pinned upstream facts are reproducible across clones without ref changes",
     const refs = () =>
       git(cwd, "for-each-ref", "--format=%(refname) %(objectname)");
     const before = refs();
-    const run = (version, pin) =>
+    const run = (version, pin, revision = project) =>
       execFileSync(
         process.execPath,
-        [import.meta.dirname + "/upstream-review.mjs", project, version, pin],
+        [import.meta.dirname + "/upstream-review.mjs", revision, version, pin],
         { cwd, encoding: "utf8", stdio: "pipe" },
       );
     assert.throws(() => run(tag, project), /pin mismatch/);
     assert.throws(() => run("v1.0.0-beta", release), /stable/);
+    assert.throws(
+      () => run(tag, release, git(cwd, "rev-parse", tag)),
+      /project commit/,
+    );
     const output = run(tag, release);
     assert.equal(refs(), before);
     return output;
   });
   assert.equal(outputs[0], outputs[1]);
   const facts = JSON.parse(outputs[0]);
-  assert.deepEqual(facts.conflicts, [api, contract]);
-  assert.deepEqual(facts.overlap, [api, contract]);
+  assert.deepEqual(facts.conflicts, [domain, api, contract]);
+  assert.deepEqual(facts.overlap, [domain, api, contract]);
   assert.match(facts.localApiDiff, /\+export type Mode = "local"/);
   assert.ok(facts.apiDiff.includes(contract));
+  assert.ok(facts.apiDiff.includes(domain));
   assert.match(facts.apiDiff, /\+export type Mode = "new"/);
   assert.deepEqual(facts.candidateFixes, [
     { commit: release, subject: "fix(sdk): support new mode" },
