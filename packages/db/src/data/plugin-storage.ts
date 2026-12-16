@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import type { DbConnection } from "../connection.js";
+import type { DbConnection, DbQueryConnection } from "../connection.js";
 import { pluginKv, pluginSettings } from "../schema.js";
 import { likePrefixPattern } from "./sql-like.js";
 
@@ -19,7 +19,7 @@ export interface PluginSettingRow {
 
 
 export function getPluginKvValue(
-  db: DbConnection,
+  db: DbQueryConnection,
   pluginId: string,
   key: string,
 ): string | undefined {
@@ -31,7 +31,7 @@ export function getPluginKvValue(
 }
 
 export function setPluginKvValue(
-  db: DbConnection,
+  db: DbQueryConnection,
   pluginId: string,
   key: string,
   value: string,
@@ -88,7 +88,7 @@ export function listPluginKvKeys(
 
 
 export function getPluginSettingsValues(
-  db: DbConnection,
+  db: DbQueryConnection,
   pluginId: string,
 ): Record<string, string> {
   const rows = db
@@ -100,7 +100,7 @@ export function getPluginSettingsValues(
 }
 
 export function setPluginSettingsValues(
-  db: DbConnection,
+  db: DbQueryConnection,
   pluginId: string,
   values: Record<string, string | null>,
 ): void {

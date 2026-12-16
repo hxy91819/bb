@@ -195,7 +195,7 @@ import {
   raceTimeout,
   settledWithin,
 } from "./plugin-time-box.js";
-import { builtinPluginOfferSource } from "./builtin-plugin-source.js";
+import { builtinPluginOfferSources } from "./builtin-plugin-source.js";
 import { createPluginListReconciler } from "./plugin-list-reconciler.js";
 import {
   createPluginUpdates,
@@ -1519,12 +1519,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   });
 
   async function reconcileBuiltinPlugins(): Promise<void> {
-    await pluginListReconciler.reconcileBeforeLoad([
-      await builtinPluginOfferSource({
+    await pluginListReconciler.reconcileBeforeLoad(
+      await builtinPluginOfferSources({
         bundledPlugins,
         retiredPlugins: retiredBundledPlugins,
       }),
-    ]);
+    );
   }
 
   return {
