@@ -230,3 +230,32 @@ Lifecycle ownership:
   dependents; deleting it deletes them. Unarchive the owner before explicitly
   restoring a dependent. Stop does not cascade. Sidebar parents and ordinary
   forks keep their own policies.
+
+Experimental activity facts:
+
+  bb thread experimental-activity --plugin <id> --key <key> --equals '"member-id"' --from <UTC-ms> --to <UTC-ms> [--project <id>] [--thread <id>] [--limit <1-100>] [--cursor <C>] [--json]
+
+  Omit --thread for summaries; pass it for details under the same metadata/date
+  filters. --equals is a JSON scalar, and --key is an exact top-level key.
+  Defaults to 20 items and compact JSON output (256 KiB hard wire limit).
+  Each item has cursorAfter; resume from the last item actually consumed.
+  totalThreads/totalEvidence are current counts, not frozen across pages.
+  Coverage is retained events with live pagination; archived/hidden threads
+  are included, deleted threads and non-public projects excluded. Agent
+  statements are not verified results. See the Plugin Guide thread metadata
+  card for the experimental API and pagination limitations.
+
+Searching one conversation:
+
+  bb thread search <query> --thread <id> [--limit <1-100>] [--offset <n>]
+
+Thread-scoped search uses a literal substring, ignoring case and accents, and
+supports single characters and punctuation. It searches persisted user messages
+and assistant replies, including unloaded history; titles, system notices,
+agent-only input and tool output are excluded. Results are ordered newest first,
+with message sequence breaking ties. `total` counts matching messages, not
+occurrences. The default page contains 50 messages. Snippets include UTF-16
+`highlightRanges`, `sourceSeq` for navigation, and `timestamp` (Unix milliseconds,
+or null when the original event is unavailable). SDK: `threads.experimental_searchMessages({ threadId, query, limit,
+offset })`; HTTP: `GET /api/v1/threads/:id/search`. Query length is 1-1000
+characters after trimming. `--offset` requires `--thread`.

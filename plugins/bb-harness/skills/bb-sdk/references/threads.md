@@ -1,6 +1,6 @@
 # bb SDK: threads
 
-53 methods of `threads`: threads: read, start, send to, stop, organise.
+55 methods of `threads`: threads: read, start, send to, stop, organise.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -212,6 +212,41 @@ Deeper fields are named only. The whole shape: `references/full/threads.editMess
 
 Returns: `{ ok: true; operationId: string; requestSequence: number; }`
 
+## threads.experimental_activity
+
+`args`:
+
+```ts
+{
+  cursor?: string;
+  from: number;
+  limit?: number;
+  metadata: {
+    equals: string | number | boolean | null;
+    key: string;
+    pluginId: string;
+  };
+  mode: "summary";
+  projectId?: string;
+  to: number;
+} | {
+  cursor?: string;
+  from: number;
+  limit?: number;
+  metadata: {
+    equals: string | number | boolean | null;
+    key: string;
+    pluginId: string;
+  };
+  mode: "details";
+  projectId?: string;
+  threadId: string;
+  to: number;
+}
+```
+
+Returns: `{ totalThreads: number; items: { threadId: string; projectId: string; title: string; lastActivityAt: number; acceptedInputs: number; completedTurns: number; counts: { type: "acceptedInput" | "completedTurn" | "agentMessage" | "commandExecution" | "fileChange" | "toolCall"; status: "unknown" | "comp…`
+
 ## threads.experimental_export
 
 **Cannot be called from a script (binary).** It returns raw bytes (Uint8Array), which cannot cross into a script as JSON. Read the file on a machine with the read tool instead.
@@ -331,6 +366,21 @@ Generate a new title from the thread's first task message, its latest user messa
 ```
 
 Returns: `{ id: string; projectId: string; environmentId: string | null; providerId: string; title: string | null; titleFallback: string | null; sectionId: string | null; status: "error" | "pending" | "active" | "idle" | "starting" | "stopping"; parentThreadId: string | null; lifecycleOwnerThreadId: string |…`
+
+## threads.experimental_searchMessages
+
+`args`:
+
+```ts
+{
+  limit?: number;
+  offset?: number;
+  query: string;
+  threadId: string;
+}
+```
+
+Returns: `{ total: number; matches: { text: string; highlightRanges: { start: number; end: number; }[]; sourceKind: "user_message" | "assistant_message"; sourceSeq: number; timestamp: number | null; }[]; }`
 
 ## threads.fork
 

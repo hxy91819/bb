@@ -1842,6 +1842,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Use bb's own API from plugin server code. With this, a plugin can:",
         bullets: [
           "Create threads attributed to the plugin, send messages, and manage projects and machines",
+          "Search a thread's messages with counts, highlighted snippets, and pagination",
           "Run plugin updates and provider CLI installs in the background and follow them to the end",
           "Find plugin releases outside the saved version range and change the range to take one",
           "Retry failed environment cleanup with recover: true after inspecting processes using the folder",
@@ -1881,6 +1882,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "PluginBbSdk.plugins.experimental_pruneCache",
           "PluginBbSdk.plugins.experimental_startUpdate",
           "PluginBbSdk.plugins.experimental_updateJobs",
+          "PluginBbSdk.threads.experimental_searchMessages",
           "PluginBbSdk.hosts.experimental_startProviderCliInstall",
           "PluginBbSdk.hosts.experimental_providerCliInstallJobs",
           "PluginBbSdk.threads.queuedMessages.experimental_holdForEdit",
@@ -1927,13 +1929,18 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary:
           "Use a private JSON record on each thread. With this, a plugin can:",
         bullets: [
-          "Keep plugin data with the thread it belongs to, hidden from the model",
+          "Keep plugin data with a thread, hidden from the model",
           "Seed it when spawning or forking a thread",
-          "Read it when configuring that thread's agent",
-          "Read it for many threads at once, along with each thread's ancestors",
+          "Read it for many threads and when configuring their agents",
+          "Query bounded, dated activity facts for plugin-owned threads, including archived and hidden ones",
         ],
         apiSymbols: [
           "PluginBbSdk",
+          "PluginBbSdk.threads.experimental_activity",
+          "ExperimentalPluginThreadActivityArgs",
+          "ExperimentalThreadActivityArgs",
+          "ExperimentalThreadActivityResult",
+          "ExperimentalActivityEvidence",
           "PluginAgentConfigurationContext",
           "ReadonlyJsonValue",
           "BbPluginApi",

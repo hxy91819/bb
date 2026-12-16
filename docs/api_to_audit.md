@@ -27,6 +27,23 @@ No bundled plugin uses it now: Marketplace, its first user, moved back into core
 Docs: `frontend-core-slots.md`, Plugin Guide → Full-page panels. Before
 stabilization, review query encoding, history and split focus restoration, and
 whether header/sidebar/tab consumers need the same pane-scoped value.
+## Thread message search
+
+`PluginBbSdk.threads.experimental_searchMessages({ threadId, query, limit?, offset?, signal? })`
+returns `{ total, matches }` for persisted visible user text and completed assistant
+messages in one thread, including unloaded history. Core CLI `bb thread search
+--thread` and plugin UIs use this same SDK method and route, backed by the existing
+search segments. System messages, tool output and agent-only input are excluded.
+Matching is a literal substring with case and accent normalization; `total` counts
+messages. Results are ordered by descending event timestamp, then descending message
+sequence. Matches contain UTF-16 snippet highlight ranges, `sourceSeq` for
+navigation, and `timestamp` in Unix milliseconds (null when the event is unavailable). The server defaults limit/offset to 50/0;
+limit is 1-100 and query length 1-1000 after trimming.
+
+Before stabilization, audit substring/Unicode normalization, edited/deleted history,
+concurrent appends and offset pagination semantics, large-thread search latency,
+and message navigation from compact and split views. Search uses only rows scoped
+to the requested thread; it does not create another index or copy conversation data.
 
 ## Host paths (`@get-bb/plugin-sdk`)
 
@@ -6902,6 +6919,19 @@ own value, so plugins built against the old constant keep working.
 - **Behavior:** a registration is `{ id, title, group, order?, summary, action?, details?, useVisible? }`. The host adapts each segment onto a thread context item with only a banner part, so segments share the context row with items' banner parts and show in every pane. The host mounts each component in its own crash boundary: `summary` in the row (wrapped in a group named by `title`), `action` at the row's end after every summary, and `details` below the row. Segments sort like Info rows and thread actions: by `group` (string compare), then `order` within it (unset last), then registration order, core first on a tie. bb's groups are `experimental_THREAD_CONTEXT_SEGMENT_GROUPS`: `thread` (`1_thread`: core's parent thread) and `git` (`3_git`: the Git plugin's changed files), the same values as `experimental_THREAD_INFO_ROW_GROUPS`, so segments and items interleave. Any other plugin names its own group, placed where its string sorts. Each entry of `segments` is `{ key, pluginId }` with `key` `<pluginId>/<id>`, the key shape thread actions use; core's segments use `bb--core`. `useVisible(input)` runs in plugin scope per thread; false, or a crash, leaves the segment out of the row and of `segments`. Props carry `threadId`, `projectId`, `environment`, the visible `segments` in row order, and the shared disclosure state: one segment of the row is expanded at a time, keyed by `key`. The host owns focus for that disclosure: `toggleRef` and `collapseRef` are callback refs a segment attaches to its expand control and to the collapse control in `details`. When `onToggle` runs while focus is on one of them, the host focuses the other after the commit that changed `isExpanded` (the collapse control on expand, the toggle on collapse). Focus elsewhere, such as in the composer or in another segment, is left where it is, and a segment that attaches neither ref keeps the browser's behavior. `environment` is `{ id }` from the thread, as card rows, Info rows and tabs receive it (SDK 0.6.206), and null only when the thread has no environment or the row belongs to an embedded `ThreadChat`; a segment checks host, checkout and git state itself. The row is withheld while core's workspace status loads and while a question is pending, and read-only history (archived thread or gone environment) shows core's parent thread only. The banner renders under every composer plugin, because the host draws it above `ComposerBox`.
 - **Core callers:** core's parent thread renders here as the banner part of its thread context item (see that entry), with `experimental_useThread` for its data, `navigate.experimental_threadHref` for the link, `experimental_threadDisplayTitle`, `experimental_ThreadTitleText` (`inline`) and `experimental_useThreadTitleDisplayText` for the title. `ThreadPromptContextBanner` (`apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx`) renders items' banner parts and adapted segments through `useThreadContextSegments` and `ThreadContextSegmentMount` (`apps/app/src/components/plugin/PluginThreadContextSegments.tsx`), and read-only history runs the same placement and visibility (`useVisibleThreadContextSegments`) over the parent thread alone. Every banner part, core's included, mounts through `PluginSlotMount`, so core gets the same crash boundary, summary group and in-place routing of plain `<a href>` clicks as plugins. Both banners hand focus through `useThreadContextSegmentDisclosure` (`PluginThreadContextSegments.tsx`), which supplies `isExpanded`, `onToggle`, `toggleRef` and `collapseRef` to core and plugin segments alike; core's parent thread and the Git plugin's changed files attach both refs and have no focus code of their own. The Git plugin's changed files segment shows only when its git status carries a workspace with changes (`useChangedFilesSegmentVisible`, `plugins/git/ui/segment/ChangedFilesSegment.tsx`; a non-git environment reports `not_applicable` and an unreachable one `unavailable`, neither with a workspace), and GitHub PR Status's only when the environment has a pull request, so neither needs the host to withhold non-git environments. Active child threads are a separate core row above the context row (`ThreadChildThreadsBanner`), not a segment. Contract tests: `ThreadPromptContextBanner.segments.test.tsx`, including one focus-handoff case table run against core's parent thread (writable and read-only), the Git segment and a plugin segment.
 - **Stabilization:** audit per-component mounts and crash recovery across reloads and plugin disable, `segments` stability while visibility settles, focus handoff when the collapse control renders after an asynchronous load, independent panes, and compact widths with several plugin segments. Then rename project-wide and remove this entry.
+
+## Thread activity evidence
+
+`PluginBbSdk.threads.experimental_activity`, `ExperimentalPluginThreadActivityArgs`,
+`ExperimentalThreadActivityArgs`, `ExperimentalThreadActivityResult` and
+`ExperimentalActivityEvidence` expose bounded retained event facts through the
+public `POST /threads/experimental-activity` route. Core `bb thread
+experimental-activity` and the SDK use this same route and query service; the plugin
+binding only supplies its default metadata namespace. Stabilization requires
+scalar/type and public access filtering, binary/sequence keyset continuation,
+wire budgets, real fork startup boundary tests, retained/live coverage, and
+independent consumers exercising per-item cursors. The Plugin Guide's thread
+plugin metadata card owns the API reference. No daemon protocol change.
 
 ## Collapsible stack card (`experimental_CollapsibleStackCard`)
 

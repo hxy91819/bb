@@ -1,5 +1,16 @@
 # bb SDK: types named in the pages of threads
 
+### ExperimentalThreadMessageSearchArgs
+
+```ts
+{
+  limit?: number;
+  offset?: number;
+  query: string;
+  threadId: string;
+}
+```
+
 ### PluginThreadMetadataListArgs
 
 ```ts
