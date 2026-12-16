@@ -93,7 +93,7 @@ export function resolveBbDisplayVersion(): string {
   const root = dirname(dirname(process.execPath));
   if (
     process.platform === "linux" &&
-    process.arch === "x64" &&
+    (process.arch === "x64" || process.arch === "arm64") &&
     existsSync(join(root, "enhanced/versions.json"))
   ) {
     const release: unknown = JSON.parse(
@@ -102,6 +102,8 @@ export function resolveBbDisplayVersion(): string {
     if (
       release &&
       typeof release === "object" &&
+      "arch" in release &&
+      release.arch === process.arch &&
       "updateVersion" in release &&
       typeof release.updateVersion === "string"
     )

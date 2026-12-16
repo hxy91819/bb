@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   forkReleasesApi,
@@ -25,6 +25,9 @@ export async function installLinuxFork(
   args: InstallNpmRevisionArgs,
   fetchImpl: typeof fetch = fetch,
 ) {
+  const { arch } = process;
+  if (arch !== "x64" && arch !== "arm64")
+    throw new Error(`Unsupported Linux architecture: ${arch}`);
   const match = /^(\d+\.\d+\.\d+)-fork\.(\d{8})\.(\d+)$/u.exec(args.version);
   if (!match || args.version === runningLinuxFork?.updateVersion)
     throw new Error("Invalid Linux fork target");
@@ -39,9 +42,9 @@ export async function installLinuxFork(
   });
   if (!metadata.ok)
     throw new Error("GitHub release lookup failed: HTTP " + metadata.status);
-  const release = parseLinuxRelease(await metadata.json());
+  const release = parseLinuxRelease(await metadata.json(), arch);
   if (release?.version !== args.version)
-    throw new Error("Missing or mismatched Linux x64 release");
+    throw new Error(`Missing or mismatched Linux ${arch} release`);
   const dir = formatNpmRevisionInstallDir(args.dataDir, args.version);
   const revision = {
     kind: "npm" as const,
@@ -89,7 +92,7 @@ export async function installLinuxFork(
       onLine: args.onLine,
       timeoutMs: 120000,
     });
-    const root = join(temp, "bb-" + tag + "-linux-x64");
+    const root = join(temp, basename(release.archive, ".tar.gz"));
     const pkg = join(root, "node_modules/bb-app");
     if (
       readLinuxFork(root)?.tag !== tag ||

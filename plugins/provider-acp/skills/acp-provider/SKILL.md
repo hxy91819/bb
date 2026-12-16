@@ -279,7 +279,7 @@ official ACP registry are added to the same setting by `bb acp add <agent-id>`.
 The plugin re-registers its providers as soon as the setting changes; no
 restart is needed.
 
-The Linux x64 enhanced archive also bundles `agy` and `cursor-sdk`.
+The Linux x64 and ARM64 enhanced archives also bundle `agy` and `cursor-sdk`.
 Custom entries with these ids take precedence, including entries in an enabled
 `acp-extensions` plugin. Remove the matching entry and restart to switch.
 Use `bin/bb-cursor login` for SDK login. For AGY, install and sign in to the

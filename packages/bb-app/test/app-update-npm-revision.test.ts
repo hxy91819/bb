@@ -15,6 +15,7 @@ import { formatAppUpdateVersionsDir } from "@bb/config/app-update";
 import {
   formatNpmRevisionPackageRoot,
   installNpmRevision,
+  isUsableNpmRevision,
   NPM_REVISION_REQUIRED_FILES,
   pruneNpmRevisions,
 } from "../src/app-update/npm-revision.js";
@@ -221,6 +222,29 @@ describe("pruneNpmRevisions", () => {
   });
 });
 
+it("does not reuse a cached fork revision built for another architecture", () => {
+  const root = scratchDir();
+  const packageRoot = join(root, "node_modules/bb-app");
+  const version = "0.52.0-fork.20261215.2";
+  const revision = { kind: "npm", packageRoot, version } as const;
+  writePackage(packageRoot, "0.52.0");
+  mkdirSync(join(root, "enhanced"));
+  writeFileSync(join(root, "enhanced/versions.json"), "{}");
+  const manifest = {
+    platform: "linux",
+    tag: "fork-v0.52.0-20261215.2",
+    source: "a".repeat(40),
+    version: "0.52.0",
+    updateVersion: version,
+  };
+  const file = join(root, "release.json");
+  writeFileSync(file, JSON.stringify({ ...manifest, arch: process.arch }));
+  expect(isUsableNpmRevision(revision, true)).toBe(true);
+  const arch = process.arch === "arm64" ? "x64" : "arm64";
+  writeFileSync(file, JSON.stringify({ ...manifest, arch }));
+  expect(isUsableNpmRevision(revision, true)).toBe(false);
+});
+
 it("discards a corrupt Linux download before extraction and keeps the previous install", async () => {
   const dataDir = scratchDir();
   const runner = fakeNpm({});
@@ -233,7 +257,7 @@ it("discards a corrupt Linux download before extraction and keeps the previous i
     prerelease: false,
     assets: [
       {
-        name: "bb-" + tag + "-linux-x64.tar.gz",
+        name: `bb-${tag}-linux-${process.arch}.tar.gz`,
         digest: "sha256:" + "0".repeat(64),
         size: 4,
       },

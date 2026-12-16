@@ -369,9 +369,13 @@ describe("Linux archive updates", () => {
     source: "c".repeat(40),
     updateVersion: "0.52.0-fork.20261215.2",
   } as const;
-  function channel(body: unknown, calls: FetchCall[]) {
+  function channel(
+    body: unknown,
+    calls: FetchCall[],
+    arch: "x64" | "arm64" = "x64",
+  ) {
     return createAppVersionService({
-      fork,
+      fork: { ...fork, arch },
       installKind: "npm",
       sourceCommit: null,
       config: { appVersion: "0.52.0", isDevelopment: false },
@@ -379,7 +383,7 @@ describe("Linux archive updates", () => {
       logger: testLogger,
     });
   }
-  function release(tag: string) {
+  function release(tag: string, arch = "x64") {
     return {
       tag_name: tag,
       draft: false,
@@ -387,7 +391,7 @@ describe("Linux archive updates", () => {
       body: "Change summary",
       assets: [
         {
-          name: "bb-" + tag + "-linux-x64.tar.gz",
+          name: `bb-${tag}-linux-${arch}.tar.gz`,
           size: 100,
           digest: "sha256:" + "1".repeat(64),
         },
@@ -420,6 +424,32 @@ describe("Linux archive updates", () => {
     expect(calls.map((c) => c.url)).toEqual([
       "https://api.github.com/repos/hxy91819/bb/releases?per_page=30",
     ]);
+  });
+  it("selects the newest verified build for each installed architecture", async () => {
+    const shared = "fork-v0.52.0-20261215.3";
+    const x64 = "fork-v0.52.0-20261215.4";
+    const releases = [
+      release(x64),
+      {
+        ...release(shared),
+        assets: [...release(shared).assets, ...release(shared, "arm64").assets],
+      },
+    ];
+    expect(
+      await channel(releases, [], "arm64").getSystemVersion(),
+    ).toMatchObject({
+      forkRelease: { tag: shared },
+    });
+    expect(await channel(releases, [], "x64").getSystemVersion()).toMatchObject(
+      {
+        forkRelease: { tag: x64 },
+      },
+    );
+    expect(
+      await channel([release(x64)], [], "arm64").getSystemVersion(),
+    ).toMatchObject({
+      updateAvailable: false,
+    });
   });
   it("never offers npm or a downgrade when the feed is absent or behind", async () => {
     for (const body of [
