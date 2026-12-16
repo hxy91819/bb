@@ -7,7 +7,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "prepare": "turbo run generate:templates generate:plugin-scaffold generate generate:bb-official-marketplace generate:api-index generate:profile-worker --filter=@bb/templates --filter=@bb/plugin-build --filter=@bb/server --filter=bb-plugin-bb-guide --filter=@bb/process-utils --output-logs=errors-only --summarize=false",
+    "prepare": "node scripts/safari/install.mjs && turbo run generate:templates generate:plugin-scaffold generate generate:bb-official-marketplace generate:api-index generate:profile-worker --filter=@bb/templates --filter=@bb/plugin-build --filter=@bb/server --filter=bb-plugin-bb-guide --filter=@bb/process-utils --output-logs=errors-only --summarize=false",
     "scripts:prepare": "pnpm exec turbo run build --filter=@bb/scripts --output-logs=none --log-prefix=none --summarize=false",
     "cli:prepare": "pnpm exec turbo run build --filter=@bb/scripts --filter=@bb/cli --output-logs=none --log-prefix=none --summarize=false",
     "ensure-native-modules": "node scripts/ensure-native-modules.mjs",
@@ -37,7 +37,8 @@
     "format": "oxfmt .",
     "format:check": "node scripts/check-format.mjs",
     "storybook": "turbo run storybook --filter=@bb/app",
-    "lint": "turbo run lint",
+    "lint": "turbo run lint:safari lint",
+    "lint:safari": "node scripts/safari/test.mjs && node scripts/safari/lint.mjs",
     "lint:type-aware": "oxlint -c .oxlintrc.type-aware.json scripts .github ./*.ts",
     "check:plugin-forks": "node scripts/check-plugin-forks.mjs",
     "typecheck": "turbo run typecheck",
@@ -54,6 +55,7 @@
     "drizzle-studio:prod": "cross-env NODE_ENV=production pnpm --filter @bb/db db:studio"
   },
   "devDependencies": {
+    "@mdn/browser-compat-data": "8.1.13",
     "@types/node": "^22.20.5",
     "@vitest/coverage-v8": "5.1.2",
     "@vitest/utils": "5.1.2",
