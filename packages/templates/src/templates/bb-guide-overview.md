@@ -56,6 +56,22 @@ group with its options on one page. Failures are logged without argument values
 to <dataDir>/logs/cli-errors.jsonl; `bb diagnostics cli-errors [--since 7d]
 [--clear]` tallies or deletes it, and BB_CLI_ERROR_LOG=0 turns logging off.
 
+Use `bb diagnostics page-starts --json` or SDK
+`system.experimental_pageStarts()` for the last 100 page starts received by
+this server since startup, newest first. The app sends one best-effort report
+via `system.experimental_recordPageStart()` to this server's local log
+(`BB page start`). It includes the user agent, viewport, DPR, entry script,
+server version, client timestamps and milliseconds since the previous start
+in the tab. An `app` start carries a one-use reason and timestamp valid for
+60 seconds. This marker takes precedence. Otherwise, `abnormal-termination`
+means session storage still showed a live page with no recorded `pagehide`,
+even for a `navigate` start. A missed event or copied tab storage can give
+the same signal as a process exit. A page restored from the back-forward
+cache becomes live again. Without either marker, a reload is
+`unmarked-reload` and other starts are `navigation`. Losing session storage
+can hide an abnormal exit. Signed-out tabs keep up to five starts for
+the next authenticated start. If reporting fails, check the browser console.
+
 To make a repo work with bb worktrees, run `bb guide environments` for the
 repo-level `.bb-env-setup.sh` and `.bb-env-teardown.sh` hooks. Run `bb guide
 agent-configuration` for the data-dir and folder files that customize agent

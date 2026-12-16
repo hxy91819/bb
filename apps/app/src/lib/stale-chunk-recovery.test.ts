@@ -78,9 +78,11 @@ it("reloads once after a deployment, persists the latest composer edit before na
   draft.setTextAndMentions("Unsent edit just before the chunk failed", []);
   expect(window.localStorage.getItem(draft.storageKey)).toBeNull();
   let persistedAtReload: string | null = null;
+  let markerAtReload: string | null = null;
   let guardAtReload: string | null = null;
   reload.mockImplementation(() => {
     persistedAtReload = window.localStorage.getItem(draft.storageKey);
+    markerAtReload = window.sessionStorage.getItem("bb.page-reload");
     guardAtReload = window.sessionStorage.getItem("bb.stale-chunk-reload");
   });
   failImport();
@@ -94,6 +96,10 @@ it("reloads once after a deployment, persists the latest composer edit before na
   expect(reload).toHaveBeenCalledOnce();
   expect(JSON.parse(persistedAtReload ?? "null")).toMatchObject({
     text: "Unsent edit just before the chunk failed",
+  });
+  expect(JSON.parse(markerAtReload ?? "null")).toEqual({
+    reason: "stale-chunk",
+    at: Date.now(),
   });
   expect(guardAtReload).toBe(entryUrl("/assets/index-new.js"));
   failImport();
