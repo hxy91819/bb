@@ -1,4 +1,4 @@
-import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -11,16 +11,15 @@ import {
   type DbConnection,
 } from "@bb/db";
 import { createMigratedConnection } from "@bb/db/testing";
-import type { Logger } from "@bb/logger";
+import pino from "pino";
 import { createAiServiceRegistry } from "../../../src/services/ai/ai-service-registry.js";
 import {
   createPluginService,
   type PluginService,
 } from "../../../src/services/plugins/plugin-service.js";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
-import { testLogger } from "../../helpers/test-app.js";
 
-const logger = testLogger as unknown as Logger;
+const logger = pino({ level: "silent" });
 
 async function writePathPlugin(dir: string, name: string): Promise<string> {
   const rootDir = join(dir, `bb-plugin-${name}`);
@@ -115,6 +114,24 @@ describe("external plugin succession", () => {
     expect(running()).toEqual(["acp-extensions"]);
   });
 
+  it("respects a late install even if the bundled manifest was unavailable", async () => {
+    await restart("provider-acp");
+    await external("acp-extensions");
+    await writePathPlugin(join(workDir, "official"), "provider-acp");
+    await restart("provider-acp");
+    expect(getInstalledPlugin(db, "acp-extensions")?.enabled).toBe(true);
+  });
+
+  it("keeps a choice made while a successor is unavailable", async () => {
+    await external("acp-extensions");
+    await restart("provider-acp");
+    await service.setEnabled("acp-extensions", false);
+    await service.setEnabled("acp-extensions", true);
+    await writePathPlugin(join(workDir, "official"), "provider-acp");
+    await restart("provider-acp");
+    expect(getInstalledPlugin(db, "acp-extensions")?.enabled).toBe(true);
+  });
+
   it("switches ACP before load and preserves subsequent choices", async () => {
     await external("acp-extensions");
     const settings = {
@@ -181,21 +198,46 @@ describe("external plugin succession", () => {
       await external(id);
       setPluginSettingsValues(db, id, { legacy: "42" });
       await writePathPlugin(join(workDir, "official"), id);
-      const dir = join(workDir, "data", "plugins", id);
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "data.db"), id);
+      const store = service.getApi(id)?.storage.database();
+      store?.exec("CREATE TABLE records(value TEXT)");
+      store?.prepare("INSERT INTO records VALUES (?)").run(id);
     }
     await service.setEnabled("bookmarks", false);
     await restart(...ids);
     expect(running()).toEqual(["todo"]);
-    for (const id of ids)
-      expect(getInstalledPlugin(db, id)?.source).toBe("builtin:" + id);
-    await restart();
+    await service.setEnabled("bookmarks", true);
+    await restart(...ids);
+    expect(running()).toEqual(["bookmarks", "todo"]);
     for (const id of ids) {
+      expect(service.list().find((p) => p.id === id)?.source).toBe(
+        "builtin:" + id,
+      );
       expect(getPluginSettingsValues(db, id)).toEqual({ legacy: "42" });
-      expect(
-        await readFile(join(workDir, "data", "plugins", id, "data.db"), "utf8"),
-      ).toBe(id);
+      const store = service.getApi(id)?.storage.database();
+      expect(store?.prepare("SELECT value FROM records").get()).toEqual({
+        value: id,
+      });
+      store?.prepare("UPDATE records SET value=?").run(id + " updated");
+      setPluginSettingsValues(db, id, { legacy: "43" });
+    }
+    await service.stop();
+    await rm(join(workDir, "official"), { recursive: true });
+    for (let start = 0; start < 2; start++) {
+      await restart();
+      expect(running()).toEqual(["bookmarks", "todo"]);
+      for (const id of ids) {
+        expect(service.list().find((p) => p.id === id)?.rootDir).toBe(
+          join(workDir, "bb-plugin-" + id),
+        );
+        expect(getPluginSettingsValues(db, id)).toEqual({ legacy: "43" });
+        expect(
+          service
+            .getApi(id)
+            ?.storage.database()
+            .prepare("SELECT value FROM records")
+            .get(),
+        ).toEqual({ value: id + " updated" });
+      }
     }
   });
 

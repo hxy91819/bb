@@ -1,3 +1,4 @@
+import { createPluginReleaseSelection } from "./plugin-release-selection.js";
 import {
   capturePluginUse,
   forgetPluginRecommendation,
@@ -86,7 +87,6 @@ import {
   getLatestThreadSequence,
   listDuePluginSchedules,
   pluginScheduleKey,
-  listInstalledPlugins,
   listPendingGitPluginArtifacts,
   getPluginMarketplace,
   listPluginMarketplaces,
@@ -703,6 +703,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       );
     }
   }
+  const selection = createPluginReleaseSelection(deps.db);
   const bundledPlugins =
     deps.bundledPlugins ?? listBundledPluginRegistrations();
   const retiredBundledPlugins =
@@ -802,6 +803,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     withPluginOperationLock,
     pluginLog,
   } = createPluginRuntime({
+    selection,
     deps,
     includedBuiltinNames: new Set(
       bundledPlugins
@@ -893,6 +895,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   const { installGitSource, installNpmSource } = managedPluginArtifacts;
 
   const pluginUpdates = createPluginUpdates({
+    selection,
     deps,
     safeModeActivationRefusal,
     registrationMutationKey: REGISTRATION_MUTATION_KEY,
@@ -1204,9 +1207,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   }
 
   function installedRowsById(): InstalledPluginRow[] {
-    return listInstalledPlugins(deps.db).sort((a, b) =>
-      a.id.localeCompare(b.id),
-    );
+    return selection.list().sort((a, b) => a.id.localeCompare(b.id));
   }
 
   function list(): InstalledPlugin[] {
@@ -1512,6 +1513,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   }
 
   const pluginListReconciler = createPluginListReconciler({
+    selection,
     deps,
     emptyPluginUpdateState,
     removeInstalled,
@@ -1748,11 +1750,13 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       await withPluginOperationLock(REGISTRATION_MUTATION_KEY, runArtifactGc);
       if (deps.watchBuiltinPluginSources) {
         for (const bundled of bundledPlugins) {
-          const row = listInstalledPlugins(deps.db).find(
-            (candidate) =>
-              candidate.sourceKind === "builtin" &&
-              candidate.sourceBuiltinName === bundled.name,
-          );
+          const row = selection
+            .list()
+            .find(
+              (candidate) =>
+                candidate.sourceKind === "builtin" &&
+                candidate.sourceBuiltinName === bundled.name,
+            );
           if (row === undefined) continue;
           const loop = createPluginDevLoop({
             pluginId: row.id,
@@ -1814,7 +1818,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
             },
             reloadPlugin: async () => {
               const problem = await withLifecycleLock(row.id, async () => {
-                const current = getInstalledPlugin(deps.db, row.id);
+                const current = selection.get(row.id);
                 if (current === undefined) return null;
                 await disposeOne(row.id);
                 return loadOne(current);
@@ -1865,7 +1869,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       );
     },
     providerCatalog() {
-      return listInstalledPlugins(deps.db).flatMap((row) =>
+      return selection.list().flatMap((row) =>
         pluginProviderCatalog(row).map((provider) => ({
           ...provider,
           pluginId: row.id,
@@ -1973,6 +1977,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           notifyPluginsChanged();
           return false;
         }
+        pluginListReconciler.finishPendingSuccession(id);
         await removeInstalled(row);
         recordUserPluginRemoval(deps.db, id, Date.now());
         logger.info(
@@ -2016,7 +2021,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           }
           let problem: string | null = null;
           if (nextEnabled) {
-            const row = getInstalledPlugin(deps.db, pluginId);
+            const row = selection.get(pluginId);
             if (row) {
               problem = await withLifecycleLock(pluginId, () => loadOne(row));
             }
@@ -2032,7 +2037,8 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           return { problem };
         };
 
-        if (getInstalledPlugin(deps.db, id) === undefined) return undefined;
+        if (selection.get(id) === undefined) return undefined;
+        pluginListReconciler.finishPendingSuccession(id);
         const applied = await applyEnabled(id, enabled);
         if (applied === null) return undefined;
         if (!enabled) forgetPluginRecommendation(deps.db, id);
@@ -2063,7 +2069,8 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           return { enabled, problems: [] };
         }
         setPluginSafeMode(deps.db, enabled);
-        const rows = listInstalledPlugins(deps.db)
+        const rows = selection
+          .list()
           .filter((row) => row.enabled && !isSafeModeExemptRow(row))
           .sort((a, b) => a.id.localeCompare(b.id));
         if (enabled) {
@@ -2084,9 +2091,9 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async reload(id) {
-      const rows = listInstalledPlugins(deps.db).filter(
-        (row) => id === undefined || row.id === id,
-      );
+      const rows = selection
+        .list()
+        .filter((row) => id === undefined || row.id === id);
       const failures: string[] = [];
       await withServerBridgesHeld(async () => {
         for (const row of rows.sort((a, b) => a.id.localeCompare(b.id))) {
@@ -2120,7 +2127,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       if (stale.length === 0) return;
       await withServerBridgesHeld(async () => {
         for (const id of stale) {
-          const row = getInstalledPlugin(deps.db, id);
+          const row = selection.get(id);
           if (row === undefined) continue;
           const problem = await withLifecycleLock(id, () => loadOne(row));
           if (problem !== null) {
@@ -2141,7 +2148,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     isPluginExpectedToRun(id) {
       if (loaded.has(id) || suspendedPluginIds.has(id)) return true;
       if (!loadPassActive) return false;
-      const row = getInstalledPlugin(deps.db, id);
+      const row = selection.get(id);
       return row !== undefined && getStatus(row).status === "starting";
     },
 
@@ -2314,7 +2321,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         deps.onSettingsChanged?.(id);
         notifyPluginsChanged();
         if (statuses.get(id)?.status === "needs-configuration") {
-          const row = getInstalledPlugin(deps.db, id);
+          const row = selection.get(id);
           if (row) {
             problem = await withLifecycleLock(id, async () => {
               await disposeOne(id);
@@ -2500,7 +2507,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async httpToken(id, options) {
-      if (!getInstalledPlugin(deps.db, id)) return undefined;
+      if (!selection.get(id)) return undefined;
       const dir = pluginDirectory(deps.dataDir, id, "secrets");
       if (options?.rotate) {
         await deleteSecretFile(join(dir, HTTP_TOKEN_FILE));
@@ -2522,7 +2529,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         pluginCliFailureResult({ code, message }, argv.includes("--json"));
       const plugin = loaded.get(id);
       if (!plugin) {
-        const row = getInstalledPlugin(deps.db, id);
+        const row = selection.get(id);
         if (!row) return fail("plugin_not_found", `unknown plugin "${id}"`);
         const { status, detail } = getStatus(row);
         return fail(
@@ -3054,7 +3061,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async readLogTail(id, tail) {
-      if (!getInstalledPlugin(deps.db, id)) return undefined;
+      if (!selection.get(id)) return undefined;
       return readPluginLogTail(deps.dataDir, id, tail);
     },
 
@@ -3065,9 +3072,9 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     async suspendPlugins(args) {
       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
         const suspended: string[] = [];
-        const rows = listInstalledPlugins(deps.db).sort((left, right) =>
-          left.id.localeCompare(right.id),
-        );
+        const rows = selection
+          .list()
+          .sort((left, right) => left.id.localeCompare(right.id));
         for (const row of rows) {
           if (!loaded.has(row.id) || args.keep(row)) continue;
           await withLifecycleLock(row.id, async () => {
@@ -3095,7 +3102,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         suspendedPluginIds.clear();
         const resumed: string[] = [];
         for (const id of ids) {
-          const row = getInstalledPlugin(deps.db, id);
+          const row = selection.get(id);
           if (row === undefined) continue;
           const problem = await withLifecycleLock(id, () => loadOne(row));
           if (problem !== null) {

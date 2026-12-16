@@ -227,6 +227,19 @@ function normalizedColumns(
   } as const;
 }
 
+export function resolveInstalledPluginRelease(
+  row: InstalledPluginRow,
+  release: UpsertInstalledPluginInput,
+): InstalledPluginRow {
+  return {
+    ...row,
+    ...normalizedColumns(release),
+    source: release.source,
+    version: release.version,
+    rootDir: release.rootDir,
+  };
+}
+
 export function listInstalledPlugins(db: DbConnection): InstalledPluginRow[] {
   return db
     .select({ plugin: installedPlugins, artifactPath: pluginArtifacts.path })

@@ -1,8 +1,11 @@
+import type { PluginReleaseSelection } from "./plugin-release-selection.js";
 import {
+  builtinSourceId,
   PLUGIN_SUCCESSIONS,
   type PluginSuccession,
 } from "./plugin-succession.js";
 import {
+  type UpsertInstalledPluginInput,
   type DbQueryConnection,
   getPluginKvValue,
   setPluginKvValue,
@@ -49,6 +52,7 @@ interface ReleaseWrite {
 }
 
 interface PluginListReconcilerContext {
+  selection: PluginReleaseSelection;
   deps: Pick<PluginServiceDeps, "db" | "logger">;
   emptyPluginUpdateState: () => {
     readonly lastCheckAt: null;
@@ -100,11 +104,10 @@ export function createPluginListReconciler(
     if (row === undefined) return;
     let enabledSuccessor = false;
     if (row.enabled) {
-      const stored = getPluginSettingsValues(deps.db, row.id);
-      const carried = Object.fromEntries(
-        retirement.carriedSettings.flatMap((key) =>
-          Object.hasOwn(stored, key) ? [[key, stored[key]]] : [],
-        ),
+      const carried = getPluginSettingsValues(
+        deps.db,
+        row.id,
+        retirement.carriedSettings,
       );
       if (Object.keys(carried).length > 0) {
         setPluginSettingsValues(deps.db, retirement.successorPluginId, carried);
@@ -161,13 +164,14 @@ export function createPluginListReconciler(
     step: ReleaseWrite,
     db: DbQueryConnection = deps.db,
   ): void {
-    upsertInstalledPlugin(db, {
+    const existing = getInstalledPlugin(db, step.pluginId);
+    const release: UpsertInstalledPluginInput = {
       id: step.pluginId,
       source: builtinPluginSource(step.release.name),
       provenance: bundledReleaseProvenance(
         step.release.name,
         step.install,
-        getInstalledPlugin(db, step.pluginId),
+        existing,
       ),
       sourceIntent: { kind: "builtin", name: step.release.name },
       exactResolution: { kind: "builtin" },
@@ -176,7 +180,19 @@ export function createPluginListReconciler(
       rootDir: step.release.rootDir,
       version: step.release.version,
       enabled: step.enabled,
-    });
+    };
+    if (
+      existing &&
+      existing.sourceKind !== "builtin" &&
+      step.sourceId !== "bb" &&
+      step.sourceId === builtinSourceId(step.pluginId)
+    ) {
+      context.selection.adopt(step.sourceId, release);
+      if (getPluginSourceInstall(db, step.pluginId)?.sourceId === step.sourceId)
+        return;
+    } else {
+      upsertInstalledPlugin(db, release);
+    }
     upsertPluginSourceInstall(db, {
       pluginId: step.pluginId,
       sourceId: step.sourceId,
@@ -197,16 +213,39 @@ export function createPluginListReconciler(
     );
   }
 
+  const pending = new Map<string, string>();
+
+  function finishPendingSuccession(pluginId: string) {
+    const predecessor = pending.get(pluginId);
+    if (predecessor !== undefined)
+      deps.db.transaction((tx) => claimPluginSuccession(tx, predecessor));
+  }
+
   function applySuccession(
     sources: readonly PluginOfferSource[],
     { predecessor, successor, settings = [], kv = [] }: PluginSuccession,
   ) {
     const target =
       successor === null ? null : findBundledOffer(sources, successor);
-    if (target === undefined) return;
+    if (
+      target === undefined &&
+      !sources.some((source) =>
+        source.offers.some((offer) => offer.pluginId === successor),
+      )
+    )
+      return;
     deps.db.transaction((tx) => {
-      if (!claimPluginSuccession(tx, predecessor)) return;
       const row = getInstalledPlugin(tx, predecessor);
+      if (target === undefined && row) {
+        if (predecessor === successor) return;
+        if (row.enabled && successor !== null) {
+          pending.set(predecessor, predecessor);
+          pending.set(successor, predecessor);
+          return;
+        }
+      }
+      if (!claimPluginSuccession(tx, predecessor) || target === undefined)
+        return;
       if (!row || row.sourceKind === "builtin") return;
       if (target === null) {
         if (row.enabled) setInstalledPluginEnabled(tx, predecessor, false);
@@ -235,16 +274,12 @@ export function createPluginListReconciler(
       if (!row.enabled) return;
       const existing = getInstalledPlugin(tx, successorId);
       if (existing && existing.sourceKind !== "builtin") return;
-      const stored = getPluginSettingsValues(tx, predecessor);
-      setPluginSettingsValues(
-        tx,
-        successorId,
-        Object.fromEntries(
-          settings
-            .filter((key) => Object.hasOwn(stored, key))
-            .map((key) => [key, stored[key]]),
-        ),
-      );
+      if (settings.length > 0)
+        setPluginSettingsValues(
+          tx,
+          successorId,
+          getPluginSettingsValues(tx, predecessor, settings),
+        );
       for (const key of kv) {
         const value = getPluginKvValue(tx, predecessor, key);
         if (value !== undefined) setPluginKvValue(tx, successorId, key, value);
@@ -292,5 +327,5 @@ export function createPluginListReconciler(
     }
   }
 
-  return { reconcileBeforeLoad };
+  return { reconcileBeforeLoad, finishPendingSuccession };
 }

@@ -1,3 +1,7 @@
+import {
+  createPluginReleaseSelection,
+  type PluginReleaseSelection,
+} from "./plugin-release-selection.js";
 import { capturePluginUse } from "./plugin-use-telemetry.js";
 import {
   realtimeSubscriptionTargetKey,
@@ -42,10 +46,8 @@ import {
 } from "./mutable-plugin-artifacts.js";
 import { createNodeBbSdk, type BbSdk } from "@bb/sdk";
 import {
-  getInstalledPlugin,
   getPluginSafeMode,
   getThread,
-  listInstalledPlugins,
   prunePluginSchedules,
   upsertPluginSchedule,
   type InstalledPluginRow,
@@ -377,6 +379,7 @@ interface ServiceInstance {
 }
 
 interface PluginRuntimeContext {
+  selection?: PluginReleaseSelection;
   machineEnrollments: MachineEnrollmentService | null;
   deps: PluginServiceDeps;
   includedBuiltinNames: ReadonlySet<string>;
@@ -432,6 +435,7 @@ function firstLine(text: string): string {
 
 export function createPluginRuntime(context: PluginRuntimeContext) {
   const { deps } = context;
+  const selection = context.selection ?? createPluginReleaseSelection(deps.db);
   const settingsChanged = context.settingsChanged ?? (() => {});
   const logger = deps.logger;
   const pluginLog = createPluginEventLog({
@@ -956,8 +960,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         pluginId,
         plugin,
         installedAt:
-          getInstalledPlugin(deps.db, pluginId)?.installedAt ??
-          Number.MAX_SAFE_INTEGER,
+          selection.get(pluginId)?.installedAt ?? Number.MAX_SAFE_INTEGER,
       }))
       .sort((a, b) => a.installedAt - b.installedAt)
       .flatMap(({ pluginId, plugin }) =>
@@ -1331,7 +1334,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   }
 
   function isBuiltinPluginId(id: string): boolean {
-    const row = getInstalledPlugin(deps.db, id);
+    const row = selection.get(id);
     return row !== undefined && row.provenance === "builtin";
   }
 
@@ -2545,9 +2548,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   }
 
   async function loadAll(): Promise<void> {
-    const rows = listInstalledPlugins(deps.db).sort((a, b) =>
-      a.id.localeCompare(b.id),
-    );
+    const rows = selection.list().sort((a, b) => a.id.localeCompare(b.id));
     await withServerBridgesHeld(async () => {
       for (const row of rows) {
         if (loaded.has(row.id)) continue;
@@ -2576,7 +2577,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   ): PluginWireLookup<T> {
     const plugin = loaded.get(id);
     if (!plugin) {
-      const row = getInstalledPlugin(deps.db, id);
+      const row = selection.get(id);
       if (!row) return { outcome: "unknown-plugin" };
       return {
         outcome: "not-running",

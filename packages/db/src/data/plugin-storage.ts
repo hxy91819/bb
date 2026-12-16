@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { DbConnection, DbQueryConnection } from "../connection.js";
 import { pluginKv, pluginSettings } from "../schema.js";
 import { likePrefixPattern } from "./sql-like.js";
@@ -90,11 +90,16 @@ export function listPluginKvKeys(
 export function getPluginSettingsValues(
   db: DbQueryConnection,
   pluginId: string,
+  keys?: readonly string[],
 ): Record<string, string> {
+  if (keys?.length === 0) return {};
   const rows = db
     .select({ key: pluginSettings.key, value: pluginSettings.value })
     .from(pluginSettings)
-    .where(eq(pluginSettings.pluginId, pluginId))
+    .where(and(
+      eq(pluginSettings.pluginId, pluginId),
+      keys && inArray(pluginSettings.key, [...keys]),
+    ))
     .all();
   return Object.fromEntries(rows.map((row) => [row.key, row.value]));
 }
