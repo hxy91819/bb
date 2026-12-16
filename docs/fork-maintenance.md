@@ -109,7 +109,7 @@ scripts/fork-package --setup
 准备步骤只安装和自检，不聚合、推送或打 tag。重复运行保留已有配置。新 clone 的 Git 本地排除文件会忽略 `.worktrees/`、`.local/` 和 `config/local-aggregate-web.json`，安全基线无需提交这些路径。
 
 - 在 tooling 的 `scripts/fork-browser` 执行 `npm ci --ignore-scripts`。同级 `bb-plugins` 不存在时克隆集合，已有目录使用当前版本。可用绝对路径 `BB_PLUGINS_DIR` 指定检出。按集合锁文件安装根依赖，以集合指定的 runtime 执行 `node scripts/verify.mjs ci`，再用 composer-tools 安装 Chromium。可设置 `BB_PLUGINS_RUNTIME_DIR` 复用已解压的配套 runtime。
-- 从固定 URL 下载并校验 WebKit 1860、Ubuntu 22.04 的 libicu70 与 libvpx7。默认在 BB 根目录的 `.local/fork-webkit`，也可设置 `BB_WEBKIT_HOME`。缓存归档在 `downloads/`，解包到 `pw/webkit-1860` 与 `libs/usr/lib/x86_64-linux-gnu`。只给该 WebKit 进程指定兼容库。
+- 从固定 URL 下载并校验 WebKit 1860、Ubuntu 22.04 的 libicu70 与 libvpx7。默认在 BB 根目录的 `.local/fork-webkit`，也可设置 `BB_WEBKIT_HOME`。缓存归档在 `downloads/`，解包到 `pw/webkit-1860` 与 `libs/usr/lib/x86_64-linux-gnu`。MiniBrowser 会重设库搜索路径，准备时将兼容库链接到它自己的 minibrowser-wpe/sys/lib，宿主环境保持不变。
 - 从 tooling 的 `config/local-aggregate-web.example.json` 生成根目录的本地配置。默认使用当前 Node、当前仓库、`~/.bb` 和 `bb-app.service`。首次生成可设置 `BB_NODE_EXECUTABLE`、`BB_DATA_DIR`、`BB_SYSTEMD_UNIT` 和 `BB_SERVE_URL`，已有文件按本机情况编辑。打包只用构建与查询所需的字段，不配置服务。
 - 准备结束与正式构建前使用同一自检，检查配置、Node ABI、包管理器、锁定的依赖与集合脚本，实际启动 Chromium 和 WebKit 16.4。缺项会集中列出，按提示运行一次 `scripts/fork-package --setup`。仅验证或跳过构建时无需浏览器环境。
 
@@ -129,7 +129,7 @@ BB 脚本自动化每 15 分钟检查带该标签的开放 issue，空队列静�
 bb automation run auto_0guomwaqgc4 --project proj_2ebd3hy82m
 ```
 
-手动入口的定时计划保持暂停。两个入口都调用 `scripts/fork-request-launch <manual|poll> <个人远端名>`，工作目录为专用发布检出的 fork-tooling。由独立的 systemd user 服务 `bb-fork-package` 运行 `scripts/fork-request`，避免 BB 脚本超时中断长构建。BB 运行记录反映派发状态，最终结果见 `journalctl --user -u bb-fork-package` 与该检出 Git common directory 下的 `fork-package/requests/`。固定服务名、请求锁与正式打包锁阻止并发打包。自动化不部署或切换服务。
+手动入口独立运行，无需 issue，定时计划保持暂停。已有带标签的请求要立即处理时，运行轮询入口 `bb automation run auto_jrbh65trz0y --project proj_2ebd3hy82m`。锁忙时保留标签，等待下一轮。两个入口都调用 `scripts/fork-request-launch <manual|poll> <个人远端名>`，工作目录为专用发布检出的 fork-tooling。由独立的 systemd user 服务 `bb-fork-package` 运行 `scripts/fork-request`，避免 BB 脚本超时中断长构建。BB 运行记录反映派发状态，最终结果见 `journalctl --user -u bb-fork-package` 与该检出 Git common directory 下的 `fork-package/requests/`。固定服务名、请求锁与正式打包锁阻止并发打包。自动化不部署或切换服务。
 
 ### 执行流程
 

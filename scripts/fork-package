@@ -59,10 +59,12 @@ export BB_PLUGINS_DIR="${BB_PLUGINS_DIR:-$(dirname "$root")/bb-plugins}"
 if [ "$setup" = 1 ]; then
   exec "$here/run-resource-isolated" --profile package -- node "$here/fork-setup.mjs" setup
 fi
-if [ "$verify_only" = 0 ] && [ "$build" = 1 ]; then
+if [ "$verify_only" = 0 ]; then
   exec {package_lock}>"$XDG_RUNTIME_DIR/bb-fork-package.lock"
   flock -n "$package_lock" || { echo "另一份检出正在打包" >&2; exit 75; }
-  "$here/run-resource-isolated" --profile package -- node "$here/fork-setup.mjs" check
+  if [ "$build" = 1 ]; then
+    "$here/run-resource-isolated" --profile package -- node "$here/fork-setup.mjs" check
+  fi
 fi
 source "$here/fork-remotes.sh"
 

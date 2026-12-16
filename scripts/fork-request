@@ -37,6 +37,7 @@ build() {
     [ "$(git branch --show-current)" = fork-tooling ] || return 1
     git pull --ff-only --no-autostash "$remote" fork-tooling || return 1
   fi
+  echo "==> 打包前自检"
   scripts/fork-package
 }
 
@@ -52,6 +53,10 @@ package() {
       return 0
     fi
   else
+    if [ "$?" = 75 ]; then
+      echo "打包锁忙，保留请求"
+      exit 75
+    fi
     phase="$(awk '/^==> /{ phase=substr($0,5) } END {print phase ? phase : "准备"}' "$log")"
   fi
   printf 'BB 聚合打包失败\n\n- 阶段 %s\n- 维护机日志 \x60%s\x60\n\n> AGENT GENERATED\n' "$phase" "$log" >"$report"

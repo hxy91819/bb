@@ -2627,3 +2627,49 @@ test("release requests report a published tag or failed stage and clear only the
     f.cleanup();
   }
 });
+
+for (const failure of ["blocked", "preflight", "manual"]) {
+  test("release request with remote handles " + failure, () => {
+    const f = fixture();
+    const { root, git, env } = f;
+    try {
+      git("checkout", "-q", "fork-tooling");
+      const events = join(root, ".git/events");
+      writeFileSync(
+        join(root, ".git/microbin/gh"),
+        '#!/bin/sh\necho "$*" >> .git/events\nif [ "$2" = list ]; then echo 43; fi\nif [ "$2" = view ]; then echo https://github.com/hxy91819/bb/releases/tag/fork-v1; fi\n',
+        { mode: 0o755 },
+      );
+      mkdirSync(join(root, "scripts"));
+      writeFileSync(
+        join(root, "scripts/fork-package"),
+        '#!/bin/sh\necho invoked >> .git/events\ncase "$FAIL" in blocked) exit 75;; preflight) exit 1;; esac\necho "tag fork-v1 -> sha"\n',
+        { mode: 0o755 },
+      );
+      const run = spawnSync(
+        "bash",
+        [
+          new URL("./fork-request", import.meta.url).pathname,
+          failure === "manual" ? "manual" : "poll",
+          "origin",
+        ],
+        { cwd: root, env: { ...env, FAIL: failure }, encoding: "utf8" },
+      );
+      const log = readFileSync(events, "utf8");
+      assert.match(log, /invoked/, run.stderr);
+      if (failure === "blocked") {
+        assert.equal(run.status, 75);
+        assert.doesNotMatch(log, /issue (comment|edit)/);
+      } else if (failure === "preflight") {
+        assert.notEqual(run.status, 0);
+        assert.match(log, /阶段 打包前自检/);
+      } else {
+        assert.equal(run.status, 0, run.stderr);
+        assert.match(run.stdout, /releases\/tag\/fork-v1/);
+        assert.doesNotMatch(log, /issue (comment|edit)/);
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+}

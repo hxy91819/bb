@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -37,7 +38,7 @@ async function attempt(name, task) {
     await task();
   } catch (error) {
     failures.push(
-      name + " — " + error.message.split("\n").slice(0, 3).join(" "),
+      name + " — " + error.message.split("\n").slice(0, 12).join("\n"),
     );
   }
 }
@@ -168,6 +169,15 @@ if (process.argv[2] === "setup") {
       "libs",
     ),
   );
+  await attempt("WebKit 运行库", () => {
+    const libs = join(home, "libs/usr/lib/x86_64-linux-gnu");
+    const wpe = join(home, "pw/webkit-1860/minibrowser-wpe/sys/lib");
+    const libraries = readdirSync(libs).filter((name) =>
+      /^(libicu\w+\.so\.70|libvpx\.so\.7)$/.test(name),
+    );
+    for (const name of libraries)
+      run(wpe, "ln", "-sfn", join(libs, name), name);
+  });
 }
 await attempt("Node 24", () => {
   if (Number(process.versions.node.split(".")[0]) < 24)
