@@ -303,8 +303,11 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "Timeline snapshot fields are absent on older servers; content metadata and detail continuation inputs only apply to paginated content; older row updates only appear when a latest page omits rows that changed inside its window; a detail item scope is absent when the whole turn is requested, and content stays inline unless deferral is requested.",
+      "Timeline snapshot fields are absent on older servers; content metadata and detail continuation inputs only apply to paginated content; older row updates only appear when a latest page omits rows that changed inside its window; a detail item scope is absent when the whole turn is requested, and content stays inline unless deferral is requested. Only snapshots of ACP input steered, interrupted or queued during an active turn include delivery. Older events omit it.",
     fields: [
+      "threadTimelineResponseSchema.rows.turnRequest.delivery",
+      "threadTimelineResponseSchema.pendingSteers.turnRequest.delivery",
+      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.turnRequest.delivery",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates",
       "timelineTurnSummaryDetailsQuerySchema.beforeCursor",
       "timelineTurnSummaryDetailsQuerySchema.deferContent",

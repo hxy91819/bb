@@ -49,6 +49,11 @@ type AcpCompactionOutcome =
   | { status: "skipped"; detail: string }
   | { status: "failed"; error: string };
 
+export interface AcpDialectSteering {
+  midTurnPrompts: boolean;
+  textOnly?: boolean;
+}
+
 export interface AcpDialect {
   readonly id: string;
   toolIdentity?(event: AcpToolCallUpdateEvent): AcpToolIdentity | undefined;
@@ -70,6 +75,7 @@ export interface AcpDialect {
     params: unknown,
   ): AcpClientRequestOutcome | undefined;
   maintenance?: AcpMaintenanceDialect;
+  concurrentPrompts?: AcpDialectSteering;
   presentModel?(model: AvailableModel): AvailableModel;
   modelSupportFromSessionModels?(
     models: unknown,
@@ -794,8 +800,14 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
       : undefined,
 };
 
+export const DEVIN_ACP_DIALECT: AcpDialect = {
+  id: "devin",
+  concurrentPrompts: { midTurnPrompts: true, textOnly: true },
+};
+
 const BUILT_IN_DIALECTS: readonly AcpDialect[] = [
   GENERIC_ACP_DIALECT,
+  DEVIN_ACP_DIALECT,
   GROK_ACP_DIALECT,
   OMP_ACP_DIALECT,
   OPENCODE_ACP_DIALECT,
@@ -820,6 +832,7 @@ export function registerAcpDialect(dialect: AcpDialect): void {
 }
 
 const DIALECT_IDS_BY_COMMAND: Readonly<Record<string, string>> = {
+  devin: DEVIN_ACP_DIALECT.id,
   agy: ANTIGRAVITY_ACP_DIALECT.id,
   fx: FX_ACP_DIALECT.id,
   grok: GROK_ACP_DIALECT.id,
