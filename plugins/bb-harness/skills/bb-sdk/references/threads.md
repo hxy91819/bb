@@ -1,6 +1,6 @@
 # bb SDK: threads
 
-54 methods of `threads`: threads: read, start, send to, stop, organise.
+55 methods of `threads`: threads: read, start, send to, stop, organise.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -366,6 +366,21 @@ Generate a new title from the thread's first task message, its latest user messa
 ```
 
 Returns: `{ id: string; projectId: string; environmentId: string | null; providerId: string; title: string | null; titleFallback: string | null; sectionId: string | null; status: "error" | "pending" | "active" | "idle" | "starting" | "stopping"; parentThreadId: string | null; lifecycleOwnerThreadId: string |…`
+
+## threads.experimental_searchMessages
+
+`args`:
+
+```ts
+{
+  limit?: number;
+  offset?: number;
+  query: string;
+  threadId: string;
+}
+```
+
+Returns: `{ total: number; matches: { text: string; highlightRanges: { start: number; end: number; }[]; sourceKind: "user_message" | "assistant_message"; sourceSeq: number; timestamp: number | null; }[]; }`
 
 ## threads.fork
 
