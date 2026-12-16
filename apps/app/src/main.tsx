@@ -33,11 +33,13 @@ import { applyCachedAppThemeCss } from "./lib/themes";
 import { installStaleChunkRecovery } from "./lib/stale-chunk-recovery";
 import { moveStylesheetPropertiesToRegistry } from "./lib/stylesheet-property-registry";
 import { installTouchSelectionPassthrough } from "./lib/touch-selection-passthrough";
+import { installWebKit16UnsharedAdoptedStyleSheets } from "./lib/webkit16-adopted-stylesheets";
 import "./app.css";
 
 installStaleChunkRecovery();
 installForeignDomMutationGuard();
 installTouchSelectionPassthrough(document);
+installWebKit16UnsharedAdoptedStyleSheets();
 
 Error.stackTraceLimit = 50;
 
