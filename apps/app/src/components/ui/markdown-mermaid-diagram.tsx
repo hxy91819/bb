@@ -251,7 +251,7 @@ function resolveMermaidThemePalette(): MermaidThemePalette {
 }
 
 function mermaidLayoutForDiagramType(diagramType: string | null): string {
-  return diagramType === "mindmap" ? "cose-bilkent" : "dagre";
+  return diagramType === "mindmap" ? "cose-bilkent" : "elk";
 }
 
 function detectMermaidDiagramType(
