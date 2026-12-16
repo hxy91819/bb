@@ -42,16 +42,17 @@ function acpStrings(agent: AcpAgentDefinition): PluginProviderStrings {
 export function acpProviderDeclaration(
   agent: AcpAgentDefinition,
 ): PluginProviderDeclaration {
+  const supportsServiceTier =
+    !agent.enhanced && (agent.supportsServiceTier ?? true);
   return {
     id: agent.id,
     displayName: agent.displayName,
     family: ACP_FAMILY,
     ...(agent.icon === undefined ? {} : { icon: agent.icon }),
     strings: acpStrings(agent),
-    serviceTiers:
-      agent.enhanced || agent.supportsServiceTier === false
-        ? [ACP_SERVICE_TIERS[0]]
-        : [...ACP_SERVICE_TIERS],
+    serviceTiers: !supportsServiceTier
+      ? [ACP_SERVICE_TIERS[0]]
+      : [...ACP_SERVICE_TIERS],
     ...(agent.visibility === undefined
       ? {}
       : { experimental_visibility: agent.visibility }),
@@ -104,9 +105,7 @@ export function acpProviderDeclaration(
                 ...(agent.permissionModes ??
                   ACP_BASE_CAPABILITIES.permissionModes),
               ],
-      supportsServiceTier: agent.enhanced
-        ? false
-        : (agent.supportsServiceTier ?? true),
+      supportsServiceTier,
       ...(agent.supportsManualCompaction === true
         ? { supportsManualCompaction: true }
         : {}),

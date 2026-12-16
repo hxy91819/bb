@@ -23,12 +23,7 @@ const CUSTOM_AGENTS_SETTING_DESCRIPTION =
 const REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS = ["acp-grok-build"];
 
 async function externalProviderIds(bb: BbPluginApi) {
-  const { plugins } = await bb.sdk.plugins.list();
   const ids = new Set<string>();
-  if (
-    !plugins.some((plugin) => plugin.id === "acp-extensions" && plugin.enabled)
-  )
-    return ids;
   for (const id of ["cursor", "dsh", "opencode", "omp", "grok", "hermes-agent"])
     ids.add("acp-" + id);
   try {
@@ -43,8 +38,10 @@ async function externalProviderIds(bb: BbPluginApi) {
     for (const agent of agents) ids.add(agent.id);
   } catch (error) {
     bb.log.warn(
-      "Could not read acp-extensions custom agents: " + String(error),
+      "Deferring ACP registration until acp-extensions settings are available: " +
+        String(error),
     );
+    return null;
   }
   return ids;
 }
@@ -101,20 +98,11 @@ export default async function acpProvidersPlugin(
     },
   });
 
-  const external = await externalProviderIds(bb);
-  registerAcpRegistry({
-    bb,
-    readCustomAgents: async () => (await settings.get()).customAgents,
-    writeCustomAgents: async (value) => {
-      await settings.experimental_set({ customAgents: value });
-    },
-    reservedProviderIds: new Set([
-      ...external,
-      ...shippedAgents.map((agent) => agent.id),
-      ...REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS,
-    ]),
-  });
-
+  const { plugins } = await bb.sdk.plugins.list();
+  const coexist = plugins.some(
+    (plugin) => plugin.id === "acp-extensions" && plugin.enabled,
+  );
+  let external: Set<string> | null = new Set();
   const registered = new Map<string, { key: string; dispose(): void }>();
 
   const probes = new Map<string, Map<string, AcpAgentProbe | null>>();
@@ -175,10 +163,12 @@ export default async function acpProvidersPlugin(
   }
 
   type Settings = Awaited<ReturnType<typeof settings.get>>;
-  function resolveAndReconcile({
+  async function resolveAndReconcile({
     customAgents: settingValue,
     preferBundledAgy,
-  }: Settings): void {
+  }: Settings): Promise<void> {
+    if (coexist) external = await externalProviderIds(bb);
+    if (!external) return;
     const resolved = resolveConfiguredAcpAgents({
       settingValue,
       reservedProviderIds: RESERVED_ACP_PROVIDER_IDS,
@@ -240,7 +230,13 @@ export default async function acpProvidersPlugin(
     const key = probeKey(agent);
     const byLaunch =
       probes.get(hostId) ?? new Map<string, AcpAgentProbe | null>();
-    if (signal.aborted || byLaunch.has(key) || agents.get(agent.id) !== agent)
+    const current = agents.get(agent.id);
+    if (
+      signal.aborted ||
+      byLaunch.has(key) ||
+      !current ||
+      probeKey(current) !== key
+    )
       return;
     probes.set(hostId, byLaunch);
     byLaunch.set(key, null);
@@ -267,6 +263,26 @@ export default async function acpProvidersPlugin(
     reconcile(desiredAgents());
   }
 
+  registerAcpRegistry({
+    bb,
+    readCustomAgents: async () => (await settings.get()).customAgents,
+    writeCustomAgents: async (value) => {
+      await settings.experimental_set({ customAgents: value });
+    },
+    async reservedProviderIds() {
+      if (coexist) await queueReconcile(await settings.get());
+      if (!external)
+        throw new Error(
+          "Cannot confirm provider ownership while acp-extensions settings are unavailable.",
+        );
+      return new Set([
+        ...external,
+        ...shippedAgents.map((agent) => agent.id),
+        ...REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS,
+      ]);
+    },
+  });
+
   const initial = await settings.get();
   await queueReconcile(initial);
   settings.onChange((next) => {
@@ -280,11 +296,11 @@ export default async function acpProvidersPlugin(
   const probeAbort = new AbortController();
 
   bb.events.on("thread.active", async ({ thread }) => {
-    const shipped = agents.get(thread.providerId);
+    const agent = agents.get(thread.providerId);
     if (
-      shipped === undefined ||
+      agent === undefined ||
       thread.environmentId === null ||
-      shipped.fork === "none"
+      agent.fork === "none"
     ) {
       return;
     }
@@ -295,11 +311,11 @@ export default async function acpProvidersPlugin(
       }));
     } catch (error) {
       bb.log.debug(
-        `Could not resolve the host of thread ${thread.id} to probe ${shipped.id}: ${String(error)}`,
+        `Could not resolve the host of thread ${thread.id} to probe ${agent.id}: ${String(error)}`,
       );
       return;
     }
-    await probeAgent(shipped, hostId, probeAbort.signal);
+    await probeAgent(agent, hostId, probeAbort.signal);
   });
   bb.events.on("experimental_host.deleted", ({ host: deleted }) => {
     probes.delete(deleted.id);

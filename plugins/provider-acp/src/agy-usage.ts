@@ -124,47 +124,15 @@ export async function readAgyUsage(
   command: string,
   options: QueryOptions = {},
 ): Promise<ProviderUsageResult> {
-  return runQuery(command, ["--print", "/usage"], options, (child, finish) => {
-    let output = "";
-    child.stdin.end();
-    child.stdout.on("data", (chunk) => {
-      if (output.length <= 128 * 1024) output += chunk.toString();
-      if (output.length > 128 * 1024)
-        finish(usageError("AGY usage output exceeded the size limit."));
-    });
-    child.stderr.resume();
-    return () =>
-      child.exitCode === 0
-        ? normalizeAgyUsage(output)
-        : usageError("AGY account limits command failed; check the CLI login.");
-  });
-}
-
-function spawnQuery(command: string, args: string[], options: QueryOptions) {
-  return spawn(command, args, {
-    cwd: options.cwd ?? homedir(),
-    env: withoutBridgeRuntimeEnv({ ...process.env, ...options.env }),
-    stdio: ["pipe", "pipe", "pipe"],
-    detached: process.platform !== "win32",
-  });
-}
-
-type QueryChild = ReturnType<typeof spawnQuery>;
-type SetupQuery = (
-  child: QueryChild,
-  finish: (result: ProviderUsageResult) => void,
-) => () => ProviderUsageResult;
-
-async function runQuery(
-  command: string,
-  args: string[],
-  options: QueryOptions,
-  setup: SetupQuery,
-): Promise<ProviderUsageResult> {
   if (options.signal?.aborted)
     return usageError("Account limits query cancelled.");
   return new Promise((resolve) => {
-    const child = spawnQuery(command, args, options);
+    const child = spawn(command, ["--print", "/usage"], {
+      cwd: options.cwd ?? homedir(),
+      env: withoutBridgeRuntimeEnv({ ...process.env, ...options.env }),
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
     let result: ProviderUsageResult | undefined;
     let closed = false;
     let stopping: ReturnType<typeof setTimeout> | undefined;
@@ -202,7 +170,19 @@ async function runQuery(
           : usageError("Could not start account limits query."),
       ),
     );
-    const onExit = setup(child, finish);
+    let output = "";
+    child.stdin.end();
+    child.stdout.on("data", (chunk) => {
+      if (output.length <= 128 * 1024) output += chunk.toString();
+      if (output.length > 128 * 1024)
+        finish(usageError("AGY usage output exceeded the size limit."));
+    });
+    child.stderr.resume();
+    const onExit = () =>
+      child.exitCode === 0
+        ? normalizeAgyUsage(output)
+        : usageError("AGY account limits command failed; check the CLI login.");
+
     child.on("close", () => {
       closed = true;
       clearTimeout(timer);

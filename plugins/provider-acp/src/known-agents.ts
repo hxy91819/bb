@@ -35,6 +35,13 @@ function ancestorRoots(entries: readonly RootEntry[]) {
   return entries.map((entry) => ({ ...entryOf(entry), ancestors: true }));
 }
 
+const CURSOR_ROOTS = [
+  ".cursor/skills",
+  ".agents/skills",
+  CLAUDE_SKILLS_ROOT,
+  ".codex/skills",
+];
+
 const CURSOR_PRIMARY_MODELS = [
   "default",
   "grok-4.6",
@@ -69,20 +76,8 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
         primaryModels: [...CURSOR_PRIMARY_MODELS],
       },
       nativeSkillRoots: {
-        user: recursiveRoots([
-          ".cursor/skills",
-          ".agents/skills",
-          CLAUDE_SKILLS_ROOT,
-          ".codex/skills",
-        ]),
-        project: ancestorRoots(
-          recursiveRoots([
-            ".cursor/skills",
-            ".agents/skills",
-            CLAUDE_SKILLS_ROOT,
-            ".codex/skills",
-          ]),
-        ),
+        user: recursiveRoots(CURSOR_ROOTS),
+        project: ancestorRoots(recursiveRoots(CURSOR_ROOTS)),
       },
     },
     nativeRootsResolver: resolveCursorNativeRoots,

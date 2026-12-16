@@ -745,3 +745,34 @@ it("passes the Cursor shortlist to model discovery and keeps Grok probe preferen
     reasoningProbePriorityModelIds: ["grok-4.6", "grok-4.5"],
   });
 });
+
+it("defers overlapping launches when external settings are unavailable and refreshes ownership on save", async () => {
+  vi.mocked(enhancedBin).mockReturnValueOnce("/bin");
+  const profile = customAgents({
+    id: "work",
+    displayName: "Work",
+    command: "custom",
+  });
+  const host = createFakePluginHost({
+    pluginId: PLUGIN_ID,
+    experimental_declaredIconNames: DECLARED_ICON_NAMES,
+    settings: { customAgents: profile },
+  });
+  host.harness.sdk.stub("plugins.list", async () => ({
+    plugins: [{ id: "acp-extensions", enabled: true }],
+  }));
+  let saved: string | undefined;
+  host.harness.sdk.stub("plugins.getSettings", async () => {
+    if (saved === undefined) throw new Error("not loaded");
+    return { values: { customAgents: saved } };
+  });
+  await acpProvidersPlugin(host.bb);
+  expect(registeredIds(host)).not.toContain("acp-work");
+  expect(registeredIds(host)).not.toContain("acp-agy");
+  saved = "[]";
+  await host.harness.setSettings({ customAgents: profile + " " });
+  await vi.waitFor(() => expect(registeredIds(host)).toContain("acp-work"));
+  saved = profile;
+  await host.harness.setSettings({ customAgents: profile });
+  await vi.waitFor(() => expect(registeredIds(host)).not.toContain("acp-work"));
+});

@@ -91,7 +91,7 @@ interface AcpRegistryServiceDeps {
   bb: Pick<BbPluginApi, "storage" | "rpc" | "cli" | "log">;
   readCustomAgents(): Promise<string>;
   writeCustomAgents(value: string): Promise<void>;
-  reservedProviderIds: ReadonlySet<string>;
+  reservedProviderIds(): Promise<ReadonlySet<string>>;
 }
 
 function errorMessage(error: unknown): string {
@@ -188,7 +188,7 @@ export function registerAcpRegistry(deps: AcpRegistryServiceDeps): void {
       agents: describeRegistryAgents({
         agents: loaded.agents,
         settingValue: await deps.readCustomAgents(),
-        reservedProviderIds: deps.reservedProviderIds,
+        reservedProviderIds: await deps.reservedProviderIds(),
       }),
     };
   }
@@ -203,7 +203,7 @@ export function registerAcpRegistry(deps: AcpRegistryServiceDeps): void {
           : `The ACP registry could not be loaded: ${loaded.error}`,
       );
     }
-    if (deps.reservedProviderIds.has(`acp-${id}`)) {
+    if ((await deps.reservedProviderIds()).has(`acp-${id}`)) {
       throw new Error(`${agent.name} is already built into bb.`);
     }
     await deps.writeCustomAgents(
