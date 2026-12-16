@@ -288,7 +288,7 @@ function appRowFromStatus(args: {
               : appUpdate.blocked !== null
                 ? `${UPDATE_STATE_PRESENTATION["update-manually"].label} (${appUpdate.blocked.message})`
                 : appUpdate.support.kind === "supported" &&
-                    appUpdate.support.mode === "npm" &&
+                    appUpdate.support.mode !== "source" &&
                     version.latestVersion === null
                   ? UPDATE_STATE_PRESENTATION["latest-unknown"].label
                   : UPDATE_STATE_PRESENTATION["up-to-date"].label

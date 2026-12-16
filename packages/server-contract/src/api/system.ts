@@ -589,10 +589,11 @@ export const systemVersionResponseSchema = z.object({
     .string()
     .regex(/^[a-f0-9]{40}$/i)
     .nullable(),
-  installKind: z.enum(["desktop", "npm", "source"]).nullable(),
+  installKind: z.enum(["desktop", "npm", "source", "fork"]).nullable(),
   currentVersion: z.string(),
   latestVersion: z.string().nullable(),
-  source: z.literal("npm"),
+  source: z.enum(["npm", "github"]),
+  forkRelease: z.object({ tag: z.string(), notes: z.string() }).optional(),
   updateAvailable: z.boolean(),
   isDevelopment: z.boolean(),
   upgradeCommand: z.string(),
@@ -633,7 +634,7 @@ export type SystemAppUpdateRevision = z.infer<
 export const systemAppUpdateSupportSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("supported"),
-    mode: z.enum(["npm", "source"]),
+    mode: z.enum(["npm", "source", "fork"]),
   }),
   z.object({
     kind: z.literal("unsupported"),
