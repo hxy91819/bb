@@ -199,6 +199,16 @@ do not set it yourself.
 
 ## In-App Updates
 
+The hxy91819 Linux x64 archive checks GitHub Releases. Settings → Updates,
+`bb updates app status` and `sdk.system.appUpdate({ force: true })` show the
+full fork revision. Use `bb updates app apply --when-idle` or the same
+update controls as other installs. Keep the original installation as the
+launcher. It selects the downloaded runtime under `<dataDir>/fork-versions`
+using `bb-fork-update.json`. If the candidate exits before the server and daemon
+are ready, the launcher starts the previous runtime. Use `--bundled` to start
+the original installation for troubleshooting. Installation needs tar, gzip
+and access to GitHub. Older archives need one manual upgrade to this channel.
+
 In-app updates are on when you start bb with `npx bb-app start` (or a global
 `bb-app`) or with `pnpm start` from a source checkout. bb runs under a small
 update shim, so Settings → Updates and `bb updates app apply` can update bb

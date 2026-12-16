@@ -65,10 +65,11 @@ export function createLauncherEnv(mode: LauncherUpdateMode): NodeJS.ProcessEnv {
 }
 
 export function spawnLauncherProcess(args: {
+  node?: string;
   args: string[];
   env: NodeJS.ProcessEnv;
 }): LauncherRun {
-  const child = spawn(process.execPath, args.args, {
+  const child = spawn(args.node ?? process.execPath, args.args, {
     env: args.env,
     stdio: "inherit",
   });
