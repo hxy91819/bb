@@ -295,6 +295,7 @@ configuration.
 ## General settings
 
 `idleProviderSessionTimeoutMinutes` (default `30`) sets how long an agent can sit idle after its last turn before every machine stops its provider process to free memory. Allowed values are `0` (ASAP), `5`, `10`, `30`, and `60`. Use Settings → Providers → Configuration → Release idle agent sessions, `bb settings general idleProviderSessionTimeoutMinutes 5`, or SDK `system.updateGeneralSettings({ ...config.generalSettings, idleProviderSessionTimeoutMinutes: 5 })`. Read `config` with `system.config()` or inspect the value with `bb settings show`. Changes apply live and on reconnect. Machines check every five minutes, so release can take up to five minutes beyond the timeout. Only restorable sessions without active, pending, or background work are eligible; threads keep their history and resume on the next message. Manual `bb thread stop` still works. This is not a memory or loaded-process limit.
+`hiddenProviders` is a global list of provider IDs hidden from new-thread pickers. Set it with `bb settings general hiddenProviders '["provider-id"]'`. Existing threads keep their provider and may still select hidden providers; new-thread defaults fall back to a visible provider.
 
 Server-wide preferences, stored in the bb database and applied live to every
 client. Set them in Settings, with `bb settings general <key> <value>`, or with
@@ -791,6 +792,14 @@ bb plugin config provider-acp set customAgents '[
   {"id": "amp", "displayName": "Amp", "command": "amp", "args": ["acp"]}
 ]'
 ```
+
+The Linux x64 enhanced archive also bundles `agy` and `cursor-sdk`.
+Custom entries with these ids take precedence, including entries in an enabled
+`acp-extensions` plugin. Remove the matching entry and restart to switch.
+Use `bin/bb-cursor login` for SDK login. For AGY, install and sign in to the
+official CLI. Set `AGY_BIN` to its absolute executable path if needed.
+Check `bin/bb-agy status` and use `bin/bb-agy repair` to reinstall the hook.
+AGY uses Full access.
 
 Each entry needs `id` (lowercase letters, digits, and dashes), `displayName`,
 and `command`. bb derives the provider id `acp-<id>`, which never changes once

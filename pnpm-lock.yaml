@@ -643,6 +643,9 @@ importers:
       bb-plugin-navigation:
         specifier: workspace:*
         version: link:../../plugins/navigation
+      bb-plugin-provider-acp:
+        specifier: workspace:*
+        version: link:../../plugins/provider-acp
       bb-plugin-provider-pi:
         specifier: workspace:*
         version: link:../../plugins/provider-pi
