@@ -41,10 +41,15 @@ function collectSidebarThreadTargets(
   const targets: SidebarThreadShortcutTarget[] = [];
 
   for (const element of elements) {
-    if (
-      element.closest("[data-sidebar-overflow='true']") ||
-      !element.checkVisibility({ visibilityProperty: true })
-    ) {
+    if (element.closest("[data-sidebar-overflow='true']")) {
+      continue;
+    }
+    const visible =
+      typeof element.checkVisibility === "function"
+        ? element.checkVisibility({ visibilityProperty: true })
+        : element.getClientRects().length > 0 &&
+          getComputedStyle(element).visibility === "visible";
+    if (!visible) {
       continue;
     }
     if (element instanceof HTMLAnchorElement) {
