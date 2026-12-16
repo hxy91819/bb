@@ -879,10 +879,57 @@ it("classifies a thread through missing archived ancestors without rendering the
     ),
   );
   expect(await screen.findByText(child.displayTitle)).toBeTruthy();
+  expect(
+    screen
+      .getByText(child.displayTitle)
+      .closest("[data-sidebar-rename-row]")
+      ?.querySelector('[title="Project: App"]'),
+  ).toBeTruthy();
   expect(threadIds().sort()).toEqual(
     [child.id, archived.id, THREADS[1]!.id].sort(),
   );
   expect(
     screen.getByRole("button", { name: "Load more archived threads" }),
   ).not.toBeNull();
+});
+
+it("reserves a heading row only for the first offscreen thread of each date", async () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const today = new Date().setHours(12, 0, 0, 0);
+    renderList(
+      { organizationMode: "chronological", dateGrouping: true },
+      {
+        sidebarThreads: {
+          projects: PROJECTS,
+          sections: [],
+          threads: [today, today - 1, today - 86400000].map(
+            (latestAttentionAt, index) =>
+              makeSidebarThread({
+                id: "thr_day" + index,
+                projectId: "proj_app",
+                latestAttentionAt,
+              }),
+          ),
+        },
+      },
+    );
+    await waitFor(() =>
+      expect(
+        Array.from(
+          document.querySelectorAll<HTMLElement>("[data-sidebar-windowed-nav]"),
+          (row) => row.style.height,
+        ),
+      ).toEqual(["60px", "30px", "60px"]),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

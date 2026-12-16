@@ -387,7 +387,7 @@ function ThreadRowComponent({
   const date = stamp === null ? null : formatThreadCompactDate(stamp, now);
   const badge = useSidebarProjectName(
     (automation || mode === "chronological") &&
-      (!thread.parentThreadId || crossProjectId)
+      (options.depth === 0 || !thread.parentThreadId || crossProjectId)
       ? thread.projectId
       : null,
   );
@@ -498,7 +498,10 @@ function ThreadRowComponent({
     rowStatus: pluginThreadRowStatus,
   });
   const trailingStatus: PluginThreadStatus =
-    chatUnread && unread && resolved.indicator === "none" && !resolved.rowStatus
+    chatUnread &&
+    unread &&
+    ["none", "draft", "queued-waiting"].includes(resolved.indicator) &&
+    !resolved.rowStatus
       ? { ...resolved, indicator: "unread-success", label: "Unread side chat" }
       : resolved;
   const working =

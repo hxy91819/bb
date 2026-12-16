@@ -311,3 +311,21 @@ it("reads the extras mirror and transferred settings with official action IDs", 
     showRowMetadata: false,
   });
 });
+
+it("turns off the conflicting grouping locally and persists it without waiting for an echo", async () => {
+  const rpc = fakeRpc();
+  await hydratePreferences(rpc);
+  const store = getDefaultStore();
+  const date = createSyncedPreferenceAtom("dateGrouping");
+  const read = createSyncedPreferenceAtom("groupByReadStatus");
+  store.set(read, true);
+  expect(store.get(date)).toBe(false);
+  await vi.advanceTimersByTimeAsync(200);
+  await flushPreferenceWritesForTest();
+  expect(rpc.calls).toContainEqual({
+    method: "setPreference",
+    input: expect.objectContaining({ key: "dateGrouping", value: false }),
+  });
+  store.set(date, true);
+  expect(store.get(read)).toBe(false);
+});

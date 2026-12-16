@@ -1787,7 +1787,7 @@ function SectionThreadTreeItems({
   const rows = (
     <SidebarWindowedItems
       itemKeys={itemKeys}
-      estimateRows={estimateRows}
+      estimateRows={(index) => estimateRows(index) + (labels?.[index] ? 1 : 0)}
       getNavigationEntries={getNavigationEntries}
       alwaysMountedKeys={alwaysMountedKeys}
       renderItem={(index) => {

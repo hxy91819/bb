@@ -1153,9 +1153,19 @@ it("shows a collapsed child's unread side chat independently of the parent's rea
       },
     });
     expect(renderedIndicators()).toEqual(["unread-success"]);
+    slot.rerenderThreadRow(
+      createThread({ isUnread: false, queuedWork: "waiting" }),
+    );
+    expect(renderedIndicators()).toEqual(["unread-success"]);
     slot.rerenderThreadRow(createThread({ isUnread: false, archivedAt: 2 }));
     expect(renderedIndicators()).toEqual([]);
     slot.unmount();
+    const draft = renderThreadRow({
+      thread: createThread({ id: "thr_sub", isUnread: false }),
+      hasComposerDraft: true,
+    });
+    expect(renderedIndicators()).toEqual(["unread-success"]);
+    draft.unmount();
   } finally {
     store.set(sideChatsAtom, []);
   }
