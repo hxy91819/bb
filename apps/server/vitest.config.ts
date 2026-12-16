@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { TestSpecification } from "vitest/node";
+import { serverTestWorkers } from "./scripts/server-test-workers.mjs";
 import {
   defineWorkspaceTestConfig,
   sharedWorkerProjects,
@@ -51,6 +52,7 @@ class ServerSequencer extends SharedWorkerSequencer {
 export default defineWorkspaceTestConfig({
   test: {
     sequence: { sequencer: ServerSequencer },
+    maxWorkers: serverTestWorkers(),
     silent: "passed-only",
     testTimeout: 15_000,
     globalSetup: ["test/setup/migrated-db-template.ts"],
