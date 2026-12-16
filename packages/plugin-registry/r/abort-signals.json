@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "abort-signals",
+  "type": "registry:lib",
+  "title": "abort-signals",
+  "description": "BB lib \"abort-signals\" — vendored from the BB app's own source (version-matched to this BB release).",
+  "files": [
+    {
+      "path": "registry/lib/abort-signals.ts",
+      "content": "export function combineAbortSignals(signals: AbortSignal[]) {\n  if (typeof AbortSignal.any === \"function\") {\n    return { signal: AbortSignal.any(signals), dispose: () => {} };\n  }\n\n  const controller = new AbortController();\n  const listeners = new Map<AbortSignal, () => void>();\n  const dispose = () => {\n    for (const [signal, listener] of listeners) {\n      signal.removeEventListener(\"abort\", listener);\n    }\n    listeners.clear();\n  };\n\n  for (const signal of signals) {\n    if (listeners.has(signal)) continue;\n    const abort = () => {\n      dispose();\n      controller.abort(signal.reason);\n    };\n    if (signal.aborted) {\n      abort();\n      break;\n    }\n    listeners.set(signal, abort);\n    signal.addEventListener(\"abort\", abort);\n  }\n  return { signal: controller.signal, dispose };\n}\n",
+      "type": "registry:lib",
+      "target": "lib/abort-signals.ts"
+    }
+  ]
+}
