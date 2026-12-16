@@ -384,6 +384,9 @@ importers:
       '@get-bb/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@mermaid-js/layout-elk':
+        specifier: ^0.2.3
+        version: 0.2.3(mermaid@12.4.1(patch_hash=4d1ebc469ab2470f25c3f14d3ad1c9b79b831510af635f21a99233f826b1d135))
       '@pierre/diffs':
         specifier: ~1.7.2
         version: 1.7.2(@shikijs/themes@4.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -9519,6 +9522,11 @@ packages:
       '@types/react': '>=16'
       react: '>=16'
 
+  '@mermaid-js/layout-elk@0.2.3':
+    resolution: {integrity: sha512-m46RVGfvKK1PSMdAFGDz2nksI4jusEkFxvf0lb48bYWmqLQxZpjtpruiw29MbOy9rlWJtuMf9EzG9fAF8CVZbg==}
+    peerDependencies:
+      mermaid: ^11.0.2
+
   '@mermaid-js/parser@2.0.1':
     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
     engines: {node: '>=22.12.0'}
@@ -13910,6 +13918,9 @@ packages:
 
   elkjs@0.12.2:
     resolution: {integrity: sha512-YC42gyUwsOeKWB/EVTr1abEnNhDEoz+qeLshCBufNW0qrJPcxk+/s1lih4Sbke4BOgjficJGvJ2D9jL/QTC/ew==}
+
+  elkjs@0.9.3:
+    resolution: {integrity: sha512-f/ZeWvW/BCXbhGEf1Ujp29EASo/lk1FDnETgNKwJrsVvGZhUWCZyg3xLJjAsxfOmt8KjswHmI5EwCQcPMpOYhQ==}
 
   embla-carousel-react@8.6.0:
     resolution: {integrity: sha512-0/PjqU7geVmo6F734pmPqpyHqiM99olvyecY7zdweCw+6tKEXnrE90pBiBbMMU8s5tICemzpQ3hi5EpxzGW+JA==}
@@ -21712,6 +21723,12 @@ snapshots:
       '@types/react': 19.3.3
       react: 19.3.1
 
+  '@mermaid-js/layout-elk@0.2.3(mermaid@12.4.1(patch_hash=4d1ebc469ab2470f25c3f14d3ad1c9b79b831510af635f21a99233f826b1d135))':
+    dependencies:
+      d3: 7.9.2
+      elkjs: 0.9.3
+      mermaid: 12.4.1(patch_hash=4d1ebc469ab2470f25c3f14d3ad1c9b79b831510af635f21a99233f826b1d135)
+
   '@mermaid-js/parser@2.0.1':
     dependencies:
       '@chevrotain/types': 13.2.0
@@ -26161,6 +26178,8 @@ snapshots:
       - supports-color
 
   elkjs@0.12.2: {}
+
+  elkjs@0.9.3: {}
 
   embla-carousel-react@8.6.0(react@19.3.1):
     dependencies:
