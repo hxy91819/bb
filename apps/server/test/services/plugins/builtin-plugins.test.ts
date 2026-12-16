@@ -1,3 +1,4 @@
+import { createPluginCatalogService } from "../../../src/services/plugin-catalog/plugin-catalog-service.js";
 import Database from "better-sqlite3";
 import { EventEmitter } from "node:events";
 import {
@@ -351,6 +352,21 @@ describe("builtin plugin reconciliation", () => {
     expect(service.listCliContributions().map((c) => c.name)).toEqual([
       "bookmarks",
     ]);
+    const catalog = createPluginCatalogService({
+      db,
+      dataDir,
+      plugins: service,
+      appVersion: "1.0.0",
+      marketplaceUrl: "https://marketplace.test/marketplace.json",
+    });
+    const results = await catalog.search("");
+    for (const id of ids) {
+      expect(results.find((entry) => entry.pluginId === id)).toMatchObject({
+        source: "builtin:" + id,
+        installed: true,
+        conflictingInstallSource: null,
+      });
+    }
     await service.setEnabled("todo", true);
     expect(
       service

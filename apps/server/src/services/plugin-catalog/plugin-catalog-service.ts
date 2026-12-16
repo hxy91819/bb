@@ -9,7 +9,6 @@ import {
   deletePluginMarketplace,
   getPluginMarketplace,
   getPluginMarketplaceIcon,
-  listInstalledPlugins,
   listInstalledPluginsFromMarketplace,
   listPluginMarketplaceIconMetadata,
   listPluginMarketplaces,
@@ -191,7 +190,10 @@ export function createPluginCatalogService(deps: {
   dataDir: string;
   plugins: Pick<
     PluginService,
-    "installOfficialPlugin" | "installCatalogPlugin" | "resolveCatalogNpmSource"
+    | "listInstalledRows"
+    | "installOfficialPlugin"
+    | "installCatalogPlugin"
+    | "resolveCatalogNpmSource"
   >;
   bundledPlugins?: readonly BundledPluginRegistration[];
   fetch?: MarketplaceFetch;
@@ -1274,7 +1276,7 @@ export function createPluginCatalogService(deps: {
         curatedRow?.statsJson ?? null,
         (message) => deps.warn?.(message),
       );
-      const installedRows = listInstalledPlugins(deps.db);
+      const installedRows = deps.plugins.listInstalledRows();
       const installedById = new Map(installedRows.map((row) => [row.id, row]));
       const installedEntryIds = new Set<string>();
       for (const row of installedRows) {

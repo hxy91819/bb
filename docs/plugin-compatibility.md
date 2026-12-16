@@ -8,7 +8,7 @@ Our required compatibility baseline is the stable public plugin contract of [get
 
 - Preserve valid plugin manifests, engine checks, installation, activation, disable and reload, settings and stored data. Preserve documented stable SDK entry points and the types and behavior reachable through them. This includes server registration, CLI commands, storage and migrations, RPC, events, SDK calls, app contributions and composer handles, host and process APIs, provider contracts and public testing helpers. Preserve accepted inputs, return guarantees, defaults, ordering and cleanup. Stable regressions block merge under [ADR 0003](adr/0003-plugin-compatibility.md).
 - Use the [baseline SDK](https://github.com/get-bb/bb/tree/d7a3c5d715c00f32decdbaf309e9b74e1ae89de7/packages/plugin-sdk) and [audit list](https://github.com/get-bb/bb/blob/d7a3c5d715c00f32decdbaf309e9b74e1ae89de7/docs/api_to_audit.md) together. Report experimental APIs separately, including `experimental_` members, associated experimental types and documented previews such as prompt history, panel tabs and provider bridge registration. Official plugins can use these too. Private workspace modules, internal SDK paths and DOM structure are outside the public contract.
-- Distribution extensions include experimental thread creation context, list grouping and row decorations, activity queries, provider host option derivation and native root provider options. Detect them and provide a fallback or declare a dependency on this distribution. The [opt-in steering grammar](provider-plugin-api.md) adds `input.delivery` and `input.rejected` outside the default bridge vocabulary. The distribution also adds the `turn/input/delivery` event. Never assume upstream accepts these values.
+- Distribution extensions include experimental thread creation context, list grouping and row decorations, activity queries, provider host option derivation and native root provider options. Detect them and provide a fallback or declare a dependency on this distribution. The [opt-in steering grammar](provider-plugin-api.md) adds `input.delivery` and `input.rejected` outside the default bridge vocabulary. The raw thread log and experimental bridge testing kit include the stored `turn/input/delivery` event. The stable backend and browser plugin SDKs keep the baseline event vocabulary. Never assume upstream accepts distribution extensions.
 
 ## Verification record
 
@@ -140,6 +140,10 @@ for (const delta of [
 ]) console.log(delta.kind, threadDeltaSchema.safeParse(delta).success, steering.safeParse(delta).success);
 JS
 ```
+
+## Stored thread events
+
+The #52 integration review found that restoring the bridge delta union alone left a second regression. An exhaustive record keyed by the event type returned by `bb.sdk.threads.events.list` lacked `turn/input/delivery` (TS2741). The 49 keys from the upstream tag now compile unchanged against both backend and browser bundled declarations. The plugin bindings filter events before pagination and keep the same vocabulary in both wait methods. The CLI and core timeline retain delivery information. The server test in `public-thread-messages.test.ts` reads a one-row page ending at a delivery record, checks explicit type selection and exercises both waits. The SDK public type tests cover the return types.
 
 ## Scratch controls
 

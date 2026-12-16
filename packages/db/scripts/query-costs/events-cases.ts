@@ -49,6 +49,7 @@ import {
   findStoredItemTurnIdInRange,
   getStoredItemTreeSequenceRange,
   getStoredProviderSession,
+  listStoredTurnRequestEventsForTurn,
   getStoredTurnRequestEventForTurn,
   hasTimelineGroupingContextChangesInRange,
   getTurnFinalAgentMessageEventRow,
@@ -97,6 +98,7 @@ import {
   listStoredTurnCompletedKeys,
   listStoredTurnCompletedRowsByTurnIds,
   listStoredTurnInputAcceptedRowsByClientRequestIds,
+  listStoredTurnInputDeliveryRowsByClientRequestIds,
   listStoredTurnRejectedRowsByClientRequestIds,
   listStoredTurnStartedKeys,
   listStoredTurnStartedRowsByTurnIdsUpToSequence,
@@ -558,6 +560,15 @@ const LIVE_TURN_COST_CASES: readonly QueryCostCase[] = [
     variant: LIVE_TURN,
     run: (db, fixture) =>
       isStoredTurnContextCompactionOnly(db, {
+        threadId: fixture.liveTurn.threadId,
+        turnId: fixture.liveTurn.turnId,
+      }),
+  },
+  {
+    name: `${EVENTS}#listStoredTurnRequestEventsForTurn`,
+    variant: LIVE_TURN,
+    run: (db, fixture) =>
+      listStoredTurnRequestEventsForTurn(db, {
         threadId: fixture.liveTurn.threadId,
         turnId: fixture.liveTurn.turnId,
       }),
@@ -1036,6 +1047,15 @@ export const EVENTS_COST_CASES: readonly QueryCostCase[] = [
         threadId: fixture.threadId,
       });
     },
+  },
+  {
+    name: `${EVENTS}#listStoredTurnInputDeliveryRowsByClientRequestIds`,
+    run: (db, fixture) =>
+      listStoredTurnInputDeliveryRowsByClientRequestIds(db, {
+        afterSequence: -1,
+        clientRequestIds: [fixture.pendingRequestId],
+        threadId: fixture.threadId,
+      }),
   },
   {
     name: `${EVENTS}#listStoredTurnRejectedRowsByClientRequestIds`,

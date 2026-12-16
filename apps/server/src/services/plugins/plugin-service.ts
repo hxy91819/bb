@@ -301,6 +301,7 @@ export interface PluginService {
   stop(): Promise<void>;
   handleUncaughtException(error: unknown): boolean;
   listCodeOwners(): { location: string; owner: string }[];
+  listInstalledRows(): InstalledPluginRow[];
   list(): InstalledPlugin[];
   shellSummary(): PluginShellSummaryResponse;
   getDisplayName(id: string): string;
@@ -1520,16 +1521,8 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     deleteRetiredPluginData: (row) => deleteRemovedPluginData(row, new Set()),
   });
 
-  async function reconcileBuiltinPlugins(): Promise<void> {
-    await pluginListReconciler.reconcileBeforeLoad(
-      await builtinPluginOfferSources({
-        bundledPlugins,
-        retiredPlugins: retiredBundledPlugins,
-      }),
-    );
-  }
-
   return {
+    listInstalledRows: selection.list,
     isBuiltin: isBuiltinPluginId,
 
     listThemes() {
@@ -1731,6 +1724,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
     async start(options) {
       setLoadHold(options?.hold ?? null);
+      let sources: Awaited<ReturnType<typeof builtinPluginOfferSources>>;
       loadPassActive = true;
       try {
         await backfillNormalizedPluginRegistrations();
@@ -1742,22 +1736,27 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           }
           await recoverIncompletePluginRollbacks();
         });
-        await reconcileBuiltinPlugins();
+        sources = await builtinPluginOfferSources({
+          bundledPlugins,
+          retiredPlugins: retiredBundledPlugins,
+        });
+        await pluginListReconciler.reconcileBeforeLoad(sources);
         await loadAll();
       } finally {
         loadPassActive = false;
       }
       await withPluginOperationLock(REGISTRATION_MUTATION_KEY, runArtifactGc);
       if (deps.watchBuiltinPluginSources) {
-        for (const bundled of bundledPlugins) {
-          const row = selection
-            .list()
-            .find(
-              (candidate) =>
-                candidate.sourceKind === "builtin" &&
-                candidate.sourceBuiltinName === bundled.name,
-            );
-          if (row === undefined) continue;
+        for (const { pluginId, release: bundled } of sources.flatMap(
+          (source) => source.offers,
+        )) {
+          if (bundled.kind !== "bundled") continue;
+          const row = selection.get(pluginId);
+          if (
+            row?.sourceKind !== "builtin" ||
+            row.sourceBuiltinName !== bundled.name
+          )
+            continue;
           const loop = createPluginDevLoop({
             pluginId: row.id,
             targets: async () => {
@@ -2091,9 +2090,8 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async reload(id) {
-      const rows = selection
-        .list()
-        .filter((row) => id === undefined || row.id === id);
+      const single = id === undefined ? undefined : selection.get(id);
+      const rows = id === undefined ? selection.list() : single ? [single] : [];
       const failures: string[] = [];
       await withServerBridgesHeld(async () => {
         for (const row of rows.sort((a, b) => a.id.localeCompare(b.id))) {

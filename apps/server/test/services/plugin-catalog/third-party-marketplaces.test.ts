@@ -18,6 +18,7 @@ import {
   upsertInstalledPlugin,
   type DbConnection,
 } from "@bb/db";
+import { listInstalledPlugins } from "@bb/db";
 import { createMigratedConnection } from "@bb/db/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createPluginCatalogService } from "../../../src/services/plugin-catalog/plugin-catalog-service.js";
@@ -109,6 +110,7 @@ describe("third-party marketplaces", () => {
       dataDir,
       bundledPlugins: [],
       plugins: {
+        listInstalledRows: () => listInstalledPlugins(db),
         installOfficialPlugin: async () => {
           throw new Error("unexpected bundled install");
         },
@@ -1255,6 +1257,7 @@ describe("third-party marketplaces", () => {
       marketplaceUrl: OFFICIAL_URL,
       dataDir,
       plugins: {
+        listInstalledRows: () => listInstalledPlugins(db),
         installOfficialPlugin: async (name: string) => {
           installedCatalogEntries.push({ bundled: name });
           throw new Error("bundled installation stopped by test");

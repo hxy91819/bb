@@ -33,6 +33,12 @@ async function initialize(command, env) {
   }
 }
 
+export async function verifyPluginInstructions(directory) {
+  const instructions = await readFile(join(directory, "README.md"), "utf8");
+  for (const id of ["bookmarks", "todo"])
+    assert.ok(instructions.includes(`bin/bb plugin install ${id}`), id);
+}
+
 export async function verifyEdition({
   runtime,
   manifest,
@@ -89,10 +95,7 @@ export async function verifyEdition({
     manifest.adapters,
     JSON.parse(await readFile(join(runtime, "enhanced/versions.json"), "utf8")),
   );
-  assert.match(
-    await readFile(join(runtime, "enhanced/README.md"), "utf8"),
-    /bookmarks/,
-  );
+  await verifyPluginInstructions(join(runtime, "enhanced"));
   assert.deepEqual(agy.info.capabilities.permissionModes, ["full"]);
   assert.deepEqual(cursor.info.capabilities.permissionModes, ["accept-edits"]);
   assert.equal(cursor.info.capabilities.supportsSessionRewind, true);

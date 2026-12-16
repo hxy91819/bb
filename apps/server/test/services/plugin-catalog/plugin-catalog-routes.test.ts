@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type DbConnection } from "@bb/db";
+import { listInstalledPlugins } from "@bb/db";
 import { createMigratedConnection } from "@bb/db/testing";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -46,6 +47,7 @@ describe("plugin catalog routes", () => {
       marketplaceUrl: MANIFEST_URL,
       dataDir,
       plugins: {
+        listInstalledRows: () => listInstalledPlugins(db),
         installOfficialPlugin: async () => {
           throw new Error("unexpected install");
         },

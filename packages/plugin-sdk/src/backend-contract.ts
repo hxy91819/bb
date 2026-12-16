@@ -31,6 +31,7 @@ import type {
   ExperimentalThreadActivityResult,
   EnvironmentCreateArgs,
   EnvironmentCreateResult,
+  PluginThreadEventReads,
   PluginThreadMetadataListArgs,
   PluginThreadMetadataListResult,
   ThreadPluginMetadataArgs,
@@ -2518,28 +2519,32 @@ export type PluginBbSdk = Omit<BbSdk, "threads" | "environments"> & {
   };
   threads: Omit<
     BbSdk["threads"],
+    | keyof PluginThreadEventReads
     | "getPluginMetadata"
     | "updatePluginMetadata"
     | "experimental_listPluginMetadata"
     | "experimental_activity"
-  > & {
-    experimental_activity(
-      args: ExperimentalPluginThreadActivityArgs,
-    ): Promise<ExperimentalThreadActivityResult>;
-    getPluginMetadata(
-      args: Omit<ThreadPluginMetadataArgs, "pluginId"> & { pluginId?: string },
-    ): Promise<ThreadPluginMetadataResult>;
-    experimental_listPluginMetadata(
-      args: Omit<PluginThreadMetadataListArgs, "pluginId"> & {
-        pluginId?: string;
-      },
-    ): Promise<PluginThreadMetadataListResult>;
-    updatePluginMetadata(
-      args: Omit<ThreadPluginMetadataUpdateArgs, "pluginId"> & {
-        pluginId?: string;
-      },
-    ): Promise<ThreadPluginMetadataResult>;
-  };
+  > &
+    PluginThreadEventReads & {
+      experimental_activity(
+        args: ExperimentalPluginThreadActivityArgs,
+      ): Promise<ExperimentalThreadActivityResult>;
+      getPluginMetadata(
+        args: Omit<ThreadPluginMetadataArgs, "pluginId"> & {
+          pluginId?: string;
+        },
+      ): Promise<ThreadPluginMetadataResult>;
+      experimental_listPluginMetadata(
+        args: Omit<PluginThreadMetadataListArgs, "pluginId"> & {
+          pluginId?: string;
+        },
+      ): Promise<PluginThreadMetadataListResult>;
+      updatePluginMetadata(
+        args: Omit<ThreadPluginMetadataUpdateArgs, "pluginId"> & {
+          pluginId?: string;
+        },
+      ): Promise<ThreadPluginMetadataResult>;
+    };
 };
 
 export interface experimental_ThreadCreationDescriptor {

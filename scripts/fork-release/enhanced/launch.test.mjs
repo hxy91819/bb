@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { verifyPluginInstructions } from "./smoke.mjs";
+
+test("enhanced installation instructions cover both bundled optional plugins", async () => {
+  await verifyPluginInstructions(import.meta.dirname);
+});
 
 test("old AGY and failed hooks preserve chat and identify both repairs", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "bb-agy-"));

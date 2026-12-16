@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { replacePluginMarketplaceIcons, upsertPluginMarketplace } from "@bb/db";
+import { listInstalledPlugins } from "@bb/db";
 import { createMigratedConnection } from "@bb/db/testing";
 import { expect, it } from "vitest";
 import { createPluginCatalogService } from "../../../src/services/plugin-catalog/plugin-catalog-service.js";
@@ -30,6 +31,7 @@ it("searches installed state and marketplace icons with a fixed query budget", a
       marketplaceUrl: "https://catalog-fixture.test/marketplace.json",
       fetch: unexpectedCall,
       plugins: {
+        listInstalledRows: () => listInstalledPlugins(db),
         installOfficialPlugin: unexpectedCall,
         installCatalogPlugin: unexpectedCall,
         resolveCatalogNpmSource: unexpectedCall,

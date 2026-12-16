@@ -133,6 +133,34 @@ describe("external plugin succession", () => {
     expect(getInstalledPlugin(db, "acp-extensions")?.enabled).toBe(true);
   });
 
+  it("keeps Registry entries alongside the active custom launch on upgrade and restart", async () => {
+    await external("acp-extensions");
+    const active = { id: "custom", command: "active", args: ["--user"] };
+    const registry = {
+      id: "registry",
+      command: "official",
+      env: { FLAG: "on" },
+    };
+    const encode = (entries: object[]) =>
+      JSON.stringify(JSON.stringify(entries));
+    setPluginSettingsValues(db, "acp-extensions", {
+      customAgents: encode([active]),
+    });
+    setPluginSettingsValues(db, "provider-acp", {
+      customAgents: encode([{ id: "custom", command: "old" }, registry]),
+    });
+    await writePathPlugin(join(workDir, "official"), "provider-acp");
+    for (let start = 0; start < 2; start++) {
+      await restart("provider-acp");
+      expect(getPluginSettingsValues(db, "provider-acp").customAgents).toBe(
+        encode([active, registry]),
+      );
+      expect(getPluginSettingsValues(db, "acp-extensions").customAgents).toBe(
+        encode([active]),
+      );
+    }
+  });
+
   it("switches ACP before load and preserves subsequent choices", async () => {
     await external("acp-extensions");
     const settings = {

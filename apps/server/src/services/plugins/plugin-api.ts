@@ -1,3 +1,4 @@
+import { pluginThreadEventReads } from "@bb/sdk/core";
 import { requestCaller } from "../../request-access.js";
 import {
   rpcInvalidationTags,
@@ -398,6 +399,7 @@ function wrapSdkForPlugin(
     },
     threads: {
       ...sdk.threads,
+      ...pluginThreadEventReads(sdk.threads),
       experimental_activity(args) {
         return sdk.threads.experimental_activity({
           ...args,

@@ -1,3 +1,4 @@
+import { pluginThreadEventReads } from "@bb/sdk/core";
 import {
   markThreadReadMutationOptions,
   markThreadUnreadMutationOptions,
@@ -210,6 +211,7 @@ export function bindSdkToPlugin(
     },
     threads: {
       ...sdk.threads,
+      ...pluginThreadEventReads(sdk.threads),
       ...threadMutations,
       markRead(args) {
         return queryClient

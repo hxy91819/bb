@@ -30,7 +30,9 @@ scripts/run-resource-isolated --profile package -- \
 
 Include the release URL and verified SHA in the handoff. Deployment does not create a tag or publish anything.
 
-If the new revision changes the database schema, back up `<dataDir>/bb.db*` before cutover. Migrations run automatically at service start; do not run ad-hoc SQL against the ledger.
+For the first consolidated upgrade, check whether the installation uses DSH Auto Review. Verify its independent external adapter before upgrading those installations. The official ACP provider takes over from the external copy on first start.
+
+Include a stopped backup in the cutover script for schema changes and plugin succession. After stopping the old unit and before starting the new one, save the data directory including the database and sidecars, configuration and plugin stores, plus any external stores affected by the upgrade. Verify the backup before continuing. Succession changes settings and enablement even without schema changes. See the [restore rehearsal](../../../docs/migration/rehearsals.md).
 
 ## 3. Cutover from BB or an external agent
 
@@ -69,7 +71,7 @@ Read the saved result and `journalctl -u <cutover-unit>` before taking further a
 
 ## 4. Failure and rollback
 
-On a failed health or identity gate: stop the new unit, keep the data directory and unit journal, run the plan’s CLI `restore` to reinstate the previous machine entry and shim, restore the saved old drop-in including both pointers, daemon-reload and start it (restore the DB backup only if a migration broke it). Record a failed CLI restore separately and still attempt to bring back the old service. Fix the problem in the owning branch and deploy again. Never run two BB instances on the same data directory.
+On a failed health or identity gate: stop the new unit, keep the data directory and unit journal, run the plan’s CLI `restore` to reinstate the previous machine entry and shim, restore the saved old drop-in including both pointers, and daemon-reload. If the new service could have run succession or migrations, preserve its data separately and restore the stopped backup before starting the old unit. Verify the previous plugin states, settings and conversations after restart. Otherwise start the old unit with its existing data. Record a failed CLI restore separately and still attempt to bring back the old service. Fix the problem in the owning branch and deploy again. Never run two BB instances on the same data directory.
 
 ### Repair the CLI without a cutover
 

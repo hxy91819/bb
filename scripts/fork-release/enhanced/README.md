@@ -25,6 +25,10 @@ Configure agents on the host even when connecting from mobile.
 
 ## Optional plugins
 
+Todo and Bookmarks ship as independent official plugins. Existing installations
+keep their data. For a new installation, run `bin/bb plugin install todo` or
+`bin/bb plugin install bookmarks` and select the plugin you want to enable.
+
 The [external collection](https://github.com/hxy91819/bb-plugins) offers
 `file-download` for file transfers and `machine-gateway` for self-hosted access.
 The gateway requires an address and credentials. Install only the plugin you need.

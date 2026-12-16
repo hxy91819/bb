@@ -1,6 +1,7 @@
 import type { PluginReleaseSelection } from "./plugin-release-selection.js";
 import {
   builtinSourceId,
+  mergeAcpAgents,
   PLUGIN_SUCCESSIONS,
   type PluginSuccession,
 } from "./plugin-succession.js";
@@ -274,12 +275,23 @@ export function createPluginListReconciler(
       if (!row.enabled) return;
       const existing = getInstalledPlugin(tx, successorId);
       if (existing && existing.sourceKind !== "builtin") return;
-      if (settings.length > 0)
-        setPluginSettingsValues(
-          tx,
-          successorId,
-          getPluginSettingsValues(tx, predecessor, settings),
-        );
+      if (settings.length > 0) {
+        const values = getPluginSettingsValues(tx, predecessor, settings);
+        if (
+          successorId === "provider-acp" &&
+          values.customAgents !== undefined
+        ) {
+          const { customAgents } = getPluginSettingsValues(tx, successorId, [
+            "customAgents",
+          ]);
+          if (customAgents !== undefined)
+            values.customAgents = mergeAcpAgents(
+              values.customAgents,
+              customAgents,
+            );
+        }
+        setPluginSettingsValues(tx, successorId, values);
+      }
       for (const key of kv) {
         const value = getPluginKvValue(tx, predecessor, key);
         if (value !== undefined) setPluginKvValue(tx, successorId, key, value);
