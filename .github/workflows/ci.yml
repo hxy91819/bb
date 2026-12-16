@@ -1043,8 +1043,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
-    # Fork pull requests cannot read secrets, so the probe would fail
-    # unauthenticated for reasons unrelated to bb.
+    # Keep the secret-backed probe on pushes and manual runs for all authors.
     if: ${{ fromJSON(needs.plan.outputs.selection).providers && github.event_name != 'pull_request' }}
 
     steps:

@@ -717,6 +717,8 @@
         "$TURBO_ROOT$/scripts/lib/**",
         "$TURBO_ROOT$/scripts/forkable-plugins.json",
         "$TURBO_ROOT$/.github/workflows/bb-box.yml",
+        "$TURBO_ROOT$/.github/workflows/version-lockstep.yml",
+        "$TURBO_ROOT$/.github/workflows/safari-compat.yml",
         "$TURBO_ROOT$/.github/workflows/fork-release.yml",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/scripts/*.mjs",
