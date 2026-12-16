@@ -37,3 +37,15 @@ test("without AbortSignal.any, hiding cancels a read and showing resumes it", as
   expect(add.mock.calls.length).toBeGreaterThan(0);
   expect(remove).toHaveBeenCalledTimes(add.mock.calls.length);
 });
+
+test("stopping a visible wait cancels the pending read with the caller's reason", async () => {
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  vi.stubGlobal("document", page);
+  const stop = new AbortController();
+  const reason = new Error("Settings closed");
+  const result = await whileShown(stop.signal, async (signal) => {
+    stop.abort(reason);
+    return signal.reason;
+  });
+  expect(result).toBe(reason);
+});

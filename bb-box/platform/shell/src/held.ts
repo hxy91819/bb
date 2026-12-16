@@ -1,5 +1,3 @@
-import { combineAbortSignals } from "../../../../packages/shared-ui/src/lib/abort-signals.ts";
-
 /**
  * The shell's held waits (the list of apps, the members) are asked only while the tab is shown.
  *
@@ -37,19 +35,20 @@ export async function whileShown<T>(
 ): Promise<T | undefined> {
   await untilShown(stop);
   if (stop.aborted) return undefined;
-  const hidden = new AbortController();
-  const combined = combineAbortSignals([stop, hidden.signal]);
+  const wait = new AbortController();
+  const cancel = () => wait.abort(stop.reason);
+  stop.addEventListener("abort", cancel);
   const changed = () => {
-    if (document.visibilityState === "hidden") hidden.abort();
+    if (document.visibilityState === "hidden") wait.abort();
   };
   document.addEventListener("visibilitychange", changed);
   try {
-    return await read(combined.signal);
+    return await read(wait.signal);
   } catch (failure) {
-    if (hidden.signal.aborted || stop.aborted) return undefined;
+    if (wait.signal.aborted) return undefined;
     throw failure;
   } finally {
-    combined.dispose();
+    stop.removeEventListener("abort", cancel);
     document.removeEventListener("visibilitychange", changed);
   }
 }
