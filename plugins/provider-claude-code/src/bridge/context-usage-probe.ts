@@ -34,6 +34,7 @@ export async function readIsolatedClaudeContextUsage(args: {
       effort: options.effort,
       thinking: options.thinking,
       env: options.env,
+      permissionMode: "default",
       pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
       plugins: options.plugins,
       extraArgs: options.extraArgs,
