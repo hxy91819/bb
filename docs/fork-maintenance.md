@@ -1,6 +1,6 @@
 # Fork 维护
 
-开发方向与上游同步策略见 [main 的路线图](https://github.com/invclaw/bb/blob/main/docs/ROADMAP.md)。以下记录迁移期间仍在运行的聚合流程。分支清单服务于构建和发布，历史上游反馈状态仅供追溯。
+主干开发、插件兼容和上游同步以 [main 的开发原则](https://github.com/invclaw/bb/blob/main/docs/DEVELOPMENT.md) 为准。以下记录迁移期间仍在运行的聚合流程。分支清单服务于构建和发布，历史上游反馈状态仅供追溯。
 
 统一主干前，需要让每日安全维护、分支创建、聚合和发布都从主干读取已验证的改动。当前 `scripts/fork-base` 会用基线提交覆盖 `main`，切换基线时须保留 `main` 上已有的改动。
 
@@ -68,7 +68,7 @@ scripts/fork-worktree <name> fix/<name>       # 修复用 fix/<name>
 2. 在 `security/baseline` 的 worktree 中执行 `git merge --no-ff <fix-branch>`。冲突时取修复分支的版本。不要只挑 manifest/锁文件：升级必需的代码/测试适配要一起进入基线，否则新 worktree 会安装新依赖但 typecheck/test 失败。
 3. 运行 `pnpm install --frozen-lockfile && pnpm prune`，确认修复版本已安装且检查通过。
 4. `git push origin security/baseline`。
-5. 运行 `scripts/fork-base --base <tag>` 生成/更新 `fork-base/<tag>`，并同步远端 main 与干净的本地 main；main 换 tag 允许 force-with-lease，其他分支普通推送。
+5. 运行 `scripts/fork-base --base <tag>` 生成/更新 `fork-base/<tag>`，并同步远端 main 与干净的本地 main；换 tag 前确认新基线保留已有主干历史，不能直接用新的上游标签覆盖主干。
 6. 新 worktree 默认从同步后的 `main` / `origin/main` 创建，也可显式选 `fork-base/<tag>`；`scripts/fork-worktree <name>` 会先更新并校验基线。禁止 `git worktree add <tag>`。
 
 校验 fork-base 已包含基线：
@@ -401,7 +401,7 @@ Linux x64 或 ARM64 单机以 `bin/bb-app` 启动，且 `release.json` 含 `upda
 
 ## 4. 向上游反馈
 
-用户规则（2026-12-08）：本 fork 不再向 get-bb/bb 提交 PR。除非用户在当前对话中明确要求，不要创建、更新或重开 get-bb/bb PR，也不要为 PR 执行 `git rebase --onto upstream/main` 或推送 `upstream/<name>` 分支。修复和功能分支保留在个人 fork，作为本地材料与 `.fork/branches` 记录。
+用户规则（2026-12-08）：本 fork 不再向 get-bb/bb 提交 PR。除非用户在当前对话中明确要求，不要创建、更新或重开 get-bb/bb PR，也不要为 PR 执行 `git rebase --onto upstream/main` 或推送 `upstream/<name>` 分支。仅在仍有构建或其他工作依赖时保留已合入的分支。
 
 1. 需要上游 issue 或评论时，仍按 [docs/filing-issues.md](filing-issues.md) 准备内容，并先把拟提交内容给用户逐项确认。
 2. 新分支在 `.fork/branches` 登记为 `fork-only` 或其他适用状态；历史 `reported` / `pr-open` 链接只作存档，不再补提、更新或重开，也不构成交付义务。
