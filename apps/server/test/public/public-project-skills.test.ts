@@ -1435,7 +1435,13 @@ describe("public project skills route", () => {
       const scanned = (command?.providers ?? [])
         .map((provider) => provider.providerId)
         .sort();
-      expect(scanned).toEqual(["acp-grok", "claude-code", "codex", "pi"]);
+      expect(scanned).toEqual([
+        "acp-cursor",
+        "acp-grok",
+        "claude-code",
+        "codex",
+        "pi",
+      ]);
       expect(surfaced).toEqual(
         expect.arrayContaining([...scanned, "acp-omp", "acp-opencode"]),
       );

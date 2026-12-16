@@ -291,6 +291,8 @@ describe("buildPluginProviderRegistration", () => {
       pi: "collapse",
       "acp-opencode": "collapse",
       "acp-omp": "collapse",
+      "acp-cursor": "collapse",
+      "acp-dsh": "collapse",
       "acp-grok": "collapse",
       "acp-hermes-agent": "collapse",
       "acp-antigravity": "collapse",

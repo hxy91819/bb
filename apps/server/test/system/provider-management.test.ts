@@ -6,7 +6,11 @@ import { systemProviderCatalogEntrySchema } from "@bb/server-contract";
 import { requireBridgeLaunchForProviderId } from "../../src/services/system/provider-bridge-launch.js";
 import { listSystemProviderInfos } from "../../src/services/system/execution-options.js";
 import { resolveCreateThreadExecutionDefaults } from "../../src/services/threads/thread-default-policy.js";
-import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+import {
+  withSdkTestServer,
+  withTestHarness,
+  type TestAppHarness,
+} from "../helpers/test-app.js";
 import { readJson } from "../helpers/json.js";
 
 async function readCatalog(response: Response) {
@@ -34,14 +38,19 @@ async function visibleProviderIds(harness: TestAppHarness) {
   );
 }
 
+async function installAcp(harness: TestAppHarness) {
+  const acp = await harness.pluginService.install("builtin:provider-acp", {
+    kind: "root",
+  });
+  expect(acp.status, acp.statusDetail ?? "").toBe("running");
+}
+
 describe("provider management", () => {
   it("lists every registered provider's info in picker order, including providers no host has installed", async () => {
-    await withTestHarness(
+    await withSdkTestServer(
       { seedFirstPartyProviders: false },
       async (harness) => {
-        await harness.pluginService.install("builtin:provider-acp", {
-          kind: "root",
-        });
+        await installAcp(harness);
         const order = ["acp-opencode", "acp-grok"];
         const saved = await harness.app.request("/api/v1/settings/general", {
           method: "PUT",
@@ -72,12 +81,10 @@ describe("provider management", () => {
   });
 
   it("keeps a disabled provider discoverable, blocks launches, and preserves its siblings across plugin disable and enable", async () => {
-    await withTestHarness(
+    await withSdkTestServer(
       { seedFirstPartyProviders: false },
       async (harness) => {
-        await harness.pluginService.install("builtin:provider-acp", {
-          kind: "root",
-        });
+        await installAcp(harness);
         const disabled = await readCatalog(
           await setProviderEnabled(harness, "acp-grok", false),
         );
@@ -125,12 +132,10 @@ describe("provider management", () => {
   });
 
   it("restores automatic discovery when a disabled installed-only provider is enabled again", async () => {
-    await withTestHarness(
+    await withSdkTestServer(
       { seedFirstPartyProviders: false },
       async (harness) => {
-        await harness.pluginService.install("builtin:provider-acp", {
-          kind: "root",
-        });
+        await installAcp(harness);
         await readCatalog(
           await setProviderEnabled(harness, "acp-opencode", false),
         );
@@ -144,12 +149,10 @@ describe("provider management", () => {
   });
 
   it("falls back to the next enabled provider when a project's last-used provider is disabled", async () => {
-    await withTestHarness(
+    await withSdkTestServer(
       { seedFirstPartyProviders: false },
       async (harness) => {
-        await harness.pluginService.install("builtin:provider-acp", {
-          kind: "root",
-        });
+        await installAcp(harness);
         await readCatalog(
           await setProviderEnabled(harness, "acp-opencode", false),
         );
@@ -172,12 +175,10 @@ describe("provider management", () => {
   });
 
   it("forgets a plugin's disabled providers when the plugin is uninstalled", async () => {
-    await withTestHarness(
+    await withSdkTestServer(
       { seedFirstPartyProviders: false },
       async (harness) => {
-        await harness.pluginService.install("builtin:provider-acp", {
-          kind: "root",
-        });
+        await installAcp(harness);
         await readCatalog(
           await setProviderEnabled(harness, "acp-opencode", false),
         );

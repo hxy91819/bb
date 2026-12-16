@@ -392,8 +392,16 @@ export function useScrollToSearchedMessage(
     !canLoadOlderTarget &&
     !isLoadingOlderRows &&
     !isCatchingUpRows;
+  const hasDeferredMessage =
+    targetLeafRow === null &&
+    targetMatch === "message" &&
+    targetSeq !== null &&
+    (threadId === undefined ||
+      targetThreadId === null ||
+      threadId === targetThreadId) &&
+    collectSearchedMessageAncestorRowIds(rows, targetSeq, targetMatch).size > 0;
   if (
-    targetIsNotFound &&
+    (targetIsNotFound || hasDeferredMessage) &&
     targetLocationKey !== null &&
     settledLocationKey !== targetLocationKey
   ) {
@@ -420,14 +428,7 @@ export function useScrollToSearchedMessage(
       }
     }
     if (targetLeafRow === null) {
-      if (
-        targetMatch === "message" &&
-        collectSearchedMessageAncestorRowIds(rows, targetSeq, targetMatch)
-          .size > 0
-      ) {
-        setSettledLocationKey(targetLocationKey);
-        return;
-      }
+      if (hasDeferredMessage) return;
       const olderLoadAttemptKey =
         loadedRange === null
           ? null
@@ -517,6 +518,7 @@ export function useScrollToSearchedMessage(
   }, [
     bottomAnchor,
     canLoadOlderTarget,
+    hasDeferredMessage,
     isLoadingOlderRows,
     loadedRange,
     onLoadOlderRows,

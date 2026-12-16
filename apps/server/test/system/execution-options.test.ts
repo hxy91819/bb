@@ -38,6 +38,7 @@ import { createProviderRegistryService } from "../../src/services/providers/prov
 const registry = await createTestProviderRegistry();
 
 const INSTALLED_ONLY_PROVIDER_IDS = [
+  "acp-dsh",
   "acp-opencode",
   "acp-omp",
   "acp-hermes-agent",
@@ -343,7 +344,7 @@ describe("resolveSystemExecutionOptions", () => {
         responder.requests.filter(
           (request) => request.command.type === "provider.health",
         ),
-      ).toHaveLength(5);
+      ).toHaveLength(INSTALLED_ONLY_PROVIDER_IDS.length);
       const modelRequest = responder.requests.find(
         (request) => request.command.type === "provider.list_models",
       );
@@ -415,6 +416,7 @@ describe("resolveSystemExecutionOptions", () => {
         "codex",
         "claude-code",
         "pi",
+        "acp-cursor",
         "acp-grok",
       ]);
       expect(response.modelLoadError).toEqual({
@@ -556,7 +558,9 @@ describe("resolveSystemExecutionOptions", () => {
             responder.requests.filter(
               (request) => request.command.type === "provider.health",
             ),
-          ).toHaveLength(failStatusRequest ? 0 : 5);
+          ).toHaveLength(
+            failStatusRequest ? 0 : INSTALLED_ONLY_PROVIDER_IDS.length,
+          );
           expect(
             responder.requests.filter(
               (request) => request.command.type === "provider.list_models",
@@ -1025,7 +1029,7 @@ describe("resolveSystemExecutionOptions", () => {
           responder.requests.filter(
             (request) => request.command.type === "provider.health",
           ),
-        ).toHaveLength(5);
+        ).toHaveLength(INSTALLED_ONLY_PROVIDER_IDS.length);
         const modelRequest = responder.requests.find(
           (request) => request.command.type === "provider.list_models",
         );
@@ -1074,7 +1078,7 @@ describe("resolveSystemExecutionOptions", () => {
         registry.markRegistrationsSettled();
 
         expect((await providersPromise).map((provider) => provider.id)).toEqual(
-          ["codex", "claude-code", "pi", "acp-grok"],
+          ["codex", "claude-code", "pi", "acp-cursor", "acp-grok"],
         );
       },
     );

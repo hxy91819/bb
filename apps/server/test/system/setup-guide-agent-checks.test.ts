@@ -14,6 +14,7 @@ import { seedHostSession } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
 const INSTALLED_ONLY_PROVIDER_IDS = new Set([
+  "acp-dsh",
   "acp-opencode",
   "acp-omp",
   "acp-hermes-agent",
@@ -96,6 +97,7 @@ describe("setup guide agent checks", () => {
         "codex",
         "claude-code",
         "pi",
+        "acp-cursor",
         "acp-grok",
         "acp-hermes-agent",
       ]);
