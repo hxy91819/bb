@@ -128,6 +128,46 @@ describe("TimelineSelectionMenu", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it("places the bookmarks action at the right end of the selection menu", () => {
+    const action = (pluginId: string, label: string) => ({
+      key: `${pluginId}/${label}`,
+      pluginId,
+      icon: "Zap",
+      label,
+      placement: "selection" as const,
+      disabled: false,
+      run: vi.fn(async () => {}),
+    });
+    render(
+      <TimelineSelectionMenu
+        selection={makeSelection()}
+        actions={[
+          action("core", "Add to chat"),
+          action("bookmarks", "Add bookmark"),
+          action("side-chat", "Reply in side chat"),
+        ]}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Add to chat", "Reply in side chat", "Add bookmark"]);
+  });
+
+  it("renders from a pointer release point without a physical anchor node", () => {
+    const { container } = render(
+      <TimelineSelectionMenu
+        selection={makeSelection({ anchorPoint: { x: 42, y: 84 } })}
+        onAddToChat={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Add to chat" })).toBeTruthy();
+    expect(container.querySelector('[aria-hidden="true"]')).toBeNull();
+  });
+
   it.each([
     { edge: "left", release: { x: 300, y: 400 } },
     { edge: "right", release: { x: 1120, y: 400 } },
