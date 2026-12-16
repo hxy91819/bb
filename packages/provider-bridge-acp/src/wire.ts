@@ -488,6 +488,10 @@ export type AcpStopReason = z.infer<typeof acpStopReasonSchema>;
 export const acpPromptResultSchema = z
   .object({
     stopReason: acpStopReasonSchema,
+    _meta: z
+      .object({ "cursor-acp/checkpoint": z.string().min(1).optional() })
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 
