@@ -6,7 +6,7 @@
 
 ## What was wrong
 
-<!-- One paragraph. The root cause, not the symptom. Link the issue and any investigation report. -->
+<!-- One paragraph. The root cause, not the symptom. Link any relevant investigation. -->
 
 ## What changed
 
@@ -16,8 +16,8 @@
 
 <!-- Tests added (they fail before, pass after), commands run (turbo typecheck/test filters), manual checks. -->
 
-<!-- Required for contributors outside the bb team: the open issue this closes. The PR gate closes pull requests without one. -->
-Fixes #
+<!-- For new features and architecture, link the prior issue discussion. Routine fixes need no issue. -->
+<!-- For plugin changes, include versions, compatibility evidence and migration steps. -->
 
 <!-- Agents: end with the line below. -->
 <!-- > AGENT GENERATED -->

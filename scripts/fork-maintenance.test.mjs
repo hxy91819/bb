@@ -654,7 +654,7 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
 });
 
 for (const dirty of [false, true]) {
-  test(`fork-base publishes secured main and ${dirty ? "preserves dirty" : "updates clean"} local main`, () => {
+  test(`fork-base preserves remote and ${dirty ? "dirty" : "clean"} local main`, () => {
     const root = mkdtempSync(join(tmpdir(), "bb-secure-main-"));
     const env = {
       ...process.env,
@@ -714,14 +714,10 @@ for (const dirty of [false, true]) {
       assert.equal(result.status, 0, result.stderr);
       assert.equal(
         git("ls-remote", "origin", "refs/heads/main").split("\t")[0],
-        secure,
+        initial,
       );
-      assert.equal(git("rev-parse", "main"), dirty ? initial : secure);
-      assert.equal(git("show", "origin/main:lockfile"), "fixed");
-      assert.equal(
-        git("symbolic-ref", "refs/remotes/origin/HEAD"),
-        "refs/remotes/origin/main",
-      );
+      assert.equal(git("rev-parse", "main"), initial);
+      assert.equal(git("show", "origin/main:lockfile"), "vulnerable");
       if (dirty) {
         assert.equal(
           readFileSync(join(root, "user-work"), "utf8"),
@@ -738,7 +734,7 @@ for (const dirty of [false, true]) {
       assert.notEqual(result.status, 0);
       assert.equal(
         git("ls-remote", "origin", "refs/heads/main").split("\t")[0],
-        secure,
+        initial,
       );
       git("tag", "desktop-v1.1.0", initial);
       git("push", "-q", "upstream", "refs/tags/desktop-v1.1.0");
@@ -749,12 +745,12 @@ for (const dirty of [false, true]) {
       });
       assert.equal(result.status, 0, result.stderr);
       const current = git("rev-parse", "main");
-      assert.equal(git("rev-parse", "fork-base/desktop-v1.1.0"), current);
+      assert.equal(current, initial);
       assert.equal(
         git("ls-remote", "origin", "refs/heads/main").split("\t")[0],
         current,
       );
-      git("merge-base", "--is-ancestor", secure, current);
+      git("merge-base", "--is-ancestor", secure, "fork-base/desktop-v1.1.0");
       assert.equal(git("status", "--porcelain"), "");
     } finally {
       rmSync(root, { recursive: true, force: true });

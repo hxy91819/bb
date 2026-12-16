@@ -6,12 +6,8 @@ usage() {
   cat <<'USAGE'
 用法：scripts/fork-base [--base <tag>] [--no-push]
 
-从 .fork/branches 的 base（或 --base）生成或更新 fork-base/<base>：
-以基线 tag 为起点 merge security/baseline。新 worktree 和聚合都从这个分支拉，
-同时更新个人 fork 的 main 与干净的本地 main，使默认新分支包含安全修复。
-main 换 tag 时使用 force-with-lease；其他分支只做普通推送。
-
---no-push  只更新本地分支（含干净的 main），不推送远端。
+Build the legacy aggregate input fork-base/<tag> from the tag and security/baseline.
+--no-push  Update only the local fork-base branch.
 USAGE
 }
 
@@ -41,8 +37,6 @@ if [ -n "${BB_FORK_INPUT_SNAPSHOT:-}" ]; then
   [ -n "$security_ref" ] || { echo "找不到 security/baseline" >&2; exit 1; }
 else
   fetch_inputs
-  main_before="$(git rev-parse --verify --quiet "refs/remotes/$fork_remote/main" || true)"
-
   list_ref="$(git rev-parse "refs/remotes/$fork_remote/fork-tooling")"
   base="${base_override:-$(git show "$list_ref:.fork/branches" | awk '$1 == "base" { print $2 }')}"
   git rev-parse --verify --quiet "refs/tags/$base" >/dev/null || { echo "找不到 tag $base" >&2; exit 1; }
@@ -57,36 +51,15 @@ else
   security_ref="$(git rev-parse "$security_ref^{commit}")"
 fi
 
-if [ -z "${BB_FORK_INPUT_SNAPSHOT:-}" ]; then
-  snapshot_main_local="$(git rev-parse --verify --quiet refs/heads/main || true)"
-fi
 branch="fork-base/$base"
 remote_branch="refs/remotes/$fork_remote/$branch"
-sync_main() {
-  local main_after local_main main_worktree
+publish_base() {
   if [ -n "${BB_FORK_INPUT_SNAPSHOT:-}" ]; then
     node "$here/fork-inputs.mjs" set-base "$BB_FORK_INPUT_SNAPSHOT" "$result"
   fi
   if [ "$push" = 1 ]; then
     git push --quiet "$fork_remote" "$security_ref:refs/heads/security/baseline" "$result:refs/heads/$branch"
-    git push --quiet --force-with-lease="refs/heads/main:$main_before" "$fork_remote" "$result:refs/heads/main"
-    main_after="$(git ls-remote "$fork_remote" refs/heads/main | cut -f1)"
-    [ "$main_after" = "$result" ] || { echo "$fork_remote/main SHA 不匹配" >&2; exit 1; }
-    git symbolic-ref "refs/remotes/$fork_remote/HEAD" "refs/remotes/$fork_remote/main"
   fi
-  local_main="$(git rev-parse --verify --quiet refs/heads/main || true)"
-  [ "$local_main" = "$snapshot_main_local" ] || { echo "本地 main 在执行期间改变，保留现场并停止" >&2; exit 1; }
-  main_worktree="$(git worktree list --porcelain | awk '/^worktree / { path=substr($0,10) } /^branch refs\/heads\/main$/ { print path }')"
-  if [ -n "$main_worktree" ]; then
-    if [ -z "$(git -C "$main_worktree" status --porcelain)" ]; then
-      git -C "$main_worktree" reset --quiet --keep "$result"
-    else
-      echo "保留本地 main：$main_worktree 有未提交或未跟踪改动" >&2
-    fi
-  else
-    git update-ref refs/heads/main "$result" "$local_main"
-  fi
-  echo "安全默认入口 main = $result（本地脏工作区保留时除外）"
 }
 if [ -n "${BB_FORK_INPUT_SNAPSHOT:-}" ]; then
   remote_base="$snapshot_base_remote"
@@ -117,7 +90,7 @@ if git merge-base --is-ancestor "$security_ref" "$start_ref"; then
   result="$start_ref"
   publish_local_base
   echo "已是最新：$branch = $result"
-  sync_main
+  publish_base
   exit 0
 fi
 
@@ -148,4 +121,4 @@ git worktree remove --force "$tmp"
 trap - EXIT
 echo "$branch = $result（$base + security/baseline）"
 
-sync_main
+publish_base

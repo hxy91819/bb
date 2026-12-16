@@ -62,7 +62,6 @@ function captureRefs(root, fork) {
       root,
       "for-each-ref",
       "--format=%(refname) %(objectname)",
-      "refs/heads/main",
       "refs/remotes/" + fork,
       "refs/tags/desktop-v*",
     )
@@ -129,8 +128,6 @@ export function snapshot(root, baseOverride) {
     tooling,
     manifest: git(root, "rev-parse", `${tooling}:.fork/branches`),
     baseRemote: remote("fork-base/" + inputs.base),
-    mainRemote: remote("main"),
-    mainLocal: sha("refs/heads/main"),
     previous: remote("aggregate"),
   };
 }
@@ -150,7 +147,7 @@ function loadSnapshot(path) {
     !["baseSha", "tagObject", "tagSha", "tooling", "manifest"].every((key) =>
       isSha(inputs[key]),
     ) ||
-    !["security", "baseRemote", "mainLocal", "mainRemote", "previous"].every(
+    !["security", "baseRemote", "previous"].every(
       (key) => inputs[key] === "" || isSha(inputs[key]),
     ) ||
     !Array.isArray(inputs.branches) ||
@@ -171,8 +168,6 @@ function shellSnapshot(inputs) {
     security_ref: inputs.security,
     tag_ref: inputs.tagSha,
     previous_aggregate: inputs.previous,
-    main_before: inputs.mainRemote,
-    snapshot_main_local: inputs.mainLocal,
     snapshot_base_remote: inputs.baseRemote,
   };
   for (const [key, value] of Object.entries(values))

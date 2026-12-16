@@ -1,0 +1,58 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("daily security proposes a lockfile fix from remote main without moving either main", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "bb-daily-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    PATH: cwd + ":" + process.env.PATH,
+    RECORD: join(cwd, "pr"),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  git("init", "-qb", "main");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.com");
+  writeFileSync(join(cwd, "pnpm-lock.yaml"), "old");
+  git("add", ".");
+  git("commit", "-qm", "stable");
+  const base = git("rev-parse", "HEAD");
+  git("init", "--bare", "-qb", "main", ".git/remote.git");
+  git("remote", "add", "origin", join(cwd, ".git/remote.git"));
+  git("push", "-q", "origin", "main");
+  git("commit", "--allow-empty", "-qm", "unshared");
+  const local = git("rev-parse", "HEAD");
+  writeFileSync(
+    join(cwd, "pnpm"),
+    '#!/bin/sh\nif [ "$1 $2" = "audit --fix=update" ]; then echo fixed >pnpm-lock.yaml; else grep -q fixed pnpm-lock.yaml; fi\n',
+    { mode: 0o755 },
+  );
+  writeFileSync(join(cwd, "gh"), '#!/bin/sh\necho "$@" >"$RECORD"\n', {
+    mode: 0o755,
+  });
+  execFileSync(
+    "bash",
+    [new URL("./daily-security", import.meta.url).pathname],
+    { cwd, env },
+  );
+  const pr = readFileSync(env.RECORD, "utf8");
+  assert.match(pr, /pr create .*--base main --head security\//);
+  const branch = pr.match(/--head (\S+)/)[1];
+  const head = git("ls-remote", "origin", "refs/heads/" + branch).split(
+    "\t",
+  )[0];
+  assert.equal(git("rev-parse", head + "^"), base);
+  assert.equal(git("show", head + ":pnpm-lock.yaml"), "fixed");
+  assert.equal(
+    git("ls-remote", "origin", "refs/heads/main").split("\t")[0],
+    base,
+  );
+  assert.equal(git("rev-parse", "main"), local);
+});

@@ -22,23 +22,22 @@
 | `feature/*`、`fix/*` | 每个改动一个分支，基于 `fork-base/<tag>`                                 |
 | `fork-tooling`       | 维护规则、`.fork/branches`、聚合脚本、部署 skill；和其他分支一样被 merge |
 | `aggregate`          | 已验证的聚合产物，供打包、部署和分享                                     |
-| `main`               | 个人 fork 默认分支，等于 fork-base/<tag>，根目录检出它                   |
+| `main` | Default branch, updated only by pull requests |
 
 当前基线是 `.fork/branches` 里 `base` 行的 tag。`upstream/main` 上还没进 tag 的提交不追，除非用户明确要求。
 `scripts/fork-base` 会把 `security/baseline` 合入该 tag，生成 `fork-base/<tag>`；
 不要直接拿裸 `desktop-v*` tag 建 worktree，否则会漏掉安全修复。
 
-个人 fork 的 `main` 是安全默认入口，等于当前 `fork-base/<tag>`。GitHub 默认分支保持 `main`；普通 clone、从 main 拉分支及 BB 默认 worktree 都包含安全修复。`origin/HEAD` 必须指向 `origin/main`，本地 `main` 应与它一致，避免 BB 选中分叉的旧本地主干。`upstream/main` 是上游开发主干，不是日常新分支起点。
+The legacy aggregate and its baseline are independent of `main`. Never reset main to either branch.
 
-`aggregate` / `origin/aggregate` 保存已验证聚合，供打包、部署和分享；`aggregate-next` 只是本地临时候选。首次迁移先把旧远端 main 原样推到 aggregate，再用带精确 lease 的推送将 main 改为安全基线。不要把聚合提升回 main。
+## Daily security maintenance
 
-维护规则和脚本以 `fork-tooling` 为准，安全基线只同步 AGENTS 的 Fork 维护块，不为默认分支合入整个维护分支。旧 clone 的现场不自动迁移；有未提交改动、未推送提交或 BB 环境引用的 clone 保留。其他 clone 先完整归档并校验后才能删除。
-
-## 每日安全维护
-
-本机自动化统一在独立的本地仓库 `/data/code/fork-maintenance`，运行入口和判断规则见该仓库的 `README.md`：09:30 `baseline-watch` 扫描并修复 `origin/security/baseline` 的同 major 依赖漏洞，验证通过后推送并调用 `scripts/fork-base`；09:40 `branch-sync` 为未包含 baseline、干净且没有运行任务的功能 worktree 合入当前 `fork-base/<tag>`，再 frozen 安装及 prune；09:47 全量扫描把 BB 的基线问题和分支落后分别交回前两项，仅为分支自己引入的漏洞派发修复线程。三个任务均采用 `Asia/Shanghai`。
-
-基线需要代码适配、只有 major 或没有补丁时交给 DSH，提示词仅引用仓库 AGENTS.md 的安全修复流程。分支同步发生冲突时 abort 并记录，不派线程。旧 clone 的 remote/main 不自动迁移，首次真实验收只执行 dry-run；这些任务不发布、不部署、不停止或重启 BB。
+Run `scripts/daily-security` from an invclaw/bb checkout with origin pointing
+to that repository, Git author settings, pinned pnpm and authenticated Git and
+gh. The scheduler runs externally. The script resolves dependency fixes in a
+detached worktree from remote main, pushes only a security branch and opens a
+PR against main. Review outstanding audit findings separately. The legacy
+`fork-base` command only prepares aggregation inputs.
 
 ## 1. 开发新功能或修复
 
@@ -58,27 +57,6 @@ scripts/fork-worktree <name> fix/<name>       # 修复用 fix/<name>
 - 完成后：相关测试通过 → 提交 → `git push origin <branch>` 并核对远端 SHA。
 - 在 `fork-tooling` 分支的 `.fork/branches` 加一行（分支、上游状态、说明），提交并推送 `fork-tooling`。
 - 整项任务进入最终交付时，按第 3 节完成适用的聚合与发布收尾；不要以分支已推送或已登记清单代替安装包交付。
-
-### 安全基线
-
-`security/baseline` 是所有 worktree 和聚合的唯一安全祖先。它收纳已验收的安全修复，以及升级必需的代码/测试适配；修复分支（`fix/*`）保留在个人 fork 作为本地材料，不再向 get-bb/bb 提 PR，只有合入 baseline 后才对本地 worktree 生效。
-
-新增安全修复时：
-
-1. 在修复分支完成实现和验证。
-2. 在 `security/baseline` 的 worktree 中执行 `git merge --no-ff <fix-branch>`。冲突时取修复分支的版本。不要只挑 manifest/锁文件：升级必需的代码/测试适配要一起进入基线，否则新 worktree 会安装新依赖但 typecheck/test 失败。
-3. 运行 `pnpm install --frozen-lockfile && pnpm prune`，确认修复版本已安装且检查通过。
-4. `git push origin security/baseline`。
-5. 运行 `scripts/fork-base --base <tag>` 生成/更新 `fork-base/<tag>`，并同步远端 main 与干净的本地 main；main 换 tag 允许 force-with-lease，其他分支普通推送。
-6. 新 worktree 默认从同步后的 `main` / `origin/main` 创建，也可显式选 `fork-base/<tag>`；`scripts/fork-worktree <name>` 会先更新并校验基线。禁止 `git worktree add <tag>`。
-
-校验 fork-base 已包含基线：
-
-```bash
-git merge-base --is-ancestor security/baseline fork-base/<tag>
-```
-
-新上游基线确定后，同样运行 `scripts/fork-base --base <new-tag>`；如果 `security/baseline` 合入新 tag 冲突，先在该分支上 `git merge <new-tag>`，解决并验证后 `git push origin security/baseline`，再重新生成。已有 worktree 需要新安全修复时，执行 `git merge fork-base/<tag>` 后重新 `pnpm install --frozen-lockfile && pnpm prune`。
 
 修改 daemon wire 或 SDK 导出时，在功能分支提交/审查前运行已有契约测试，不等到聚合阶段才检查：
 
@@ -253,12 +231,6 @@ done
 - 同一对分支反复出现非平凡冲突时，把后者 rebase 到前者上（叠放），更新清单顺序和说明。
 - 叠放分支 rebase 时从栈底开始，用 `git rebase --update-refs` 让上层分支一起移动。
 
-### 每日自动检查与汇报
-
-`scripts/daily-fork-sync.sh <project-id> <checkout-path>` 供本机 cron 调用，调度信息保留在本机，不写进脚本。脚本从上游远端选择严格匹配 `desktop-vX.Y.Z` 的最新 tag，并将检查时的目标写入线程任务；这一轮始终使用该目标，后来出现的新版本留到下一轮。有更新时沿用聚合、验证、发布与已授权的本机部署流程，并在遇到冲突时继续解决；基线已更新但发布或安装未完成时仍接续交付，确认没有待交付变化后才仅汇报。
-
-每日线程最终用简体中文报告相对更新前版本的新增功能、修复问题、测试结果、Release 与本机安装状态。上游变化核对稳定 tag 范围，fork 变化核对更新前实际运行包的 source；切换服务前保存比较起点和汇报上下文，恢复后继续交付。没有变化、未测试、未生效或失败均明确说明。
-
 ### 纳入上游新版本
 
 1. 把 `.fork/branches` 的 `base` 改成新的 `desktop-v*` tag，运行 `scripts/fork-base --base <tag>`，再用 `scripts/fork-aggregate --preflight` 试跑。
@@ -276,7 +248,6 @@ done
 
 用户或其他 Agent 已完成本任务的发布时，先核对产品内容、聚合 SHA、远端 tag 和成功的 Release 结果并复用。纯规则或文档改动只提交、推送并完成必要检查，不为相同产品重新打运行包；BB 维护规则提交到 `fork-tooling`，随下一次产品聚合进入 `aggregate`。用户明确要求仅验证、不推送或不发布时按其要求执行。构建或必要验证失败时先修复，不给失败结果打发布 tag；推送或发布实际受阻时明确交付尚未完成的步骤。
 
-维护入口需要立即在默认 `main` 可用时，只将 AGENTS 的 Fork 维护规则块同步到 `security/baseline`，普通推送后运行 `scripts/fork-base`。维护脚本和完整文档仍从 `fork-tooling` 读取，不把产品聚合或整个 tooling 分支合入安全入口。
 
 发布完成的凭据是本任务产品改动已进入已验证聚合、远端 tag 指向该聚合，以及对应流水线成功且 Release 资产齐全。只打 tag、推送分支、登记清单或看到流水线开始都不是发布完成。此授权覆盖个人 fork 的代码与 Release 发布；上游反馈按第 4 节的用户规则（默认不再提 PR），运行服务替换仍按各自的授权规则执行。
 

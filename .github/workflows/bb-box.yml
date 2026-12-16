@@ -1,9 +1,5 @@
 name: bb box
 
-# bb-box/ is a pnpm workspace of its own (Node 24, pnpm 12), apart from the root one. This
-# workflow runs only when that folder changes, so it adds nothing to any other pull request,
-# and scripts/plan-ci.mjs selects none of ci.yml's jobs for a change to that folder alone.
-# Every job should end within about two minutes: split one that grows past that.
 on:
   push:
     branches:
@@ -12,9 +8,6 @@ on:
       - "bb-box/**"
       - ".github/workflows/bb-box.yml"
   pull_request:
-    paths:
-      - "bb-box/**"
-      - ".github/workflows/bb-box.yml"
   workflow_dispatch:
 
 concurrency:
@@ -37,7 +30,7 @@ defaults:
 jobs:
   check:
     name: bb box (${{ matrix.name }})
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -119,7 +112,7 @@ jobs:
         run: ${{ matrix.run }}
 
   # main's package, for whoever runs a server from it: once every check above has passed for a
-  # push to main, the built package replaces the one on the moving pre-release `bb-box-main`.
+  # manual dispatch on main, the built package replaces the one on the moving pre-release `bb-box-main`.
   #   https://github.com/get-bb/bb/releases/download/bb-box-main/bb-box.json   what it is
   #   https://github.com/get-bb/bb/releases/download/bb-box-main/bb-box.tgz    the package
   # A server reads the small file, and takes the package when the commit is new to it and the
@@ -127,8 +120,8 @@ jobs:
   publish:
     name: bb box (publish main's package)
     needs: check
-    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write

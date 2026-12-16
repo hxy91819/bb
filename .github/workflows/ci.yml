@@ -18,7 +18,7 @@ concurrency:
 jobs:
   plan:
     name: Select CI checks
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -80,6 +80,9 @@ jobs:
       - name: Check tests observe processes by handle
         run: node scripts/check-test-process-identity.mjs
 
+      - name: Test daily security proposals
+        run: node --test scripts/daily-security.test.mjs
+
       - name: Check branch ref owner
         run: node scripts/check-branch-ref-owner.mjs
 
@@ -87,7 +90,7 @@ jobs:
     name: Validate dependencies
     needs: plan
     if: ${{ needs.plan.outputs.dependencies == 'true' }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -104,7 +107,7 @@ jobs:
   windows-dependency-cache:
     name: Warm Windows dependencies
     if: ${{ github.event_name != 'pull_request' }}
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2025
     timeout-minutes: 15
     continue-on-error: true
     permissions:
@@ -150,7 +153,7 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).foundation }}
     name: Windows host packages (Node 22.x)
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2025
     timeout-minutes: 15
     permissions:
       contents: read
@@ -223,7 +226,7 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
     name: Windows app smoke (Node 22.x)
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2025
     timeout-minutes: 40
     permissions:
       contents: read
@@ -312,7 +315,7 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
     name: Windows desktop smoke (Node 22.x)
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2025
     timeout-minutes: 40
     permissions:
       contents: read
@@ -385,7 +388,7 @@ jobs:
     name: Windows tests (${{ matrix.shard }}, Node 22.x)
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection)['windows-tests'].include[0] != null }}
-    runs-on: ${{ (startsWith(matrix.shard, 'app-') || matrix.shard == 'plugins-2' || matrix.shard == 'packages-other') && 'blacksmith-8vcpu-windows-2025' || 'blacksmith-4vcpu-windows-2025' }}
+    runs-on: windows-2025
     timeout-minutes: 30
     permissions:
       contents: read
@@ -459,6 +462,7 @@ jobs:
           elif [[ "$PLUGIN_SHARD" == "true" || "$OTHER_PACKAGES_SHARD" == "true" ]]; then
             read -r -a selected_filters <<< "$TEST_FILTERS"
             selection=$(pnpm list "${selected_filters[@]}" --depth -1 --json)
+            # shellcheck disable=SC2016 # JavaScript template literal
             packages=$(node -e '
               const fs = require("node:fs");
               for (const pkg of JSON.parse(process.argv[1])) {
@@ -532,7 +536,7 @@ jobs:
     name: Lint and typecheck (ubuntu-latest, Node 22.x)
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).staticNeeded }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -584,7 +588,7 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).buildNeeded }}
     name: Checks (ubuntu-latest, Node 22.x)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     # `actions: read` is what lets the cache-usage check call the Actions API;
@@ -688,7 +692,7 @@ jobs:
     name: Tests (${{ matrix.shard }}, ubuntu-latest, Node 22.x)
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection)['tests'].include[0] != null }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     strategy:
@@ -819,7 +823,7 @@ jobs:
     name: Render invariants (ubuntu-latest, Node 22.x)
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).renderInvariants }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -887,7 +891,7 @@ jobs:
     name: Query functions run in tests
     needs: [plan, tests]
     if: ${{ needs.plan.outputs.query-functions == 'true' && needs.tests.result == 'success' }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Checkout repository
@@ -918,7 +922,7 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).forks }}
     name: Plugin Fork Check (${{ matrix.shard }}, ubuntu-latest, Node 22.x)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     strategy:
@@ -1010,7 +1014,7 @@ jobs:
     name: MCP gateway conformance
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).mcpGateway }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1036,12 +1040,12 @@ jobs:
   provider-model-listing:
     needs: plan
     name: Provider Model Listing
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     # Fork pull requests cannot read secrets, so the probe would fail
     # unauthenticated for reasons unrelated to bb.
-    if: ${{ fromJSON(needs.plan.outputs.selection).providers && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ fromJSON(needs.plan.outputs.selection).providers && github.event_name != 'pull_request' }}
 
     steps:
       - name: Checkout repository
@@ -1118,9 +1122,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: blacksmith-4vcpu-ubuntu-2404
+          - os: ubuntu-24.04
             node-version: "22.x"
-          - os: blacksmith-6vcpu-macos-15
+          - os: macos-15
             node-version: "22.x"
 
     steps:
@@ -1186,13 +1190,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: blacksmith-4vcpu-ubuntu-2404
+          - os: ubuntu-24.04
             node-version: "24.x"
-          - os: blacksmith-4vcpu-ubuntu-2404
+          - os: ubuntu-24.04
             node-version: "26.x"
-          - os: blacksmith-6vcpu-macos-15
+          - os: macos-15
             node-version: "24.x"
-          - os: blacksmith-6vcpu-macos-15
+          - os: macos-15
             node-version: "26.x"
 
     steps:
@@ -1239,3 +1243,34 @@ jobs:
 
       - name: Bound saved Turbo cache
         run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb ${{ runner.os == 'macOS' && '256' || '1024' }} --keep-run-summaries .turbo/runs
+
+  required:
+    name: Required PR checks
+    if: always()
+    needs:
+      [
+        plan,
+        dependencies,
+        windows-foundation,
+        windows-app-smoke,
+        windows-desktop-smoke,
+        windows-tests,
+        static-checks,
+        checks,
+        tests,
+        render-invariants,
+        query-functions,
+        plugin-forks,
+        mcp-gateway-conformance,
+        package-smoke,
+      ]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/required-checks.mjs
