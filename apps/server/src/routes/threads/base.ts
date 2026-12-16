@@ -1,3 +1,4 @@
+import { queryThreadActivity } from "../../services/threads/thread-activity.js";
 import { operationComplete } from "../../services/lib/operation-response.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { listThreadCascades } from "../../services/threads/thread-cascade.js";
@@ -20,6 +21,7 @@ import {
   listThreadAncestors,
   listThreadDescendants,
   searchThreadsWithPendingInteractionState,
+  searchThreadMessages,
   updateThread,
   type ThreadSearchResultGroup as DbThreadSearchResultGroup,
   type UpdateThreadInput,
@@ -234,9 +236,20 @@ function buildThreadSearchResponse(
 
 export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
   const { get, post, patch, del } = typedRoutes<PublicApiSchema>(app, {
-    onValidationError: (msg) => new ApiError(400, "invalid_request", msg),
+    onValidationError: (msg) =>
+      new ApiError(
+        msg.startsWith("plugin_context_too_large:") ? 413 : 400,
+        msg.startsWith("plugin_context_too_large:")
+          ? "plugin_context_too_large"
+          : "invalid_request",
+        msg,
+      ),
   });
   const routes = publicApiRoutes.threads;
+
+  post(routes.experimental_activity, (context, payload) =>
+    context.json(queryThreadActivity(deps.db, payload)),
+  );
 
   get(routes.count, (context, query) => {
     if (query.projectId) {
@@ -382,6 +395,32 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
           limitPerGroup,
         }),
       }) satisfies ThreadSearchResponse,
+    );
+  });
+
+  get(routes.searchMessages, (context, query) => {
+    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const limit = Number(query.limit ?? 50);
+    const offset = Number(query.offset ?? 0);
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100 ||
+      !Number.isSafeInteger(offset)
+    ) {
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "limit must be 1-100 and offset must be a non-negative safe integer",
+      );
+    }
+    return context.json(
+      searchThreadMessages(deps.db, {
+        threadId: thread.id,
+        query: query.query,
+        limit,
+        offset,
+      }),
     );
   });
 

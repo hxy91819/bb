@@ -1,7 +1,6 @@
 import {
   hostsQueryKey,
   projectPathsQueryKeyPrefix,
-  sidebarNavigationQueryKey,
   threadQueuedMessagesQueryKey,
   threadPromptHistoryQueryKey,
   threadQueryKey,
@@ -35,6 +34,7 @@ import {
   getThreadQueueContentInvalidationQueryKeys,
   getThreadTimelineInvalidationQueryKeys,
 } from "./cache-invalidation-groups";
+import { scheduleSidebarRefresh } from "./sidebar-refresh";
 import { forgetThreadOpenCache } from "./thread-open-cache-owner";
 
 interface ProjectSourceInvalidationArg extends QueryClientArg {
@@ -91,10 +91,7 @@ export function refetchThreadListsAfterComposerThreadCreate({
     queryKey: threadsQueryKey(),
     type: "active",
   });
-  void queryClient.refetchQueries({
-    queryKey: sidebarNavigationQueryKey(),
-    type: "active",
-  });
+  scheduleSidebarRefresh(queryClient);
   void queryClient.refetchQueries({
     queryKey: threadSearchQueryKeyPrefix(),
     type: "active",

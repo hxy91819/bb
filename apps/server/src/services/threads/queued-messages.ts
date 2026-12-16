@@ -1,3 +1,5 @@
+import { cancelEnvironmentSwitchContinuationInTransaction } from "./environment-switch-continuation.js";
+import { reconcileChildThreadRetryNotifications } from "./child-thread-notifications.js";
 import {
   isAppUpdateSendHoldSet,
   claimNextQueuedThreadMessageGroup,
@@ -217,6 +219,7 @@ export async function createQueuedMessageForThread(
           throw new ApiError(404, "thread_not_found", "Thread not found");
         }
         const { hasProviderSession } = admitQueuedMessage(tx, currentThread);
+        cancelEnvironmentSwitchContinuationInTransaction(tx, thread.id);
         const queuedMessage = createQueuedThreadMessageInTransaction(tx, {
           threadId: thread.id,
           content: input,
@@ -689,6 +692,7 @@ export async function sendNextQueuedMessageIfPresent(
     return false;
   }
 
+  reconcileChildThreadRetryNotifications(deps, args.threadId);
   const nextQueuedMessages = claimNextQueuedThreadMessageGroup(
     deps.db,
     deps.hub,

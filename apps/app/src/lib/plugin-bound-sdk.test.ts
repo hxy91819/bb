@@ -24,6 +24,11 @@ import type { SidebarBootstrapResponse } from "@bb/server-contract";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import { bindSdkToPlugin, getPluginBoundSdk } from "./plugin-bound-sdk";
 import { createDeferredPromise } from "@bb/test-helpers";
+import {
+  collectPluginAppRegistrations,
+  definePluginApp,
+} from "./plugin-app-definition";
+import { threadCreationContextRegistry } from "./thread-creation-context";
 import { settleLazyModules } from "@/test/lazy-modules";
 
 function makeSdk() {
@@ -37,6 +42,7 @@ function makeSdk() {
         sourceThreadId: "thr_1",
       }),
     ),
+    experimental_activity: vi.fn(async (args: unknown) => args),
     getPluginMetadata: vi.fn(async (args: unknown) => args),
     updatePluginMetadata: vi.fn(async (args: unknown) => args),
     update: vi.fn(async ({ threadId }: { threadId: string }) =>
@@ -133,6 +139,7 @@ describe("bindSdkToPlugin", () => {
       prompt: "hi",
       origin: "plugin",
       originPluginId: "thread-list",
+      experimental_pluginContext: {},
     });
     await settleLazyModules(
       bound.threads.fork({ sourceThreadId: "thr_1" } as never),
@@ -141,6 +148,7 @@ describe("bindSdkToPlugin", () => {
       sourceThreadId: "thr_1",
       origin: "plugin",
       originPluginId: "thread-list",
+      experimental_pluginContext: {},
     });
   });
 
@@ -160,16 +168,19 @@ describe("bindSdkToPlugin", () => {
     expect(threads.spawn).toHaveBeenLastCalledWith({
       prompt: "hi",
       origin: "user",
+      experimental_pluginContext: {},
     });
     await bound.threads.spawn({
       prompt: "hi",
       origin: "plugin",
       originPluginId: "other",
+      experimental_pluginContext: {},
     } as never);
     expect(threads.spawn).toHaveBeenLastCalledWith({
       prompt: "hi",
       origin: "plugin",
       originPluginId: "thread-list",
+      experimental_pluginContext: {},
     });
     await bound.threads.spawn({
       prompt: "hi",
@@ -181,6 +192,106 @@ describe("bindSdkToPlugin", () => {
       origin: "plugin",
       originPluginId: "thread-list",
       pluginMetadata: { note: 1 },
+      experimental_pluginContext: {},
+    });
+  });
+
+  it("snapshots plugin selection before transport and preserves explicit snapshots", async () => {
+    const { sdk, queryClient, threads } = makeSdk();
+    const selected = { memberId: "A" };
+    const capture = vi.fn(() => selected);
+    threadCreationContextRegistry.set(
+      "team",
+      collectPluginAppRegistrations(
+        definePluginApp((app) => {
+          app.experimental_threadCreationContext.register({ capture });
+        }),
+      ),
+    );
+    try {
+      const bound = bindSdkToPlugin(sdk, "thread-list", queryClient);
+      const pending = bound.threads.spawn({ prompt: "hi" } as never);
+      selected.memberId = "B";
+      const created = await pending;
+      expect(created).toMatchObject({
+        experimental_pluginContext: { team: { memberId: "A" } },
+      });
+      await settleLazyModules(
+        bound.threads.fork({
+          sourceThreadId: "thr_1",
+          experimental_pluginContext: {},
+        }),
+      );
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(threads.fork.mock.calls[0]?.[0]).toMatchObject({
+        experimental_pluginContext: {},
+      });
+      await bound.threads.spawn({ prompt: "next" } as never);
+      expect(threads.spawn.mock.calls[1]?.[0]).toMatchObject({
+        experimental_pluginContext: { team: { memberId: "B" } },
+      });
+    } finally {
+      threadCreationContextRegistry.clear();
+    }
+  });
+
+  it("defaults the plugin id on metadata calls without hiding an explicit one", async () => {
+    const { sdk, queryClient, threads } = makeSdk();
+    const bound = bindSdkToPlugin(sdk, "thread-list", queryClient);
+    await bound.threads.getPluginMetadata({ threadId: "thr_1" });
+    expect(threads.getPluginMetadata).toHaveBeenCalledWith({
+      threadId: "thr_1",
+      pluginId: "thread-list",
+    });
+    await bound.threads.updatePluginMetadata({
+      threadId: "thr_1",
+      pluginId: "other",
+      set: { a: 1 },
+    });
+    expect(threads.updatePluginMetadata).toHaveBeenCalledWith({
+      threadId: "thr_1",
+      pluginId: "other",
+      set: { a: 1 },
+    });
+  });
+
+  it("defaults the plugin id on metadata calls without hiding an explicit one", async () => {
+    const { sdk, queryClient, threads } = makeSdk();
+    const bound = bindSdkToPlugin(sdk, "thread-list", queryClient);
+    const activity = {
+      mode: "summary" as const,
+      metadata: { key: "memberId", equals: "a" },
+      from: 1,
+      to: 2,
+    };
+    await bound.threads.experimental_activity(activity);
+    await bound.threads.experimental_activity({
+      ...activity,
+      metadata: { ...activity.metadata, pluginId: "other" },
+    });
+    expect(
+      threads.experimental_activity.mock.calls.map((call) => call[0]),
+    ).toEqual([
+      {
+        ...activity,
+        metadata: { ...activity.metadata, pluginId: "thread-list" },
+      },
+      { ...activity, metadata: { ...activity.metadata, pluginId: "other" } },
+    ]);
+    await bound.threads.getPluginMetadata({ threadId: "thr_1" });
+    expect(threads.getPluginMetadata).toHaveBeenCalledWith({
+      threadId: "thr_1",
+      pluginId: "thread-list",
+    });
+    await bound.threads.updatePluginMetadata({
+      threadId: "thr_1",
+      pluginId: "other",
+      set: { a: 1 },
+    });
+    expect(threads.updatePluginMetadata).toHaveBeenCalledWith({
+      threadId: "thr_1",
+      pluginId: "other",
+      set: { a: 1 },
     });
   });
 

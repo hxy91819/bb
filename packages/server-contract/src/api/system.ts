@@ -280,6 +280,47 @@ export type OnboardingFailureDetail = z.infer<
   typeof onboardingFailureDetailTelemetrySchema
 >;
 
+const pageTimestampSchema = z.int().nonnegative().max(8_640_000_000_000_000);
+
+export const pageReloadMarkerSchema = z.strictObject({
+  reason: z.enum([
+    "app-update",
+    "stale-chunk",
+    "error-boundary",
+    "device-revoked",
+    "session-renewed",
+    "pairing",
+  ]),
+  at: pageTimestampSchema,
+});
+export type PageReloadMarker = z.infer<typeof pageReloadMarkerSchema>;
+
+export const pageStartSchema = z.strictObject({
+  startedAt: pageTimestampSchema,
+  navigationType: z.enum([
+    "navigate",
+    "reload",
+    "back_forward",
+    "prerender",
+    "unknown",
+  ]),
+  cause: z.enum([
+    "app",
+    "abnormal-termination",
+    "unmarked-reload",
+    "navigation",
+  ]),
+  marker: pageReloadMarkerSchema.nullable(),
+  sincePreviousStartMs: z.int().nonnegative().nullable(),
+  userAgent: z.string().max(1024),
+  width: z.int().nonnegative(),
+  height: z.int().nonnegative(),
+  dpr: z.number().positive(),
+  entry: z.string().max(256).nullable(),
+});
+export type PageStart = z.infer<typeof pageStartSchema>;
+export type RecordedPageStart = PageStart & { appVersion: string };
+
 const telemetryResourceIdSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9_-]{0,127}$/);
@@ -589,10 +630,11 @@ export const systemVersionResponseSchema = z.object({
     .string()
     .regex(/^[a-f0-9]{40}$/i)
     .nullable(),
-  installKind: z.enum(["desktop", "npm", "source"]).nullable(),
+  installKind: z.enum(["desktop", "npm", "source", "fork"]).nullable(),
   currentVersion: z.string(),
   latestVersion: z.string().nullable(),
-  source: z.literal("npm"),
+  source: z.enum(["npm", "github"]),
+  forkRelease: z.object({ tag: z.string(), notes: z.string() }).optional(),
   updateAvailable: z.boolean(),
   isDevelopment: z.boolean(),
   upgradeCommand: z.string(),
@@ -633,7 +675,7 @@ export type SystemAppUpdateRevision = z.infer<
 export const systemAppUpdateSupportSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("supported"),
-    mode: z.enum(["npm", "source"]),
+    mode: z.enum(["npm", "source", "fork"]),
   }),
   z.object({
     kind: z.literal("unsupported"),

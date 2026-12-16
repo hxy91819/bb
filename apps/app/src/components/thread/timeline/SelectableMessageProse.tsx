@@ -24,6 +24,7 @@ export interface MessageProseSelection {
 
 interface SelectableMessageProseProps {
   children: ReactNode;
+  searchable?: boolean;
   className?: string;
   onSelect?: (selection: MessageProseSelection | null) => void;
 }
@@ -501,6 +502,12 @@ function handleSharedSelectionChange(): void {
   scheduleSharedReport();
 }
 
+function handleSharedTouchFinish(event: TouchEvent): void {
+  if (findInstanceContaining(event.target) !== null) {
+    scheduleSharedReport();
+  }
+}
+
 function handleSharedPointerDown(event: PointerEvent): void {
   cancelSharedFrame();
   for (const instance of proseInstances) {
@@ -636,6 +643,12 @@ function attachSharedDocumentListeners(): void {
   document.addEventListener("pointercancel", handleSharedPointerCancel, {
     passive: true,
   });
+  document.addEventListener("touchend", handleSharedTouchFinish, {
+    passive: true,
+  });
+  document.addEventListener("touchcancel", handleSharedTouchFinish, {
+    passive: true,
+  });
   document.addEventListener("mouseup", handleSharedPointerRelease);
   document.addEventListener("selectionchange", handleSharedSelectionChange);
   document.addEventListener("keyup", handleSharedKeyUp);
@@ -646,6 +659,8 @@ function detachSharedDocumentListeners(): void {
   document.removeEventListener("pointerdown", handleSharedPointerDown);
   document.removeEventListener("pointerup", handleSharedPointerRelease);
   document.removeEventListener("pointercancel", handleSharedPointerCancel);
+  document.removeEventListener("touchend", handleSharedTouchFinish);
+  document.removeEventListener("touchcancel", handleSharedTouchFinish);
   document.removeEventListener("mouseup", handleSharedPointerRelease);
   document.removeEventListener("selectionchange", handleSharedSelectionChange);
   document.removeEventListener("keyup", handleSharedKeyUp);
@@ -684,6 +699,7 @@ export function SelectableMessageProse({
   children,
   className,
   onSelect,
+  searchable,
 }: SelectableMessageProseProps) {
   const nodeRef = useRef<HTMLDivElement>(null);
   const onSelectRef = useRef(onSelect);
@@ -719,7 +735,12 @@ export function SelectableMessageProse({
   }, []);
 
   return (
-    <div ref={nodeRef} className={className} data-sidebar-swipe-selectable>
+    <div
+      ref={nodeRef}
+      className={className}
+      data-sidebar-swipe-selectable
+      data-thread-search-text={searchable ? "" : undefined}
+    >
       {children}
     </div>
   );

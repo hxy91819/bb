@@ -199,6 +199,17 @@ do not set it yourself.
 
 ## In-App Updates
 
+The hxy91819 Linux x64 and ARM64 archives check GitHub Releases for builds
+matching the installed architecture. Settings → Updates,
+`bb updates app status` and `sdk.system.appUpdate({ force: true })` show the
+full fork revision. Use `bb updates app apply --when-idle` or the same
+update controls as other installs. Keep the original installation as the
+launcher. It selects the downloaded runtime under `<dataDir>/fork-versions`
+using `bb-fork-update.json`. If the candidate exits before the server and daemon
+are ready, the launcher starts the previous runtime. Use `--bundled` to start
+the original installation for troubleshooting. Installation needs tar, gzip
+and access to GitHub. Older archives need one manual upgrade to this channel.
+
 In-app updates are on when you start bb with `npx bb-app start` (or a global
 `bb-app`) or with `pnpm start` from a source checkout. bb runs under a small
 update shim, so Settings → Updates and `bb updates app apply` can update bb
@@ -285,6 +296,7 @@ configuration.
 ## General settings
 
 `idleProviderSessionTimeoutMinutes` (default `30`) sets how long an agent can sit idle after its last turn before every machine stops its provider process to free memory. Allowed values are `0` (ASAP), `5`, `10`, `30`, and `60`. Use Settings → Providers → Configuration → Release idle agent sessions, `bb settings general idleProviderSessionTimeoutMinutes 5`, or SDK `system.updateGeneralSettings({ ...config.generalSettings, idleProviderSessionTimeoutMinutes: 5 })`. Read `config` with `system.config()` or inspect the value with `bb settings show`. Changes apply live and on reconnect. Machines check every five minutes, so release can take up to five minutes beyond the timeout. Only restorable sessions without active, pending, or background work are eligible; threads keep their history and resume on the next message. Manual `bb thread stop` still works. This is not a memory or loaded-process limit.
+`hiddenProviders` is a global list of provider IDs hidden from new-thread pickers. Set it with `bb settings general hiddenProviders '["provider-id"]'`. Existing threads keep their provider and may still select hidden providers; new-thread defaults fall back to a visible provider.
 
 Server-wide preferences, stored in the bb database and applied live to every
 client. Set them in Settings, with `bb settings general <key> <value>`, or with
@@ -566,6 +578,11 @@ The removed `BB_INFERENCE`, `BB_INFERENCE_FALLBACK`, and `BB_TRANSCRIPTION`
 keys are ignored with a warning in `~/.bb/config.json`, and `bb-app config set`
 refuses them.
 
+Codex AI services use the primary machine's `HTTP_PROXY`, `HTTPS_PROXY`, and
+`NO_PROXY` environment variables (lowercase variants take precedence). This
+applies to thread titles, commit messages, and transcription. The host daemon
+must inherit these variables when it starts.
+
 bb accepts voice recordings up to 25 MB; a service may set a lower limit, and
 Codex transcribes up to 20 MB and bb cloud up to 10 MB. With a ChatGPT
 subscription login, Codex transcription can be blocked by Cloudflare bot
@@ -729,6 +746,8 @@ the current model's supported efforts from low to high.
 
 ## Client SSH Targets
 
+In Settings → Files, map each BB machine to a local SSH config Host alias. Browser-local mappings open paths through VS Code Remote-SSH without a local helper. `bb file vscode-url /absolute/path --ssh-host devbox` prints the URL without opening it.
+
 `~/.bb/client.json` is local to the machine showing the UI; the remote server
 does not read it. It maps a server and work host to an SSH target (the value
 that works after `ssh`, such as `devbox`, `user@devbox`, or a `Host` entry in
@@ -781,6 +800,14 @@ bb plugin config provider-acp set customAgents '[
   {"id": "amp", "displayName": "Amp", "command": "amp", "args": ["acp"]}
 ]'
 ```
+
+The Linux x64 and ARM64 enhanced archives also bundle `agy` and `cursor-sdk`.
+Custom entries with these ids take precedence, including entries in an enabled
+`acp-extensions` plugin. Remove the matching entry and restart to switch.
+Use `bin/bb-cursor login` for SDK login. For AGY, install and sign in to the
+official CLI. Set `AGY_BIN` to its absolute executable path if needed.
+Check `bin/bb-agy status` and use `bin/bb-agy repair` to reinstall the hook.
+AGY uses Full access.
 
 Each entry needs `id` (lowercase letters, digits, and dashes), `displayName`,
 and `command`. bb derives the provider id `acp-<id>`, which never changes once
@@ -1454,6 +1481,46 @@ Two host-daemon environment variables reach the Claude Code bridge:
 such as a CI runner (mint it with `claude setup-token`). See the
 `claude-code-provider` skill.
 
+#### Named Claude Code homes
+
+`homeBindings` is a JSON list, default `[]`, configured through the same
+plugin settings interface:
+
+```sh
+bb plugin config provider-claude-code set homeBindings '[{"id":"work","displayName":"Work","claudeConfigDir":"~/.claude-work"}]'
+bb provider models claude-code-work
+bb thread spawn --provider claude-code-work --prompt 'Inspect this repository'
+```
+
+Each binding adds `Claude Code · <displayName>` to the provider picker. Its
+`claudeConfigDir` is an absolute path or `~/` expression on the execution
+machine. Endpoint, credentials, model aliases and context settings belong in
+that directory's native `settings.json`. Existing Claude settings are not
+copied. The binding uses the same installed CLI and native bridge, with its
+own session history, plugins and native skills; it bypasses Account Pooler.
+Labels can change, but a previously used ID retains its directory identity
+even after removal. Restore the same ID and directory to resume old threads.
+
+Optional `reasoningLevels` overrides the advertised effort ladder;
+`defaultReasoningLevel` must be included in that ladder. Set
+`supportsFastMode: false` for endpoints that do not support Claude's Fast
+service tier. These fields configure BB's controls, not the remote model.
+For example, Ollama GLM-5.3-Flash uses `low`, `high`, and `max`. Credentials
+remain host-local; the binding contains no key or token. A ready health check
+confirms local CLI authentication, not remote model availability. Bound providers
+do not publish Anthropic subscription quota readings.
+
+### Pi provider
+
+| Setting                | Default   | Effect                                                                                                                                                                                                                    |
+| ---------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `promptCacheRetention` | `default` | `long` starts Pi with `PI_CACHE_RETENTION=long`, so model providers that support it keep the prompt cache longer (1 hour instead of 5 minutes on Anthropic). `default` leaves any `PI_CACHE_RETENTION` on the host alone. |
+
+Set it with `bb plugin config provider-pi set promptCacheRetention long`. It
+applies from the next Pi session, without restarting bb. `PI_CACHE_RETENTION`,
+`BB_PI_BRIDGE_COMMAND`, and `BB_PI_BRIDGE_ARGS` set on the host daemon reach the
+Pi bridge. See the `pi-provider` skill.
+
 ### Account Pooler [Experimental]
 
 The builtin Account Pooler plugin pools Claude and Codex accounts behind the bb
@@ -1861,12 +1928,28 @@ App builds, the app dev server, and app tests cache React Compiler output at
 deleted while none of them runs. At most once a day, the first of them to start
 removes entries written more than 30 days ago, in a background process.
 
-Desktop Settings → Server → **Show This Mac** (or **Show This Computer** off macOS)
-defaults to checked and is disabled while This Mac/Computer is selected.
-Unchecking hides the built-in server from server choices
-while another server is active and alternatives exist. It stays listed when
-active or when it is the only choice. This setting does not stop the local
-runtime or change the active server.
+### Named Codex homes
+
+The Codex provider plugin's `homeBindings` setting is a JSON list, default `[]`:
+
+```sh
+bb plugin config provider-codex set homeBindings '[{"id":"work","displayName":"Work","codexHome":"~/.codex-work"}]'
+```
+
+Each entry adds `codex-<id>` to the provider picker, CLI and SDK. The local Codex CLI uses that home for sessions, models, login state, usage and native skills. Paths resolve on each execution machine and must be absolute or start with `~/`. File authentication is required for BB's account and quota inspection; existing `auth.json` symlinks work without importing tokens.
+
+Display names may change. A binding ID retains its directory expression after deletion and restart; use a new ID for a different directory. Removal preserves history and Codex data; restoring the same binding permits continuation. Fork and Side chat use the source binding. Fixed bindings bypass Account Pooler, including inherited pool variables. Default `codex` and the Codex AI service keep their existing behavior. See the [Codex plugin overview](../plugins/provider-codex/PLUGIN_OVERVIEW.md) for preparation and examples.
+
+A binding may also set `command` to an absolute executable path or a `~/` path
+on the execution machine. BB invokes it with `app-server`, without a shell, and
+sets that binding's `CODEX_HOME` and `CODEX_SQLITE_HOME`. Use a wrapper when the
+Codex process needs credentials from a local credential store; the wrapper must
+preserve stdio and forward arguments. Store only its path in BB settings, never
+keys or tokens. Bindings without `command` keep the normal Codex launch path.
+Launcher-managed custom providers that report `requiresOpenaiAuth: false` are
+recognized without a local subscription login. A failed probe returns structured health and waits for its child process to exit.
+Startup and authentication share a ten-second health probe deadline. Successful
+launcher-managed authentication clears unrelated local account and login hints.
 
 The desktop stores `showBuiltinServer: false` in `<userData>/server-target.json`;
 missing means shown, and saving the default omits the field. Other top-level
@@ -1874,6 +1957,25 @@ metadata is preserved. This is a desktop-local preference, with no server
 settings CLI/SDK endpoint. Builds with tolerant readers ignore the field and
 may drop it on save; older strict readers can reject the whole file, so keep a
 backup before rolling back to a build predating the tolerant-reader fix #5286.
+Account Pooler registers `codex-pool` for titles and commit messages when Codex routing has an available account. Automatic tries it after bb cloud and before local Codex; it needs no local Codex login and does not transcribe voice. Select it with `bb settings ai-services set thread-title codex-pool`.
+
+### Plugin thread grouping preferences
+
+The bundled Thread list accepts `organizationMode` values `chronological`
+(the default), `project`, `machine`, or a registered `<pluginId>/<registrationId>`.
+The Organize menu lists enabled providers. Installing one leaves the choice
+unchanged. Missing or failing providers temporarily use chronological and keep
+the saved selection for recovery. Select through the CLI with
+`bb thread-list prefs set organizationMode example/owners`.
+
+Group collapse/order live in `collapsedContributionGroups` and
+`contributionGroupOrder`; `hiddenGroups` also accepts contributed group keys.
+Canonical keys are `contribution:` plus
+`encodeURIComponent(JSON.stringify([providerKey, kind, groupKey]))`, where `kind`
+is `group`, `ungrouped` or `loading` (the latter two have an empty key).
+Labels can change without resetting state; keys from other providers remain stored.
+Read and change these through `bb thread-list prefs list/get/set/reset` or the
+plugin preferences RPC. Open windows receive changes through the existing sync.
 
 ## App links
 
@@ -1896,6 +1998,26 @@ update message. Web browsers control their own handoff and may show a second
 prompt; BB cannot reliably detect missing apps in a browser. Executable web
 schemes, local-file launch schemes, and reserved editor-action schemes remain
 blocked.
+
+## Codex Workspace Sandbox Directories
+
+BB preserves the selected Codex home's native writable directories. In that
+home's `config.toml`, configure an array of absolute paths:
+
+```toml
+[sandbox_workspace_write]
+writable_roots = ["/var/cache/example-build", "/var/cache/example-lint"]
+```
+
+In workspace permission scope, the Codex provider merges these paths with BB's
+workspace support roots, normalizes paths, and removes duplicates. No BB setting
+or permission-mode change is required. With no native writable roots configured,
+BB's existing behavior is unchanged. Each session uses its own `CODEX_HOME`,
+falling back to the execution user's `.codex`.
+Invalid TOML, unreadable configuration, non-array values, and non-absolute entries
+fail the request with an error naming the config file. A missing file is allowed.
+The provider reads this setting at session construction and before subsequent
+turns; edits do not change commands already executing. Full access is unaffected.
 
 ## Desktop quit confirmation
 

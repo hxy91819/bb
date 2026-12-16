@@ -16,7 +16,10 @@ import {
   sidebarManualSectionOrderAtom,
   sidebarOrganizationModeAtom,
 } from "../preferences/atoms.js";
-import { usePreferencesSync } from "../preferences/PreferencesSync.js";
+import {
+  usePreferencesReady,
+  usePreferencesSync,
+} from "../preferences/PreferencesSync.js";
 
 export interface ThreadSectionMoveDestination {
   label: string;
@@ -55,7 +58,10 @@ export function useMoveDestinations():
   usePreferencesSync();
   const mode = useAtomValue(sidebarOrganizationModeAtom);
   const storedOrder = useAtomValue(sidebarManualSectionOrderAtom);
-  const { sections } = experimental_useSidebarThreads();
+  const { sections } = experimental_useSidebarThreads({
+    experimental_enabled: usePreferencesReady() && mode === "chronological",
+    experimental_paginateActive: true,
+  });
   const destinations =
     mode === "chronological"
       ? normalizeSidebarSectionOrder({

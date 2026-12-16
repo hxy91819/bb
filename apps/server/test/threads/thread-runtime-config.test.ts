@@ -656,7 +656,9 @@ describe("thread runtime config", () => {
       });
 
       const pi = await build("pi");
-      expect(pi.options.providerOptions).toEqual({});
+      expect(pi.options.providerOptions).toEqual({
+        promptCacheRetention: "default",
+      });
     });
   });
 
@@ -964,7 +966,7 @@ describe("thread runtime config", () => {
         expect.objectContaining({
           name: "update_environment_directory",
           inputSchema: expect.objectContaining({
-            required: ["path"],
+            required: ["path", "continueCurrentTask"],
           }),
         }),
       ]);

@@ -302,6 +302,15 @@ const BROWSER_TAB_ELSEWHERE_COPY = {
   },
 } as const;
 
+function canOpenBrowserTabExternally(url: string): boolean {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 function BrowserTabElsewhere({
   url,
   reason,
@@ -312,9 +321,6 @@ function BrowserTabElsewhere({
   onRetry: (() => void) | null;
 }) {
   const copy = BROWSER_TAB_ELSEWHERE_COPY[reason];
-  const parsedUrl = URL.canParse(url) ? new URL(url) : null;
-  const canOpenExternally =
-    parsedUrl?.protocol === "https:" || parsedUrl?.protocol === "http:";
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-sidebar px-6 text-center">
       <span className="flex size-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
@@ -349,7 +355,7 @@ function BrowserTabElsewhere({
         ) : null}
         {url.length > 0 ? (
           <>
-            {canOpenExternally ? (
+            {canOpenBrowserTabExternally(url) ? (
               <Button
                 type="button"
                 variant={onRetry !== null ? "ghost" : "outline"}

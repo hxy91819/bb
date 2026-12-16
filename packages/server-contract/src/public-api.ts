@@ -1,3 +1,5 @@
+import { experimentalThreadActivityRequestSchema, type ExperimentalThreadActivityInput, type ExperimentalThreadActivityResponse } from "./api/thread-activity.js";
+import { type ThreadMessageSearchQuery, type ThreadMessageSearchResponse } from "./api/threads.js";
 import {
   machineEnvironmentSetSchema,
   machineEnvironmentDeleteSchema,
@@ -9,6 +11,9 @@ import {
 import {
   type DesktopQuitStatus,
   machineEnvironmentReplaceSchema,
+  pageStartSchema,
+  type PageStart,
+  type RecordedPageStart,
   recordTelemetryEventRequestSchema,
   setAiServiceSelectionRequestSchema,
   systemProviderEnabledRequestSchema,
@@ -402,6 +407,7 @@ import {
   threadOpenRequestSchema,
   threadPaneActionRequestSchema,
   threadSearchQuerySchema,
+  threadMessageSearchQuerySchema,
   threadStorageFilesQuerySchema,
   threadStoragePathsQuerySchema,
   terminalInputRequestSchema,
@@ -1520,6 +1526,16 @@ export const publicApiRoutes = {
       ),
       response: jsonResponse<ThreadListResponse>(),
     }),
+    experimental_activity: defineRoute({
+      path: "/threads/experimental-activity",
+      method: "post",
+      request: jsonRequest<
+        EmptyInput,
+        ExperimentalThreadActivityInput,
+        typeof experimentalThreadActivityRequestSchema
+      >(experimentalThreadActivityRequestSchema),
+      response: jsonResponse<ExperimentalThreadActivityResponse>(),
+    }),
     /**
      * Grouped `SELECT count(*)` over threads. Exists because a plugin gate
      * that limits concurrency must count without loading: `threads.list`
@@ -1552,6 +1568,14 @@ export const publicApiRoutes = {
         threadSearchQuerySchema,
       ),
       response: jsonResponse<ThreadSearchResponse>(),
+    }),
+    searchMessages: defineRoute({
+      path: "/threads/:id/search",
+      method: "get",
+      request: queryRequest<PathId, ThreadMessageSearchQuery>(
+        threadMessageSearchQuerySchema,
+      ),
+      response: jsonResponse<ThreadMessageSearchResponse>(),
     }),
     resolveMentions: defineRoute({
       path: "/threads/resolve-mentions",
@@ -2246,6 +2270,18 @@ export const publicApiRoutes = {
       method: "get",
       request: noRequest(),
       response: jsonResponse<SystemSetupGuideResponse>(),
+    }),
+    recordPageStart: defineRoute({
+      path: "/system/page-starts",
+      method: "post",
+      request: jsonRequest<EmptyInput, PageStart>(pageStartSchema),
+      response: jsonResponse<OperationResponse>(),
+    }),
+    pageStarts: defineRoute({
+      path: "/system/page-starts",
+      method: "get",
+      request: noRequest(),
+      response: jsonResponse<RecordedPageStart[]>(),
     }),
     recordTelemetryEvent: defineRoute({
       path: "/system/telemetry/events",

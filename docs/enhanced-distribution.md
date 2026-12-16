@@ -1,0 +1,87 @@
+# BB 增强版交付计划
+
+Linux 默认包为 `bb-<tag>-linux-<arch>.tar.gz`（x64 或 arm64），参阅[安装与可选插件](../scripts/fork-release/enhanced/README.md)和[验收规格](enhanced-distribution-spec.md)。[发行决定](adr/0001-enhanced-distribution.md)和[术语表](../GLOSSARY.md)定义了首版范围。
+
+## 用户路径
+
+1. 从 BB Release 下载对应架构的 Linux 包，解压后照常运行 `bin/bb-app`。
+2. 要用 AGY，在运行 BB 的用户下安装并登录官方 `agy`。BB 自动识别它并准备配套功能。要用 Cursor，直接从 BB 的登录入口完成 Cursor SDK 登录。二者可独立使用。
+3. 从 BB 的模型选择器开始会话。无需手动编辑 `customAgents`、安装 Bun、克隆插件仓库或运行 npm。
+4. 升级时换到新版增强包。保留各自的启停状态和现有自定义配置。
+
+## 首版能力
+
+| 接入 | 用户可用的功能 | 权限行为 |
+| --- | --- | --- |
+| AGY | 模型选择、历史 Fork、Side Chat、同轮 Steer、用量查询、定时续办 | 权限选择器只显示 Full access。工具执行时不逐次询问 |
+| Cursor | SDK 模型选择、Auto Review、历史 Fork、Side Chat | 保持 SDK 适配器的 Auto Review 默认行为 |
+
+两者的权限配置相互独立，其他 Agent 的权限保持原样。历史 Fork 从有检查点的成功轮次创建独立会话，不回退工作区文件，也不补建旧轮次的检查点。
+
+## 实施顺序
+
+### 1. 先验证适配器版本
+
+- AGY 的[历史分叉](https://github.com/hxy91819/antigravity-acp/commit/b625b513151a20483748300a87708dadc9d2288f)和[模型绑定、Steer 及定时续办](https://github.com/hxy91819/antigravity-acp/commit/4a0fc08e68b49a300227f8692f172fa24a0ab7db)已在[增强适配器](https://github.com/hxy91819/antigravity-acp/commit/68c78e53a2f78341b525446180782dedaee5778e)合并，已更新[启动器](https://github.com/hxy91819/bb-plugins/tree/main/tools/agy-launch)的依赖锁。历史分叉需要 AGY 1.5.28 或更高版本。现有手动配置模板关闭了分叉，不能直接照搬。
+- 验证 [Cursor SDK 适配器](https://github.com/hxy91819/cursor-acp/tree/local/aggregate)在只安装随包运行时、没有 `cursor-agent` 的机器上能完成登录、选择模型和对话。
+- 两个适配器和配套插件均按已验收的源码提交及依赖锁构建。发布记录列出对应版本，用户升级时无需自行匹配。
+
+### 2. 打包 Linux x64 和 ARM64 运行时
+
+在归档前放入适配器、运行时、必要插件和 Hook。每个版本按架构各生成一个 Linux 归档及对应校验文件。复用 BB 随包的 Node，AGY 的 Bun 和 Hook 由增强包提供。安装路径从当前运行包和运行用户环境解析，不带入打包机的路径、凭据或插件数据。
+
+### 3. 接入与配置
+
+- 复用 BB 的 Agent 发现、启停和模型选择入口。内置 `provider-acp` 和外置 `acp-extensions` 有重叠的提供方 ID。增强包只需注册增强接入，保留其他 ACP 提供方及其配置。
+- 单机使用外置 `acp-extensions` 并停用内置 `provider-acp` 时，由外置插件从当前发行包加载 AGY 和 Cursor SDK。保留手动配置和提供方 ID。已有 AGY 可通过 `preferBundledAgy` 切换启动器，原命令保留供恢复。外置接入与内置接入共用 Full access 展示和历史 Side Chat 规则。
+- 新装时避免在新会话选择器里重复展示 AGY。BB 的 `hiddenProviders` 可以隐藏原版入口，旧会话仍需保留其原提供方。已有用户选择优先。
+- Cursor 登录可复用首次引导的终端。还要覆盖跳过引导和登录过期两种情况，提供可再次访问的登录入口与随包登录命令。
+- AGY 启动器和 Hook 必须能在没有系统 Bun 的环境中找到随包运行时。Hook 仅处理由增强版发起的任务，单独运行官方 CLI 时保持原有行为。
+
+### 4. 能力不完整时
+
+按实际探测结果提供功能。某一项不可用时，在对应 Agent 的状态中说明缺失的能力、原因和修复步骤。修复后重新检测，保留用户主动关闭的状态。
+
+- AGY 版本不支持历史分叉时，提示升级官方 CLI。保留已验证可用的对话和末尾分叉。不能将指定历史轮次的请求悄悄改成从最新轮次分叉。
+- Hook 安装或调用失败时，说明受影响的同轮 Steer 或定时续办功能，提供重新配置 Hook 的入口。普通对话和已验证可用的分叉仍可使用。
+- AGY 故障不影响 BB 启动或 Cursor 使用。Cursor 未登录或登录失效时，仅提示重新登录 Cursor。
+
+### 5. 验收
+
+AGY 和 Cursor 分别运行真实多轮会话。前两轮分别写入不同标记，从第一轮创建 Fork 和 Side Chat，确认两者只继承第一个标记。末尾分支和原会话应保留两个标记。继续其中一条分支，验证其他会话的上下文不受影响。
+
+| 专项 | 预期 |
+| --- | --- |
+| AGY 同轮追加 | 运行中追加输入，当前轮次收到并响应，无重复投递 |
+| AGY 用量与定时续办 | 查询到当前账号额度，定时任务到期后回到原 BB 线程 |
+| AGY 权限 | 只展示 Full access，不影响其他 Agent 的权限选择 |
+| AGY 低版本或 Hook 失败 | 展示缺失能力和修复步骤，可用功能照常工作。修复后恢复对应能力 |
+| Cursor 登录和模型选择 | 跳过引导后仍可登录，重新启动后能继续使用，实际对话采用所选模型 |
+| Cursor Auto Review | 新会话使用自动审查，需人工处理的工具请求在 BB 中可见 |
+
+用干净环境和已有配置的环境分别验证安装与升级。
+
+| 场景 | 预期 |
+| --- | --- |
+| 新装，只登录 AGY | AGY 可选，Cursor 未登录不阻塞使用 |
+| 新装，只登录 Cursor SDK | Cursor 可用，无需安装 AGY 或 Cursor CLI |
+| 两者同时启用 | 分别对话，切换模型不串用配置 |
+| 手动关闭其中一个，再重启或升级 | 关闭状态保持，另一个仍可用 |
+| 已有用户自定义接入 | 原配置和已有会话保留，提示如何切换 |
+| 无系统 Bun、npm、Git，也无法访问依赖仓库 | 用随包组件完成本机初始化。账号登录和模型服务仍需网络 |
+| 原有下载脚本 | 文件名和解压目录保持兼容，其他提供方的权限保持不变 |
+
+## 可选插件
+
+首版提供清单和安装说明。按需选用的功能包括[集合](https://github.com/hxy91819/bb-plugins)中的会话书签、会话搜索、增强侧栏、移动端编辑、文件下载和待办。团队、机器网关等需要部署配置的功能单独说明。启用 AGY 或 Cursor 不会一并启用这些插件。
+
+## 发布验证
+
+流水线检查唯一归档的名称、SHA256 和增强组件版本，解压启动后核对提供方。还会在关闭 Cursor 和设置自定义 AGY 后，换目录、复用原数据重启再检查。真机检查使用独立的测试实例、空项目和已登录账号，运行以下命令会创建会话并使用模型额度。将解压目录的 bin 放到 PATH 最前，清除宿主注入的 BB_CLI，设置 BB_SERVER_URL 为测试实例地址。分别使用对应提供方的模型 ID。
+
+```sh
+node scripts/fork-release/enhanced/live.mjs "$PROJECT" "$HOST" acp-agy "$AGY_MODEL"
+node scripts/fork-release/enhanced/live.mjs "$PROJECT" "$HOST" acp-cursor-sdk "$CURSOR_MODEL"
+```
+
+在同一测试实例检查 Cursor 的 SDK 登录、模型选择与工具审批。重新启动后打开原会话，核对选中的模型和上下文。

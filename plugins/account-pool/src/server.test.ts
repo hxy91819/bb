@@ -90,6 +90,7 @@ function sdkStubs() {
       },
     },
     system: {
+      config: async () => ({ primaryHostId: "host-one" }),
       providerStates: async () => ({ providers: [] }),
     },
     plugins: {
@@ -336,7 +337,7 @@ async function createFixture(args: {
       : accountSchema.parse(
           await host.harness.behavior.callRpc("account.add", {
             provider: "claude",
-            apiKey: args.apiKey ?? "sk-account",
+            source: { kind: "api-key", apiKey: args.apiKey ?? "sk-account" },
             label: null,
             priority: args.priority ?? 100,
           }),
@@ -427,7 +428,7 @@ async function addApiAccount(
   const added = accountSchema.parse(
     await fixture.host.harness.behavior.callRpc("account.add", {
       provider: "claude",
-      apiKey,
+      source: { kind: "api-key", apiKey },
       label: apiKey,
       priority,
     }),
@@ -599,6 +600,101 @@ describe("Account Pool plugin routes", () => {
 });
 
 describe("Account Pool config schema", () => {
+  it("imports a Codex auth-file symlink through CLI and RPC and keeps credentials out of responses", async () => {
+    const fixture = await createFixture({
+      upstreamUrl: "https://upstream.example",
+      options: {
+        codexUsageUrl: "https://upstream.example/usage",
+        fetch: async () => Response.json({}),
+      },
+    });
+    const source = path.join(fixture.dataDir, "disk-auth.json");
+    const link = path.join(fixture.dataDir, "auth.json");
+    const raw = JSON.stringify({
+      tokens: {
+        access_token: testJwt({ exp: 4_102_444_800 }),
+        refresh_token: "linked-refresh-secret",
+        account_id: "linked-account",
+        id_token: testJwt({ email: "linked@example.com" }),
+      },
+    });
+    await fs.writeFile(source, raw);
+    await fs.symlink(source, link);
+    const cli = await fixture.host.harness.behavior.runCli([
+      "account",
+      "add",
+      "--provider",
+      "codex",
+      "--import",
+      "--auth-file",
+      link,
+      "--label",
+      "codexl",
+      "--json",
+    ]);
+    expect(cli.exitCode).toBe(0);
+    const added = accountSchema.parse(JSON.parse(cli.stdout).account);
+    expect(added).toMatchObject({
+      label: "codexl",
+      codexAccountId: "linked-account",
+      email: "linked@example.com",
+    });
+    expect(JSON.stringify(cli)).not.toContain("linked-refresh-secret");
+    const store = new AccountStore(
+      fixture.host.bb.storage.kv,
+      path.join(fixture.host.bb.storage.experimental_directory(), "accounts"),
+    );
+    expect(await store.readSecret(added.id)).toMatchObject({
+      refreshToken: "linked-refresh-secret",
+    });
+    const rpc = accountSchema.parse(
+      await fixture.host.harness.behavior.callRpc("account.add", {
+        provider: "codex",
+        source: { kind: "import", authFile: link },
+        label: "RPC",
+        priority: 200,
+      }),
+    );
+    expect(rpc.codexAccountId).toBe("linked-account");
+    expect(JSON.stringify(rpc)).not.toContain("linked-refresh-secret");
+    await expect(
+      fixture.host.harness.behavior.callRpc("account.add", {
+        provider: "claude",
+        source: { kind: "import", authFile: link },
+        label: null,
+        priority: 100,
+      }),
+    ).rejects.toThrow("rpc input validation failed");
+    for (const argv of [
+      ["--provider", "claude", "--import", "--auth-file", link],
+      ["--provider", "codex", "--login", "--auth-file", link],
+      ["--provider", "claude", "--api-key", "test-key", "--auth-file", link],
+      [
+        "--provider",
+        "codex",
+        "--import",
+        "--auth-file",
+        path.join(fixture.dataDir, "missing.json"),
+      ],
+      ["--provider", "codex", "--import", "--auth-file", "relative.json"],
+    ]) {
+      const result = await fixture.host.harness.behavior.runCli([
+        "account",
+        "add",
+        ...argv,
+        "--json",
+      ]);
+      expect(result.exitCode).toBe(1);
+      expect(JSON.stringify(result)).not.toContain("linked-refresh-secret");
+    }
+    const accounts = z
+      .array(accountSummarySchema)
+      .parse(await fixture.host.harness.behavior.callRpc("account.list", null));
+    expect(accounts).toHaveLength(3);
+    expect(await fs.readlink(link)).toBe(source);
+    expect(await fs.readFile(source, "utf8")).toBe(raw);
+  });
+
   it("fills defaults and rejects invalid URLs and thresholds", () => {
     expect(accountPoolConfigSchema.parse({})).toEqual({
       anthropicUpstreamBaseUrl: "https://api.anthropic.com",
@@ -938,7 +1034,7 @@ describe("Account Pool plugin", () => {
     });
     await host.harness.behavior.callRpc("account.add", {
       provider: "claude",
-      apiKey: "claude-key",
+      source: { kind: "api-key", apiKey: "claude-key" },
       label: "Claude first",
       priority: 0,
     });
@@ -1265,7 +1361,7 @@ describe("Account Pool plugin", () => {
     await expect(fs.access(goneTokenFile)).rejects.toThrow();
     await host.harness.behavior.callRpc("account.add", {
       provider: "claude",
-      apiKey: "sk-account",
+      source: { kind: "api-key", apiKey: "sk-account" },
       label: null,
       priority: 100,
     });
@@ -1707,16 +1803,6 @@ describe("Account Pool plugin", () => {
       "--login and --api-key cannot be combined",
     );
 
-    const removedImport = await run([
-      "account",
-      "add",
-      "--provider",
-      "claude",
-      "--import",
-    ]);
-    expect(removedImport.exitCode).toBe(1);
-    expect(removedImport.stderr).toContain("--import");
-
     const jsonEnvelope = await run([
       "account",
       "add",
@@ -1729,12 +1815,12 @@ describe("Account Pool plugin", () => {
       ok: false,
       error: {
         code: "missing_required",
-        message: "missing required options: one of --login, --api-key",
+        message: "missing required options: one of --login, --import, --api-key",
         hint: expect.stringContaining("bb pool account add"),
       },
     });
     expect(jsonEnvelope.stderr).toContain(
-      "missing required options: one of --login, --api-key",
+      "missing required options: one of --login, --import, --api-key",
     );
 
     const bypassWithoutThread = await run(["bypass"], {
@@ -9091,6 +9177,146 @@ describe("Account Pool nested proxy", () => {
     expect(allowed.status).toBe(200);
     expect(await allowed.json()).toEqual({ claude: true, codex: false });
   });
+});
+
+describe("pooled text AI service", () => {
+  it.each(["missing", "expired"])(
+    "generates text with %s local Codex auth using pool credentials",
+    async (localAuth) => {
+      const seen: string[] = [];
+      const fixture = await createOAuthRequestFixture(
+        "codex",
+        async (_input, init) => {
+          seen.push(new Headers(init?.headers).get("authorization") ?? "");
+          return new Response(
+            `data: ${JSON.stringify({
+              type: "response.completed",
+              response: {
+                status: "completed",
+                output: [
+                  {
+                    type: "message",
+                    content: [
+                      { type: "output_text", text: "Repair pooled titles" },
+                    ],
+                  },
+                ],
+              },
+            })}\r\n\r\n`,
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        },
+        Date.now,
+      );
+      vi.stubEnv("CODEX_HOME", fixture.dataDir);
+      if (localAuth === "expired") {
+        await fs.writeFile(
+          path.join(fixture.dataDir, "auth.json"),
+          JSON.stringify({
+            tokens: {
+              access_token: testJwt({ exp: 1 }),
+              account_id: "local-account",
+            },
+          }),
+        );
+      }
+      const service =
+        fixture.host.harness.registrations.aiServiceRegistrations[0];
+      expect(service?.complete).toBeTypeOf("function");
+      expect(await service?.status?.()).toEqual({ ready: true });
+      const cancelled = new AbortController();
+      cancelled.abort(new Error("Cancelled title request"));
+      await expect(
+        service?.complete?.("Cancelled request", {
+          signal: cancelled.signal,
+        }),
+      ).rejects.toThrow("Cancelled title request");
+      expect(seen).toEqual([]);
+      await expect(
+        service?.complete?.("Summarize this request", {
+          signal: new AbortController().signal,
+        }),
+      ).resolves.toBe("Repair pooled titles");
+      expect(seen).toEqual(["Bearer oauth-old"]);
+      await fixture.host.harness.behavior.runCli(["routing", "codex", "--off"]);
+      expect(await service?.status?.()).toMatchObject({ ready: false });
+      await expect(
+        service?.complete?.("Another title", {
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toThrow();
+      expect(seen).toHaveLength(1);
+    },
+  );
+
+  it("uses the next text model when the pool returns a transient failure", async () => {
+    const models: string[] = [];
+    const fixture = await createOAuthRequestFixture(
+      "codex",
+      async (_input, init) => {
+        const body = z
+          .object({ model: z.string() })
+          .parse(await new Response(init?.body).json());
+        models.push(body.model);
+        if (body.model === "gpt-6-luna")
+          return Response.json(
+            { error: { message: "Unavailable" } },
+            { status: 503 },
+          );
+        return new Response(
+          `data: ${JSON.stringify({
+            type: "response.completed",
+            response: {
+              status: "completed",
+              output: [
+                {
+                  type: "message",
+                  content: [{ type: "output_text", text: "Fallback title" }],
+                },
+              ],
+            },
+          })}\n\n`,
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+      Date.now,
+    );
+    const service =
+      fixture.host.harness.registrations.aiServiceRegistrations[0];
+    expect(service?.complete).toBeTypeOf("function");
+    await expect(
+      service?.complete?.("Write a title", {
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBe("Fallback title");
+    expect(models).toEqual(["gpt-6-luna", "gpt-5.6-luna"]);
+  });
+
+  it.each(["response.failed", "response.incomplete", "truncated"])(
+    "rejects %s after partial text instead of publishing it",
+    async (failureType) => {
+      const fixture = await createOAuthRequestFixture(
+        "codex",
+        async () =>
+          new Response(
+            `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Partial" })}\n\n` +
+              (failureType === "truncated"
+                ? ""
+                : `data: ${JSON.stringify({ type: failureType, response: { status: "failed" } })}\n\n`),
+            { headers: { "content-type": "text/event-stream" } },
+          ),
+        Date.now,
+      );
+      const service =
+        fixture.host.harness.registrations.aiServiceRegistrations[0];
+      expect(service?.complete).toBeTypeOf("function");
+      await expect(
+        service?.complete?.("Write a title", {
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toThrow();
+    },
+  );
 });
 
 it("backs off usage checks the provider rate-limits and reports the failure until a check succeeds", async () => {

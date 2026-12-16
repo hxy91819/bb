@@ -3,6 +3,7 @@ import {
   markThreadUnreadMutationOptions,
 } from "@/hooks/mutations/thread-state-mutations";
 import { createThreadMutationBatcher } from "@/hooks/mutations/thread-mutation-batcher";
+import { withThreadCreationContext } from "./thread-creation-context";
 import type {
   BbSdkAreas,
   ThreadForkArgs,
@@ -266,6 +267,15 @@ export function bindSdkToPlugin(
           pluginId: args.pluginId ?? pluginId,
         });
       },
+      experimental_activity(args) {
+        return sdk.threads.experimental_activity({
+          ...args,
+          metadata: {
+            ...args.metadata,
+            pluginId: args.metadata.pluginId ?? pluginId,
+          },
+        });
+      },
       experimental_listPluginMetadata(
         args: Omit<PluginThreadMetadataListArgs, "pluginId"> & {
           pluginId?: string;
@@ -287,12 +297,13 @@ export function bindSdkToPlugin(
         });
       },
       async fork(args: ThreadForkArgs) {
+        const request = withThreadCreationContext(
+          withPluginThreadAttribution(args, pluginId),
+        );
         const { applyCreateThreadResult, beginCreateThreadTransaction } =
           await import("@/hooks/cache-owners/thread-runtime-cache-owner");
         await beginCreateThreadTransaction({ queryClient });
-        const thread = await sdk.threads.fork(
-          withPluginThreadAttribution(args, pluginId),
-        );
+        const thread = await sdk.threads.fork(request);
         applyCreateThreadResult({
           queryClient,
           request: {
@@ -304,8 +315,12 @@ export function bindSdkToPlugin(
         });
         return thread;
       },
-      spawn(args: ThreadSpawnArgs) {
-        return sdk.threads.spawn(withPluginThreadAttribution(args, pluginId));
+      async spawn(args: ThreadSpawnArgs) {
+        return sdk.threads.spawn(
+          withThreadCreationContext(
+            withPluginThreadAttribution(args, pluginId),
+          ),
+        );
       },
     },
   };

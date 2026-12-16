@@ -457,6 +457,10 @@ Host files and voice transcription
 bb file read|write|list|paths|mkdir|move|remove ...
 bb voice transcribe <audio-file> [--type <mime>] [--prompt <context>]
 --type defaults to audio/webm
+  bb file read|write|list|paths|mkdir|move|remove ...
+  bb file vscode-url /absolute/remote/path --ssh-host devbox [--file --line 12 --column 3]
+  bb voice transcribe <audio-file> [--type <mime>] [--prompt <context>]
+                                   --type defaults to audio/webm
 
 `bb file` supports `--host` for remote machines and `--root` on mutating
 commands to confine access beneath an absolute directory. `bb file write`
@@ -537,6 +541,27 @@ metadata is preserved. This is a desktop-local preference, with no server
 settings CLI/SDK endpoint. Builds with tolerant readers ignore the field and
 may drop it on save; older strict readers can reject the whole file, so keep a
 backup before rolling back to a build predating the tolerant-reader fix #5286.
+Settings → Files maps BB machines to local SSH config Host aliases for VS Code Remote-SSH. These mappings belong to this browser and BB origin; no local helper is required.
+
+### Plugin thread grouping preferences
+
+The bundled Thread list accepts `organizationMode` values `chronological`
+(the default), `project`, `machine`, or a registered `<pluginId>/<registrationId>`.
+The Organize menu lists enabled providers. Installing one leaves the choice
+unchanged. Missing or failing providers temporarily use chronological and keep
+the saved selection for recovery. Select through the CLI with
+`bb thread-list prefs set organizationMode example/owners`.
+
+Group collapse/order live in `collapsedContributionGroups` and
+`contributionGroupOrder`; `hiddenGroups` also accepts contributed group keys.
+Canonical keys are `contribution:` plus
+`encodeURIComponent(JSON.stringify([providerKey, kind, groupKey]))`, where `kind`
+is `group`, `ungrouped` or `loading` (the latter two have an empty key).
+Labels can change without resetting state; keys from other providers remain stored.
+Read and change these through `bb thread-list prefs list/get/set/reset` or the
+plugin preferences RPC. Open windows receive changes through the existing sync.
+
+Account Pooler registers `codex-pool` for titles and commit messages when Codex routing has an available account. Automatic tries it after bb cloud and before local Codex; it needs no local Codex login and does not transcribe voice. Select it with `bb settings ai-services set thread-title codex-pool`.
 
 Outbound networking
 

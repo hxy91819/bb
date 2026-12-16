@@ -774,6 +774,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     isSuppressedBySafeMode,
     listPluginCodeOwners,
     listPluginHooks,
+    listPluginThreadCreationContexts,
     listPluginEnvironmentCompositions,
     listPluginEnvironmentProviders,
     getPluginEnvironmentProvider,
@@ -1682,7 +1683,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       emitTurnFailed(threadId) {
         // Built lazily inside the emitter: with no listener the failure path
         // pays one map lookup and never touches the database.
-        emitThreadEvent("turn.failed", () =>
+        return emitThreadEvent("turn.failed", () =>
           buildTurnFailedEvent(deps.db, threadId),
         );
       },
@@ -1690,6 +1691,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
     hooks: {
       listHooks: listPluginHooks,
+      listThreadCreationContexts: listPluginThreadCreationContexts,
       invokeHook: invokeOwned,
       decisionTimeoutMs: DEFAULT_PLUGIN_HOOK_TIMEOUT_MS,
       isLoadingPlugins: () => loadPassActive,

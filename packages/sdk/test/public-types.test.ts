@@ -386,6 +386,8 @@ type ExpectedSystemKey =
   | "experimental_setAppUpdateAuto"
   | "experimental_cliCommand"
   | "experimental_installCliCommand"
+  | "experimental_recordPageStart"
+  | "experimental_pageStarts"
   | "experimental_recordTelemetryEvent"
   | "experimental_removeCliCommand"
   | "experimental_scheduleAppUpdate"
@@ -408,6 +410,8 @@ type ExpectedThemeKey = "catalog" | "get" | "resolve" | "set";
 type ExpectedThreadSectionsKey = "create" | "delete" | "list" | "update";
 
 type ExpectedThreadsKey =
+  | "experimental_activity"
+  | "experimental_searchMessages"
   | "experimental_listAncestors"
   | "experimental_listDescendants"
   | "experimental_listCascade"

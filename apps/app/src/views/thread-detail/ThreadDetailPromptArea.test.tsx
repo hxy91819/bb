@@ -26,6 +26,11 @@ import type {
 } from "@bb/server-contract";
 import { createDeferredPromise } from "@bb/test-helpers";
 import {
+  collectPluginAppRegistrations,
+  definePluginApp,
+} from "@/lib/plugin-app-definition";
+import { threadCreationContextRegistry } from "@/lib/thread-creation-context";
+import {
   makeThreadQueuedMessage as makeThreadQueuedMessageFixture,
   makeThreadWithRuntime as makeThreadWithRuntimeFixture,
 } from "@bb/test-helpers/domain-fixtures";
@@ -34,12 +39,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import { workflowRow } from "@/test/fixtures/thread-timeline-rows";
 import type { PromptDraftAttachment, PromptDraftState } from "@bb/client-core";
+import { BbHttpError, sdk } from "@/lib/sdk";
 import {
   getPromptDraftAccessor,
   usePromptDraftController,
   type PromptDraftController,
 } from "@/hooks/usePromptDraftStorage";
-import { BbHttpError } from "@/lib/sdk";
 import type { ExperimentalComposerSelection } from "@get-bb/plugin-sdk";
 import { setComposerTextEffect } from "@/lib/composer-text-effects";
 import {
@@ -50,6 +55,7 @@ import {
   ThreadDetailPromptArea,
   type ThreadDetailSentMessageEdit,
 } from "./ThreadDetailPromptArea";
+import { PluginThreadPanelNavigationProvider } from "@/test/fixtures/thread-panel-navigation";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 
 vi.mock("@/hooks/usePromptDraftStorage", async (importOriginal) => ({
@@ -123,6 +129,7 @@ function makePendingInteraction(): PendingInteraction {
 }
 
 interface RenderPromptAreaOptions {
+  isForkAvailable?: boolean;
   activePromptMode?: ThreadTimelineActivePromptMode | null;
   activeWorkflows?: TimelineWorkflowWorkRow[];
   childThreadsSection?: ComponentProps<
@@ -145,6 +152,7 @@ interface RenderPromptAreaOptions {
 let testQueryClient: QueryClient;
 
 function buildPromptAreaElement({
+  isForkAvailable = false,
   activePromptMode = null,
   activeWorkflows = [],
   childThreadsSection = null,
@@ -160,6 +168,7 @@ function buildPromptAreaElement({
   return (
     <QueryClientProvider client={testQueryClient}>
       <ThreadDetailPromptArea
+        isForkAvailable={isForkAvailable}
         activeBackgroundCommands={[]}
         activePromptMode={activePromptMode}
         activeWorkflows={activeWorkflows}
@@ -400,6 +409,14 @@ describe("shared draft submission ownership", () => {
 });
 
 beforeEach(() => {
+  vi.spyOn(
+    sdk.threads.queuedMessages,
+    "experimental_holdForEdit",
+  ).mockResolvedValue({ leaseMs: 60_000 });
+  vi.spyOn(
+    sdk.threads.queuedMessages,
+    "experimental_releaseEditHold",
+  ).mockResolvedValue({ ok: true, progress: "complete" } as const);
   const draftListeners = new Set<() => void>();
   mocks.promptDraft.subscribe.mockImplementation((listener: () => void) => {
     draftListeners.add(listener);
@@ -2048,6 +2065,52 @@ describe("ThreadDetailPromptArea", () => {
     expect(mocks.sendMessageMutateAsync).not.toHaveBeenCalled();
   });
 
+  it("preserves handoff input when capture fails and snapshots before clearing it", async () => {
+    let fail = true;
+    threadCreationContextRegistry.set(
+      "team",
+      collectPluginAppRegistrations(
+        definePluginApp((app) => {
+          app.experimental_threadCreationContext.register({
+            capture: () => {
+              if (fail) throw new Error("identity unavailable");
+              expect(
+                mocks.promptDraft.clearIfCurrentMatches,
+              ).not.toHaveBeenCalled();
+              return { memberId: "B" };
+            },
+          });
+        }),
+      ),
+    );
+    mocks.promptDraft.text = "Keep going";
+    mocks.createThreadMutateAsync.mockResolvedValue({
+      id: "thr_new",
+      projectId: "proj_1",
+    });
+    renderPromptArea();
+    fireEvent.click(screen.getByRole("button", { name: "Start handoff" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Capture plugin host" }),
+    );
+    await act(async () => {
+      await expect(mocks.composerSubmit?.()).rejects.toThrow(
+        "identity unavailable",
+      );
+    });
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    expect(mocks.promptDraft.clearIfCurrentMatches).not.toHaveBeenCalled();
+    expect(mocks.createThreadMutateAsync).not.toHaveBeenCalled();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Submit composer" }));
+    await waitFor(() =>
+      expect(mocks.createThreadMutateAsync).toHaveBeenCalled(),
+    );
+    expect(mocks.createThreadMutateAsync.mock.calls[0]?.[0]).toMatchObject({
+      experimental_pluginContext: { team: { memberId: "B" } },
+    });
+  });
+
   it("creates a same-provider handoff with unchanged execution marked explicit", async () => {
     mocks.promptDraft.text = "Keep going";
     mocks.createThreadMutateAsync.mockResolvedValue({
@@ -2428,5 +2491,57 @@ describe("ThreadDetailPromptArea", () => {
         await created.promise;
       });
     });
+  });
+});
+
+describe("side-chat composer command", () => {
+  it("offers the side-chat panel command in the main composer when the thread is forkable", () => {
+    setPluginSlotRegistrations(
+      "side-chat",
+      makePluginRegistrationSet({
+        threadPanelActions: [
+          {
+            id: "side-chat",
+            title: "Start side chat",
+            component: () => null,
+            run: vi.fn(),
+          },
+        ],
+      }),
+    );
+    render(
+      <PluginThreadPanelNavigationProvider openThreadPanel={vi.fn(() => true)}>
+        {buildPromptAreaElement({ isForkAvailable: true })}
+      </PluginThreadPanelNavigationProvider>,
+    );
+
+    expect(
+      screen.getByTestId("command-suggestions").textContent?.split(",") ?? [],
+    ).toContain("side");
+  });
+
+  it("omits the side-chat panel command when the thread is not forkable", () => {
+    setPluginSlotRegistrations(
+      "side-chat",
+      makePluginRegistrationSet({
+        threadPanelActions: [
+          {
+            id: "side-chat",
+            title: "Start side chat",
+            component: () => null,
+            run: vi.fn(),
+          },
+        ],
+      }),
+    );
+    render(
+      <PluginThreadPanelNavigationProvider openThreadPanel={vi.fn(() => true)}>
+        {buildPromptAreaElement()}
+      </PluginThreadPanelNavigationProvider>,
+    );
+
+    expect(screen.getByTestId("command-suggestions").textContent).not.toContain(
+      "side",
+    );
   });
 });

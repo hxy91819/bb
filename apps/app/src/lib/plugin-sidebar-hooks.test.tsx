@@ -5,7 +5,11 @@ import {
   cleanup,
   renderHook as renderHookBase,
 } from "@testing-library/react";
-import { getDefaultStore } from "jotai";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createStore, getDefaultStore, Provider } from "jotai";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { useRootComposeProjectId } from "./root-compose-selection";
 import { PERSONAL_PROJECT_ID, type ThreadListEntry } from "@bb/domain";
 import { getThreadConversationCollapsedAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,21 +27,21 @@ import {
   setPluginThreadRowStatus,
 } from "./plugin-thread-row-status";
 import { useEnvironmentProviders } from "./plugin-sdk-hooks";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
 import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
-import { useRootComposeProjectId } from "./root-compose-selection";
 
 const renderHook: typeof renderHookBase = (callback, options) => {
+  const Wrapper = options?.wrapper ?? Router;
   const queryClient = new QueryClient();
   if (state.data !== undefined) {
     queryClient.setQueryData(sidebarNavigationQueryKey(), state.data);
   }
   return renderHookBase(callback, {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    ),
     ...options,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>
+        <Wrapper>{children}</Wrapper>
+      </QueryClientProvider>
+    ),
   });
 };
 
@@ -117,13 +121,20 @@ vi.mock("@/hooks/mutations/thread-state-mutations", () => ({
   useUpdateThread: () => ({ mutateAsync: mutations.updateThreadAsync }),
 }));
 
-vi.mock("@/components/ui/app-route-anchor", () => ({
+vi.mock("@/components/ui/app-route-anchor", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/ui/app-route-anchor")
+  >()),
   useRouteNavigate: () => actions.navigate,
 }));
 
 vi.mock("@bb/shared-ui/hooks/use-compact-viewport", () => ({
   useIsCompactViewport: () => false,
 }));
+
+function Router({ children }: { children: ReactNode }) {
+  return <MemoryRouter>{children}</MemoryRouter>;
+}
 
 const environmentProviders = vi.hoisted(() => ({
   providers: undefined as readonly Record<string, unknown>[] | undefined,
@@ -177,6 +188,8 @@ function payload(threads: ThreadListEntry[], sections: SidebarSection[] = []) {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
+  sessionStorage.clear();
   vi.clearAllMocks();
   state.data = undefined;
   archiveQuery.data = undefined;
@@ -271,6 +284,71 @@ describe("sidebar lifecycle selection", () => {
 
 describe("useSidebarThreadActions", () => {
   it.each([
+    {
+      route: "/",
+      remembered: "proj_deleted",
+      expected: "proj_recent",
+    },
+    {
+      route: "/",
+      remembered: "proj_remembered",
+      deselect: true,
+      expected: "proj_remembered",
+    },
+    {
+      route: "/projects/proj_current/threads/thr_current",
+      remembered: "proj_remembered",
+      expected: "proj_current",
+    },
+    {
+      route: "/settings",
+      remembered: "proj_remembered",
+      expected: "proj_remembered",
+    },
+    {
+      route: "/threads/thr_personal",
+      remembered: "proj_remembered",
+      expected: "proj_remembered",
+    },
+  ])("persists $expected when opening from $route", (testCase) => {
+    const { route, remembered, expected } = testCase;
+    state.data = {
+      ...payload([]),
+      projects: [
+        { id: "proj_current", name: "Current", threads: [] },
+        { id: "proj_remembered", name: "Remembered", threads: [] },
+        {
+          id: "proj_recent",
+          name: "Recent",
+          threads: [makeThreadListEntry({ projectId: "proj_recent" })],
+        },
+      ],
+    };
+    const store = createStore();
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <Provider store={store}>
+          <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter>
+        </Provider>
+      );
+    }
+    const { result } = renderHook(
+      () => ({
+        selection: useRootComposeProjectId(),
+        actions: useSidebarThreadActions(),
+      }),
+      { wrapper: Wrapper },
+    );
+    act(() => result.current.selection[1](remembered));
+    if ("deselect" in testCase && testCase.deselect) {
+      act(() => result.current.selection[1](PERSONAL_PROJECT_ID));
+    }
+    act(() => result.current.actions.openNewThread({ focusPrompt: true }));
+    expect(result.current.selection[0]).toBe(expected);
+    expect(sessionStorage.getItem("bb.root-compose.project-id")).toBe(expected);
+  });
+
+  it.each([
     { pinned: true, pinnedAt: null, mutate: mutations.pinThreadAsync },
     { pinned: false, pinnedAt: 42, mutate: mutations.unpinThreadAsync },
   ])(
@@ -284,7 +362,9 @@ describe("useSidebarThreadActions", () => {
           resolveMutation = resolve;
         }),
       );
-      const { result } = renderHook(() => useSidebarThreadActions());
+      const { result } = renderHook(() => useSidebarThreadActions(), {
+        wrapper: Router,
+      });
 
       let settled = false;
       const request = result.current.setPinned(thread.id, pinned).then(() => {
@@ -305,7 +385,9 @@ describe("useSidebarThreadActions", () => {
 
   it("opens a project composer without a legacy route transition", () => {
     state.data = payload([]);
-    const { result } = renderHook(() => useSidebarThreadActions());
+    const { result } = renderHook(() => useSidebarThreadActions(), {
+      wrapper: Router,
+    });
 
     act(() => {
       result.current.openNewThread({
@@ -325,17 +407,26 @@ describe("useSidebarThreadActions", () => {
 
   it("opens a section without changing the selected project", () => {
     state.data = payload([]);
-    const { result } = renderHook(() => useSidebarThreadActions());
-    const before = composeProjectId();
-
+    state.data.projects.push({
+      id: "proj_selected",
+      name: "Selected",
+      threads: [],
+    });
+    const { result } = renderHook(
+      () => ({
+        selection: useRootComposeProjectId(),
+        actions: useSidebarThreadActions(),
+      }),
+      { wrapper: Router },
+    );
+    act(() => result.current.selection[1]("proj_selected"));
     act(() => {
-      result.current.openNewThread({
+      result.current.actions.openNewThread({
         sectionId: "sec_later",
         focusPrompt: true,
       });
     });
-
-    expect(composeProjectId()).toBe(before);
+    expect(result.current.selection[0]).toBe("proj_selected");
     expect(actions.navigate).toHaveBeenCalledWith("/", {
       state: {
         focusPrompt: true,
@@ -346,7 +437,9 @@ describe("useSidebarThreadActions", () => {
 
   it("preserves explicit pinned placement over the legacy section", () => {
     state.data = payload([]);
-    const { result } = renderHook(() => useSidebarThreadActions());
+    const { result } = renderHook(() => useSidebarThreadActions(), {
+      wrapper: Router,
+    });
     act(() =>
       result.current.openNewThread({
         sectionId: "sec_old",
@@ -366,7 +459,9 @@ describe("useSidebarThreadActions", () => {
     const store = getDefaultStore();
     const collapsedAtom = getThreadConversationCollapsedAtom("thr_1");
     store.set(collapsedAtom, true);
-    const { result } = renderHook(() => useSidebarThreadActions());
+    const { result } = renderHook(() => useSidebarThreadActions(), {
+      wrapper: Router,
+    });
 
     act(() => {
       result.current.open("thr_1");
@@ -380,7 +475,9 @@ describe("useSidebarThreadActions", () => {
 
   it("ignores open for an unknown thread", () => {
     state.data = payload([]);
-    const { result } = renderHook(() => useSidebarThreadActions());
+    const { result } = renderHook(() => useSidebarThreadActions(), {
+      wrapper: Router,
+    });
     act(() => {
       result.current.open("thr_missing");
     });

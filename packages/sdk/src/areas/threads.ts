@@ -1,3 +1,11 @@
+export type { ExperimentalActivityEvidence } from "@bb/server-contract";
+import type {
+  ExperimentalThreadActivityInput,
+  ExperimentalThreadActivityResponse,
+} from "@bb/server-contract";
+export type ExperimentalThreadActivityArgs = ExperimentalThreadActivityInput;
+export type ExperimentalThreadActivityResult =
+  ExperimentalThreadActivityResponse;
 import type { OperationResponse } from "@bb/server-contract";
 import {
   type PromptInput,
@@ -12,6 +20,7 @@ import {
   type ThreadQueuedMessage,
   type ThreadStatus,
   validatePluginMetadata,
+  experimental_validatePluginContext,
 } from "@bb/domain";
 import {
   DEFAULT_TURN_RETRY_REASON,
@@ -56,6 +65,7 @@ import type {
   ThreadCascadeListResponse,
   ThreadPluginMetadataResponse,
   ThreadSearchResponse,
+  ThreadMessageSearchResponse,
   ThreadStorageFileListResponse,
   ThreadStorageLocationResponse,
   ThreadStoragePathListResponse,
@@ -154,6 +164,14 @@ export interface ThreadSearchArgs extends Omit<
   "limitPerGroup"
 > {
   limitPerGroup?: number | string;
+  signal?: AbortSignal;
+}
+
+export interface ExperimentalThreadMessageSearchArgs {
+  threadId: string;
+  query: string;
+  limit?: number;
+  offset?: number;
   signal?: AbortSignal;
 }
 
@@ -796,6 +814,9 @@ export interface ThreadsArea {
   conversationOutline(
     args: ThreadConversationOutlineArgs,
   ): Promise<ThreadConversationOutlineResult>;
+  experimental_activity(
+    args: ExperimentalThreadActivityArgs,
+  ): Promise<ExperimentalThreadActivityResult>;
   /**
    * How many threads match every filter given, counted in the database
    * without listing them; `groupBy` adds a count per host, provider or
@@ -926,6 +947,9 @@ export interface ThreadsArea {
    */
   retry(args: ThreadRetryArgs): Promise<ThreadRetryResult>;
   search(args: ThreadSearchArgs): Promise<ThreadSearchResult>;
+  experimental_searchMessages(
+    args: ExperimentalThreadMessageSearchArgs,
+  ): Promise<ThreadMessageSearchResponse>;
   send(args: ThreadSendArgs): Promise<ThreadSendResult>;
   /**
    * Start a thread with its first message. `environment` says where it
@@ -1103,6 +1127,13 @@ function spawnJson(args: ThreadSpawnArgs): CreateThreadRequest {
   } = args;
   return {
     ...request,
+    ...(args.experimental_pluginContext === undefined
+      ? {}
+      : {
+          experimental_pluginContext: experimental_validatePluginContext(
+            args.experimental_pluginContext,
+          ),
+        }),
     ...(args.pluginMetadata === undefined
       ? {}
       : { pluginMetadata: validatePluginMetadata(args.pluginMetadata) }),
@@ -1116,6 +1147,13 @@ function spawnJson(args: ThreadSpawnArgs): CreateThreadRequest {
 function forkJson(args: ThreadForkArgs): ForkThreadRequest {
   return {
     ...args,
+    ...(args.experimental_pluginContext === undefined
+      ? {}
+      : {
+          experimental_pluginContext: experimental_validatePluginContext(
+            args.experimental_pluginContext,
+          ),
+        }),
     ...(args.pluginMetadata === undefined
       ? {}
       : { pluginMetadata: validatePluginMetadata(args.pluginMetadata) }),
@@ -1618,6 +1656,19 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         ),
       );
     },
+    async experimental_activity(input) {
+      if (
+        typeof input.metadata.equals === "number" &&
+        !Number.isFinite(input.metadata.equals)
+      ) {
+        throw new TypeError("metadata.equals must be a finite JSON number");
+      }
+      return transport.readJson(
+        transport.api.v1.threads["experimental-activity"].$post({
+          json: input,
+        }),
+      );
+    },
     async count(input) {
       return transport.readJson(
         transport.api.v1.threads.count.$get(
@@ -1929,6 +1980,25 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       return transport.readJson(
         transport.api.v1.threads["resolve-mentions"].$post(
           { json: { threadIds: input.threadIds } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async experimental_searchMessages(input) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"].search.$get(
+          {
+            param: { id: input.threadId },
+            query: {
+              query: input.query,
+              ...(input.limit === undefined
+                ? {}
+                : { limit: String(input.limit) }),
+              ...(input.offset === undefined
+                ? {}
+                : { offset: String(input.offset) }),
+            },
+          },
           ...signalRequestArgs(input.signal),
         ),
       );

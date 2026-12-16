@@ -58,6 +58,7 @@ import { ComposerTestProviders } from "@/test/fixtures/composer-test-providers";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { ThreadContextWindowIndicator } from "@/components/thread/timeline/ThreadContextWindowIndicator";
 import {
+  appendQuoteToDraftText,
   emptyPromptDraftState,
   promptInputToDraft,
   type PromptDraftState,
@@ -342,6 +343,7 @@ function renderPromptBox(
     mentionTriggers?: TypeaheadConfig["mention"]["triggers"];
     mentionSuggestions?: readonly PromptMentionSuggestion[];
     commandSuggestions?: readonly ProviderCommandSuggestion[];
+    onPanelAction?: TypeaheadConfig["command"]["onPanelAction"];
     onAttachFiles?: (files: File[]) => Promise<PromptDraftAttachment[]>;
     upload?: (files: File[]) => Promise<PromptDraftAttachment[]>;
     initialAttachments?: PromptDraftAttachment[];
@@ -406,6 +408,7 @@ function renderPromptBox(
           typeahead={testTypeaheadConfig({
             mentionTriggers: options.mentionTriggers,
             commandTriggers: ["/"],
+            onPanelAction: options.onPanelAction,
           })}
           mentionMenuPlacement="bottom"
           attachments={
@@ -493,7 +496,7 @@ async function selectPromptAction(label: string) {
   }
 }
 
-async function selectCommandSuggestion(label: string) {
+async function selectCommandSuggestion(label: string | RegExp) {
   const suggestion = await screen.findByRole("button", { name: label });
   fireEvent.mouseDown(suggestion, { button: 0 });
 }
@@ -571,6 +574,46 @@ function mockPointerCoarse(matches: boolean): () => void {
   }));
   return () => {
     window.matchMedia = originalMatchMedia;
+  };
+}
+
+function stubDeferredAutofocus() {
+  const observers: {
+    callback: IntersectionObserverCallback;
+    disconnect: ReturnType<typeof vi.fn>;
+  }[] = [];
+  class DeferredIntersectionObserver {
+    readonly callback: IntersectionObserverCallback;
+    readonly disconnect = vi.fn();
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+      observers.push(this);
+    }
+    observe() {}
+    unobserve() {}
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
+  }
+  vi.stubGlobal("IntersectionObserver", DeferredIntersectionObserver);
+  Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+    configurable: true,
+    writable: true,
+    value: function (this: HTMLElement) {
+      return this.closest("[hidden]") === null;
+    },
+  });
+  return {
+    observers,
+    fire() {
+      for (const observer of observers) {
+        observer.callback([], {} as IntersectionObserver);
+      }
+    },
+    restore() {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(HTMLElement.prototype, "checkVisibility");
+    },
   };
 }
 
@@ -1452,22 +1495,175 @@ describe("ComposerBox controlled value sync", () => {
     }
   });
 
-  it("does not honor focus-end requests on coarse pointers", async () => {
+  it("defers passive autofocus until a hidden composer becomes visible", async () => {
+    const restoreMatchMedia = mockPointerCoarse(false);
+    const deferred = stubDeferredAutofocus();
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+    try {
+      const view = render(
+        <div hidden>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+
+      await waitFor(() =>
+        expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
+      );
+      await waitFor(() => expect(deferred.observers.length).toBeGreaterThan(0));
+      expect(document.activeElement).not.toBe(getPromptEditorElement());
+
+      view.rerender(
+        <div>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+      act(() => deferred.fire());
+
+      await waitForPromptFocus();
+      expect(deferred.observers[0]?.disconnect).toHaveBeenCalledTimes(1);
+
+      const focusCalls = focusSpy.mock.calls.length;
+      act(() => deferred.fire());
+      expect(focusSpy.mock.calls.length).toBe(focusCalls);
+    } finally {
+      focusSpy.mockRestore();
+      deferred.restore();
+      restoreMatchMedia();
+    }
+  });
+
+  it("keeps passive autofocus immediate when only CSS visibility hides the composer", async () => {
+    const restoreMatchMedia = mockPointerCoarse(false);
+    const deferred = stubDeferredAutofocus();
+    try {
+      render(
+        <div style={{ visibility: "hidden" }}>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+
+      await waitForPromptFocus();
+      expect(deferred.observers).toHaveLength(0);
+    } finally {
+      deferred.restore();
+      restoreMatchMedia();
+    }
+  });
+
+  it("keeps passive autofocus immediate when visibility detection is unavailable", async () => {
+    const restoreMatchMedia = mockPointerCoarse(false);
+    const deferred = stubDeferredAutofocus();
+    Reflect.deleteProperty(HTMLElement.prototype, "checkVisibility");
+    try {
+      render(
+        <div hidden>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+
+      await waitForPromptFocus();
+      expect(deferred.observers).toHaveLength(0);
+    } finally {
+      deferred.restore();
+      restoreMatchMedia();
+    }
+  });
+
+  it("attempts autofocus immediately when IntersectionObserver is unavailable", async () => {
+    const restoreMatchMedia = mockPointerCoarse(false);
+    const deferred = stubDeferredAutofocus();
+    vi.stubGlobal("IntersectionObserver", undefined);
+    try {
+      render(
+        <div hidden>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+
+      await waitForPromptFocus();
+    } finally {
+      deferred.restore();
+      restoreMatchMedia();
+    }
+  });
+
+  it("does not steal focus established elsewhere while the composer is hidden", async () => {
+    const restoreMatchMedia = mockPointerCoarse(false);
+    const deferred = stubDeferredAutofocus();
+    const first = document.createElement("input");
+    const second = document.createElement("input");
+    document.body.append(first, second);
+    try {
+      first.focus();
+      const view = render(
+        <div hidden>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+
+      await waitFor(() => expect(deferred.observers.length).toBeGreaterThan(0));
+
+      second.focus();
+      view.rerender(
+        <div>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+      act(() => deferred.fire());
+
+      expect(document.activeElement).toBe(second);
+    } finally {
+      first.remove();
+      second.remove();
+      deferred.restore();
+      restoreMatchMedia();
+    }
+  });
+
+  it("disconnects the visibility observer once another path focuses the editor", async () => {
+    const restoreMatchMedia = mockPointerCoarse(false);
+    const deferred = stubDeferredAutofocus();
+    try {
+      const view = render(
+        <div hidden>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+
+      await waitFor(() => expect(deferred.observers.length).toBeGreaterThan(0));
+
+      act(() => {
+        getPromptEditorElement().focus();
+      });
+      view.rerender(
+        <div>
+          <ControlledComposerBox {...createPromptBoxProps()} />
+        </div>,
+      );
+      act(() => deferred.fire());
+
+      expect(deferred.observers[0]?.disconnect).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(getPromptEditorElement());
+    } finally {
+      deferred.restore();
+      restoreMatchMedia();
+    }
+  });
+
+  it("does not honor imperative focus calls on coarse pointers", async () => {
     const restoreMatchMedia = mockPointerCoarse(true);
     try {
       const promptBoxRef = createRef<PromptBoxHandle>();
       const baseProps = createPromptBoxProps({
-        focusEndKey: 0,
         promptBoxRef,
       });
-      const view = render(<ControlledComposerBox {...baseProps} />);
+      render(<ControlledComposerBox {...baseProps} />);
 
       await waitFor(() => expect(promptBoxRef.current).not.toBeNull());
       const outsideTarget = document.createElement("button");
       document.body.append(outsideTarget);
       outsideTarget.focus();
 
-      view.rerender(<ControlledComposerBox {...baseProps} focusEndKey={1} />);
       promptBoxRef.current?.focusEnd();
 
       expect(document.activeElement).toBe(outsideTarget);
@@ -1671,32 +1867,88 @@ describe("ComposerBox controlled value sync", () => {
     expect(draft.getCurrent().text).toBe("> selected text\n\nreply");
   });
 
-  it("places focus-end insertion below an added quote", async () => {
-    const onChange = vi.fn();
-    const promptBoxRef = createRef<PromptBoxHandle>();
-    const baseProps = createPromptBoxProps({
-      onChange,
-      promptBoxRef,
-      value: "",
-      focusEndKey: 0,
-    });
-    const view = render(<ControlledComposerBox {...baseProps} />);
+  it("defers focus-end until the compact composer expands", async () => {
+    const restoreMatchMedia = mockPointerCoarse(true);
+    try {
+      const onChange = vi.fn();
+      const promptBoxRef = createRef<PromptBoxHandle>();
+      const baseProps = createPromptBoxProps({
+        onChange,
+        promptBoxRef,
+        value: "",
+        autoFocus: false,
+        focusEndKey: 0,
+        compact: { when: "always", placeholder: "Ask a follow-up" },
+      });
+      const renderComposer = (props: PromptBoxProps) => (
+        <>
+          <button>Selection action</button>
+          <ControlledComposerBox {...props} />
+        </>
+      );
+      const view = render(renderComposer(baseProps));
+      const action = screen.getByRole("button", { name: "Selection action" });
+      action.focus();
+      const quoteProps = {
+        ...baseProps,
+        value: "> selected text\n\n",
+        focusEndKey: 1,
+      };
+      view.rerender(renderComposer(quoteProps));
+      expect(document.activeElement).toBe(action);
 
-    view.rerender(
-      <ControlledComposerBox
-        {...baseProps}
-        value={"> selected text\n"}
-        focusEndKey={1}
-      />,
-    );
-
-    await waitForPromptFocus();
-    await act(async () => {
-      promptBoxRef.current?.voice?.deliverTranscript("reply", "insert");
-    });
-
-    expect(onChange).toHaveBeenLastCalledWith("> selected text\n\nreply", []);
+      view.rerender(renderComposer({ ...quoteProps, compact: undefined }));
+      await waitForPromptFocus();
+      await act(async () => {
+        promptBoxRef.current?.voice?.deliverTranscript("reply", "insert");
+      });
+      expect(onChange).toHaveBeenLastCalledWith("> selected text\n\nreply", []);
+    } finally {
+      restoreMatchMedia();
+    }
   });
+
+  it.each([false, true])(
+    "focuses below an added quote (coarse pointer: %s)",
+    async (isPointerCoarse) => {
+      const restoreMatchMedia = mockPointerCoarse(isPointerCoarse);
+      try {
+        const onChange = vi.fn();
+        const promptBoxRef = createRef<PromptBoxHandle>();
+        const baseProps = createPromptBoxProps({
+          onChange,
+          promptBoxRef,
+          value: "",
+          autoFocus: false,
+          focusEndKey: 0,
+        });
+        const view = render(<ControlledComposerBox {...baseProps} />);
+
+        view.rerender(
+          <ControlledComposerBox
+            {...baseProps}
+            value={
+              appendQuoteToDraftText(emptyPromptDraftState(), "selected text")
+                .text
+            }
+            focusEndKey={1}
+          />,
+        );
+
+        await waitForPromptFocus();
+        await act(async () => {
+          promptBoxRef.current?.voice?.deliverTranscript("reply", "insert");
+        });
+
+        expect(onChange).toHaveBeenLastCalledWith(
+          "> selected text\n\nreply",
+          [],
+        );
+      } finally {
+        restoreMatchMedia();
+      }
+    },
+  );
 });
 
 describe("ComposerBox programmatic submit", () => {
@@ -5836,6 +6088,81 @@ describe("thread URL clipboard paste", () => {
       }
     },
   );
+  it("runs a panel action command without inserting a pill", async () => {
+    const onPanelAction = vi.fn(() => true);
+    const { changes, promptBoxRef } = renderPromptBox("/si", {
+      commandSuggestions: [
+        {
+          kind: "command",
+          name: "side",
+          source: "command",
+          origin: "user",
+          description: "Start side chat",
+          argumentHint: null,
+          pluginId: "side-chat",
+          submitOnSelect: false,
+          panelAction: {
+            pluginId: "side-chat",
+            actionId: "side-chat",
+          },
+        },
+      ],
+      onPanelAction,
+    });
+
+    await focusPromptEnd(promptBoxRef);
+    await selectCommandSuggestion(/side/);
+
+    expect(onPanelAction).toHaveBeenCalledWith({
+      pluginId: "side-chat",
+      actionId: "side-chat",
+    });
+    await waitFor(() => expect(latestValue(changes)).toBe(""));
+    expect(latestChange(changes)?.mentions).toEqual([]);
+  });
+
+  it("inserts a pill when the panel action cannot run", async () => {
+    const onPanelAction = vi.fn(() => false);
+    const { changes, promptBoxRef } = renderPromptBox("/si", {
+      commandSuggestions: [
+        {
+          kind: "command",
+          name: "side",
+          source: "command",
+          origin: "user",
+          description: "Start side chat",
+          argumentHint: null,
+          pluginId: "side-chat",
+          submitOnSelect: false,
+          panelAction: {
+            pluginId: "side-chat",
+            actionId: "side-chat",
+          },
+        },
+      ],
+      onPanelAction,
+    });
+
+    await focusPromptEnd(promptBoxRef);
+    await selectCommandSuggestion(/side/);
+
+    await waitFor(() => expect(latestValue(changes)).toBe("/side "));
+    expect(latestChange(changes)?.mentions).toEqual([
+      {
+        start: 0,
+        end: "/side".length,
+        resource: {
+          kind: "command",
+          trigger: "/",
+          name: "side",
+          source: "command",
+          origin: "user",
+          label: "side",
+          argumentHint: null,
+        },
+      },
+    ]);
+  });
 });
 
 describe("ComposerBox pill word boundaries", () => {

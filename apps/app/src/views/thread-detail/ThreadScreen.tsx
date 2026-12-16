@@ -121,6 +121,7 @@ export interface ThreadScreenTimelineHost {
 }
 
 export interface ThreadScreenComposerHost {
+  sideChatAvailable?: boolean;
   environmentCheckout: WorkspaceCheckoutDisplay | undefined;
   environmentChrome: EnvironmentSummaryChrome | undefined;
   contextEnvironmentId: string | null;
@@ -703,6 +704,7 @@ export function ThreadScreen({
       }
       isPrimaryComposer={presentation.kind === "page"}
       permissionPolicy={composer.permissionPolicy}
+      isForkAvailable={composer.sideChatAvailable ?? false}
       contextWindowUsage={timeline.contextWindowUsage}
       environmentCheckout={composer.environmentCheckout}
       environmentCompactLabel={chrome?.environmentCompactLabel}
@@ -757,7 +759,7 @@ export function ThreadScreen({
     case "page":
       return (
         <div
-          data-thread-window=""
+          data-thread-window={thread.id}
           className="flex h-full min-h-0 min-w-0 flex-col overflow-clip"
         >
           <TimelineViewportProvider
@@ -848,7 +850,7 @@ function ThreadScreenPanelShell({
     return (
       <div
         key={threadId}
-        data-thread-window=""
+        data-thread-window={threadId}
         data-surface-tone={tone}
         className={cn("flex min-w-0 flex-col", surfaceClassName)}
       >
@@ -867,7 +869,7 @@ function ThreadScreenPanelShell({
   }
   return (
     <div
-      data-thread-window=""
+      data-thread-window={threadId}
       data-surface-tone={tone}
       className="flex min-h-0 flex-1 flex-col"
     >

@@ -863,6 +863,13 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return registrations;
   }
 
+  function listPluginThreadCreationContexts() {
+    return [...loaded.values()].flatMap((plugin) => {
+      const record = plugin.handle.threadCreationContext;
+      return record === null || record.signal.aborted ? [] : [ownedRecord(record, plugin)];
+    });
+  }
+
   function resolveRegisteredProviderIcon(
     pluginId: string,
     plugin: LoadedPlugin,
@@ -1129,42 +1136,54 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   function emitThreadEvent<E extends PluginThreadEventName>(
     event: E,
     buildPayload: () => PluginThreadEventPayloads[E] | null,
-  ): void {
-    if (!hasThreadEventHandlers(event)) return;
-    setImmediate(() => {
-      let payload: PluginThreadEventPayloads[E] | null;
-      try {
-        payload = buildPayload();
-      } catch (error) {
-        logger.warn(
-          `failed to build ${event} plugin event payload: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return;
-      }
-      if (payload === null) return;
-      const delivered = payload;
-      const thread = threadOfEvent(event, delivered);
-      const subject =
-        thread === null
-          ? null
-          : {
-              threadId: thread.threadId,
-              createdAt: () =>
-                thread.createdAt ??
-                getThread(deps.db, thread.threadId)?.createdAt ??
-                null,
-            };
-      for (const plugin of loaded.values()) {
-        if (plugin.handle.threadEventHandlers[event].length === 0) continue;
-        plugin.handle.threadEventGate.deliver(subject, () => {
-          if (loaded.get(plugin.pluginId) !== plugin) return;
-          for (const handler of [...plugin.handle.threadEventHandlers[event]]) {
-            void invokeWrapped(plugin, `${event} handler`, () =>
-              handler(delivered),
-            );
-          }
-        });
-      }
+  ): Promise<void> {
+    if (!hasThreadEventHandlers(event)) return Promise.resolve();
+    return new Promise((resolve) => {
+      setImmediate(() => {
+        let payload: PluginThreadEventPayloads[E] | null;
+        try {
+          payload = buildPayload();
+        } catch (error) {
+          logger.warn(
+            `failed to build ${event} plugin event payload: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          resolve();
+          return;
+        }
+        if (payload === null) {
+          resolve();
+          return;
+        }
+        const delivered = payload;
+        const thread = threadOfEvent(event, delivered);
+        const subject =
+          thread === null
+            ? null
+            : {
+                threadId: thread.threadId,
+                createdAt: () =>
+                  thread.createdAt ??
+                  getThread(deps.db, thread.threadId)?.createdAt ??
+                  null,
+              };
+        const pending = [];
+        for (const plugin of loaded.values()) {
+          if (plugin.handle.threadEventHandlers[event].length === 0) continue;
+          pending.push(new Promise<void>((deliveredToPlugin) => {
+            plugin.handle.threadEventGate.deliver(subject, () => {
+              if (loaded.get(plugin.pluginId) !== plugin) {
+                deliveredToPlugin();
+                return;
+              }
+              const handlers = [...plugin.handle.threadEventHandlers[event]];
+              void Promise.allSettled(handlers.map((handler) =>
+                invokeWrapped(plugin, `${event} handler`, () => handler(delivered)),
+              )).then(() => deliveredToPlugin());
+            });
+          }));
+        }
+        void Promise.allSettled(pending).then(() => resolve());
+      });
     });
   }
 
@@ -2452,6 +2471,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   async function disposePluginInstance(plugin: LoadedPlugin): Promise<void> {
     const id = plugin.pluginId;
     try {
+      plugin.handle.abortThreadCreationContext();
       plugin.handle.closeWebSockets();
       plugin.stopping.abort();
       if (plugin.hostArtifact !== null && deps.disposePluginHost) {
@@ -2600,6 +2620,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     isSuppressedBySafeMode,
     listPluginCodeOwners,
     listPluginHooks,
+    listPluginThreadCreationContexts,
     listPluginEnvironmentCompositions,
     listPluginEnvironmentProviders,
     getPluginEnvironmentProvider,
