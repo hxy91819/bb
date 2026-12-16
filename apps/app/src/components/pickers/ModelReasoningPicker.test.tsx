@@ -352,6 +352,16 @@ describe("ModelReasoningPicker", () => {
             pickerProviderOptions: [
               { value: "codex", label: "Codex", pluginId: "provider-codex" },
               {
+                value: "alpha",
+                label: "Alpha · Shared",
+                pluginId: "provider-acp",
+              },
+              {
+                value: "beta",
+                label: "Beta · Shared",
+                pluginId: "provider-acp",
+              },
+              {
                 value: "codex-personal",
                 label: "Codex · Personal",
                 pluginId: "provider-codex",
@@ -376,6 +386,9 @@ describe("ModelReasoningPicker", () => {
             screen.getByRole("button", { name: "Codex · Personal" })
               .textContent,
           ).toBe(compact ? "Personal" : "Codex · Personal");
+          for (const name of ["Alpha · Shared", "Beta · Shared"]) {
+            expect(screen.getByRole("button", { name }).textContent).toBe(name);
+          }
           fireEvent.click(work);
           expect(onSelectedProviderChange).toHaveBeenCalledWith("codex-work");
           await act(async () => {});

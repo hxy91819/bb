@@ -758,8 +758,9 @@ it("defers overlapping launches when external settings are unavailable and refre
     experimental_declaredIconNames: DECLARED_ICON_NAMES,
     settings: { customAgents: profile },
   });
+  let enabled = true;
   host.harness.sdk.stub("plugins.list", async () => ({
-    plugins: [{ id: "acp-extensions", enabled: true }],
+    plugins: [{ id: "acp-extensions", enabled }],
   }));
   let saved: string | undefined;
   host.harness.sdk.stub("plugins.getSettings", async () => {
@@ -775,4 +776,12 @@ it("defers overlapping launches when external settings are unavailable and refre
   saved = profile;
   await host.harness.setSettings({ customAgents: profile });
   await vi.waitFor(() => expect(registeredIds(host)).not.toContain("acp-work"));
+  enabled = false;
+  await host.harness.setSettings({ customAgents: profile + " " });
+  await vi.waitFor(() => expect(registeredIds(host)).toContain("acp-grok"));
+  expect(registeredIds(host)).toContain("acp-work");
+  enabled = true;
+  await host.harness.setSettings({ customAgents: profile });
+  await vi.waitFor(() => expect(registeredIds(host)).not.toContain("acp-grok"));
+  expect(registeredIds(host)).not.toContain("acp-work");
 });

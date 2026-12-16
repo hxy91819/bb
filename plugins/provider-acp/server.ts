@@ -24,6 +24,11 @@ const REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS = ["acp-grok-build"];
 
 async function externalProviderIds(bb: BbPluginApi) {
   const ids = new Set<string>();
+  const { plugins } = await bb.sdk.plugins.list();
+  const coexist = plugins.some(
+    (plugin) => plugin.id === "acp-extensions" && plugin.enabled,
+  );
+  if (!coexist) return ids;
   for (const id of ["cursor", "dsh", "opencode", "omp", "grok", "hermes-agent"])
     ids.add("acp-" + id);
   try {
@@ -98,10 +103,7 @@ export default async function acpProvidersPlugin(
     },
   });
 
-  const { plugins } = await bb.sdk.plugins.list();
-  const coexist = plugins.some(
-    (plugin) => plugin.id === "acp-extensions" && plugin.enabled,
-  );
+  const probeAbort = new AbortController();
   let external: Set<string> | null = new Set();
   const registered = new Map<string, { key: string; dispose(): void }>();
 
@@ -167,8 +169,8 @@ export default async function acpProvidersPlugin(
     customAgents: settingValue,
     preferBundledAgy,
   }: Settings): Promise<void> {
-    if (coexist) external = await externalProviderIds(bb);
-    if (!external) return;
+    external = await externalProviderIds(bb);
+    if (!external || probeAbort.signal.aborted) return;
     const resolved = resolveConfiguredAcpAgents({
       settingValue,
       reservedProviderIds: RESERVED_ACP_PROVIDER_IDS,
@@ -270,7 +272,7 @@ export default async function acpProvidersPlugin(
       await settings.experimental_set({ customAgents: value });
     },
     async reservedProviderIds() {
-      if (coexist) await queueReconcile(await settings.get());
+      await queueReconcile(await settings.get());
       if (!external)
         throw new Error(
           "Cannot confirm provider ownership while acp-extensions settings are unavailable.",
@@ -293,9 +295,8 @@ export default async function acpProvidersPlugin(
     });
   });
 
-  const probeAbort = new AbortController();
-
   bb.events.on("thread.active", async ({ thread }) => {
+    await pending;
     const agent = agents.get(thread.providerId);
     if (
       agent === undefined ||
