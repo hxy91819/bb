@@ -22,7 +22,19 @@ git worktree add --quiet --detach "$tmp" "$base"
   branch="security/daily-$(git rev-parse --short HEAD)"
   git push origin "HEAD:refs/heads/$branch"
   gh pr create --repo invclaw/bb --base main --head "$branch" --title "$title" \
-    --body "Automated pnpm audit update from $base. Verified frozen lockfile resolution. See CI for test results.
+    --body "## Human comments
+
+## What was wrong
+
+pnpm audit identified dependency advisories on $base.
+
+## What changed
+
+Re-resolved pnpm-lock.yaml within the existing dependency ranges.
+
+## How you verified
+
+Checked frozen lockfile resolution. See CI for test results.
 
 > AGENT GENERATED"
   pnpm audit

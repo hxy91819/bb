@@ -38,6 +38,8 @@
 
 ## 从现有聚合流程切换
 
-目前完整发布版本仍来自 `aggregate`。切换前继续按[现行发布说明](https://github.com/invclaw/bb/blob/fork-tooling/docs/fork-maintenance.md)操作，保留构建仍引用的分支。旧脚本 `fork-base` 会更新 `main`，不能在它仍可覆盖主干时把新产品提交只放到 `main`。
+目前完整发布版本仍来自 `aggregate`。切换前继续按[现行发布说明](https://github.com/invclaw/bb/blob/fork-tooling/docs/fork-maintenance.md)操作，保留构建仍引用的分支。
+
+Disable the old writer on `fork-tooling` before cutover. On this branch, `fork-base` leaves main untouched and daily security fixes go through PRs.
 
 切换时，以已验证的发布提交为起点，核对发布后尚未包含的改动，保留主干历史和已有安全修复。同步迁移工作树创建、每日维护、CI、打包和更新渠道，撤掉旧流程对 `main` 的覆盖。用干净检出构建完整产品，验证插件、升级和发布产物均来自同一主干提交后，再退役旧聚合清单及不再被引用的分支。

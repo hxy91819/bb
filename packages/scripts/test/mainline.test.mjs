@@ -16,6 +16,11 @@ for (const actor of ["first-time", "owner", "dependabot[bot]"]) {
     expect(ci.on.pull_request).toBeNull();
     const gate = ci.jobs.required;
     expect(gate.if).toBe("always()");
+    for (const job of gate.needs) {
+      expect(ci.jobs[job].if ?? "").not.toMatch(
+        /github|actor|author_association/i,
+      );
+    }
     const needs = Object.fromEntries(
       gate.needs.map((job) => [job, { result: "success" }]),
     );
@@ -58,7 +63,7 @@ for (const actor of ["first-time", "owner", "dependabot[bot]"]) {
 }
 it("does not publish packages on a push to main", () => {
   expect(workflow("fork-release").on.push).toEqual({ tags: ["fork-v*"] });
-  expect(workflow("bb-box").jobs.publish.if).toContain(
-    "github.event_name == 'workflow_dispatch'",
+  expect(workflow("bb-box").jobs.publish.if).toBe(
+    "${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}",
   );
 });
