@@ -1,6 +1,6 @@
-# BB Linux x64
+# BB Linux x64 和 ARM64
 
-下载 `bb-<tag>-linux-x64.tar.gz`，在解压目录运行 `bin/bb-app`。Agent 运行时和内置插件随包升级，无需安装 Bun 或执行 npm。登录和模型调用需要联网。
+按 `uname -m` 下载对应归档，`x86_64` 选 `bb-<tag>-linux-x64.tar.gz`，`aarch64` 选 `bb-<tag>-linux-arm64.tar.gz`，在解压目录运行 `bin/bb-app`。Agent 运行时和内置插件随包升级，无需安装 Bun 或执行 npm。登录和模型调用需要联网。
 
 在 Settings → Updates 或 `bin/bb updates app status` 查看本 fork 的新版本。用 `bin/bb updates app apply --when-idle` 等待线程空闲后安装并重启。保留当前解压目录和启动命令。旧版如果仍显示 npm，先手动换到带有 GitHub 更新通道的包。
 

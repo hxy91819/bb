@@ -441,7 +441,7 @@ test("SDK source identity rejects wrong SHA, tag and dirty input while allowing 
   }
 });
 
-test("release publication requires SDK identity and completes drafts without overwriting published assets", async () => {
+test("release publication requires both Linux runtimes and SDK identity and completes drafts without overwriting published assets", async () => {
   const { createHash } = await import("node:crypto");
   const { copyFileSync, chmodSync, readdirSync, symlinkSync } =
     await import("node:fs");
@@ -493,13 +493,31 @@ test("release publication requires SDK identity and completes drafts without ove
     };
     const provenancePath = join(root, "release", `bb-plugin-sdk-${tag}.json`);
     writeFileSync(provenancePath, JSON.stringify(provenance));
-    const runtimeName = `bb-${tag}-linux-x64.tar.gz`;
-    const runtimePath = join(root, "release", runtimeName);
-    writeFileSync(runtimePath, "runtime fixture");
-    writeFileSync(
-      `${runtimePath}.sha256`,
-      `${digest(runtimePath)}  ${runtimeName}\n`,
-    );
+    const runtimeName = (arch) => `bb-${tag}-linux-${arch}.tar.gz`;
+    const runtimeNames = [runtimeName("x64"), runtimeName("arm64")];
+    const writeRuntime = (arch, overrides = {}) => {
+      const name = runtimeName(arch);
+      const directory = name.slice(0, -".tar.gz".length);
+      mkdirSync(join(root, directory), { recursive: true });
+      writeFileSync(
+        join(root, directory, "release.json"),
+        JSON.stringify({
+          tag,
+          source,
+          platform: "linux",
+          arch,
+          edition: "enhanced",
+          version: "1.0.0",
+          updateVersion: "1.0.0-fork.20261030.1",
+          ...overrides,
+        }),
+      );
+      const path = join(root, "release", name);
+      execFileSync("tar", ["-czf", path, directory], { cwd: root });
+      writeFileSync(`${path}.sha256`, `${digest(path)}  ${name}\n`);
+    };
+    writeRuntime("x64");
+    writeRuntime("arm64");
     const assets = readdirSync(join(root, "release")).map((name) => ({
       name,
       size: 1,
@@ -523,7 +541,6 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       gzip: execFileSync("which", ["gzip"], { encoding: "utf8" }).trim(),
       tar: execFileSync("which", ["tar"], { encoding: "utf8" }).trim(),
       awk: execFileSync("which", ["awk"], { encoding: "utf8" }).trim(),
-      shasum: execFileSync("which", ["shasum"], { encoding: "utf8" }).trim(),
     }))
       symlinkSync(target, join(root, "bin", name));
     const env = {
@@ -568,7 +585,10 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       readFileSync(join(root, "calls"), "utf8"),
       /release (upload|edit|create)/,
     );
-    for (const missing of [runtimeName, `${runtimeName}.sha256`]) {
+    for (const missing of runtimeNames.flatMap((name) => [
+      name,
+      `${name}.sha256`,
+    ])) {
       state(
         false,
         assets.filter((asset) => asset.name !== missing),
@@ -582,7 +602,7 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
     assert.match(calls, /release upload/);
     assert.deepEqual(
       calls.split(/\s+/).filter((arg) => arg.endsWith(".tar.gz")),
-      [runtimeName],
+      runtimeNames,
     );
     for (const { name } of assets) assert.ok(calls.includes(name));
     assert.match(calls, /--draft=false/);
@@ -604,13 +624,26 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
     }
     writeFileSync(provenancePath, JSON.stringify(provenance));
     state(true);
+    for (const change of [
+      { arch: "x64" },
+      { source: "b".repeat(40) },
+      { edition: "basic" },
+      { version: "2.0.0" },
+      { updateVersion: "1.0.0-fork.20261030.2" },
+    ]) {
+      writeRuntime("arm64", change);
+      assert.notEqual(invoke().status, 0, JSON.stringify(change));
+      assert.equal(readFileSync(join(root, "calls"), "utf8"), "");
+    }
+    writeRuntime("arm64");
+    const runtimePath = join(root, "release", runtimeName("arm64"));
     writeFileSync(runtimePath, "corrupted runtime");
     assert.notEqual(invoke().status, 0);
     assert.equal(readFileSync(join(root, "calls"), "utf8"), "");
     rmSync(runtimePath);
     assert.notEqual(invoke().status, 0);
     assert.equal(readFileSync(join(root, "calls"), "utf8"), "");
-    writeFileSync(runtimePath, "runtime fixture");
+    writeRuntime("arm64");
     writeFileSync(archive, "corrupted");
     assert.notEqual(invoke().status, 0);
     rmSync(archive);

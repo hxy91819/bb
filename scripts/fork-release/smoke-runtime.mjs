@@ -110,7 +110,7 @@ try {
     throw new Error("Bundled Node version mismatch");
   for (const bin of ["bb", "bb-app", "bb-server", "bb-host-daemon"])
     invoke(bin, ["--help"]);
-  const linux = manifest.platform === "linux" && manifest.arch === "x64";
+  const linux = manifest.platform === "linux";
   if (linux) {
     env.FORK_SMOKE_RELEASE = JSON.stringify({
       archive,

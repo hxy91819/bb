@@ -1,6 +1,6 @@
-# Linux x64 默认提供增强版
+# Linux x64 和 ARM64 默认提供增强版
 
-每个新 Release 只提供一个 Linux x64 包，沿用 `bb-<tag>-linux-x64.tar.gz` 和同名解压目录，保留以往 Release 供回退。[增强版](../../GLOSSARY.md)面向在同一台 Linux x64 机器上运行 BB 和 Agent 的用户。用户可分别启用 AGY 和 Cursor。其他个人定制插件只提供可选清单。
+每个新 Release 为 Linux x64 和 ARM64 各提供一个包，使用 `bb-<tag>-linux-<arch>.tar.gz` 和同名解压目录，保留以往 Release 供回退。[增强版](../../GLOSSARY.md)面向在同一台 Linux 机器上运行 BB 和 Agent 的用户。用户可分别启用 AGY 和 Cursor。其他个人定制插件只提供可选清单。
 
 ## 安装与升级
 

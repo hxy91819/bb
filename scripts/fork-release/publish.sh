@@ -6,18 +6,36 @@ remote_source="$(git ls-remote "https://github.com/${GH_REPO}.git" "refs/tags/${
 test "$remote_source" = "$GITHUB_SHA"
 node scripts/fork-release/verify-sdk.mjs release "$RELEASE_TAG" "$GITHUB_SHA"
 node scripts/fork-release/windows-desktop.mjs verify release "$RELEASE_TAG" "$GITHUB_SHA" > windows-assets.txt
-mapfile -t windows_assets < windows-assets.txt
+windows_assets=()
+while IFS= read -r asset; do windows_assets+=("$asset"); done < windows-assets.txt
 cd release
 
-archive="bb-${RELEASE_TAG}-linux-x64.tar.gz"
-test -s "$archive"
-test -s "$archive.sha256"
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum --check "$archive.sha256"
-else
-  shasum -a 256 --check "$archive.sha256"
-fi
-assets=("$archive" "$archive.sha256")
+assets=()
+for arch in x64 arm64; do
+  archive="bb-${RELEASE_TAG}-linux-${arch}.tar.gz"
+  node --input-type=module - "$archive" "$arch" <<'NODE'
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, readFileSync } from "node:fs";
+import { desktopVersion } from "../scripts/fork-release/windows-desktop.mjs";
+
+const [archive, arch] = process.argv.slice(2);
+const hash = createHash("sha256");
+for await (const chunk of createReadStream(archive)) hash.update(chunk);
+assert.equal(readFileSync(archive + ".sha256", "utf8"), `${hash.digest("hex")}  ${archive}\n`);
+const path = archive.slice(0, -".tar.gz".length) + "/release.json";
+const manifest = JSON.parse(execFileSync("tar", ["-xOf", archive, path], { encoding: "utf8" }));
+assert.equal(manifest.tag, process.env.RELEASE_TAG);
+assert.equal(manifest.source, process.env.GITHUB_SHA);
+assert.equal(manifest.platform, "linux");
+assert.equal(manifest.arch, arch);
+assert.equal(manifest.edition, "enhanced");
+assert.equal(manifest.updateVersion, desktopVersion(manifest.tag));
+assert.equal(manifest.version, manifest.updateVersion.split("-")[0]);
+NODE
+  assets+=("$archive" "$archive.sha256")
+done
 
 sdk="bb-plugin-sdk-${RELEASE_TAG}"
 assets+=("$sdk.tgz" "$sdk.tgz.sha256" "$sdk.json")
@@ -26,13 +44,13 @@ assets+=("${windows_assets[@]}")
 cat > release-notes.md <<EOF
 Prebuilt BB fork aggregate from commit ${GITHUB_SHA}.
 
-For Linux x64, use Settings → Updates or bb updates app apply --when-idle to upgrade from this fork. Older packages showing npm as their source need one manual upgrade.
+For Linux x64 and ARM64, use Settings → Updates or bb updates app apply --when-idle to upgrade from this fork. Older packages showing npm as their source need one manual upgrade.
 
-The Linux x64 archive includes AGY and Cursor SDK adapters, Bun and the AGY hook. Install and sign in to the official agy CLI for AGY (Full access), or run bin/bb-cursor login for Cursor (Auto Review). See [optional plugins and setup](https://github.com/${GH_REPO}/blob/${RELEASE_TAG}/scripts/fork-release/enhanced/README.md).
+Both Linux archives include AGY and Cursor SDK adapters, Bun and the AGY hook. Install and sign in to the official agy CLI for AGY (Full access), or run bin/bb-cursor login for Cursor (Auto Review). See [optional plugins and setup](https://github.com/${GH_REPO}/blob/${RELEASE_TAG}/scripts/fork-release/enhanced/README.md).
 
 The universal Plugin SDK npm tarball and provenance JSON come from the same commit. They are for plugin development; SDK package names and versions retain their upstream values.
 
-This release includes a self-hosted Linux x64 runtime and a Windows x64 desktop installer. For Linux, verify the archive checksum, extract it, then run bin/bb-app or bin/bb --help. For Windows, verify the .exe checksum and run the per-user installer. Windows builds without a configured signing certificate are unsigned.
+This release includes self-hosted Linux runtimes and a Windows x64 desktop installer. For Linux, choose linux-x64 for x86_64 or linux-arm64 for aarch64, verify the archive checksum, extract it, then run bin/bb-app or bin/bb --help. For Windows, verify the .exe checksum and run the per-user installer. Windows builds without a configured signing certificate are unsigned.
 
 The Windows desktop uses the fork-desktop-latest update channel in this fork. Its prerelease version includes the fork date and revision; it does not update from upstream desktop feeds. Windows provenance and SHA-256 hashes are recorded in bb-fork-windows.json.
 

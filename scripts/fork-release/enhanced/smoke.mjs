@@ -54,12 +54,23 @@ export async function verifyEdition({
     providers.find((p) => p.id === "codex").info.capabilities.permissionModes,
     ["accept-edits", "auto", "full"],
   );
-  if (manifest.platform !== "linux" || manifest.arch !== "x64") {
+  if (manifest.platform !== "linux") {
     assert.equal(agy, undefined);
     assert.equal(cursor, undefined);
     return;
   }
   assert.equal(manifest.edition, "enhanced");
+  assert.equal(
+    execFileSync(
+      join(runtime, "enhanced/bun"),
+      ["-e", "console.log(process.arch)"],
+      {
+        env,
+        encoding: "utf8",
+      },
+    ).trim(),
+    manifest.arch,
+  );
   assert.equal(invoke("bb", ["--version"]).trim(), manifest.updateVersion);
   const response = await fetch(
     new URL("/api/v1/system/version", env.BB_SERVER_URL),

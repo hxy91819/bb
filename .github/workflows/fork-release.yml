@@ -25,6 +25,9 @@ jobs:
           - runner: ubuntu-22.04
             platform: linux
             arch: x64
+          - runner: ubuntu-22.04-arm
+            platform: linux
+            arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -60,11 +63,13 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/fork-release/package-runtime.mjs . release "$RELEASE_TAG"
       - name: Verify extracted runtime
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
           node --test scripts/fork-release/enhanced/launch.test.mjs
           archives=(release/*.tar.gz)
           test "${#archives[@]}" = 1
-          test "${archives[0]}" = "release/bb-${GITHUB_REF_NAME}-linux-x64.tar.gz"
+          test "${archives[0]}" = "release/bb-${GITHUB_REF_NAME}-linux-${EXPECTED_ARCH}.tar.gz"
           node scripts/fork-release/smoke-runtime.mjs "${archives[0]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

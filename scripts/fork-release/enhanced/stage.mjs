@@ -52,7 +52,12 @@ try {
     copyFileSync(join(source, file), join(root, file));
   install(root);
   const modules = join(root, "node_modules");
-  const bun = join(modules, "@oven/bun-linux-x64-baseline");
+  const bun = join(
+    modules,
+    process.arch === "arm64"
+      ? "@oven/bun-linux-aarch64"
+      : "@oven/bun-linux-x64-baseline",
+  );
   copyFileSync(join(bun, "bin/bun"), join(root, "bun"));
   chmodSync(join(root, "bun"), 0o755);
   rmSync(join(bun, "bin"), { recursive: true });

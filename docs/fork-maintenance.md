@@ -283,7 +283,7 @@ done
 1. 完成聚合、必要验证、打包及提升，记录实际打包的聚合 SHA；确认它已推送到 `origin`，并包含发布 workflow。后续即使 `aggregate` 被其他任务移动，也使用这个已验证的 SHA。
 2. 查询 fork 的发布 tag 和 Release。同一 SHA 已有成功发布的 `fork-v*` Release 时复用并交付链接；已有 tag 的流水线尚未成功时跟踪或重跑原任务，处理方法见下方「失败后重跑」。
 3. 需要新增发布时，使用 `fork-v<上游基线版本>-<UTC日期YYYYMMDD>.<序号>` 的 annotated tag。序号从 1 开始，递增到本地和 origin 远端均未使用的名称，tag 指向第 1 步记录的 SHA，并只推送这个 tag 到 `origin`。
-4. 核对远端 tag 解引用后的 commit SHA。流水线要 20 到 30 分钟，不要停下来盯着它：先完成构建、清理、cutover 提示等本地收尾，最后再用 `gh run watch` 等一次，确认 Release 已公开，Linux x64 包、校验文件及通用 SDK 三件资产齐全。
+4. 核对远端 tag 解引用后的 commit SHA。流水线要 20 到 30 分钟，不要停下来盯着它：先完成构建、清理、cutover 提示等本地收尾，最后再用 `gh run watch` 等一次，确认 Release 已公开，Linux x64 和 ARM64 包、对应校验文件及通用 SDK 三件资产齐全。
 5. 交付 tag、聚合 SHA 和 Release 链接。tag 推送成功只代表已触发构建；流水线失败、无法查询或资产不全时，明确报告发布未完成。
 
 以下是新发布的命令示例，版本、日期、序号和聚合 SHA 以本次打包结果为准：
@@ -299,14 +299,15 @@ git ls-remote origin 'refs/tags/fork-v0.44.0-20261001.1^{}'
 
 workflow 接受以 `fork-v` 和数字开头、后续只含字母、数字、点、下划线或连字符的 tag。新增发布使用新 tag；源码里的上游 package version 保持原值，包内 `release.json` 另行记录 fork tag、聚合 SHA、平台和 Node 版本。
 
-在 [fork 的 Actions](https://github.com/hxy91819/bb/actions) 查看 `Release fork aggregate`。默认构建 Linux x64 自部署包、Windows x64 桌面安装器和通用 Plugin SDK。Linux 使用 GitHub 托管 runner 构建、检查 launcher、运行 tarball 集成验证，再解压验证 CLI、server/host-daemon 健康和内置插件。Windows 使用原生 Windows runner，复用上游 NSIS 打包与真实 Electron 启动验证。SDK 从同一个 tag/SHA 构建并冷安装检查全部 exports 的 runtime/types。三项全部通过才发布 [GitHub Release](https://github.com/hxy91819/bb/releases)。
+在 [fork 的 Actions](https://github.com/hxy91819/bb/actions) 查看 `Release fork aggregate`。默认构建 Linux x64 和 ARM64 自部署包、Windows x64 桌面安装器和通用 Plugin SDK。Linux 使用 GitHub 托管 runner 构建、检查 launcher、运行 tarball 集成验证，再解压验证 CLI、server/host-daemon 健康和内置插件。Windows 使用原生 Windows runner，复用上游 NSIS 打包与真实 Electron 启动验证。SDK 从同一个 tag/SHA 构建并冷安装检查全部 exports 的 runtime/types。所有任务通过才发布 [GitHub Release](https://github.com/hxy91819/bb/releases)。
 
 | 包名后缀           | 目标机器                                              |
 | ------------------ | ----------------------------------------------------- |
 | `linux-x64.tar.gz` | Linux x86_64，glibc ≥ 2.35（Ubuntu 22.04 或同等系统），默认含 AGY、Cursor SDK 适配器及运行时，见[使用说明](../scripts/fork-release/enhanced/README.md) |
+| `linux-arm64.tar.gz` | Linux aarch64，glibc ≥ 2.35，含原生 Bun、AGY 和 Cursor SDK 适配器 |
 | `.exe`             | Windows x64，按用户安装的 Electron 桌面版             |
 
-Linux x64 解压验收还会把临时副本标成旧版，用待发布归档模拟 GitHub 下载。候选启动首次故意失败，检查旧版恢复后再升级并重启，核对版本、来源 SHA、AGY 自定义配置和 Cursor 关闭状态。用已有归档在 fork-tooling 根目录可重跑同一流程，旁边需有同名 `.sha256` 文件。
+两种 Linux 架构的解压验收还会把临时副本标成旧版，用待发布归档模拟 GitHub 下载。候选启动首次故意失败，检查旧版恢复后再升级并重启，核对版本、来源 SHA、AGY 自定义配置和 Cursor 关闭状态。用已有归档在 fork-tooling 根目录可重跑同一流程，旁边需有同名 `.sha256` 文件。
 
 ```bash
 scripts/run-resource-isolated --profile package -- node scripts/fork-release/smoke-runtime.mjs "$archive"
@@ -369,22 +370,27 @@ node /path/to/fork-tooling/scripts/fork-release/smoke-sdk.mjs /tmp/sdk-candidate
 
 新装或升级目标实例时，同时按 [功能索引的外置插件更新流程](feature-index.md#升级时同步外置插件) 检查目标实例已安装的外置插件，包括插件集合、升级续跑、Account Limits 和 Usage。Account Limits 的新环境安装入口见[功能索引](feature-index.md#聚合环境中的-account-limits)。BB 安装包不会自动更新外置 Git/path 插件；兼容的新版本默认在同一项环境更新任务里完成安装和验收，保留目标机的配置与启停状态。
 
-从 Release 下载 Linux x64 的 `.tar.gz` 和同名 `.sha256`：
+从 Release 下载与本机架构匹配的 `.tar.gz` 和同名 `.sha256`：
 
 ```bash
-tag=fork-v0.44.0-20261001.1
-asset="bb-${tag}-linux-x64.tar.gz"
+tag=$(gh release view -R hxy91819/bb --json tagName --jq .tagName)
+case "$(uname -m)" in
+  x86_64) arch=x64 ;;
+  aarch64) arch=arm64 ;;
+  *) echo "Unsupported architecture" >&2; exit 1 ;;
+esac
+asset="bb-${tag}-linux-${arch}.tar.gz"
 curl -fLO "https://github.com/hxy91819/bb/releases/download/${tag}/${asset}"
 curl -fLO "https://github.com/hxy91819/bb/releases/download/${tag}/${asset}.sha256"
 sha256sum --check "${asset}.sha256"
 mkdir -p "$HOME/.local/opt/bb"
 tar -xzf "$asset" -C "$HOME/.local/opt/bb"
-"$HOME/.local/opt/bb/bb-${tag}-linux-x64/bin/bb-app"
+"$HOME/.local/opt/bb/bb-${tag}-linux-${arch}/bin/bb-app"
 ```
 
 历史 Release 的其他平台包继续保留；今后新增平台需明确修改 workflow 和资产校验，不加入默认发布依赖。保持解压目录完整，直接调用其中的 `bin/bb-app`、`bin/bb-server`、`bin/bb-host-daemon`、`bin/bb`；可以把该目录的 `bin` 加入 `PATH`，不要把启动脚本软链接到别处。脚本始终用包内的 Node，因此不受系统 Node 版本影响。
 
-Linux x64 单机以 `bin/bb-app` 启动，且 `release.json` 含 `updateVersion` 时，从本 fork 的 GitHub Releases 获取完整包。用 Settings → Updates 或 `bb updates app status` 查看，`bb updates app apply --when-idle` 等待线程空闲后升级。按上游版本、日期、序号比较，跳过草稿、预发布和缺少 Linux 包或 SHA-256 的版本。新运行时存放在数据目录的 `fork-versions` 下，保留原启动入口；候选进程就绪前退出时尝试恢复上一版程序。用 `--bundled` 可临时运行解压包自带的版本。程序切换不会回滚数据库迁移。线程恢复沿用 BB 的现有设置。
+Linux x64 或 ARM64 单机以 `bin/bb-app` 启动，且 `release.json` 含 `updateVersion` 时，从本 fork 的 GitHub Releases 获取完整包。用 Settings → Updates 或 `bb updates app status` 查看，`bb updates app apply --when-idle` 等待线程空闲后升级。按上游版本、日期、序号比较，跳过草稿、预发布和缺少同架构 Linux 包或 SHA-256 的版本。新运行时存放在数据目录的 `fork-versions` 下，保留原启动入口；候选进程就绪前退出时尝试恢复上一版程序。用 `--bundled` 可临时运行解压包自带的版本。程序切换不会回滚数据库迁移。线程恢复沿用 BB 的现有设置。
 
 旧包首次切换、独立 server/host-daemon 或手动升级时下载并解压新包，停下旧实例，再让现有 service 的启动命令指向新包的 `bin/bb-app`（或原先使用的单独 server/host-daemon 启动入口）。默认仍使用 `~/.bb`；原有启动参数、数据目录和 service 环境变量应保留。包不会安装或重启服务，也不会更新已有的机器注册 CLI；切换时由部署流程处理。数据库 schema 变化时沿用部署流程的备份与迁移规则，同一个数据目录只运行一个实例。本机现有服务的切换仍按 [local-aggregate-deploy](../.bb/skills/local-aggregate-deploy/SKILL.md) 执行。
 

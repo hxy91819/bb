@@ -1,10 +1,10 @@
 # BB 增强版交付计划
 
-Linux x64 默认包为 `bb-<tag>-linux-x64.tar.gz`，参阅[安装与可选插件](../scripts/fork-release/enhanced/README.md)和[验收规格](enhanced-distribution-spec.md)。[发行决定](adr/0001-enhanced-distribution.md)和[术语表](../GLOSSARY.md)定义了首版范围。
+Linux 默认包为 `bb-<tag>-linux-<arch>.tar.gz`（x64 或 arm64），参阅[安装与可选插件](../scripts/fork-release/enhanced/README.md)和[验收规格](enhanced-distribution-spec.md)。[发行决定](adr/0001-enhanced-distribution.md)和[术语表](../GLOSSARY.md)定义了首版范围。
 
 ## 用户路径
 
-1. 从 BB Release 下载 Linux x64 包，解压后照常运行 `bin/bb-app`。
+1. 从 BB Release 下载对应架构的 Linux 包，解压后照常运行 `bin/bb-app`。
 2. 要用 AGY，在运行 BB 的用户下安装并登录官方 `agy`。BB 自动识别它并准备配套功能。要用 Cursor，直接从 BB 的登录入口完成 Cursor SDK 登录。二者可独立使用。
 3. 从 BB 的模型选择器开始会话。无需手动编辑 `customAgents`、安装 Bun、克隆插件仓库或运行 npm。
 4. 升级时换到新版增强包。保留各自的启停状态和现有自定义配置。
@@ -26,9 +26,9 @@ Linux x64 默认包为 `bb-<tag>-linux-x64.tar.gz`，参阅[安装与可选插�
 - 验证 [Cursor SDK 适配器](https://github.com/hxy91819/cursor-acp/tree/local/aggregate)在只安装随包运行时、没有 `cursor-agent` 的机器上能完成登录、选择模型和对话。
 - 两个适配器和配套插件均按已验收的源码提交及依赖锁构建。发布记录列出对应版本，用户升级时无需自行匹配。
 
-### 2. 打包 Linux x64 运行时
+### 2. 打包 Linux x64 和 ARM64 运行时
 
-在归档前放入适配器、运行时、必要插件和 Hook。每个版本只生成一个 Linux x64 归档及对应校验文件。复用 BB 随包的 Node，AGY 的 Bun 和 Hook 由增强包提供。安装路径从当前运行包和运行用户环境解析，不带入打包机的路径、凭据或插件数据。
+在归档前放入适配器、运行时、必要插件和 Hook。每个版本按架构各生成一个 Linux 归档及对应校验文件。复用 BB 随包的 Node，AGY 的 Bun 和 Hook 由增强包提供。安装路径从当前运行包和运行用户环境解析，不带入打包机的路径、凭据或插件数据。
 
 ### 3. 接入与配置
 

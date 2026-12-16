@@ -4,7 +4,7 @@
 
 ## Language
 
-**增强版**是 Linux x64 的默认发行包，包含 BB、内置插件、AGY 和 Cursor SDK 适配器及其运行时。用户按需启用各个 Agent。
+**增强版**是 Linux x64 和 ARM64 的默认发行包，包含 BB、内置插件、AGY 和 Cursor SDK 适配器及其运行时。用户按需启用各个 Agent。
 
 **Agent 增强**：针对某个 Agent 的一组扩展能力。用户可以分别选用 AGY 增强和 Cursor 增强。
 

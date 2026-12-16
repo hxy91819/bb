@@ -1,4 +1,4 @@
-# Linux x64 单机增强版
+# Linux x64 和 ARM64 单机增强版
 
 ## Problem Statement
 
@@ -6,7 +6,7 @@
 
 ## Solution
 
-Linux x64 只发布一个默认包含增强能力的归档。用户照常运行 BB，AGY 用户安装并登录官方 CLI，Cursor 用户只登录 Cursor SDK。其余组件随包提供并一起升级。两种增强可分别使用或关闭。
+Linux x64 和 ARM64 各发布一个默认包含增强能力的归档。用户照常运行 BB，AGY 用户安装并登录官方 CLI，Cursor 用户只登录 Cursor SDK。其余组件随包提供并一起升级。两种增强可分别使用或关闭。
 
 ## User Stories
 
@@ -20,7 +20,7 @@ Linux x64 只发布一个默认包含增强能力的归档。用户照常运行 
 
 ## Implementation Decisions
 
-- 遵循[发行决定](adr/0001-enhanced-distribution.md)。复用同一 Linux 构建，固定配套适配器的源码版本及依赖，随包提供运行时和必要插件。沿用 `bb-<tag>-linux-x64.tar.gz` 和同名解压目录。
+- 遵循[发行决定](adr/0001-enhanced-distribution.md)。各架构在原生 Linux runner 构建，固定配套适配器的源码版本及依赖，随包提供运行时和必要插件。使用 `bb-<tag>-linux-<arch>.tar.gz` 和同名解压目录。
 - 合并 AGY 的分叉与 Steer 改进。AGY 只提供 Full access。Cursor 使用独立的 SDK 登录和 Auto Review。不会复制开发机账户、路径或插件数据。
 - 复用现有登录、提供方启停、模型选择、历史检查点和侧聊入口。增强接入避免重复注册。保留原配置优先，提供切换指引。
 - 按实际能力展示功能。旧版本、Hook 失败或登录失效仅影响对应能力，修复后可重新检测。历史分叉不能静默改为末尾分叉。

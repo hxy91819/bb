@@ -96,7 +96,7 @@ try {
     node: process.version,
   };
   let setup = "";
-  if (process.platform === "linux" && process.arch === "x64") {
+  if (process.platform === "linux") {
     run(process.execPath, [
       join(import.meta.dirname, "enhanced/stage.mjs"),
       repo,
@@ -109,7 +109,8 @@ try {
     manifest.adapters = JSON.parse(
       await readFile(join(runtime, "enhanced/versions.json"), "utf8"),
     );
-    setup = "See enhanced/README.md for AGY, Cursor SDK and optional plugins.\n";
+    setup =
+      "See enhanced/README.md for AGY, Cursor SDK and optional plugins.\n";
   }
   await writeFile(
     join(runtime, "release.json"),
