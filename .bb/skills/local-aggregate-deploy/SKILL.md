@@ -13,7 +13,7 @@ Use the ignored `config/local-aggregate-web.json`, or `config/local-aggregate-we
 
 Compare the selected config with the actual system unit's ExecStart, WorkingDirectory, environment and drop-ins. The unit is authoritative for the installed target; an old config is a build input, not permission to replace the service with that old checkout. Preserve the unit's data directory, arguments, environment and mount requirements.
 
-Every authorized environment upgrade also follows the [external plugin update checklist](../../../docs/feature-index.md#升级时同步外置插件). Inspect actual sources and remote revisions, including local path plugins that `bb plugin update --all` skips. Prepare compatible updates before cutover and finish deferred updates after the new server is healthy; retain settings, data and enabled states.
+Every authorized environment upgrade also follows the [external plugin update checklist](../../../docs/feature-index.md#updating-external-plugins). Inspect actual sources and remote revisions, including local path plugins that `bb plugin update --all` skips. Prepare compatible updates before cutover and finish deferred updates after the new server is healthy; retain settings, data and enabled states.
 
 ## 2. Build (old service keeps running)
 
