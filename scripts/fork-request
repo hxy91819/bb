@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=hxy91819/bb
+mode="$1"
+remote="${2:-}"
+directory="$(git rev-parse --path-format=absolute --git-common-dir)/fork-package/requests"
+mkdir -p "$directory"
+exec 9>"$directory/worker.lock"
+flock -n 9 || { echo "打包请求处理中"; exit 75; }
+
+requests() {
+  gh issue list -R "$repo" --state open --label release-request --limit 100 --json number --jq 'sort_by(.number)[] | .number'
+}
+
+wait_release() {
+  local url conclusion
+  for ((i=0; i<240; i++)); do
+    url="$(gh release view "$tag" -R "$repo" --json isDraft,url --jq 'select(.isDraft == false) | .url' 2>>"$log" || true)"
+    if [ -n "$url" ]; then
+      echo "$url"
+      return 0
+    fi
+    conclusion="$(gh run list -R "$repo" --workflow fork-release.yml --branch "$tag" --limit 1 --json conclusion --jq '.[0].conclusion // ""' 2>>"$log" || true)"
+    if [ -n "$conclusion" ] && [ "$conclusion" != success ]; then
+      echo "fork-release.yml $tag $conclusion" >>"$log"
+      return 1
+    fi
+    sleep 30
+  done
+  return 1
+}
+
+build() {
+  if [ -n "$remote" ]; then
+    echo "==> 同步 fork-tooling"
+    [ "$(git branch --show-current)" = fork-tooling ] || return 1
+    git pull --ff-only --no-autostash "$remote" fork-tooling || return 1
+  fi
+  echo "==> 打包前自检"
+  scripts/fork-package
+}
+
+package() {
+  local log tag url phase
+  log="$(mktemp "$directory/$1.XXXXXXXX.log")"
+  echo "日志 $log"
+  if build >"$log" 2>&1; then
+    tag="$(awk '/^tag fork-v.* -> /{ tag=$2 } END {print tag}' "$log")"
+    phase="Release 核验 $tag"
+    if [[ "$tag" =~ ^fork-v[0-9][A-Za-z0-9._-]*$ ]] && url="$(wait_release)"; then
+      printf 'BB 聚合打包成功\n\n- Tag \x60%s\x60\n- Release %s\n\n> AGENT GENERATED\n' "$tag" "$url" >"$report"
+      return 0
+    fi
+  else
+    if [ "$?" = 75 ]; then
+      echo "打包锁忙，保留请求"
+      exit 75
+    fi
+    phase="$(awk '/^==> /{ phase=substr($0,5) } END {print phase ? phase : "准备"}' "$log")"
+  fi
+  printf 'BB 聚合打包失败\n\n- 阶段 %s\n- 维护机日志 \x60%s\x60\n\n> AGENT GENERATED\n' "$phase" "$log" >"$report"
+  return 1
+}
+
+case "$mode" in
+  manual) queue=manual ;;
+  poll) queue="$(requests)" ;;
+  *) exit 2 ;;
+esac
+status=0
+for number in $queue; do
+  [[ "$number" = manual || "$number" =~ ^[0-9]+$ ]] || exit 1
+  report="$directory/$number.md"
+  if [ "$mode" = manual ] || [ ! -s "$report" ]; then
+    if ! flock -n "$(git rev-parse --git-common-dir)/fork-execution.lock" true; then
+      echo "等待当前打包结束"
+      exit 75
+    fi
+    package "$number" || status=1
+  fi
+  cat "$report"
+  if [ "$mode" = poll ]; then
+    if [ ! -f "$report.sent" ]; then
+      gh issue comment "$number" -R "$repo" --body "$(cat "$report")"
+      touch "$report.sent"
+    fi
+    gh issue edit "$number" -R "$repo" --remove-label release-request
+    rm "$report" "$report.sent"
+  fi
+done
+exit "$status"

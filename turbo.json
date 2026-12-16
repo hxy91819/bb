@@ -6,6 +6,7 @@
     "npm_config_store_dir",
     "pnpm_config_store_dir",
     "PSModuleAnalysisCachePath",
+    "VITEST_FS_MODULE_CACHE_PATH",
     "VITEST_MAX_WORKERS"
   ],
   "tasks": {
