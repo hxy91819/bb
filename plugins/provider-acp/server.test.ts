@@ -9,6 +9,11 @@ import { z } from "zod";
 import { KNOWN_ACP_AGENTS } from "./src/known-agents.js";
 import acpProvidersPlugin from "./server.js";
 
+vi.mock("./src/enhanced.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./src/enhanced.js")>()),
+  enhancedBin: () => null,
+}));
+
 const PLUGIN_ID = "provider-acp";
 
 const DECLARED_ICON_NAMES = Object.keys(
