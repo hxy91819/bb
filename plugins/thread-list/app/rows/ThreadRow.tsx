@@ -519,7 +519,7 @@ function ThreadRowComponent({
       hasUnsubmittedDraft: false,
       rowStatus: pluginThreadRowStatus,
     }).isWorking;
-  const special =
+  const workingIndicatorLabel =
     working && unread
       ? "Thread working with unread replies"
       : childOnly
@@ -934,7 +934,7 @@ function ThreadRowComponent({
                   "absolute inset-0 flex items-center justify-center",
                 )}
               >
-                {special ? (
+                {workingIndicatorLabel ? (
                   <span
                     data-sidebar-thread-trailing-indicator=""
                     className={cn(
@@ -943,9 +943,9 @@ function ThreadRowComponent({
                     )}
                   >
                     {unread ? (
-                      <UnreadWorkingGlyph label={special} />
+                      <UnreadWorkingGlyph label={workingIndicatorLabel} />
                     ) : (
-                      <span role="img" aria-label={special}>
+                      <span role="img" aria-label={workingIndicatorLabel}>
                         <ActivityMotion
                           motion="shine"
                           icon="ChildThread"

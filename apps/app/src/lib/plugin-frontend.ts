@@ -756,13 +756,14 @@ export async function reconcilePluginFrontends(
   if (state.discarded) return;
   const { candidates: available, startingPluginIds } =
     await deps.fetchCandidates();
-  const candidates = available.some(
+  const sidebarFallback = available.some(
     (candidate) =>
       candidate.pluginId === "thread-list" && candidate.bundle.compatible,
   )
-    ? available.filter(
-        (candidate) => candidate.pluginId !== "thread-list-extras",
-      )
+    ? available.find((candidate) => candidate.pluginId === "thread-list-extras")
+    : undefined;
+  const candidates = sidebarFallback
+    ? available.filter((candidate) => candidate !== sidebarFallback)
     : available;
   if (state.discarded) return;
   const candidateIds = new Set(candidates.map((c) => c.pluginId));
@@ -794,6 +795,13 @@ export async function reconcilePluginFrontends(
       closeSlotBatch();
       closeSlotBatch = deps.beginSlotBatch();
     });
+    if (
+      sidebarFallback &&
+      !state.discarded &&
+      !state.activeGenerations.has("thread-list")
+    ) {
+      await reconcileCandidate(sidebarFallback, state, deps);
+    }
   } finally {
     closeSlotBatch();
   }

@@ -109,3 +109,32 @@ it("loads one thread list with extras installed and restores extras when officia
   await reconcilePluginFrontends(state, runtime);
   expect([...lists]).toEqual(["thread-list-extras"]);
 });
+
+it("restores the previous list if an enabled official bundle fails to load", async () => {
+  const state = createPluginFrontendReconcileState();
+  const current = [candidate("thread-list-extras", "old")];
+  const runtime = deps(() => current);
+  const lists = new Set<string>();
+  runtime.importModule = async (url) => {
+    if (url.includes("/thread-list/")) throw new Error("download failed");
+    return {
+      default: definePluginApp((app) =>
+        app.slots.experimental_threadList({
+          id: "thread-list",
+          title: "Threads",
+          component: () => null,
+        }),
+      ),
+    };
+  };
+  runtime.setRegistrations = (id, set) => {
+    if (set.threadLists?.length) lists.add(id);
+  };
+  runtime.removeRegistrations = (id) => {
+    lists.delete(id);
+  };
+  await reconcilePluginFrontends(state, runtime);
+  current.push(candidate("thread-list", "new"));
+  await reconcilePluginFrontends(state, runtime);
+  expect([...lists]).toEqual(["thread-list-extras"]);
+});

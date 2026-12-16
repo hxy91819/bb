@@ -27,23 +27,13 @@ export function getDateGroupLabels(
     month: "long",
     year: "numeric",
   });
-  let previousBucket: string | null = null;
+  let previousLabel: string | null = null;
   return items.map((item) => {
     if (item.kind === "section") return null;
     const thread =
       item.kind === "thread" ? item.node.thread : item.group.nodes[0].thread;
     const date = new Date(groupTimestamp(thread, field, now));
     const daysAgo = today - calendarDay(date);
-    const bucket =
-      daysAgo <= 0
-        ? "today"
-        : daysAgo === 1
-          ? "yesterday"
-          : daysAgo < 7
-            ? `day:${calendarDay(date)}`
-            : daysAgo < 30
-              ? "previous30"
-              : `month:${date.getFullYear()}-${date.getMonth()}`;
     const label =
       daysAgo <= 0
         ? "Today"
@@ -54,8 +44,8 @@ export function getDateGroupLabels(
             : daysAgo < 30
               ? "Previous 30 days"
               : month.format(date);
-    if (bucket === previousBucket) return null;
-    previousBucket = bucket;
+    if (label === previousLabel) return null;
+    previousLabel = label;
     return label;
   });
 }
