@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   getInstalledPlugin,
+  upsertInstalledPlugin,
   getPluginKvValue,
   getPluginSettingsValues,
   setPluginKvValue,
@@ -195,7 +196,27 @@ describe("external plugin succession", () => {
   it("adopts same-ID plugins in place and retains their stores with the release catalog", async () => {
     const ids = ["todo", "bookmarks"];
     for (const id of ids) {
-      await external(id);
+      const rootDir = await writePathPlugin(workDir, id);
+      upsertInstalledPlugin(db, {
+        id,
+        source: `path:${rootDir}`,
+        provenance: { kind: "direct" },
+        sourceIntent: { kind: "path", canonicalPath: rootDir },
+        exactResolution: { kind: "path" },
+        updateState: {
+          lastCheckAt: null,
+          availableCompatibleVersion: null,
+          newestIncompatibleVersion: null,
+          statusDetail: null,
+        },
+        activeArtifactId: null,
+        rootDir,
+        version: "0.1.0",
+        enabled: true,
+      });
+    }
+    await service.start();
+    for (const id of ids) {
       setPluginSettingsValues(db, id, { legacy: "42" });
       await writePathPlugin(join(workDir, "official"), id);
       const store = service.getApi(id)?.storage.database();
