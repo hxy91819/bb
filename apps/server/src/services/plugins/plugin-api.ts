@@ -14,6 +14,10 @@ import {
   type NormalizedPluginInteractionRequest,
 } from "@get-bb/plugin-sdk/internal/host-policy";
 import { createMachineBootstrapApi } from "../machines/bootstrap.js";
+import {
+  bindThreadCreationContext,
+  type ThreadCreationContextRegistration,
+} from "./plugin-thread-creation-context.js";
 import type { MachineEnrollments } from "../machines/enrollments.js";
 import { listServerAccessProviders } from "./plugin-server-access-registry.js";
 import { detachActivePluginToolCallForUserInput } from "./plugin-tool-calls.js";
@@ -291,6 +295,8 @@ export interface PluginApiHandle {
   threadEventGate: ThreadEventGate;
   /** Hook handlers recorded by `bb.experimental_hooks.on`. */
   hooks: PluginHookRecords;
+  readonly threadCreationContext: ThreadCreationContextRegistration | null;
+  abortThreadCreationContext(): void;
   environmentCompositions: Map<string, NormalizedPluginEnvironmentComposition>;
   environmentProviders: Map<string, NormalizedPluginEnvironmentProvider>;
   machineProviders: Map<string, NormalizedPluginMachineProvider>;
@@ -672,6 +678,9 @@ export function createPluginApi(options: {
     "message.dispatch": null,
     "thread.delete_finalize": null,
   };
+  let threadCreationContext: ReturnType<
+    typeof bindThreadCreationContext
+  > | null = null;
   const environmentCompositions = new Map<
     string,
     NormalizedPluginEnvironmentComposition
@@ -1477,6 +1486,26 @@ export function createPluginApi(options: {
     ui,
     events,
     experimental_hooks,
+    experimental_threadCreationContext: {
+      register(registration) {
+        assertLive();
+        if (threadCreationContext !== null)
+          throw new Error("Thread creation context already registered");
+        if (
+          !isStandardSchema(registration.input) ||
+          typeof registration.prepare !== "function"
+        )
+          throw new Error("Invalid thread creation context registration");
+        const bound = bindThreadCreationContext(pluginId, registration);
+        threadCreationContext = bound;
+        const dispose = () => {
+          bound.dispose();
+          if (threadCreationContext === bound) threadCreationContext = null;
+        };
+        disposeHooks.push(dispose);
+        return { dispose };
+      },
+    },
     experimental_environments,
     experimental_machines,
     experimental_serverAccess,
@@ -1526,6 +1555,12 @@ export function createPluginApi(options: {
     threadEventHandlers,
     threadEventGate,
     hooks,
+    get threadCreationContext() {
+      return threadCreationContext?.record ?? null;
+    },
+    abortThreadCreationContext() {
+      threadCreationContext?.dispose();
+    },
     environmentCompositions,
     environmentProviders,
     machineProviders,
@@ -1592,6 +1627,7 @@ export function createPluginApi(options: {
     },
     invalidate() {
       invalidated = true;
+      threadCreationContext?.dispose();
       rpcCaller.revoke();
     },
   };
