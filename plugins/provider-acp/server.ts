@@ -7,7 +7,10 @@ import type {
 import type { AcpAgentProbe } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { z } from "zod";
 import { type AcpAgentDefinition } from "./src/agents.js";
-import { resolveConfiguredAcpAgents } from "./src/configured-agents.js";
+import {
+  resolveConfiguredAcpAgents,
+  resolveOverlappingAcpAgents,
+} from "./src/configured-agents.js";
 import { acpHostContract } from "./src/contract.js";
 import { acpProviderDeclaration } from "./src/declaration.js";
 import { applyAcpAgentProbe } from "./src/probe-capabilities.js";
@@ -291,7 +294,22 @@ export default async function acpProvidersPlugin(
     },
   });
 
-  const initial = await settings.get();
+  let initial = await settings.get();
+  const active = resolveOverlappingAcpAgents(
+    initial.customAgents,
+    RESERVED_ACP_PROVIDER_IDS,
+  );
+  if (active !== undefined) {
+    try {
+      await bb.storage.kv.set(
+        "migration:overlappingAgents:v1",
+        initial.customAgents,
+      );
+      initial = await settings.experimental_set({ customAgents: active });
+    } catch (error) {
+      bb.log.warn(`Could not save overlapping ACP launches: ${String(error)}`);
+    }
+  }
   await queueReconcile(initial);
   settings.onChange((next) => {
     void queueReconcile(next).catch((error: unknown) => {

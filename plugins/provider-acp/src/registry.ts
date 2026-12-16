@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formatCustomAcpProviderId, parseCustomAcpAgents } from "./agents.js";
+import { formatCustomAcpProviderId } from "./agents.js";
 import { registryAgentIcon } from "./registry-icons.js";
 
 export const ACP_REGISTRY_URL =
@@ -192,15 +192,7 @@ function parseSettingEntries(settingValue: string): unknown[] {
       "The custom agents setting must be a JSON array. Fix it in settings before changing agents here.",
     );
   }
-  const { acceptedIndices } = parseCustomAcpAgents({
-    entries: parsed,
-    reservedProviderIds: new Set(),
-  });
-  return parsed.filter((entry, index) => {
-    const id = entryId(entry);
-    const active = id === null ? undefined : acceptedIndices.get(id);
-    return active === undefined || active === index;
-  });
+  return parsed;
 }
 
 function entryId(entry: unknown): string | null {

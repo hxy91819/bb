@@ -82,32 +82,43 @@ async function loadPlugin(options: {
 }
 
 describe("the ACP plugin's registrations", () => {
-  it("registers the first valid launch per ID after succession", async () => {
-    const host = await loadPlugin({
-      customAgents: customAgents(
-        {
-          id: "custom",
-          displayName: "Custom",
-          command: "active",
-          args: ["--user"],
-        },
-        { id: "registry", command: "invalid" },
-        { id: "custom", displayName: "Old", command: "old" },
-        {
-          id: "registry",
-          displayName: "Registry",
-          command: "official",
-          env: { FLAG: "on" },
-        },
-      ),
-    });
-    const selected = host.harness.registrations.providerRegistrations.filter(
-      (entry) => ["acp-custom", "acp-registry"].includes(entry.id),
+  it("saves only the first valid launch per ID and keeps the pre-migration settings", async () => {
+    const active = {
+      id: "custom",
+      displayName: "Custom",
+      command: "active",
+      args: ["--user"],
+    };
+    const registry = {
+      id: "registry",
+      displayName: "Registry",
+      command: "official",
+      env: { FLAG: "on" },
+    };
+    const original = customAgents(
+      active,
+      { id: "registry", command: "invalid" },
+      { id: "custom", displayName: "Old", command: "old" },
+      registry,
     );
-    expect(selected.map((entry) => entry.displayName).sort()).toEqual([
-      "Custom",
-      "Registry",
-    ]);
+    const host = await loadPlugin({ customAgents: original });
+    expect(
+      host.harness.registrations.providerRegistrations
+        .filter((entry) => ["acp-custom", "acp-registry"].includes(entry.id))
+        .map((entry) => entry.displayName)
+        .sort(),
+    ).toEqual(["Custom", "Registry"]);
+    expect(await host.bb.storage.kv.get("migration:overlappingAgents:v1")).toBe(
+      original,
+    );
+    await host.harness.reload(async (bb) => {
+      const settings = bb.settings.define({
+        customAgents: { type: "string", label: "Agents", default: "" },
+      });
+      const saved = (await settings.get()).customAgents;
+      expect(JSON.parse(saved)).toEqual([active, registry]);
+      await host.harness.setSettings({ customAgents: saved });
+    });
   });
 
   it("registers every shipped agent, and a configured one beside them", async () => {
