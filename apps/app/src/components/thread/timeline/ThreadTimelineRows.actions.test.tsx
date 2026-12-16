@@ -1429,6 +1429,7 @@ describe("ThreadTimelineRows actions", () => {
       sourceThreadId: "thr_main",
       sourceSeqEnd: 7,
       origin: "app",
+      experimental_pluginContext: {},
     });
     await act(async () => {
       rejected.reject(new Error("fork_source_session_unavailable"));
