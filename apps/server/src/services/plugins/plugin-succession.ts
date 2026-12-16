@@ -32,18 +32,5 @@ export function mergeAcpAgents(active: string, official: string): string {
   const existing = savedAgents(official);
   if (!incoming) return official;
   if (!existing?.length) return active;
-  const identifier = z.object({ id: z.string() });
-  const ids = new Set(
-    incoming.flatMap((entry) => {
-      const parsed = identifier.safeParse(entry);
-      return parsed.success ? [parsed.data.id] : [];
-    }),
-  );
-  const retained = existing.filter((entry) => {
-    const parsed = identifier.safeParse(entry);
-    return !parsed.success || !ids.has(parsed.data.id);
-  });
-  return retained.length
-    ? JSON.stringify(JSON.stringify([...incoming, ...retained]))
-    : active;
+  return JSON.stringify(JSON.stringify([...incoming, ...existing]));
 }

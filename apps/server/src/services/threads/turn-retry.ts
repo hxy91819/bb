@@ -1,4 +1,4 @@
-import { getQueuedRetryOfTurnRequest } from "@bb/db";
+import { hasQueuedRetryOfTurnRequest } from "@bb/db";
 import {
   getFirstUnclaimedQueuedRetry,
   getThreadFailureKind,
@@ -43,12 +43,10 @@ function hasQueuedRetryFor(
   deps: Pick<TurnRetryDeps, "db">,
   args: { threadId: string; originalRequestId: string },
 ): boolean {
-  return (
-    getQueuedRetryOfTurnRequest(deps.db, {
-      threadId: args.threadId,
-      retryOfTurnRequestId: args.originalRequestId,
-    }) !== null
-  );
+  return hasQueuedRetryOfTurnRequest(deps.db, {
+    threadId: args.threadId,
+    retryOfTurnRequestId: args.originalRequestId,
+  });
 }
 
 type FailedTurnLookup =

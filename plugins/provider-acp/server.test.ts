@@ -82,6 +82,34 @@ async function loadPlugin(options: {
 }
 
 describe("the ACP plugin's registrations", () => {
+  it("registers the first valid launch per ID after succession", async () => {
+    const host = await loadPlugin({
+      customAgents: customAgents(
+        {
+          id: "custom",
+          displayName: "Custom",
+          command: "active",
+          args: ["--user"],
+        },
+        { id: "registry", command: "invalid" },
+        { id: "custom", displayName: "Old", command: "old" },
+        {
+          id: "registry",
+          displayName: "Registry",
+          command: "official",
+          env: { FLAG: "on" },
+        },
+      ),
+    });
+    const selected = host.harness.registrations.providerRegistrations.filter(
+      (entry) => ["acp-custom", "acp-registry"].includes(entry.id),
+    );
+    expect(selected.map((entry) => entry.displayName).sort()).toEqual([
+      "Custom",
+      "Registry",
+    ]);
+  });
+
   it("registers every shipped agent, and a configured one beside them", async () => {
     const host = await loadPlugin({
       customAgents: customAgents({

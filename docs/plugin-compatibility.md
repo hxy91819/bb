@@ -143,7 +143,7 @@ JS
 
 ## Stored thread events
 
-The #52 integration review found that restoring the bridge delta union alone left a second regression. An exhaustive record keyed by the event type returned by `bb.sdk.threads.events.list` lacked `turn/input/delivery` (TS2741). The 49 keys from the upstream tag now compile unchanged against both backend and browser bundled declarations. The plugin bindings filter events before pagination and keep the same vocabulary in both wait methods. The CLI and core timeline retain delivery information. The server test in `public-thread-messages.test.ts` reads a one-row page ending at a delivery record, checks explicit type selection and exercises both waits. The SDK public type tests cover the return types.
+The #52 integration review found that restoring the bridge delta union alone left a second regression. An exhaustive record keyed by the event type returned by `bb.sdk.threads.events.list` lacked `turn/input/delivery` (TS2741). The 49 keys from the upstream tag now compile unchanged against both backend and browser bundled declarations. The plugin bindings filter events before pagination and keep the same vocabulary in both wait methods. Realtime subscriptions carry timeline changes without advertising extension event names. The CLI and core timeline retain delivery information. The server test in `public-thread-messages.test.ts` reads a one-row page ending at a delivery record, checks explicit type selection and exercises both waits. The SDK public type tests cover the return types.
 
 ## Scratch controls
 

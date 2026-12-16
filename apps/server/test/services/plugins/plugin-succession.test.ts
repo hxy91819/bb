@@ -135,28 +135,36 @@ describe("external plugin succession", () => {
 
   it("keeps Registry entries alongside the active custom launch on upgrade and restart", async () => {
     await external("acp-extensions");
-    const active = { id: "custom", command: "active", args: ["--user"] };
+    const active = {
+      id: "custom",
+      displayName: "Custom",
+      command: "active",
+      args: ["--user"],
+    };
+    const previous = { id: "custom", displayName: "Old", command: "old" };
+    const malformed = { id: "registry", command: "invalid" };
     const registry = {
       id: "registry",
+      displayName: "Registry",
       command: "official",
       env: { FLAG: "on" },
     };
     const encode = (entries: object[]) =>
       JSON.stringify(JSON.stringify(entries));
     setPluginSettingsValues(db, "acp-extensions", {
-      customAgents: encode([active]),
+      customAgents: encode([active, malformed]),
     });
     setPluginSettingsValues(db, "provider-acp", {
-      customAgents: encode([{ id: "custom", command: "old" }, registry]),
+      customAgents: encode([previous, registry]),
     });
     await writePathPlugin(join(workDir, "official"), "provider-acp");
     for (let start = 0; start < 2; start++) {
       await restart("provider-acp");
       expect(getPluginSettingsValues(db, "provider-acp").customAgents).toBe(
-        encode([active, registry]),
+        encode([active, malformed, previous, registry]),
       );
       expect(getPluginSettingsValues(db, "acp-extensions").customAgents).toBe(
-        encode([active]),
+        encode([active, malformed]),
       );
     }
   });
