@@ -25,4 +25,19 @@ export const experimental_acpProviderBridge = acpProviderBridge;
 export const experimental_probeAcpAgent = probeAcpAgent;
 /** @deprecated Import from `@get-bb/plugin-sdk/provider-bridge/acp`. */
 export const experimental_registerAcpDialect = registerAcpDialect;
-export type * from "./provider-bridge-acp.js";
+export type {
+  AcpAgentModelCatalog,
+  AcpAgentProbe,
+  AcpAgentProbeRequest,
+  AcpAgentProfile,
+  AcpClassifiedToolCall,
+  AcpClientRequestOutcome,
+  AcpDelegationReport,
+  AcpDialect,
+  AcpLaunchSpec,
+  AcpToolCallContent,
+  AcpToolCallStatus,
+  AcpToolCallUpdateEvent,
+  AcpToolIdentity,
+  AcpToolKind,
+} from "./provider-bridge-acp.js";

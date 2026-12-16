@@ -5201,33 +5201,6 @@ async function handleRequest(
         sendError(request.id, -32000, "No active ACP session");
         return;
       }
-      if (session.activePromptKind === "agent") {
-        sendResult(request.id, { threadId: params.threadId });
-        runTurn(
-          session,
-          {
-            clientRequestId: params.clientRequestId,
-            accepted: false,
-            input: params.input,
-            requestId: null,
-            options: params.options,
-            source: "steer",
-            interrupt: params.interrupt ?? true,
-            steeringDeltas,
-            delivery: undefined,
-          },
-          true,
-        );
-        return;
-      }
-      const ctx = session.turn;
-      if (session.activePromptKind !== "turn" || ctx === undefined) {
-        const message = "No active turn to steer";
-        sendError(request.id, BRIDGE_JSON_RPC_ERRORS.NO_ACTIVE_TURN, message, {
-          recovery: { kind: "staleTurn", message, retryable: false },
-        });
-        return;
-      }
       const pending: AcpPendingTurnInput = {
         clientRequestId: params.clientRequestId,
         accepted: false,
@@ -5239,6 +5212,19 @@ async function handleRequest(
         steeringDeltas,
         delivery: undefined,
       };
+      if (session.activePromptKind === "agent") {
+        sendResult(request.id, { threadId: params.threadId });
+        runTurn(session, pending, true);
+        return;
+      }
+      const ctx = session.turn;
+      if (session.activePromptKind !== "turn" || ctx === undefined) {
+        const message = "No active turn to steer";
+        sendError(request.id, BRIDGE_JSON_RPC_ERRORS.NO_ACTIVE_TURN, message, {
+          recovery: { kind: "staleTurn", message, retryable: false },
+        });
+        return;
+      }
       session.queuedInputs.push(pending);
       drainQueuedInputs(session, ctx);
       sendResult(request.id, { threadId: params.threadId });

@@ -1942,6 +1942,38 @@ describe("buildThreadTimelineFromEvents", () => {
     });
   });
 
+  it("shows queued delivery on the pending steer", () => {
+    const event = createTimelineEventFactory({ threadId: "thread-1" });
+    const started = event.turnStarted({ turnId: "turn-1" });
+    const request = event.clientTurnRequested({
+      target: { kind: "steer", expectedTurnId: "turn-1" },
+      text: "Check the queue",
+    });
+    const rows = buildTimelineRows(
+      [
+        ...fromRows([started, request]),
+        {
+          event: {
+            type: "turn/input/delivery",
+            threadId: "thread-1",
+            providerThreadId: "provider-thread-1",
+            scope: turnScope("turn-1"),
+            clientRequestId: request.data.requestId,
+            delivery: "queued",
+          },
+          meta: { id: "delivery", seq: 3, createdAt: 3 },
+        },
+      ],
+      "active",
+    );
+    expect(
+      rows.find((row) => row.kind === "conversation" && row.role === "user"),
+    ).toMatchObject({
+      text: "Check the queue",
+      turnRequest: { kind: "steer", delivery: "queued" },
+    });
+  });
+
   it("uses rejected context to render a failed steer across a page boundary", () => {
     const event = createTimelineEventFactory({ threadId: "thread-1" });
     const steerRequest = event.clientTurnRequested({

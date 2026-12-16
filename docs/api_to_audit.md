@@ -27,6 +27,7 @@ No bundled plugin uses it now: Marketplace, its first user, moved back into core
 Docs: `frontend-core-slots.md`, Plugin Guide → Full-page panels. Before
 stabilization, review query encoding, history and split focus restoration, and
 whether header/sidebar/tab consumers need the same pane-scoped value.
+
 ## Thread message search
 
 `PluginBbSdk.threads.experimental_searchMessages({ threadId, query, limit?, offset?, signal? })`
@@ -1602,10 +1603,22 @@ content-block vocabulary; decide whether legacy aggregate fields still need to
 be accepted; and define any image MIME validation, decoding, or payload-size
 policy at the server boundary.
 
+## Steering deltas (`@get-bb/plugin-sdk/provider-bridge`)
+
+`experimental_steeringThreadDeltaSchema` and
+`experimental_steeringThreadDeltaNotificationParamsSchema` accept individual
+deltas and batches including delivery and rejection. See
+[the provider protocol](provider-plugin-api.md). Before stabilization, decide
+how upstream bridges and runtimes negotiate support for both kinds.
+
 ## The ACP bridge kit (`@get-bb/plugin-sdk/provider-bridge/acp`)
 
-**Kept experimental (2026-08-22).** Five members remain, each with an open
-question below. The kit grows with a consumer, not ahead of one.
+**Kept experimental (2026-08-22).** The original five members have open
+questions below.
+
+`experimental_steeringAcpProviderBridge` opts the ACP emitter into the
+[steering grammar](provider-plugin-api.md). Before stabilization, decide
+whether runtime negotiation can replace the separate entry point.
 
 `experimental_acpProviderBridge` is the generic Agent Client Protocol bridge a
 plugin re-exports, backed by `packages/provider-bridge-acp` (the official
@@ -6934,6 +6947,7 @@ namespace rollback and postcommit notification visibility. Exercise delayed disp
 provider retry and unknown response recovery, and validate web, desktop and mobile
 WebView behavior with independent third-party consumers. No list or activity surface
 is introduced by this creation-only interface.
+
 ## Composable thread list contributions
 
 `app.slots.experimental_threadListGrouping<Data>` registers
@@ -6977,6 +6991,7 @@ shared machine/external adapter invariants for parent trees and environment isol
 regressions for all three original modes and CLI/RPC preferences; and live desktop
 and compact Safari checks for navigation, reveal, dragging and actions. No member,
 creation or activity query semantics are supplied by these list contributions.
+
 ## Thread activity evidence
 
 `PluginBbSdk.threads.experimental_activity`, `ExperimentalPluginThreadActivityArgs`,
@@ -6995,7 +7010,6 @@ plugin metadata card owns the API reference. No daemon protocol change.
 Declares the action's null-params tab as always present and non-closable on existing thread surfaces while the registration is active. The app uses the ordinary plugin-panel tab identity, persisted selection, rendering, navigation and open/close paths. It preserves panel visibility and the selected tab; parameterized tabs remain closable. Disabling or removing the registration releases the pin, leaving the persisted tab under the ordinary unavailable-plugin behavior. The New thread surface is unaffected; older hosts ignore the opt-in.
 
 Stabilization requires live verification of initial and hydrated thread state, language/title updates, reload/disable/re-enable, close shortcuts, parameterized siblings and mobile tab navigation. Core callers are `useThreadFileTabs`, `ThreadDetailView` and the shared secondary-panel tab strip; native controls, SDK `openThreadPanel` and CLI thread tab operations use the same persisted tab model. Bookmarks is an external consumer; no bookmark-specific core policy is added.
-
 
 ## Collapsible stack card (`experimental_CollapsibleStackCard`)
 
