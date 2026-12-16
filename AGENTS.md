@@ -4,18 +4,9 @@
 
 - Carry the requested change through implementation, relevant verification, and fixes for failures it causes. Continue authorized, reversible local work without asking for approval at each step; ask when a missing user decision blocks progress.
 - Match verification to the change. Once relevant checks pass, broaden or repeat them only for new changes, failures, or unresolved concerns.
-- 本仓库是用户自行管理的 fork。整项任务的最终交付按下方「Fork 维护」完成提交、推送及适用的发布收尾；只提交本任务文件，保留他人的工作。验证、推送或发布实际受阻时明确报告未完成的步骤与原因。
-- Read the linked guidance when its topic applies to the task.
-
-聚合、验证、缓存或发布流程提效先读 [构建重构工作簿](docs/steward/bb-build-efficiency.md)，存在时先核对路线与用户取舍。
-
-本波修复汇总、聚合发布、本机安装或耗时复盘先读 [管家工作簿](docs/steward/bb-consolidated-delivery.md)，只报未完成的用户待办。
-
-升级 BB 环境时，按 [功能索引中的外置插件更新流程](docs/feature-index.md#升级时同步外置插件) 核对安装来源、更新与验收。
-
-BB 团队协作的管家工作簿在 [docs/steward/team-collaboration.md](docs/steward/team-collaboration.md)，推进此目标时存在则先读，只报未完成的用户待办。
-
-会话消息书签插件的管家工作簿在 [docs/steward/message-bookmarks.md](docs/steward/message-bookmarks.md)，推进此目标时存在则先读，只报未完成的用户待办。
+- Commit only task changes and preserve unrelated work. Report any blocked verification or delivery steps.
+- Follow [Contributing](CONTRIBUTING.md) and the [development principles](docs/DEVELOPMENT.md). Start short-lived branches from current main in separate worktrees. Keep the root checkout on main.
+- Use the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/) for ownership and compatibility questions. Keep shared guidance in English.
 
 ## Code And Contracts
 
@@ -44,7 +35,7 @@ BB 团队协作的管家工作簿在 [docs/steward/team-collaboration.md](docs/s
 
 ## Build And Test
 
-- Run resource-heavy local builds, full-package tests, and source app launches through `scripts/run-resource-isolated -- <command>`; use `--profile package` for the serialized local aggregate build. Treat scope refusal or an OOM exit as a failed check. Keep only one scoped verification or package job active at a time.
+- Run resource-heavy local builds, full-package tests, and source app launches through `scripts/run-resource-isolated -- <command>`; use `--profile package` for the serialized package build. Treat scope refusal or an OOM exit as a failed check. Keep only one scoped verification or package job active at a time.
 - Use Turbo for builds, typechecks, and tests so upstream dependencies run first: `pnpm exec turbo run <task> --filter=@bb/<pkg>`. Use the package's actual name for other scopes. Bypass orchestration only for deliberate investigation; do not invoke package scripts or raw `tsc` routinely.
 - Generated modules are gitignored: `packages/templates/src/generated/`, `packages/plugin-build/src/generated/`, `packages/plugin-sdk/bundled-types/`, and the bb-plugin-authoring skill's `references/*-api-index.md` (the SDK export lists, from `packages/plugin-sdk/scripts/api-index.mjs`). Never commit them or add a `--check` mode. New generated modules need Turbo tasks with explicit inputs, outputs, and consumer dependencies.
 - If a plugin cannot resolve `@get-bb/plugin-sdk`, run `pnpm exec turbo run build:types --filter=@get-bb/plugin-sdk`.
@@ -56,26 +47,5 @@ BB 团队协作的管家工作簿在 [docs/steward/team-collaboration.md](docs/s
 
 - End every agent-created issue and PR body with `> AGENT GENERATED`; use `.github/PULL_REQUEST_TEMPLATE.md` for PRs.
 - Never tail the production bb connect gate (`bb-connect`) with `wrangler tail` or live logs: attaching resets its Durable Objects and drops every tunnel. Query stored Workers Logs or the GraphQL Analytics API, or reproduce against `bb-connect-staging`.
-
-<!-- fork-maintenance:start -->
-
-## Fork 维护
-
-开发、引入上游改动、修改插件接口或发布前，按 [bb 开发原则](https://github.com/invclaw/bb/blob/main/docs/DEVELOPMENT.md) 判断集成方式和验证范围。使用短期分支，保护已共享的主干历史。涉及插件兼容性时验证实际的上游和本地插件。
-
-### 迁移期操作（仅适用于旧聚合流程）
-
-Every change to `main` requires a PR and the same checks. Never use the legacy `fork-tooling` checkout to update main. Its old baseline writer must be disabled before cutover.
-
-- Keep the root checkout and default branch on `main`. Start short-lived branches from current main in separate worktrees.
-- **功能路由**：修改功能或排查问题前，先查[功能维护与插件更新索引](https://github.com/invclaw/bb/blob/fork-tooling/docs/feature-index.md)，按症状找到维护仓库、插件 ID 和源码入口，再进入对应目录。默认 `main` 可用 `git show origin/fork-tooling:docs/feature-index.md` 读取。新增功能、改变职责、插件 ID 或迁仓时同步索引。业务定制优先使用公开插件扩展点。
-- 新功能/修复：在 `fork-tooling` 的 worktree 中用 `scripts/fork-worktree <name>`，从 `fork-base/<base>`（基线 tag + `security/baseline`）拉 `feature/<name>` 或 `fix/<name>`；只有依赖另一 fork 分支时才叠在它上面。完成后推送到 `origin`，并在 `fork-tooling` 分支的 `.fork/branches` 登记一行。
-- Security fixes follow the same PR path. Use `scripts/daily-security` for routine lockfile proposals. This branch’s `scripts/fork-base` only prepares legacy aggregate inputs.
-- 聚合打包：在 `fork-tooling` 的独立 worktree 中运行 `scripts/fork-package`，一条命令完成聚合、验证、提升、构建、发布 tag，串行执行，不要手工拆开并行；聚合只提升到 `aggregate` / `origin/aggregate`，main stays unchanged。分支与上游冲突 → 回该分支 rebase 修复；分支之间冲突 → 在聚合 worktree 里只合并两边，rerere 记住。产品修复不写进聚合的 merge 提交。
-- 发布收尾：功能、修复及影响安装产物的依赖改动完成必要验证与适用的 review 后，默认在整项任务最后统一执行 [发布流程](https://github.com/invclaw/bb/blob/fork-tooling/docs/fork-maintenance.md#3-发布预编译聚合包)，完成聚合、推送、tag 触发流水线及 Release 核验；已有持续授权，无需另问是否打包。纯规则与文档改动、已有发布的复用和用户明确要求不发布的处理以该流程为准；分支推送或清单登记完成不等于产品已发布。
-### 上游与部署授权
-
-- 上游反馈：用户规则（2026-12-08）：不再向 get-bb/bb 创建、更新或重开 PR；issue/评论仍需用户逐项确认。迁移期间保留聚合构建引用的分支，新修复在 `.fork/branches` 标为 `fork-only`，历史 PR 链接仅存档。
-- 会停止、重启或替换当前 BB 服务的操作需要用户明确授权，使用 [local-aggregate-deploy](.bb/skills/local-aggregate-deploy/SKILL.md)。允许从 BB 线程内发起并在恢复后完成核验；停服到重新启动及失败回退由独立于目标服务的 systemd 任务执行，线程恢复使用 upgrade-resume 插件。不需要重启服务的 provider 配置、账号绑定和 dispatch alias 修改可由 BB 线程在用户已授权范围内直接完成并验证。
-
-<!-- fork-maintenance:end -->
+- Do not create, update or reopen PRs against get-bb/bb. Obtain explicit authorization for each upstream issue or comment.
+- Obtain explicit user authorization before stopping, restarting or replacing a running bb service.

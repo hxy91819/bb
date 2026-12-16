@@ -18,8 +18,8 @@ security and migration work, goes through a PR with the same lint, applicable
 type, behavior and compatibility checks. Missing or failed required checks
 block merging. A version bump alone cannot establish plugin compatibility.
 
-Before merging, a maintainer runs a local agent domain review and posts the
-reviewed revision, rules, evidence and conclusion on the PR. Revisit affected
+Before merging, a maintainer runs a local [agent domain review](.bb/skills/domain-review/SKILL.md) and posts the
+reviewed revision, rules, evidence and conclusion under their own identity on the PR. Revisit affected
 findings after updates. No second human approval is required. Squash routine
 changes and use merge commits for migrations and upstream releases. Merging
 does not publish a release.

@@ -1,11 +1,21 @@
-# BB 发行版
+# bb distribution
 
-本词表区分 BB 的下载选项和用户可单独启用的功能。
+The project distinguishes ownership of a capability from how people install and use it.
 
 ## Language
 
-**增强版**是 Linux x64 和 ARM64 的默认发行包，包含 BB、内置插件、AGY 和 Cursor SDK 适配器及其运行时。用户按需启用各个 Agent。
+**Core**: The shared behavior and state that bb needs to provide a working development workspace even when optional features are disabled.
 
-**Agent 增强**：针对某个 Agent 的一组扩展能力。用户可以分别选用 AGY 增强和 Cursor 增强。
+**Official plugin**: A plugin maintained and tested by invclaw/bb as part of the product. Official status does not imply that a plugin must be enabled.
 
-**可选插件**：用户可以自行选择的个人定制功能。启用某个 Agent 的增强功能时，无需一并启用这些插件。
+**Third-party plugin**: A plugin maintained and released independently of invclaw/bb.
+
+**Optional plugin**: A plugin that users can choose independently of the distribution and its **agent enhancements**. It may be an **official plugin** or a **third-party plugin**.
+
+**Enhanced distribution**: The default Linux x64 and ARM64 distribution, including bb, built-in plugins, the AGY and Cursor SDK adapters, and their runtimes.
+
+**Agent enhancement**: Additional capabilities for a specific agent. Users can enable AGY and Cursor enhancements independently.
+
+**Plugin compatibility baseline**: The upstream bb version whose stable public plugin capabilities this distribution commits to supporting.
+
+**Distribution extension**: A capability beyond the **plugin compatibility baseline**. Plugins that depend on it may require this distribution.

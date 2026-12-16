@@ -12,6 +12,8 @@
 
 <!-- Files/modules and the behavior change. Call out wire changes (HOST_DAEMON_PROTOCOL_VERSION), CLI/guide/doc updates, and any deviation from the issue's proposed fix. -->
 
+<!-- For changes across core and plugins, explain who owns the state, what works with the plugin disabled and which public contracts you used. -->
+
 ## How you verified
 
 <!-- Tests added (they fail before, pass after), commands run (turbo typecheck/test filters), manual checks. -->
