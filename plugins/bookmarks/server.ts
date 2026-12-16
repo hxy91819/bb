@@ -13,18 +13,21 @@ import {
 
 const legacyUntitledThreadTitle = "未命名会话";
 
+const readBookmark = (row: unknown) => {
+  const bookmark = bookmarkSchema.parse(row);
+  return bookmark.threadTitle === legacyUntitledThreadTitle
+    ? { ...bookmark, threadTitle: "" }
+    : bookmark;
+};
+
 export default function plugin(bb: BbPluginApi) {
   const db = bb.storage.database();
   bb.storage.migrate(db, migrations);
   const get = (id: string) => {
     const row = db.prepare("SELECT * FROM bookmarks WHERE id = ?").get(id);
     if (!row) return null;
-    const bookmark = bookmarkSchema.parse(row);
-    return bookmark.threadTitle === legacyUntitledThreadTitle
-      ? { ...bookmark, threadTitle: "" }
-      : bookmark;
+    return readBookmark(row);
   };
-
   const repairTitle = async (threadId: string) => {
     try {
       const thread = await bb.sdk.threads.get({ threadId });
@@ -60,12 +63,7 @@ export default function plugin(bb: BbPluginApi) {
         `SELECT * FROM bookmarks ${where} ORDER BY createdAt DESC, id DESC LIMIT ? OFFSET ?`,
       )
       .all(...values, input.limit, input.offset)
-      .map((row) => {
-        const bookmark = bookmarkSchema.parse(row);
-        return bookmark.threadTitle === legacyUntitledThreadTitle
-          ? { ...bookmark, threadTitle: "" }
-          : bookmark;
-      });
+      .map(readBookmark);
     const count = db
       .prepare<unknown[], { total: number }>(
         `SELECT count(*) AS total FROM bookmarks ${where}`,

@@ -38,3 +38,52 @@ test("bb todo and panel RPC share notes, order and bulk actions across reload", 
     await harness.lifecycle.dispose();
   }
 });
+
+test("a list-scoped acceptance leaves unrelated proposals pending", async () => {
+  const { bb, harness } = createFakePluginHost({ pluginId: "todo" });
+  try {
+    await plugin(bb);
+    for (const list of ["Alpha", "Beta"]) {
+      const result = await harness.behavior.runCli([
+        "propose",
+        "Ship",
+        "--list",
+        list,
+        "--reason",
+        "Review",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+    }
+    expect(
+      await harness.behavior.callRpc("acceptAllSuggestions", {
+        listFilter: "Alpha",
+      }),
+    ).toMatchObject({ accepted: [{ id: "T-1" }] });
+    expect(await harness.behavior.callRpc("listSnapshot", {})).toMatchObject({
+      buckets: { inbox: [{ id: "T-2" }] },
+    });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+test("undo cannot overwrite a later change if its affected items cannot be decoded", async () => {
+  const { bb, harness } = createFakePluginHost({ pluginId: "todo" });
+  try {
+    await plugin(bb);
+    await harness.behavior.callRpc("quickAdd", { title: "First" });
+    const db = bb.storage.database();
+    db.prepare(
+      "INSERT INTO todo_revisions(item_seq,action,actor,summary,before_snapshot,created_at) VALUES (2,'update','cli','Legacy batch','{}','2026-01-01')",
+    ).run();
+    expect(
+      (await harness.behavior.runCli(["undo", "1", "--json"])).exitCode,
+    ).toBe(1);
+    expect(await harness.behavior.callRpc("listSnapshot", {})).toMatchObject({
+      buckets: { focus: [{ title: "First" }] },
+    });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});

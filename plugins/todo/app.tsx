@@ -211,7 +211,7 @@ function ThreadCapsules({ threads }: { threads: TodoThreadLink[] }) {
             event.stopPropagation();
             navigate.toThread(link.threadId);
           }}
-          className="inline-flex max-w-full min-w-0 touch-manipulation cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex max-w-full min-w-0 touch-manipulation cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span
             aria-hidden="true"
@@ -254,7 +254,7 @@ function ThreadCountBadge({
         if (single) navigate.toThread(single.threadId);
         else onShowThreads();
       }}
-      className="inline-flex h-6 touch-manipulation shrink-0 cursor-pointer appearance-none items-center gap-1 rounded-full border-0 bg-muted/70 px-1.5 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-6 touch-manipulation shrink-0 cursor-pointer appearance-none items-center gap-1 rounded-full border-0 bg-muted/70 px-1.5 text-2xs tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span
         aria-hidden="true"
@@ -370,7 +370,7 @@ function ActionTag({ label, tone }: { label: string; tone: SuggestionTone }) {
   };
   return (
     <span
-      className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-4"
+      className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-2xs font-medium leading-4"
       style={toneStyle[tone]}
     >
       {label}
@@ -459,7 +459,7 @@ function SuggestionCard({
         <span className="min-w-0 text-sm font-medium break-words text-foreground">
           {suggestion.itemTitle}
         </span>
-        <span className="text-[11px] tabular-nums text-muted-foreground">
+        <span className="text-2xs tabular-nums text-muted-foreground">
           {suggestion.id}
         </span>
       </div>
@@ -544,11 +544,11 @@ function InboxRow({
         <span className="min-w-0 text-sm font-medium break-words text-foreground">
           {item.title}
         </span>
-        <span className="text-[11px] tabular-nums text-muted-foreground">
+        <span className="text-2xs tabular-nums text-muted-foreground">
           {item.id}
         </span>
         {place ? (
-          <span className="inline-flex max-w-full truncate rounded-full bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+          <span className="inline-flex max-w-full truncate rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
             #{place}
           </span>
         ) : null}
@@ -728,7 +728,7 @@ function AgentSuggestionsSection({
       <div className="flex items-center justify-between gap-2 px-1">
         <h2 className="text-xs font-medium text-foreground">
           Agent suggestions{" "}
-          <span className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
+          <span className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground">
             {total}
           </span>
         </h2>
@@ -817,7 +817,7 @@ function StartSessionButton({
       className={
         variant === "icon"
           ? `${iconButtonClassName} opacity-100 sm:opacity-60 sm:group-hover:opacity-100`
-          : "inline-flex shrink-0 touch-manipulation cursor-pointer items-center rounded-full border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
+          : "inline-flex shrink-0 touch-manipulation cursor-pointer items-center rounded-full border border-border bg-background px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
       }
     >
       {pending ? (
@@ -843,7 +843,7 @@ function LogEntry({ log }: { log: TodoLogEntry }) {
       <p className="whitespace-pre-wrap break-words text-foreground">
         {log.text}
       </p>
-      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
         <time dateTime={log.createdAt}>{formatTime(log.createdAt)}</time>
         {threadId ? (
           <button
@@ -1473,7 +1473,7 @@ function TodoRow({
             )}
             {hasSuggestion ? (
               <span
-                className="inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs text-muted-foreground"
                 style={{ backgroundColor: "rgba(255,159,10,0.16)" }}
               >
                 <span
@@ -1486,7 +1486,7 @@ function TodoRow({
             ) : null}
             {showListChip && item.listName ? (
               <span
-                className="inline-flex max-w-full shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                className="inline-flex max-w-full shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs text-muted-foreground"
                 style={
                   color
                     ? { backgroundColor: COLOR_STYLE[color].soft }
@@ -1593,7 +1593,7 @@ function ListHeading({
             : { backgroundColor: "var(--muted-foreground)" }
         }
       />
-      <h3 className="text-[13px] font-semibold text-foreground">{label}</h3>
+      <h3 className="text-sm font-semibold text-foreground">{label}</h3>
     </div>
   );
 }
@@ -1641,7 +1641,7 @@ function SectionHeading({
       >
         {sectionName}
       </span>
-      <span className="text-[11px] tabular-nums text-muted-foreground">
+      <span className="text-2xs tabular-nums text-muted-foreground">
         {count}
       </span>
     </button>
@@ -2108,10 +2108,10 @@ function TodoSection({
   return (
     <section aria-label={`${BUCKET_LABEL[bucket]} todos`} className="space-y-2">
       <div className="flex items-baseline gap-2 px-2">
-        <h2 className="text-[13px] font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {BUCKET_LABEL[bucket]}
         </h2>
-        <span className="text-[11px] tabular-nums text-muted-foreground">
+        <span className="text-2xs tabular-nums text-muted-foreground">
           {visible.length}
         </span>
       </div>
@@ -2182,7 +2182,7 @@ function DoneRow({
         <p className="break-words text-sm text-muted-foreground">
           {item.title}
         </p>
-        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
           {item.completedAt ? (
             <time dateTime={item.completedAt}>
               {formatTime(item.completedAt)}
@@ -2244,7 +2244,7 @@ function CompletedSection({
             ))
           )}
           {count > items.length ? (
-            <div className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+            <div className="border-t border-border px-3 py-2 text-2xs text-muted-foreground">
               Showing the latest {items.length} items
             </div>
           ) : null}
@@ -2340,7 +2340,7 @@ function HistorySection({
                     <p className="break-words text-xs text-foreground">
                       {revision.summary}
                     </p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    <p className="mt-0.5 text-2xs text-muted-foreground">
                       <time dateTime={revision.createdAt}>
                         {formatTime(revision.createdAt)}
                       </time>

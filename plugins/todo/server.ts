@@ -56,6 +56,7 @@ import {
   triageInboxInput,
   unlinkTodoThreadInput,
   updateTodoInput,
+  todoBucketSchema,
   type TodoBucket,
   type TodoColor,
   type TodoCounts,
@@ -87,44 +88,48 @@ class TodoError extends Error {
   }
 }
 
-type ItemRow = {
-  seq: number;
-  title: string;
-  bucket: TodoBucket;
-  notes: string;
+const storedItemRow = z.object({
+  seq: z.number(),
+  title: z.string(),
+  bucket: todoBucketSchema,
+  notes: z.string(),
 
-  next_step: string;
-  proposal_reason: string | null;
-  list_name: string;
-  section_name: string;
-  completed_at: string | null;
-  deleted_at: string | null;
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-};
-
-type ItemSnapshot = {
-  item: ItemRow;
-  threads: ThreadRow[];
-  logs: LogRow[];
-};
-
-type ThreadRow = {
-  item_seq: number;
-  thread_id: string;
-  note: string;
-  linked_at: string;
-};
-
-type LogRow = {
-  id: number;
-  item_seq: number;
-  text: string;
-  thread_id: string | null;
-  created_at: string;
-};
-
+  next_step: z.string(),
+  proposal_reason: z.string().nullable(),
+  list_name: z.string(),
+  section_name: z.string(),
+  completed_at: z.string().nullable(),
+  deleted_at: z.string().nullable(),
+  sort_order: z.number(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+type ItemRow = z.infer<typeof storedItemRow>;
+const storedThreadRow = z.object({
+  item_seq: z.number(),
+  thread_id: z.string(),
+  note: z.string(),
+  linked_at: z.string(),
+});
+type ThreadRow = z.infer<typeof storedThreadRow>;
+const storedLogRow = z.object({
+  id: z.number(),
+  item_seq: z.number(),
+  text: z.string(),
+  thread_id: z.string().nullable(),
+  created_at: z.string(),
+});
+type LogRow = z.infer<typeof storedLogRow>;
+const storedItemSnapshot = z.object({
+  item: storedItemRow,
+  threads: z.array(storedThreadRow),
+  logs: z.array(storedLogRow),
+});
+type ItemSnapshot = z.infer<typeof storedItemSnapshot>;
+const storedRevision = z.union([
+  storedItemSnapshot,
+  z.array(storedItemSnapshot),
+]);
 type SuggestionRow = {
   id: number;
   item_seq: number;
@@ -330,16 +335,6 @@ function suggestionAcceptLog(
   return text.length > TODO_LOG_TEXT_MAX_LENGTH
     ? text.slice(0, TODO_LOG_TEXT_MAX_LENGTH)
     : text;
-}
-
-function suggestionMatchesList(
-  currentList: string,
-  nextList: string | undefined,
-  filter: string | undefined,
-): boolean {
-  if (filter === undefined) return true;
-  if (nextList !== undefined && nextList === filter) return true;
-  return currentList === filter;
 }
 
 function revisionActor(ctx?: { threadId?: string }): string {
@@ -586,7 +581,7 @@ export default function plugin(bb: BbPluginApi): void {
 
   const decodeSnapshot = (raw: string | null): ItemSnapshot[] | null => {
     if (raw === null) return null;
-    const parsed = JSON.parse(raw) as ItemSnapshot | ItemSnapshot[];
+    const parsed = storedRevision.parse(JSON.parse(raw));
     return Array.isArray(parsed) ? parsed : [parsed];
   };
 
@@ -2232,39 +2227,25 @@ export default function plugin(bb: BbPluginApi): void {
         });
       }
     } else {
+      const filter = input.listFilter ?? null;
       const suggestions = db
-        .prepare(
-          `SELECT s.id, s.patch_json, i.list_name
-           FROM todo_suggestions s
-           JOIN todo_items i ON i.seq = s.item_seq
-           WHERE s.status = 'pending' AND i.deleted_at IS NULL
-           ORDER BY s.created_at DESC, s.id DESC`,
+        .prepare<[string | null, string | null, string | null], { id: number }>(
+          `SELECT s.id FROM todo_suggestions s JOIN todo_items i ON i.seq=s.item_seq
+         WHERE s.status='pending' AND i.deleted_at IS NULL
+           AND (? IS NULL OR i.list_name=? OR json_extract(s.patch_json,'$.listName')=?)
+         ORDER BY s.created_at DESC,s.id DESC`,
         )
-        .all() as { id: number; patch_json: string; list_name: string }[];
-      for (const row of suggestions) {
-        const patch = parseStoredPatch(row.patch_json);
-        if (
-          !suggestionMatchesList(
-            row.list_name,
-            patch.listName,
-            input.listFilter,
-          )
-        )
-          continue;
+        .all(filter, filter, filter);
+      for (const row of suggestions)
         targets.push({ kind: "suggestion", id: formatSuggestionId(row.id) });
-      }
       const inboxRows = db
-        .prepare(
-          `SELECT seq, list_name FROM todo_items
-           WHERE completed_at IS NULL AND bucket = 'inbox' AND ${activeSql}
-           ORDER BY seq DESC`,
+        .prepare<[string | null, string | null], { seq: number }>(
+          `SELECT seq FROM todo_items WHERE completed_at IS NULL AND bucket='inbox' AND ${activeSql}
+           AND (? IS NULL OR list_name=?) ORDER BY seq DESC`,
         )
-        .all() as { seq: number; list_name: string }[];
-      for (const row of inboxRows) {
-        if (!suggestionMatchesList(row.list_name, undefined, input.listFilter))
-          continue;
+        .all(filter, filter);
+      for (const row of inboxRows)
         targets.push({ kind: "inbox", id: formatTodoId(row.seq) });
-      }
     }
     const accepted: { id: string; kind: "suggestion" | "inbox" }[] = [];
     for (const target of targets) {
@@ -2567,15 +2548,11 @@ export default function plugin(bb: BbPluginApi): void {
       }[];
       const stale = later.find((candidate) => {
         if (touchedSeqs.has(candidate.item_seq)) return true;
-        try {
-          const snapshots = [
-            ...(decodeSnapshot(candidate.before_snapshot) ?? []),
-            ...(decodeSnapshot(candidate.after_snapshot) ?? []),
-          ];
-          return snapshots.some((bundle) => touchedSeqs.has(bundle.item.seq));
-        } catch {
-          return false;
-        }
+        const snapshots = [
+          ...(decodeSnapshot(candidate.before_snapshot) ?? []),
+          ...(decodeSnapshot(candidate.after_snapshot) ?? []),
+        ];
+        return snapshots.some((bundle) => touchedSeqs.has(bundle.item.seq));
       });
       if (stale) {
         throw new TodoError(

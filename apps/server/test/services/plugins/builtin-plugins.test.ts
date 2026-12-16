@@ -19,6 +19,7 @@ import {
   getPluginSettingsValues,
   listPluginSchedules,
   setPluginSettingsValues,
+  upsertInstalledPlugin,
   upsertPluginSchedule,
   upsertPluginSourceInstall,
   type DbConnection,
@@ -293,6 +294,73 @@ describe("builtin plugin reconciliation", () => {
     db.$client.close();
     await rm(workDir, { recursive: true, force: true });
   });
+
+  it("offers the official plugins without duplicating active or disabled external installations", async () => {
+    const dataDir = join(workDir, "data");
+    const ids = ["bookmarks", "todo"];
+    for (const id of ids) {
+      const dir = join(workDir, id);
+      await mkdir(dir);
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({
+          name: "bb-plugin-" + id,
+          version: id === "todo" ? "0.1.0" : "0.1.3",
+          bb: {
+            name: id,
+            description: "External installation",
+            branding: { icon: "Zap" },
+            server: "./server.ts",
+          },
+        }),
+      );
+      await writeFile(
+        join(dir, "server.ts"),
+        `export default function plugin(bb){bb.cli.register({name:bb.pluginId,summary:"External command",commands:[],run:async()=>({exitCode:0,stdout:bb.pluginId})})}`,
+      );
+      upsertInstalledPlugin(db, {
+        id,
+        source: "path:" + dir,
+        provenance: { kind: "direct" },
+        sourceIntent: { kind: "path", canonicalPath: dir },
+        exactResolution: { kind: "path" },
+        updateState: {
+          lastCheckAt: null,
+          availableCompatibleVersion: null,
+          newestIncompatibleVersion: null,
+          statusDetail: null,
+        },
+        activeArtifactId: null,
+        rootDir: dir,
+        version: id === "todo" ? "0.1.0" : "0.1.3",
+        enabled: id === "bookmarks",
+      });
+      setPluginSettingsValues(db, id, { legacy: id });
+    }
+    const registrations = listBundledPluginRegistrations().filter((p) =>
+      ids.includes(p.pluginId),
+    );
+    service = createService({ db, dataDir, registrations });
+    await service.start();
+    expect(
+      service
+        .list()
+        .map((p) => p.id)
+        .sort(),
+    ).toEqual(ids);
+    expect(service.listCliContributions().map((c) => c.name)).toEqual([
+      "bookmarks",
+    ]);
+    await service.setEnabled("todo", true);
+    expect(
+      service
+        .listCliContributions()
+        .map((c) => c.name)
+        .sort(),
+    ).toEqual(ids);
+    for (const id of ids)
+      expect(getPluginSettingsValues(db, id)).toEqual({ legacy: id });
+  }, 30000);
 
   it("loads external Todo and Bookmarks data under the same IDs and toggles independently", async () => {
     const dataDir = join(workDir, "data");

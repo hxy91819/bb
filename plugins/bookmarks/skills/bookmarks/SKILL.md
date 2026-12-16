@@ -11,3 +11,9 @@ Run `bb bookmarks rm <id> --json` only when the user requests deletion.
 Missing IDs and invalid arguments return nonzero exit codes; JSON errors go to stderr.
 Users create bookmarks with the message action or assistant text-selection menu,
 and edit notes in the Bookmarks panel. The interface and CLI use English.
+
+For panel operations use `bb plugin rpc call bookmarks <method> --input-file input.json --json`
+or `sdk.plugins.callRpc` with plugin ID `bookmarks`. Use `add` with
+`{"threadId":"thr_example","messageSeq":42,"text":"Selected text"}`,
+`note` with `{"id":"saved-id","note":"New note"}`, or `list` with
+`{"query":"Selected"}` to search text, notes, threads and projects.
