@@ -52,7 +52,8 @@ export function findEnvironmentDirectoryContinuation(
       threadId: args.threadId,
       afterSequence: row.sequence,
     })
-  ) return null;
+  )
+    return null;
   return {
     environmentId: parsed.data.metadata.nextEnvironmentId,
     path: parsed.data.metadata.nextPath,

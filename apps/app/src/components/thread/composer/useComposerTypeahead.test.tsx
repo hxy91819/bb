@@ -165,15 +165,17 @@ describe("useComposerTypeahead /side command", () => {
 
   it("runs the panel action and opens its tab on the thread surface", () => {
     const openThreadPanel = vi.fn(() => true);
-    const run = vi.fn(
-      ({ panel }: ExperimentalThreadTabActionContext) => {
-        panel.openTab({
-          tab: { id: "side-chat", context: { kind: "thread" }, availability: "action" },
-          title: "Side chat",
-          params: { source: "command" },
-        });
-      },
-    );
+    const run = vi.fn(({ panel }: ExperimentalThreadTabActionContext) => {
+      panel.openTab({
+        tab: {
+          id: "side-chat",
+          context: { kind: "thread" },
+          availability: "action",
+        },
+        title: "Side chat",
+        params: { source: "command" },
+      });
+    });
     registerSideChatAction({ run });
     renderProbe({ enabled: true, openThreadPanel });
 

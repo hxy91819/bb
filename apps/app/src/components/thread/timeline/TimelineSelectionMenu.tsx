@@ -1,9 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { preventOverlayTriggerSelection } from "@bb/shared-ui/overlay-trigger";

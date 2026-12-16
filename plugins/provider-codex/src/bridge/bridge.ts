@@ -596,7 +596,9 @@ const codexProviderOptionsSchema = z
   .passthrough();
 
 interface DecodedCodexOptions {
-  sessionOptions: CodexSessionOptions & { codexExecution: CodexExecutionContext };
+  sessionOptions: CodexSessionOptions & {
+    codexExecution: CodexExecutionContext;
+  };
   additionalWorkspaceWriteRoots: string[];
   daybreak: boolean | null;
 }
@@ -1173,9 +1175,16 @@ function spawnChildConnection(callbacks: {
   ) => void;
   onExit: (info: CodexAppServerExitInfo) => void;
 }): CodexAppServerConnection {
-  const env = codexExecutionEnv(callbacks.execution, buildProviderCliEnv(callbacks.envVars));
+  const env = codexExecutionEnv(
+    callbacks.execution,
+    buildProviderCliEnv(callbacks.envVars),
+  );
   const launch = resolveAppServerLaunch(env);
-  const { envVars: _envVars, execution: _execution, ...connectionCallbacks } = callbacks;
+  const {
+    envVars: _envVars,
+    execution: _execution,
+    ...connectionCallbacks
+  } = callbacks;
   return createCodexAppServerConnection({
     command: launch.command,
     args: launch.args,
@@ -1888,16 +1897,21 @@ async function handleModelList(
   envVars?: Readonly<Record<string, string>>,
 ): Promise<void> {
   try {
-    await withMaintenanceChild(async (connection) => {
-      const { models, selectedOnlyModels } = await loadModelCatalog(
-        connection,
-        CHILD_REQUEST_TIMEOUT_MS,
-      );
-      sendResult(id, {
-        models,
-        selectedOnlyModels,
-      });
-    }, execution, undefined, envVars);
+    await withMaintenanceChild(
+      async (connection) => {
+        const { models, selectedOnlyModels } = await loadModelCatalog(
+          connection,
+          CHILD_REQUEST_TIMEOUT_MS,
+        );
+        sendResult(id, {
+          models,
+          selectedOnlyModels,
+        });
+      },
+      execution,
+      undefined,
+      envVars,
+    );
   } catch (error) {
     sendError(
       id,
@@ -2805,13 +2819,15 @@ async function handleThreadGoalClear(
   params: ThreadRefParamsShape,
 ): Promise<void> {
   try {
-    const result = await withChildForThread(params.threadId, (connection) =>
-      connection.request({
-        method: "thread/goal/clear",
-        params: { threadId: params.providerThreadId },
-        resultSchema: z.object({ cleared: z.boolean() }),
-        timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
-      }),
+    const result = await withChildForThread(
+      params.threadId,
+      (connection) =>
+        connection.request({
+          method: "thread/goal/clear",
+          params: { threadId: params.providerThreadId },
+          resultSchema: z.object({ cleared: z.boolean() }),
+          timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+        }),
       resolveCodexExecution(params.providerOptions),
     );
     sendResult(id, result);
@@ -3012,7 +3028,10 @@ async function handleRequest(
       {
         const execution = resolveCodexExecution(request.params.providerOptions);
         const result = await getCodexProviderHealth(
-          codexExecutionEnv(execution, buildProviderCliEnv(request.params.envVars)),
+          codexExecutionEnv(
+            execution,
+            buildProviderCliEnv(request.params.envVars),
+          ),
         );
         if (result.supported && execution.codexHome !== null)
           result.health.loginCommand = codexHomeLoginCommand(

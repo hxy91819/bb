@@ -1,3 +1,7 @@
+import {
+  experimental_trackChildProcesses,
+  type ExperimentalChildProcessTracker,
+} from "@get-bb/plugin-sdk/testing";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +21,7 @@ let command: string;
 let scriptPath: string;
 let processLog: string;
 let executionLog: string;
+let children: ExperimentalChildProcessTracker;
 let harness: ReturnType<typeof createHarness>;
 
 function options() {
@@ -78,21 +83,14 @@ beforeEach(async () => {
       loginCommand: "codex login",
     },
   });
+  children = experimental_trackChildProcesses();
   harness = createHarness(handleLine);
 });
 
 afterEach(async () => {
   experimental_killAllChildrenForTests();
-  const launches = (await readFile(executionLog, "utf8").catch(() => ""))
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => z.object({ pid: z.number() }).parse(JSON.parse(line)));
-  await vi.waitFor(() => {
-    for (const launch of launches) {
-      expect(() => process.kill(launch.pid, 0)).toThrow();
-    }
-  });
+  await children.waitForExit();
+  children.dispose();
   harness.restore();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();

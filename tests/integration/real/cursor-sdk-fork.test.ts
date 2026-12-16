@@ -155,7 +155,9 @@ describe.skipIf(!adapterEntry || !extensionsPath)(
               `The current conversation token is ${inheritedToken}. Remember it. Reply only ACK. Do not use any tools.`,
             ),
           ).toBe("ACK");
-          const checkpointTurn = listStoredEventRows(harness.db, { threadId: parent.id })
+          const checkpointTurn = listStoredEventRows(harness.db, {
+            threadId: parent.id,
+          })
             .reverse()
             .find((event) => event.type === "turn/completed");
           if (!checkpointTurn)

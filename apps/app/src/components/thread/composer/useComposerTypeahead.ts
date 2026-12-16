@@ -75,7 +75,10 @@ export function useComposerTypeahead({
   const panelCommands = useMemo<
     readonly CommandSuggestionPanelCommand[] | undefined
   >(() => {
-    if (sideChatCommand?.enabled !== true || panel === UNAVAILABLE_APP_PANEL_CONTROLLER)
+    if (
+      sideChatCommand?.enabled !== true ||
+      panel === UNAVAILABLE_APP_PANEL_CONTROLLER
+    )
       return undefined;
     const action = threadPanelActions.find(
       (candidate) =>
@@ -105,11 +108,22 @@ export function useComposerTypeahead({
       runPluginPanelAction({
         action,
         actionContext: bindActionContext(action.pluginId, () => host),
-        context: { kind: "thread", threadId: currentThreadId, environment: environmentId === null ? null : { id: environmentId } },
+        context: {
+          kind: "thread",
+          threadId: currentThreadId,
+          environment: environmentId === null ? null : { id: environmentId },
+        },
       });
       return true;
     },
-    [bindActionContext, currentThreadId, environmentId, host, panel, threadPanelActions],
+    [
+      bindActionContext,
+      currentThreadId,
+      environmentId,
+      host,
+      panel,
+      threadPanelActions,
+    ],
   );
 
   const typeaheadConfig = useMemo<TypeaheadConfig>(

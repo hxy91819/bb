@@ -234,7 +234,11 @@ async function getConnectedProviderStates(
   args: { cwd?: string; hostId: string },
 ): Promise<SystemProviderState[]> {
   await deps.providerRegistry.whenRegistrationsSettled();
-  return await checkProviderStates(deps, args, listCheckedProviders(deps, args.hostId));
+  return await checkProviderStates(
+    deps,
+    args,
+    listCheckedProviders(deps, args.hostId),
+  );
 }
 
 interface CheckedProvider {
@@ -242,7 +246,10 @@ interface CheckedProvider {
   installedOnlyBridgeLaunch: HostDaemonBridgeLaunch | null;
 }
 
-function listCheckedProviders(deps: LoggedWorkSessionDeps, hostId: string): CheckedProvider[] {
+function listCheckedProviders(
+  deps: LoggedWorkSessionDeps,
+  hostId: string,
+): CheckedProvider[] {
   const configuredIds = new Set(
     listConfiguredSystemProviderInfos(deps).map((provider) => provider.id),
   );

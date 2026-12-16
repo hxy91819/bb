@@ -7,7 +7,11 @@ import {
   type LimitWindow,
   type LimitWindowSlot,
 } from "./contracts.js";
-import { codexAccessTokenExpiresAt, importCodexCredentials, type ImportedCodexCredentials } from "./credentials.js";
+import {
+  codexAccessTokenExpiresAt,
+  importCodexCredentials,
+  type ImportedCodexCredentials,
+} from "./credentials.js";
 import type { ProviderAdapter } from "./provider-adapter.js";
 import {
   failedUsageRefresh,

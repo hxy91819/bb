@@ -328,7 +328,8 @@ export function useLocalOpenTargets(
           link.click();
           return true;
         } catch (error) {
-          const description = error instanceof Error ? error.message : undefined;
+          const description =
+            error instanceof Error ? error.message : undefined;
           dispatchOpenFailureToast({ description });
           return false;
         }

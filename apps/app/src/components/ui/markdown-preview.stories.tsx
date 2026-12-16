@@ -189,7 +189,6 @@ the table never extends past the column into the gutter.
 The paragraph below returns to the regular column width, so the table stays
 aligned with the text flow on both sides.`;
 
-
 const TOKEN_WRAP_TABLE_MARKDOWN = `Cells whose tokens cannot break at word
 boundaries still wrap — the row grows taller instead of scrolling.
 

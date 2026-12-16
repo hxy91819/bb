@@ -506,7 +506,10 @@ function createProjectionFoldLookups(
     events: orderedEvents,
   });
   return {
-    deliveryByClientRequestId: buildDeliveryByClientRequestId({ context, events: orderedEvents }),
+    deliveryByClientRequestId: buildDeliveryByClientRequestId({
+      context,
+      events: orderedEvents,
+    }),
     acceptedClientRequestById,
     acceptedRootClientTurnIds: buildAcceptedRootClientTurnIds(
       orderedEvents,
@@ -647,10 +650,18 @@ function foldProjectionEvent(
             options: options,
           })
         : [];
-    const acceptedSteerDelivery = deliveryByClientRequestId.get(decoded.clientRequestId);
+    const acceptedSteerDelivery = deliveryByClientRequestId.get(
+      decoded.clientRequestId,
+    );
     for (const acceptedSteer of acceptedSteers) {
-      if (acceptedSteerDelivery !== undefined && acceptedSteer.turnRequest.kind === "steer") {
-        acceptedSteer.turnRequest = { ...acceptedSteer.turnRequest, delivery: acceptedSteerDelivery };
+      if (
+        acceptedSteerDelivery !== undefined &&
+        acceptedSteer.turnRequest.kind === "steer"
+      ) {
+        acceptedSteer.turnRequest = {
+          ...acceptedSteer.turnRequest,
+          delivery: acceptedSteerDelivery,
+        };
       }
       appendProjectedUserMessage(state, acceptedSteer);
     }
@@ -702,10 +713,19 @@ function foldProjectionEvent(
     options: options,
   });
   if (usersFromClientRequest.length > 0) {
-    const requestDelivery = decoded.type === "client/turn/requested" ? deliveryByClientRequestId.get(decoded.requestId) : undefined;
+    const requestDelivery =
+      decoded.type === "client/turn/requested"
+        ? deliveryByClientRequestId.get(decoded.requestId)
+        : undefined;
     for (const userFromClientRequest of usersFromClientRequest) {
-      if (requestDelivery !== undefined && userFromClientRequest.turnRequest.kind === "steer") {
-        userFromClientRequest.turnRequest = { ...userFromClientRequest.turnRequest, delivery: requestDelivery };
+      if (
+        requestDelivery !== undefined &&
+        userFromClientRequest.turnRequest.kind === "steer"
+      ) {
+        userFromClientRequest.turnRequest = {
+          ...userFromClientRequest.turnRequest,
+          delivery: requestDelivery,
+        };
       }
       appendProjectedUserMessage(state, userFromClientRequest);
     }

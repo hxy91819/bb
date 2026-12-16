@@ -175,7 +175,11 @@ function createContributionDataHost(useData: ThreadGroupingRecord["useData"]) {
       clear,
     }: ContributionDataHostProps) {
       return (
-        <ContributionDataPublisher data={undefined} publish={publish} clear={clear} />
+        <ContributionDataPublisher
+          data={undefined}
+          publish={publish}
+          clear={clear}
+        />
       );
     };
   }
@@ -184,7 +188,10 @@ function createContributionDataHost(useData: ThreadGroupingRecord["useData"]) {
     publish,
     clear,
   }: ContributionDataHostProps) {
-    const threadIds = useSyncExternalStore(demand.subscribe, demand.getSnapshot);
+    const threadIds = useSyncExternalStore(
+      demand.subscribe,
+      demand.getSnapshot,
+    );
     const data = useData({ threadIds });
     return (
       <ContributionDataPublisher data={data} publish={publish} clear={clear} />
@@ -352,8 +359,7 @@ function projectThreadGroup(
       data,
       groupingKey: registrationKey(record),
     });
-    if (result.status === "loading" || result.status === "error")
-      return result;
+    if (result.status === "loading" || result.status === "error") return result;
     if (
       result.status !== "ready" ||
       (result.group !== null &&
@@ -361,9 +367,7 @@ function projectThreadGroup(
           !boundedText(result.group.label, 80) ||
           !validAvatar(result.group.avatar)))
     ) {
-      throw new Error(
-        `Invalid grouping from ${registrationKey(record)}`,
-      );
+      throw new Error(`Invalid grouping from ${registrationKey(record)}`);
     }
     return result;
   } catch (error) {

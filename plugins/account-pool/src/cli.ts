@@ -350,43 +350,43 @@ export function registerPoolCli(
             { kind: "requires", option: "auth-file", needs: ["import"] },
           ],
           run: async (input) => {
-              const provider = input.options.provider;
-              if (input.options.login) {
-                return startLogin(
-                  provider,
-                  {
-                    kind: "add",
-                    label: input.options.label ?? null,
-                    priority: input.options.priority,
-                  },
-                  input.options.json === true,
-                );
-              }
-              const imported = input.options.import;
-              if (!imported && provider !== "claude") {
-                throw new PluginCliError(
-                  "Anthropic API keys require --provider claude.",
-                  { code: "invalid_value" },
-                );
-              }
-              const parsed = accountAddInputSchema.parse({
+            const provider = input.options.provider;
+            if (input.options.login) {
+              return startLogin(
                 provider,
-                source: imported
-                  ? {
-                      kind: "import",
-                      authFile: input.options["auth-file"] ?? null,
-                    }
-                  : { kind: "api-key", apiKey: input.options["api-key"] },
-                label: input.options.label ?? null,
-                priority: input.options.priority,
-              });
-              const account = await operations.add(parsed);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Added ${account.label} (${account.id}).\n`,
-              };
+                {
+                  kind: "add",
+                  label: input.options.label ?? null,
+                  priority: input.options.priority,
+                },
+                input.options.json === true,
+              );
+            }
+            const imported = input.options.import;
+            if (!imported && provider !== "claude") {
+              throw new PluginCliError(
+                "Anthropic API keys require --provider claude.",
+                { code: "invalid_value" },
+              );
+            }
+            const parsed = accountAddInputSchema.parse({
+              provider,
+              source: imported
+                ? {
+                    kind: "import",
+                    authFile: input.options["auth-file"] ?? null,
+                  }
+                : { kind: "api-key", apiKey: input.options["api-key"] },
+              label: input.options.label ?? null,
+              priority: input.options.priority,
+            });
+            const account = await operations.add(parsed);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, account })
+                : `Added ${account.label} (${account.id}).\n`,
+            };
           },
         }),
         "account login": cliCommand({

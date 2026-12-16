@@ -244,7 +244,6 @@ describe("provider model catalog store", () => {
     });
   });
 
-
   it("uses a session catalog immediately and pushes picker invalidation", async () => {
     await withTestHarness(async (harness) => {
       const host = setupCatalogHost(harness, { id: "host-session-catalog" });

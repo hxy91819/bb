@@ -416,7 +416,8 @@ interface ClaudeThreadDialectState {
   latestRequestContextTokens: number | undefined;
   latestProviderCheckpointId: string | undefined;
   lastModelFallback:
-    (ClaudeModelFallbackTransition & { segment: number }) | undefined;
+    | (ClaudeModelFallbackTransition & { segment: number })
+    | undefined;
   armedHardRateLimitRejection: { detail: string; segment: number } | undefined;
   mainRunIdle: boolean;
   selectedModelContextWindow: number | null;

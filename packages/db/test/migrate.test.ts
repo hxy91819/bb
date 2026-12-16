@@ -1677,15 +1677,22 @@ describe("migrate", () => {
         for (const migration of migrations.slice(0, upstreamCount)) {
           for (const sql of migration.sql) db.$client.exec(sql);
           db.$client
-            .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+            .prepare(
+              "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+            )
             .run(migration.hash, migration.folderMillis);
         }
         runMigrationFile({
           db,
-          migrationPath: resolve(migrationsFolder, "0181_fork_activity_indexes.sql"),
+          migrationPath: resolve(
+            migrationsFolder,
+            "0181_fork_activity_indexes.sql",
+          ),
         });
         db.$client
-          .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+          .prepare(
+            "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+          )
           .run(
             "6122ee20e6fe0c0fcabcbd106956b5188b68e6e94ac8397e7fdfa425cb6b79c3",
             legacyTimestamp,
@@ -1695,16 +1702,26 @@ describe("migrate", () => {
         );
         migrate(db);
         migrate(db);
-        expect(db.$client.prepare(
-          "SELECT value FROM plugin_kv WHERE plugin_id = 'migration-test' AND key = 'saved'",
-        ).get()).toEqual({ value: "kept" });
-        expect(db.$client.prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('events_thread_created_sequence_idx', 'thread_plugin_metadata_plugin_thread_idx')",
-        ).all()).toHaveLength(2);
+        expect(
+          db.$client
+            .prepare(
+              "SELECT value FROM plugin_kv WHERE plugin_id = 'migration-test' AND key = 'saved'",
+            )
+            .get(),
+        ).toEqual({ value: "kept" });
+        expect(
+          db.$client
+            .prepare(
+              "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('events_thread_created_sequence_idx', 'thread_plugin_metadata_plugin_thread_idx')",
+            )
+            .all(),
+        ).toHaveLength(2);
         const applied = readAppliedMigrationCreatedAts(db);
-        expect(applied).toEqual(expect.arrayContaining(
-          migrations.map((migration) => migration.folderMillis),
-        ));
+        expect(applied).toEqual(
+          expect.arrayContaining(
+            migrations.map((migration) => migration.folderMillis),
+          ),
+        );
       } finally {
         closeConnection(db);
       }

@@ -5,7 +5,6 @@ import {
 } from "../execution-context.js";
 import type { ClaudeHomeBinding } from "../home-bindings.js";
 
-
 import { experimental_selectedSkillMentions as selectedSkillMentions } from "@get-bb/plugin-sdk/provider-bridge";
 import { ClaudeContextUsageCollector } from "./context-usage.js";
 import { readIsolatedClaudeContextUsage } from "./context-usage-probe.js";
@@ -372,7 +371,9 @@ interface ClaudeLiveSessionSettings {
 }
 
 type SessionConstructionParams =
-  ThreadStartParams | ThreadResumeParams | ThreadForkParams;
+  | ThreadStartParams
+  | ThreadResumeParams
+  | ThreadForkParams;
 
 interface ReplaceThreadSessionArgs {
   attachment: ThreadAttachment;
@@ -2696,7 +2697,9 @@ async function handleRequest(request: ClaudeCodeJsonRpcRequest): Promise<void> {
       break;
     case "model/list":
       try {
-        const cachedCatalog = await listModelsMemoized(request.params.envVars ?? {});
+        const cachedCatalog = await listModelsMemoized(
+          request.params.envVars ?? {},
+        );
         const catalog = structuredClone(cachedCatalog);
         const binding = selectedExecution;
         if (binding?.reasoningLevels) {

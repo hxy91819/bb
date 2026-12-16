@@ -116,7 +116,8 @@ export function requestPendingInteractionParentNotice(
         threadId: thread.id,
         interactionId: interaction.id,
       });
-      if (current.status !== "pending" && current.status !== "resolving") return;
+      if (current.status !== "pending" && current.status !== "resolving")
+        return;
       const summary = buildChildThreadBlockerSummary(current);
       const formGuidance = isPluginPendingInteraction(current)
         ? [
@@ -125,7 +126,8 @@ export function requestPendingInteractionParentNotice(
           ].join("\n")
         : null;
       await queueChildThreadNeedsAttentionNotificationBestEffort(deps, {
-        blockerSummary: [summary, formGuidance].filter(Boolean).join("\n\n") || null,
+        blockerSummary:
+          [summary, formGuidance].filter(Boolean).join("\n\n") || null,
         childThread: thread,
         parentThreadId,
       });

@@ -2422,7 +2422,9 @@ describe("CommandPalette", () => {
     );
     fireEvent.keyDown(searchField(), { key: "Enter" });
     await waitFor(() =>
-      expect(screen.getByTestId("location").textContent).toBe("/settings/files"),
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/settings/files",
+      ),
     );
   });
 

@@ -138,22 +138,24 @@ export function buildPinnedSidebarState({
   const effectivePinnedThreads = threads.filter((thread) =>
     effectivePinnedThreadIds.has(thread.id),
   );
-  const rootItems = (rootGroupKey
-    ? projectRootThreadGroups(effectivePinnedThreads, (thread) => ({
-        key: rootGroupKey(thread),
-        label: "Pinned",
-      })).flatMap((group) =>
-        buildProjectThreadGroups(
-          group.threads,
+  const rootItems = (
+    rootGroupKey
+      ? projectRootThreadGroups(effectivePinnedThreads, (thread) => ({
+          key: rootGroupKey(thread),
+          label: "Pinned",
+        })).flatMap((group) =>
+          buildProjectThreadGroups(
+            group.threads,
+            compareStandardThreads,
+            groupEnvironmentThreads,
+          ),
+        )
+      : buildProjectThreadGroups(
+          effectivePinnedThreads,
           compareStandardThreads,
           groupEnvironmentThreads,
-        ),
-      )
-    : buildProjectThreadGroups(
-        effectivePinnedThreads,
-        compareStandardThreads,
-        groupEnvironmentThreads,
-      )).map((item) => sortEnvironmentGroupNodes(item, comparePinnedRoots));
+        )
+  ).map((item) => sortEnvironmentGroupNodes(item, comparePinnedRoots));
   rootItems.sort((left, right) =>
     comparePinnedRoots(getPinnedItemThread(left), getPinnedItemThread(right)),
   );

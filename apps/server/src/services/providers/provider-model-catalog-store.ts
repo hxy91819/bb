@@ -641,13 +641,7 @@ export function createProviderModelCatalogStore(options: {
       }
       return entry.refresh.promise;
     }
-    return startRefresh(
-      deps,
-      entry,
-      fingerprint,
-      launch,
-      discardCachedCatalog,
-    );
+    return startRefresh(deps, entry, fingerprint, launch, discardCachedCatalog);
   }
 
   async function refineSelectedModel(
@@ -783,7 +777,11 @@ export function createProviderModelCatalogStore(options: {
       const launch = await resolveCatalogLaunch({
         hostId: args.hostId,
         providerId: args.provider.id,
-        bridgeLaunch: requireBridgeLaunchForProviderId(deps, args.provider.id, args.hostId),
+        bridgeLaunch: requireBridgeLaunchForProviderId(
+          deps,
+          args.provider.id,
+          args.hostId,
+        ),
       });
       const entry = loadEntry(deps, {
         hostId: args.hostId,

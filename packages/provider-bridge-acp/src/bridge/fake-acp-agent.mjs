@@ -1417,11 +1417,13 @@ async function handleMessage(message) {
             systemPromptCapability
               ? {
                   sessionCapabilities: {
-                    ...(forkSession ? {
-                      fork: checkpointFork
-                        ? { _meta: { "cursor-acp/checkpoint": true } }
-                        : {},
-                    } : {}),
+                    ...(forkSession
+                      ? {
+                          fork: checkpointFork
+                            ? { _meta: { "cursor-acp/checkpoint": true } }
+                            : {},
+                        }
+                      : {}),
                     ...(resumeSession ? { resume: {} } : {}),
                     ...(closeSession ? { close: {} } : {}),
                     ...(deleteSession ? { delete: {} } : {}),

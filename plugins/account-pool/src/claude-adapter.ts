@@ -1,4 +1,7 @@
-import { importClaudeCredentials, type ImportedClaudeCredentials } from "./credentials.js";
+import {
+  importClaudeCredentials,
+  type ImportedClaudeCredentials,
+} from "./credentials.js";
 import { z } from "zod";
 import type { AccountSecret } from "./contracts.js";
 import type {

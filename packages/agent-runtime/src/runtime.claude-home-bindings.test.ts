@@ -1,8 +1,9 @@
+import { trackChildProcesses } from "@bb/test-helpers";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import type { ThreadEvent } from "@bb/domain";
 import { createAgentRuntime } from "./runtime.js";
@@ -68,6 +69,8 @@ it("keeps default and two bound Claude workers isolated through concurrent disco
   const providerIds = ["claude-code", "claude-code-a", "claude-code-b"];
   const events: ThreadEvent[] = [];
   const onProcessExit = vi.fn();
+  const children = trackChildProcesses();
+  onTestFinished(() => children.dispose());
   const runtime = createAgentRuntime({
     workspacePath: directory,
     env: {
@@ -123,7 +126,9 @@ it("keeps default and two bound Claude workers isolated through concurrent disco
     expect(pids.every((list) => list.length === 1)).toBe(true);
     expect(new Set(pids.flat()).size).toBe(3);
     const aPid = pids[1]![0]!;
-    process.kill(aPid, "SIGKILL");
+    const worker = children.running().find((child) => child.pid === aPid);
+    if (!worker) throw new Error("The bound Claude worker is not running");
+    worker.kill("SIGKILL");
     await vi.waitFor(() =>
       expect(onProcessExit).toHaveBeenCalledWith(
         expect.objectContaining({ providerId: "claude-code-a" }),

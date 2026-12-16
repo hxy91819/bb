@@ -4,7 +4,12 @@ import {
   rpcResponseTags,
   type ContractTagDeclarations,
 } from "../internal/rpc-tags.js";
-import { deepFreezePluginMetadata, validatePluginMetadata, experimental_validateStrictJson, type JsonObject } from "@bb/domain";
+import {
+  deepFreezePluginMetadata,
+  validatePluginMetadata,
+  experimental_validateStrictJson,
+  type JsonObject,
+} from "@bb/domain";
 import {
   environmentCompositionSchema,
   validateServerAccessProviderDeclaration,

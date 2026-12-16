@@ -68,36 +68,22 @@ function requireElement(container: ParentNode, selector: string): Element {
 describe("MarkdownPreview", () => {
   it("shows a table expand control only when the table overflows its column", () => {
     const deliverResize = stubResizeObserverDeliveries();
-    const narrow = render(
-      <MarkdownPreview content={"| A |\n| - |\n| B |"} />,
-    );
+    const narrow = render(<MarkdownPreview content={"| A |\n| - |\n| B |"} />);
     deliverResize();
-    expect(
-      screen.queryByRole("button", { name: "Expand table" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Expand table" })).toBeNull();
     narrow.unmount();
 
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(
-      800,
-    );
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
-      400,
-    );
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
     render(<MarkdownPreview content={"| A |\n| - |\n| B |"} />);
     deliverResize();
-    expect(
-      screen.getByRole("button", { name: "Expand table" }),
-    ).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Expand table" })).not.toBeNull();
   });
 
   it("opens and closes the expanded table dialog", () => {
     const deliverResize = stubResizeObserverDeliveries();
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(
-      800,
-    );
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
-      400,
-    );
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
     render(<MarkdownPreview content={"| A |\n| - |\n| B |"} />);
     deliverResize();
 

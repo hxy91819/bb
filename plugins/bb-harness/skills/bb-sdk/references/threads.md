@@ -1099,6 +1099,6 @@ Returns: `JsonObject`
 }
 ```
 
-Returns: `{ event: NonNullable<ThreadEventWaitResult>; matched: true; target: { kind: "event"; eventType: string; }; threadId: string; } | { matched: true; target: { kind: "status"; status: "error" | "pending" | "active" | "idle" | "starting" | "stopping"; }; thread: ThreadGetResult; threadId: string; }`
+Returns: `{ matched: true; target: { kind: "status"; status: "error" | "pending" | "active" | "idle" | "starting" | "stopping"; }; thread: ThreadGetResult; threadId: string; } | { event: ThreadEventRow; matched: true; target: { kind: "event"; eventType: string; }; threadId: string; }`
 
 The types named above are in `references/threads.types.md`.

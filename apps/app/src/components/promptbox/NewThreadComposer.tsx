@@ -766,10 +766,12 @@ async function submitNewThreadRequest({
     try {
       prepared = withThreadCreationContext(request);
     } catch (error) {
-      setAttachmentError(getMutationErrorMessage({
-        error,
-        fallbackMessage: "Thread creation context preparation failed",
-      }));
+      setAttachmentError(
+        getMutationErrorMessage({
+          error,
+          fallbackMessage: "Thread creation context preparation failed",
+        }),
+      );
       throw error;
     }
     await sendPromptDraft(promptDraft, submittedDraft, async () => {

@@ -87,13 +87,13 @@ export async function createThreadForkFromRequest(
           sourceThreadId: sourceThread.id,
           historyEndSequence: forkPoint.historyEndSequence,
         })
-      : (
-      await tryResolveExistingThreadExecutionPlan(deps, {
-        executionSource: "client/thread/start",
-        input: {},
-        threadId: sourceThread.id,
-      })
-    )?.resolvedExecution ?? null;
+      : ((
+          await tryResolveExistingThreadExecutionPlan(deps, {
+            executionSource: "client/thread/start",
+            input: {},
+            threadId: sourceThread.id,
+          })
+        )?.resolvedExecution ?? null);
 
   const visibleInput = request.input ?? [];
   const agentContextSeed = request.agentContextSeed ?? [];

@@ -46,19 +46,22 @@ describe("Codex lifecycle notification diagnostics", () => {
   it.each([
     ["configWarning", "config"],
     ["deprecationNotice", "deprecation"],
-  ])("preserves %s even with the compaction warning text", (method, category) => {
-    const translate = createHarness();
-    expect(
-      translate(method, { summary: compactionWarning, details: "Details" }),
-    ).toEqual([
-      expect.objectContaining({
-        type: "provider/warning",
-        category,
-        summary: compactionWarning,
-        details: "Details",
-      }),
-    ]);
-  });
+  ])(
+    "preserves %s even with the compaction warning text",
+    (method, category) => {
+      const translate = createHarness();
+      expect(
+        translate(method, { summary: compactionWarning, details: "Details" }),
+      ).toEqual([
+        expect.objectContaining({
+          type: "provider/warning",
+          category,
+          summary: compactionWarning,
+          details: "Details",
+        }),
+      ]);
+    },
+  );
 
   it.each(["hook/started", "hook/completed"])(
     "suppresses routine %s notifications",

@@ -870,7 +870,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   function listPluginThreadCreationContexts() {
     return [...loaded.values()].flatMap((plugin) => {
       const record = plugin.handle.threadCreationContext;
-      return record === null || record.signal.aborted ? [] : [ownedRecord(record, plugin)];
+      return record === null || record.signal.aborted
+        ? []
+        : [ownedRecord(record, plugin)];
     });
   }
 
@@ -1172,18 +1174,24 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         const pending = [];
         for (const plugin of loaded.values()) {
           if (plugin.handle.threadEventHandlers[event].length === 0) continue;
-          pending.push(new Promise<void>((deliveredToPlugin) => {
-            plugin.handle.threadEventGate.deliver(subject, () => {
-              if (loaded.get(plugin.pluginId) !== plugin) {
-                deliveredToPlugin();
-                return;
-              }
-              const handlers = [...plugin.handle.threadEventHandlers[event]];
-              void Promise.allSettled(handlers.map((handler) =>
-                invokeWrapped(plugin, `${event} handler`, () => handler(delivered)),
-              )).then(() => deliveredToPlugin());
-            });
-          }));
+          pending.push(
+            new Promise<void>((deliveredToPlugin) => {
+              plugin.handle.threadEventGate.deliver(subject, () => {
+                if (loaded.get(plugin.pluginId) !== plugin) {
+                  deliveredToPlugin();
+                  return;
+                }
+                const handlers = [...plugin.handle.threadEventHandlers[event]];
+                void Promise.allSettled(
+                  handlers.map((handler) =>
+                    invokeWrapped(plugin, `${event} handler`, () =>
+                      handler(delivered),
+                    ),
+                  ),
+                ).then(() => deliveredToPlugin());
+              });
+            }),
+          );
         }
         void Promise.allSettled(pending).then(() => resolve());
       });

@@ -197,7 +197,6 @@ describe("ProvidersSettingsSection", () => {
     });
   });
 
-
   it("keeps a provider with a disabled plugin visible and enables it without navigating away", () => {
     mocks.providers = [provider("codex", "Codex")];
     mocks.catalog = [

@@ -66,9 +66,7 @@ it("requires revalidation for a healthy marketplace page", async () => {
     { waitUntil: vi.fn() },
   );
   expect(response.status).toBe(200);
-  expect(response.headers.get("cache-control")).toBe(
-    "no-cache",
-  );
+  expect(response.headers.get("cache-control")).toBe("no-cache");
 });
 
 it("preserves the status, body and cache policy of an unrelated response", async () => {
