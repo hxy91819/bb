@@ -1,5 +1,7 @@
+import { SearchButton, searchTab } from "./thread-search";
 import { AppPanelTabsPublisher } from "@/lib/app-panel-tabs";
 import {
+  getThreadFixedTabOwnerId,
   useAppPanelController,
   useSetFixedTabTarget,
 } from "@/lib/app-fixed-tab-navigation";
@@ -1440,10 +1442,24 @@ function ThreadDetailViewInternal(
         onClosePane={onRequestClose ?? undefined}
         onToggleSecondaryPanel={toggleSecondaryPanel}
         pluginActions={
-          <PluginThreadHeaderActions
-            threadId={thread.id}
-            projectId={thread.projectId}
-          />
+          <>
+            <SearchButton
+              threadId={thread.id}
+              open={() =>
+                panel.openTab({
+                  tab: {
+                    ownerId: getThreadFixedTabOwnerId(searchTab.pluginId),
+                    tabId: searchTab.id,
+                  },
+                  availability: "action",
+                })
+              }
+            />
+            <PluginThreadHeaderActions
+              threadId={thread.id}
+              projectId={thread.projectId}
+            />
+          </>
         }
         thread={thread}
         threadTitle={threadTitle}
@@ -1669,10 +1685,17 @@ function ThreadDetailViewInternal(
   const panelTabs: readonly SecondaryPanelRenderableTab[] =
     syncedOrderedSecondaryFileTabs.map((tab): SecondaryPanelRenderableTab => ({
       ...presentPanelTab(tab),
-      ...(tab.kind === "plugin-panel" && pinnedPluginPanelTabIds.has(tab.id) ? {
-        isPinned: true,
-        label: registeredThreadActions.find((action) => action.pluginId === tab.pluginId && action.id === tab.actionId)?.title ?? tab.title,
-      } : {}),
+      ...(tab.kind === "plugin-panel" && pinnedPluginPanelTabIds.has(tab.id)
+        ? {
+            isPinned: true,
+            label:
+              registeredThreadActions.find(
+                (action) =>
+                  action.pluginId === tab.pluginId &&
+                  action.id === tab.actionId,
+              )?.title ?? tab.title,
+          }
+        : {}),
       tab,
       renderContent: () => renderSecondaryTabContent(tab),
       onSelect:

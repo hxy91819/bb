@@ -1,3 +1,8 @@
+import {
+  searchTab,
+  searchCommands,
+  searchId,
+} from "@/views/thread-detail/thread-search";
 import coreThreadInfo from "@/core-contributions/thread-info";
 import coreMessageTime from "@/core-contributions/message-time";
 import { collectCoreContributionSlots } from "@/lib/core-contributions";
@@ -279,8 +284,8 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   appOverlays: [],
   setupGuideSections: [],
   navPanels: [],
-  tabs: coreTabs,
-  threadPanelActions: [],
+  tabs: [...coreTabs, searchTab],
+  threadPanelActions: [searchTab],
   newThreadPanelActions: [],
   composerCustomizations: [],
   pendingInteractions: [],
@@ -308,7 +313,7 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   codeFenceRenderers: [],
   messageActions: [],
   messageMetadata: coreMessageMetadata,
-  commandPaletteActions: [],
+  commandPaletteActions: searchCommands,
   providerIcons: [],
   icons: [],
   timelineRenderers: [],
@@ -522,20 +527,11 @@ function collectKind<K extends SlotKind>(
   kind: K,
   pluginIds: readonly string[],
 ): PluginSlotSnapshot[K][number][] {
-  const collected: PluginSlotSnapshot[K][number][] = [];
-  if (kind === "tabs") {
-    for (const slot of coreTabs) collected.push(slot);
-  }
-  if (kind === "messageMetadata") {
-    for (const slot of coreMessageMetadata) collected.push(slot);
-  }
-  if (kind === "threadInfoRows") {
-    for (const slot of coreThreadInfoRows) collected.push(slot);
-  }
-  if (kind === "threadInfoSections") {
-    for (const slot of coreThreadInfoSections) collected.push(slot);
-  }
+  const collected: PluginSlotSnapshot[K][number][] = [
+    ...EMPTY_PLUGIN_SLOT_SNAPSHOT[kind],
+  ];
   for (const pluginId of pluginIds) {
+    if (pluginId === searchId) continue;
     const flattened = flattenedByPluginId.get(pluginId);
     if (flattened === undefined) continue;
     for (const slot of flattened[kind]) collected.push(slot);

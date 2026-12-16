@@ -758,3 +758,6 @@
     transform: scaleX(1);
   }
 }
+::highlight(bb-thread-search) {
+  background-color: color-mix(in oklab, var(--primary) 30%, transparent);
+}

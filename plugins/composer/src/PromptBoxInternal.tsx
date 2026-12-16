@@ -1,3 +1,4 @@
+import { bindTabletFocus } from "./editor/tablet-focus";
 import {
   experimental_ComposerRoot as ComposerRoot,
   experimental_FailedVoiceRecordings as FailedVoiceRecordings,
@@ -2052,6 +2053,9 @@ export function PromptBoxInternal({
     },
     [],
   );
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) return bindTabletFocus(editor.view.dom);
+  }, [editor]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;

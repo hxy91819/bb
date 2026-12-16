@@ -154,9 +154,15 @@ vi.mock("./ThreadDetailHeader", async () => {
   const { useThreadHeaderActionEntries } =
     await import("@/lib/thread-actions/thread-action-registry");
   return {
-    ThreadDetailHeader: ({ thread }: { thread: { id: string } }) => {
+    ThreadDetailHeader: ({
+      thread,
+      pluginActions,
+    }: {
+      thread: { id: string };
+      pluginActions: React.ReactNode;
+    }) => {
       useThreadHeaderActionEntries(thread);
-      return <header data-testid="thread-header" />;
+      return <header data-testid="thread-header">{pluginActions}</header>;
     },
   };
 });
@@ -728,5 +734,18 @@ describe("experimental_threadHeaderRow", () => {
         getProjectComposeRoutePath("proj_next"),
       ),
     );
+  });
+});
+
+it("opens the native conversation search tab from the header without a search plugin", async () => {
+  const surface = await mountThreadView("prompt");
+  fireEvent.click(screen.getByRole("button", { name: "Find in conversation" }));
+  await waitFor(() => {
+    const { tabs, selectedKey } = surface.tabs();
+    expect(tabs.find((tab) => tab.key === selectedKey)?.detail).toMatchObject({
+      kind: "plugin",
+      pluginId: "thread-search",
+      tab: { id: "find" },
+    });
   });
 });

@@ -23,7 +23,38 @@ export function promptEditorExtensions({
   onRuleError,
 }: PromptEditorExtensionsOptions): AnyExtension[] {
   return [
-    Blockquote,
+    Blockquote.extend({
+      addNodeView() {
+        return ({ editor, getPos }) => {
+          const dom = document.createElement("blockquote");
+          const contentDOM = document.createElement("div");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.contentEditable = "false";
+          button.dataset.promptboxExpandedOnly = "";
+          button.className = "prompt-remove-quote";
+          button.setAttribute("aria-label", "Remove quote");
+          button.textContent = "×";
+          button.onmousedown = (event) => event.preventDefault();
+          button.onclick = () => {
+            const pos = getPos();
+            if (pos === undefined || !editor.isEditable) return;
+            const node = editor.state.doc.nodeAt(pos);
+            if (node?.type.name !== "blockquote") return;
+            editor.view.dispatch(
+              editor.state.tr.delete(pos, pos + node.nodeSize),
+            );
+            editor.view.focus();
+          };
+          dom.append(button, contentDOM);
+          return {
+            dom,
+            contentDOM,
+            stopEvent: (event) => event.target === button,
+          };
+        };
+      },
+    }),
     Document,
     HardBreak,
     UndoRedo,

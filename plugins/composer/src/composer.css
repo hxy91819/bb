@@ -212,3 +212,29 @@
     content: var(--promptbox-container-compact-placeholder);
   }
 }
+
+.prompt-remove-quote {
+  display: none;
+}
+@media (max-width: 767px) and (pointer: coarse) {
+  [data-promptbox]:not([data-promptbox-compact])
+    [contenteditable="true"]
+    blockquote:has(> .prompt-remove-quote) {
+    position: relative;
+    min-height: 44px;
+    padding-inline-end: 44px;
+  }
+  [data-promptbox]:not([data-promptbox-compact])
+    [contenteditable="true"]
+    .prompt-remove-quote {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    font-size: 20px;
+  }
+}

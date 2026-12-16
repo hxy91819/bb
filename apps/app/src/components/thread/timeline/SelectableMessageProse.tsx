@@ -1,3 +1,4 @@
+import { useMessageHighlights } from "./search-highlights";
 import { isIOSWebKit } from "@/lib/ios-webkit";
 import { selectionClipboard } from "@/lib/markdown-clipboard";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
@@ -702,6 +703,7 @@ export function SelectableMessageProse({
   searchable,
 }: SelectableMessageProseProps) {
   const nodeRef = useRef<HTMLDivElement>(null);
+  useMessageHighlights(nodeRef, !!searchable);
   const onSelectRef = useRef(onSelect);
   useLayoutEffect(() => {
     onSelectRef.current = onSelect;
@@ -735,12 +737,7 @@ export function SelectableMessageProse({
   }, []);
 
   return (
-    <div
-      ref={nodeRef}
-      className={className}
-      data-sidebar-swipe-selectable
-      data-thread-search-text={searchable ? "" : undefined}
-    >
+    <div ref={nodeRef} className={className} data-sidebar-swipe-selectable>
       {children}
     </div>
   );
