@@ -1,6 +1,8 @@
-For invclaw/bb use [Release bb from main](fork-maintenance.md). The npm and desktop instructions below describe upstream channels.
+# Releasing bb
 
-# Releasing bb-app
+Use [Release bb from main](fork-maintenance.md) for invclaw/bb. Dispatch the release workflow on main and record its event SHA. Both enhanced Linux archives, Windows x64 updates and the universal SDK use this revision. Retry the same run after an interruption. Verify the public assets and the installed version separately.
+
+## Upstream npm and desktop channels
 
 This runbook is for agents preparing and publishing the `bb-app` npm package.
 Official plugins bundle into the app during packaging and ship with this same

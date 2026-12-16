@@ -12,15 +12,12 @@ Update ownership here when features, responsibilities, plugin IDs or repositorie
 
 | 遇到的问题 | 维护仓库或目录 | 从这里查起 |
 | --- | --- | --- |
-| Todo 待办、标题与备注布局、拖动排序、Shift 批量选择、Tab 进入备注、待办扫描、会话胶囊、Agent 建议、`bb todo` | 集合 [`plugins/todo`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/todo)，插件 ID 与 collection 名均为 `todo` | 界面看 `app.tsx`，命令与存储看 `server.ts`，RPC 与实时更新看 `contract.ts`。原生任务和 Work Map 各自维护。 |
-| 会话书签、选中文字、收藏、右侧常驻书签、书签界面 | 集合 [`plugins/bookmarks`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/bookmarks)，ID `bookmarks` | `server.ts`、`app.tsx`、`contract.ts`、`messages.ts`；界面统一英文，历史验收见[书签工作簿](steward/message-bookmarks.md) |
-| 侧栏项目名、日期分组、项目标签宽度、移动端列表、按需查看更多、减少会话动效、父会话独立未读提示、side chat 未读与浏览、自动化会话独立分组与未读数、父子行操作、侧栏偏好 | 集合 [`plugins/thread-list`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/thread-list)，安装名 `thread-list`，ID `thread-list-extras` | `app/rows/ThreadRow.tsx`、`app/model/`、`app/list/AutomationThreadsSection.tsx`、`app/preferences/activity-motion.tsx`、`shared/preferences.ts`；BB 0.52 分页需开启 `sidebarPagination` 实验选项。未含 `fix/sidebar-implicit-full` 的版本选用增强侧栏后可停用内置 `thread-list`，避免旧菜单额外请求全量。共存验证在插件集合执行 `npm run --silent check:sidebar -- "$BB_052_DIR"`。列表和移动菜单共用 `useSidebarQuery`；新定制先用贡献插槽，避免继续复制列表 |
-| 会话内全文搜索、消息时间、倒序分页、正文高亮、搜索快捷键 | 集合 [`plugins/thread-search`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/thread-search)，ID `thread-search`；核心 `feature/thread-content-search` | 插件提供搜索面板、快捷键、消息定位与正文高亮；核心 `threads.experimental_searchMessages`、`bb thread search --thread` 共用按会话查询与现有搜索索引，以原消息事件时间倒序分页；`feature/thread-message-navigation` 提供消息锚点，`fix/thread-message-reveal` 负责折叠详情展开、分页与精确定位 |
-| 移动端引用小叉、逐段删除引用、清空输入草稿、iPad 输入框聚焦防抖动 | 集合 [`plugins/composer-tools`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/composer-tools)，ID `composer-tools` | `app.tsx`、`quote-controls.tsx`、`draft.ts`；使用公开 composer 接口编辑草稿，原生输入框外的覆盖层负责引用按钮与滚动定位。`ipad-focus.ts` 在宽屏 iPad 轻点时请求聚焦不滚动，视口高度仍由 BB 调整 |
+| Todo and Bookmarks | `plugins/todo`, `plugins/bookmarks` | Official plugins with independent settings. Check existing registrations during migration. |
+| Sidebar, grouping and preferences | `plugins/thread-list` | Preserve multi-selection and existing preferences. |
+| Search, message navigation and mobile editing | `apps/app` | Use native interactions. See [migration ownership](migration/capability-disposition.md). |
 | 本地文件下载、HTML 下载、Original、Download 工具栏 | 集合 [`plugins/file-download`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/file-download)，插件 ID 与 collection 名均为 `file-download` | 使用公开 `fileOpener` 委托原生预览，无需核心补丁；直接显示 Original 原生预览，不添加重复工具栏；下载统一使用原生预览三个点菜单中的 Download |
-| 团队、成员、Admin、身份头像、线程归属、成员活动 | 集合 [`plugins/team`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/team)，ID `team` | `src/members.ts`、`src/thread-list.ts`、`server.ts`、`app.tsx`；历史验收见[团队工作簿](steward/team-collaboration.md) |
-| ACP 图标、provider 头像、图标主题色、模型选择器 profile 紧凑标签 | 集合 [`plugins/acp-profile-icons`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/acp-profile-icons)，ID `acp-profile-icons` | `server.ts`、`app.tsx`、`compact-tabs.ts` 及该目录 README 的图标规范；插件隐藏 profile 全名并以颜色区分，悬停保留全名；原生图标点击区域错误归 BB |
-| 自定义 ACP agent、DSH 注册与 Approve for me、能力声明与探测、fork 策略、AGY 用量桥接、关闭内置 ACP 后使用随包 AGY 和 Cursor SDK | 集合 [`plugins/provider-acp`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/provider-acp)，安装名 `acp`，ID `acp-extensions` | `src/bundled.ts`、`src/configured-agents.ts`、`src/agents.ts`、`src/probe-capabilities.ts`、`src/usage-bridge.ts`、`src/dsh-auto-review/`；DSH 配套插件统一维护在 [`hxy91819/dsh-plugins`](https://github.com/hxy91819/dsh-plugins) 的 `plugins/session-permission`，BB 固定引用 SHA 并只生成部署副本；原 `acp-dsh` 选择原生 auto，审查拒绝转 BB 人工确认，保留 Full access；设置用 `bb plugin config acp-extensions` |
+| Profile labels and provider branding | `apps/app` and external collection | Compact labels belong to the app. Optional branding remains external. |
+| ACP configuration and registry | `plugins/provider-acp` | Keep provider-specific integrations external. |
 | ACP 第三方协议兼容、专用 steer 扩展、DSH 同轮消息、代理启动入口 | 集合 [`plugins/acp-compat`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/acp-compat)，安装名与 ID `acp-compat` | `src/proxy.ts` 负责通用生命周期，`src/adapters/` 隔离协议差异；DSH 由 `src/dsh-proxy.ts` 与 [`dsh-plugins/plugins/acp-steering`](https://github.com/hxy91819/dsh-plugins/tree/main/plugins/acp-steering) 通过私有管道接入原生 `agent.steer()`，不再维护 DSH 核心 steering 补丁；`bb acp-compat launch` 准备宿主启动命令，现有 ACP 插件继续持有 provider ID、模型和权限 |
 | 自托管机器入口、香港网关、多机器接入、机器访问凭据 | 集合 [`plugins/machine-gateway`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/machine-gateway)，ID `machine-gateway` | `server.ts` 注册公共 server-access provider；HTTPS 网关转发与认证由部署仓库维护，BB 核心无需修改 |
 
@@ -33,16 +30,16 @@ Update ownership here when features, responsibilities, plugin IDs or repositorie
 | Machine CLI points to an older installation | [Deployment skill](../.bb/skills/local-aggregate-deploy/SKILL.md) | Check both launchers with `scripts/fork-cutover.mjs` and `scripts/fork-machine-cli.mjs`. |
 | BB 升级、重启后恢复线程、升级继续消息、恢复批次 | [`bb-plugin-upgrade-resume`](https://github.com/hxy91819/bb-plugin-upgrade-resume)，ID `upgrade-resume` | `src/recovery.ts`、`src/store.ts`、`src/server.ts`；插件记录与续跑，实际服务替换走[部署技能](../.bb/skills/local-aggregate-deploy/SKILL.md) |
 | 账号池、Codex 凭据文件导入、`--auth-file`、额度路由、AI fallback | 本仓库 [`plugins/account-pool`](../plugins/account-pool) | `src/cli.ts`、`src/credentials.ts`、`src/operations.ts`、`src/hub.ts`；这是随 BB 打包的现有插件，随 BB 升级 |
-| 自动重试、子线程失败与父会话通知 | 本仓库 [`plugins/provider-retry`](../plugins/provider-retry) 与 [`apps/server/src/services/threads/child-thread-notifications.ts`](../apps/server/src/services/threads/child-thread-notifications.ts) | 重试策略归插件；核心等待异步决定后检查实际重试队列，重试期间不报失败，最终失败、完成或取消仍通知父会话；维护分支 `fix/retry-parent-notifications` |
+| Automatic retries and child notifications | `plugins/provider-retry` and `apps/server/src/services/threads/child-thread-notifications.ts` | Check both provider and parent notification settings. |
 
 ### BB 核心与配套工具
 
 | 遇到的问题 | 维护仓库或目录 | 从这里查起 |
 | --- | --- | --- |
 | ACP resume, configuration, steering, checkpoints, history, protocol translation and model errors | `packages/provider-bridge-acp`, `packages/agent-runtime`, `apps/server` | Keep shared behavior in core, including explicit model enforcement and `provider.modelFallback` reporting. |
-| 整页白屏重载、主动刷新来源 | 本仓库 `fix/reload-cause-diagnostics`，[`apps/app/src/lib/page-start.ts`](https://github.com/hxy91819/bb/blob/fix/reload-cause-diagnostics/apps/app/src/lib/page-start.ts)、`apps/server/src/routes/system.ts` | 用 `bb diagnostics page-starts --json`、SDK `system.experimental_pageStarts()` 查询最近 100 条启动记录，或查服务端日志 `BB page start`。无标记重载无法单独区分用户刷新和进程退出 |
+| Reload diagnostics | `apps/app/src/lib/page-start.ts` and server system routes | Inspect the recorded reload cause. |
 | 前端性能、切换会话、滚动与静置开销 | [插件集合 `scripts/browser-benchmark.mjs`](https://github.com/hxy91819/bb-plugins/blob/main/scripts/browser-benchmark.mjs)、本仓库 `apps/app` | 实际外置侧栏与键盘联动在插件集合测。发布包对比用集合的 [每周发布包趋势](https://github.com/hxy91819/bb-plugins/blob/main/README.md#每周发布包趋势)（`benchmark:trend`），由 BB 脚本自动化每周运行。隔离源码环境造数用根目录 `seed:perf`，内置列表基准用 `apps/app` 的 `bench`，两者都不能替代外置插件验收 |
-| 原生触屏导航、持续阅读自动已读、输入框焦点、Add to chat、Queue/Steer、overlay 生命周期 | 本仓库 [`apps/app`](../apps/app) 及集合的 [`plugins/thread-list`](https://github.com/hxy91819/bb-plugins/tree/main/plugins/thread-list) | 核心 `fix/focused-thread-read` 维护持续聚焦阅读的自动已读；只影响外置列表定制的布局与偏好时回到集合 |
+| Touch navigation, focus, Queue and Steer | `apps/app` | Check the native composer and overlay lifecycle. |
 | 插件扩展点、创建上下文、列表贡献、活动查询、消息定位、常驻插件标签 | 本仓库 [`packages/plugin-sdk`](../packages/plugin-sdk)、[`packages/sdk`](../packages/sdk)、[`apps/server`](../apps/server)、[`apps/app`](../apps/app)、[`apps/cli`](../apps/cli) | 公共扩展及 CLI/SDK/UI 共用实现；API 契约与用法以 Plugin Guide 为准 |
 | Codex/Claude/Pi provider 本身、provider 选择器、公共额度接口 | 本仓库 [`plugins`](../plugins) 及实际公共界面 | 在既有 provider 插件和公共实现修复；独立 ACP 适配器本身的登录、模型和技能注入归适配器仓库，如 [cursor-acp](https://github.com/hxy91819/cursor-acp) |
 | Mermaid, Markdown, dependencies, server, daemon, wire and resuming after environment changes | `apps/` and `packages/` | Core owns environment changes. Upgrade recovery has a separate lifecycle. |
@@ -104,7 +101,3 @@ Verify with `bb plugin source account-limits --json` and `bb plugin list --json`
 - 更换或重载 `acp-extensions` 前确认 ACP 会话空闲，避免中断正在执行的任务。保持 `acp-*` provider ID、customAgents 和其余配置；旧内置 `provider-acp`、`thread-list` 的停用状态不因升级而恢复。
 - 更新失败时回到已保存的源码 commit 或原路径并按原启停状态加载，保留迁移回执和用户数据；若版本含数据库迁移，按插件自己的迁移/回退契约处理。
 - 验收读回插件状态、关键配置、书签数据、侧栏偏好和 ACP provider，核对恢复批次实际结果。交付各仓库/插件的更新前后 commit/版本、更新结果及尚未完成的项目。只有 BB 包已换新、插件源码仍旧，不能宣称整个环境更新完成。
-
-2026-11-05 本地遗留目录已收口：旧 local-agents、注册 provider 的 account-limits 0.5.0 与停用的 local-providers 源码保存于集合 [archive/unmanaged-local-20261105](https://github.com/hxy91819/bb-plugins/tree/archive/unmanaged-local-20261105)，不再作为安装来源。CodeBuddy 沿用集合 acp-compat；当前独立 Account Limits 看板的仓库和安装源保持原样。
-
-2026-12-16 管家插件（steward）按用户要求改为非必装并从本机卸载；源码分支 `feature/steward` 保留，需要时按插件 README 手动 path 安装，不再随聚合。

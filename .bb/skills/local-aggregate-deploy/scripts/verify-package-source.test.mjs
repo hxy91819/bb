@@ -23,54 +23,75 @@ function withRepository(run) {
     git(repoPath, "config", "user.name", "Test");
     writeFileSync(join(repoPath, "source.txt"), "first\n");
     git(repoPath, "add", "source.txt");
-    git(repoPath, "commit", "-q", "-m", "aggregate");
+    git(repoPath, "commit", "-q", "-m", "revision");
     git(repoPath, "remote", "add", "origin", forkPath);
-    git(repoPath, "push", "-q", "origin", "HEAD:refs/heads/aggregate");
-    run(repoPath);
+    git(repoPath, "push", "-q", "origin", "HEAD:refs/heads/main");
+    run(repoPath, git(repoPath, "rev-parse", "HEAD"));
   } finally {
     rmSync(repoPath, { recursive: true, force: true });
     rmSync(forkPath, { recursive: true, force: true });
   }
 }
 
-test("accepts a clean checkout of the published aggregate", () => {
-  withRepository((repoPath) => {
-    const source = verifyPackageSource({ repoPath });
+test("accepts a clean checkout of the published revision", () => {
+  withRepository((repoPath, expectedSource) => {
+    const source = verifyPackageSource({ repoPath, expectedSource });
     assert.equal(source.sourceCommit, git(repoPath, "rev-parse", "HEAD"));
   });
 });
 
-test("accepts a detached checkout of the published aggregate", () => {
-  withRepository((repoPath) => {
-    git(repoPath, "switch", "-q", "--detach", "HEAD");
-    assert.doesNotThrow(() => verifyPackageSource({ repoPath }));
+test("accepts a detached checkout of the published revision", () => {
+  withRepository((repoPath, expectedSource) => {
+    git(repoPath, "commit", "--allow-empty", "-m", "main advances");
+    git(repoPath, "push", "origin", "main");
+    git(repoPath, "switch", "-q", "--detach", expectedSource);
+    assert.doesNotThrow(() =>
+      verifyPackageSource({ repoPath, expectedSource }),
+    );
   });
 });
 
-test("rejects an aggregate that has not been pushed to the fork", () => {
-  withRepository((repoPath) => {
+test("rejects a checkout that differs from the selected revision", () => {
+  withRepository((repoPath, expectedSource) => {
     writeFileSync(join(repoPath, "source.txt"), "second\n");
-    git(repoPath, "commit", "-q", "-am", "unpublished aggregate");
+    git(repoPath, "commit", "-q", "-am", "unpublished revision");
     assert.throws(
-      () => verifyPackageSource({ repoPath }),
-      /published aggregate mismatch/u,
+      () => verifyPackageSource({ repoPath, expectedSource }),
+      /source mismatch/u,
     );
   });
 });
 
 test("rejects tracked changes", () => {
-  withRepository((repoPath) => {
+  withRepository((repoPath, expectedSource) => {
     writeFileSync(join(repoPath, "source.txt"), "changed\n");
-    assert.throws(() => verifyPackageSource({ repoPath }), /not clean/u);
+    assert.throws(
+      () => verifyPackageSource({ repoPath, expectedSource }),
+      /not clean/u,
+    );
   });
 });
 
 test("rejects untracked files that could enter the package", () => {
-  withRepository((repoPath) => {
+  withRepository((repoPath, expectedSource) => {
     writeFileSync(
       join(repoPath, "untracked.ts"),
       "export const changed = true;\n",
     );
-    assert.throws(() => verifyPackageSource({ repoPath }), /not clean/u);
+    assert.throws(
+      () => verifyPackageSource({ repoPath, expectedSource }),
+      /not clean/u,
+    );
+  });
+});
+
+test("rejects a selected commit outside main", () => {
+  withRepository((repoPath) => {
+    git(repoPath, "commit", "--allow-empty", "-m", "unmerged");
+    const expectedSource = git(repoPath, "rev-parse", "HEAD");
+    assert.throws(
+      () => verifyPackageSource({ repoPath, expectedSource }),
+      /outside main/,
+    );
   });
 });

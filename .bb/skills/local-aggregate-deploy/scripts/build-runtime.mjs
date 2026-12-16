@@ -6,6 +6,7 @@ import { verifyPackageSource } from "./verify-package-source.mjs";
 
 function parseArgs(args) {
   let repoPath = process.cwd();
+  let expectedSource;
   let dryRun = false;
 
   for (let index = 0; index < args.length; index += 1) {
@@ -19,13 +20,19 @@ function parseArgs(args) {
       index += 1;
       continue;
     }
+    if (arg === "--source") {
+      expectedSource = args[++index];
+      continue;
+    }
     if (arg === "--dry-run") {
       dryRun = true;
       continue;
     }
     throw new Error(`Unknown argument: ${arg}`);
   }
-  return { dryRun, repoPath };
+  if (!/^[0-9a-f]{40}$/u.test(expectedSource ?? ""))
+    throw new Error("--source requires the verified commit SHA");
+  return { dryRun, repoPath, expectedSource };
 }
 
 function resolveNodeOptions(env) {
@@ -43,7 +50,8 @@ function createBuildEnv(env) {
   return {
     ...env,
     NODE_OPTIONS: resolveNodeOptions(env),
-    TURBO_CACHE_DIR: env.TURBO_CACHE_DIR || join(homedir(), ".cache", "bb-turbo"),
+    TURBO_CACHE_DIR:
+      env.TURBO_CACHE_DIR || join(homedir(), ".cache", "bb-turbo"),
     PATH: pathEntries.includes(nodeBin)
       ? path
       : [nodeBin, path].filter(Boolean).join(delimiter),
@@ -75,8 +83,8 @@ function run(command, args, options) {
 }
 
 async function main() {
-  const { dryRun, repoPath } = parseArgs(process.argv.slice(2));
-  const source = verifyPackageSource({ repoPath });
+  const { dryRun, repoPath, expectedSource } = parseArgs(process.argv.slice(2));
+  const source = verifyPackageSource({ repoPath, expectedSource });
   const requireFromRepo = createRequire(resolve(repoPath, "package.json"));
   const turboEntrypoint = requireFromRepo.resolve("turbo/bin/turbo");
   const env = createBuildEnv(process.env);

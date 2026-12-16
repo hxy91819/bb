@@ -1,11 +1,11 @@
 ---
 name: local-aggregate-deploy
-description: Build the published BB aggregate and replace a configured local BB source service, with health checks and rollback. Use only for requested local service deployment or replacement validation; not for ordinary builds, development servers, aggregation, or provider/dispatch configuration.
+description: Build a verified BB main commit and replace a configured local service with health checks and rollback. Use for requested deployment or replacement validation.
 ---
 
-# Local aggregate deployment
+# Local BB deployment
 
-Aggregation itself belongs to [Fork 维护](../../../docs/fork-maintenance.md) (`scripts/fork-aggregate --promote`). This skill starts from a published `aggregate` and ends with a healthy service and a matching machine CLI. Replacing the running service requires authorization for that target. Reuse authorization already granted in the session.
+Start with the [verified release](../../../docs/fork-maintenance.md) and finish with a healthy service and matching machine CLI. Replacing the running service requires authorization for that target. Reuse authorization already granted in the session.
 
 ## 1. Select the target
 
@@ -17,20 +17,20 @@ Every authorized environment upgrade also follows the [external plugin update ch
 
 ## 2. Build (old service keeps running)
 
-`scripts/fork-package` normally leaves a built checkout at `.worktrees/aggregate-deploy-<short sha>` whose HEAD equals `origin/aggregate`; reuse it and skip to the cutover prompt it printed. Otherwise build from a clean checkout at that commit: `git worktree add --detach .worktrees/aggregate-deploy-<short sha> origin/aggregate`. Record the old running SHA and the new SHA for rollback.
+Record the old running SHA and the full new SHA from the successful release run. Check the public release body and tag against that SHA. For a source unit, fetch origin and use `git worktree add --detach <path> <verified-sha>`. Run the following commands inside this clean checkout. For an installed unit, download and check the corresponding release package instead.
 
 ```bash
 scripts/run-resource-isolated --profile package -- <nodeExecutable> <node-bin>/pnpm install --frozen-lockfile
 scripts/run-resource-isolated --profile package -- \
-  <nodeExecutable> .bb/skills/local-aggregate-deploy/scripts/build-runtime.mjs --repo .
+  <nodeExecutable> .bb/skills/local-aggregate-deploy/scripts/build-runtime.mjs --repo . --source <verified-sha>
 <nodeExecutable> scripts/ensure-native-modules.mjs --check
 ```
 
-`build-runtime.mjs` refuses a dirty tree or a HEAD different from `origin/aggregate`, then builds only the SDK, app, server, host daemon, and bundled plugins with one Turbo task at a time. If the build is OOM-killed, leave the service running and retry after reducing competing load; never kill unrelated user processes. Before the first cutover on a machine, install `assets/oom-policy-continue.conf` as a drop-in for the unit and run `node .bb/skills/local-aggregate-deploy/scripts/test-resource-isolation.mjs`.
+`build-runtime.mjs` refuses a dirty tree or a checkout that differs from the supplied SHA or is outside the fetched main history, then builds only the SDK, app, server, host daemon, and bundled plugins with one Turbo task at a time. If the build is OOM-killed, leave the service running and retry after reducing competing load; never kill unrelated user processes. Before the first cutover on a machine, install `assets/oom-policy-continue.conf` as a drop-in for the unit and run `node .bb/skills/local-aggregate-deploy/scripts/test-resource-isolation.mjs`.
 
-After a successful build and native-module check, complete the default [tag release steps](../../../docs/fork-maintenance.md#3-发布预编译聚合包) for the recorded new SHA and include the Release link in the handoff. Those steps define authorization, reuse of an existing release, and failure handling; service replacement still requires the authorization above.
+Include the release URL and verified SHA in the handoff. Deployment does not create a tag or publish anything.
 
-If the new aggregate changes the database schema, back up `<dataDir>/bb.db*` before cutover. Migrations run automatically at service start; do not run ad-hoc SQL against the ledger.
+If the new revision changes the database schema, back up `<dataDir>/bb.db*` before cutover. Migrations run automatically at service start; do not run ad-hoc SQL against the ledger.
 
 ## 3. Cutover from BB or an external agent
 
@@ -77,4 +77,4 @@ When the CLI has drifted and the service version is already correct, identify th
 
 ## 5. Cleanup
 
-Afterwards, remove only worktrees that are clean and not used by the running service: superseded `aggregate-deploy-*` checkouts are regenerated artifacts and can go once the service runs elsewhere; feature worktrees must have their branch tip on the fork. Use `git worktree remove` without `--force`; report anything dirty or unpublished instead of forcing it.
+After verification, remove superseded clean deployment worktrees with `git worktree remove` only when they are no longer in use or needed for rollback. Preserve dirty and unpublished work.

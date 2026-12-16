@@ -45,4 +45,4 @@ Linux x64 和 ARM64 各发布一个默认包含增强能力的归档。用户照
 
 ## Further Notes
 
-[交付计划](enhanced-distribution.md)列出逐项验收预期和两条适配器开发线的差异。
+See the [delivery plan](enhanced-distribution.md) for provider acceptance and [release procedure](fork-maintenance.md) for verification of both Linux architectures at the selected main commit.

@@ -10,7 +10,7 @@ function git(repoPath, ...args) {
   }).trim();
 }
 
-export function verifyPackageSource({ repoPath }) {
+export function verifyPackageSource({ repoPath, expectedSource }) {
   const root = git(repoPath, "rev-parse", "--show-toplevel");
   if (realpathSync(root) !== realpathSync(repoPath)) {
     throw new Error("--repo must name the checkout root");
@@ -19,17 +19,10 @@ export function verifyPackageSource({ repoPath }) {
     throw new Error("package source is not clean");
   }
   const sourceCommit = git(repoPath, "rev-parse", "HEAD");
-  const publishedAggregate = git(
-    repoPath,
-    "ls-remote",
-    "--exit-code",
-    "origin",
-    "refs/heads/aggregate",
-  ).split("\t")[0];
-  if (sourceCommit !== publishedAggregate) {
-    throw new Error(
-      `published aggregate mismatch: HEAD=${sourceCommit} origin/aggregate=${publishedAggregate}`,
-    );
-  }
+  if (sourceCommit !== expectedSource)
+    throw new Error("Checkout source mismatch");
+  git(repoPath, "fetch", "--no-tags", "origin", "refs/heads/main");
+  if (git(repoPath, "merge-base", sourceCommit, "FETCH_HEAD") !== sourceCommit)
+    throw new Error("Selected source is outside main");
   return { sourceCommit };
 }

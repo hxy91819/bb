@@ -65,7 +65,7 @@ These steps cover first-time source installation. See [release installation](for
 
    ```bash
    scripts/run-resource-isolated --profile package -- <node-bin-directory>/pnpm install --frozen-lockfile
-   scripts/run-resource-isolated --profile package -- <nodeExecutable> .bb/skills/local-aggregate-deploy/scripts/build-runtime.mjs --repo .
+   scripts/run-resource-isolated --profile package -- <nodeExecutable> .bb/skills/local-aggregate-deploy/scripts/build-runtime.mjs --repo . --source <verified-sha>
    <nodeExecutable> scripts/ensure-native-modules.mjs --check
    ```
 

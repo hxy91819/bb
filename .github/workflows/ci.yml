@@ -80,6 +80,12 @@ jobs:
       - name: Check tests observe processes by handle
         run: node scripts/check-test-process-identity.mjs
 
+      - name: Test upstream review
+        run: node --test scripts/upstream-review.test.mjs
+
+      - name: Test deployment source selection
+        run: node --test .bb/skills/local-aggregate-deploy/scripts/verify-package-source.test.mjs
+
       - name: Test daily security proposals
         run: node --test scripts/daily-security.test.mjs
 

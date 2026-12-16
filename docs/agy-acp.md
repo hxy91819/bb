@@ -123,7 +123,7 @@ BB 连接多台机器时，为后两条命令添加 `--machine <目标机器ID>`
 
 ### 显式模型强制契约（Fail-Fast）与状态隔离
 
-- **用户已确认契约**：BB 核心（`fix/acp-explicit-model-enforcement`）在每次会话创建、恢复和 fork 时都显式下发所选模型。当明确请求了模型而 ACP agent 未声明模型选项、不接受该模型或返回值不匹配时，直接报错阻止运行（Fail-Fast），不静默回退到本机默认配置。
+- BB sends the selected model on creation, resume and fork. If a requested model is unavailable, rejected or mismatched, BB reports the error and stops.
 - **状态隔离与回读**：`antigravity-acp` 在 `newSession`/`loadSession`/`resumeSession`/`prompt` 均保持显式模型绑定，缺模型时直接拒绝执行，并支持 `AGY_ACP_STATE_DIR` 隔离缓存目录。每轮结束后按优先级从 `transcript.jsonl` 的 `PLANNER_RESPONSE.model`、`~/.gemini/antigravity-cli/conversations/<cid>.db` 的 `steps.metadata` 模型枚举、以及完整小数点匹配的 `Model Selection` 回读实际执行模型；若与请求模型发生漂移，通过 `provider.modelFallback` 上报。
 - **反向验收**：可保留 `~/.gemini/antigravity-cli/settings.json` 指向另一默认模型（例如旧 Flash 模型），分别验证两件事：（1）在 BB 选择目标模型时，会话状态与 transcript/SQLite 确认以所选模型执行；（2）传入不存在的模型 ID 时立即 Fail-Fast 报错且不产生新对话。
 
