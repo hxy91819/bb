@@ -338,6 +338,22 @@ async function selectInheritedForkEventRows(
   });
 }
 
+export async function readForkExecutionOptions(
+  deps: Pick<AppDeps, "db">,
+  args: { historyEndSequence: number; sourceThreadId: string },
+) {
+  const rows = await selectInheritedForkEventRows(deps, args);
+  const lastRequest = rows.reverse().find((row) => row.type === "client/turn/requested");
+  if (lastRequest === undefined) return null;
+  const [row] = listStoredEventRows(deps.db, {
+    afterSequence: lastRequest.sequence - 1,
+    beforeSequence: lastRequest.sequence + 1,
+    limit: 1,
+    threadId: args.sourceThreadId,
+  });
+  return row === undefined ? null : parseStoredTurnRequestEvent(row).execution;
+}
+
 const FORK_HISTORY_COPY_BATCH_ROWS = 10;
 const FORK_HISTORY_COPY_SLICE_MS = 8;
 
