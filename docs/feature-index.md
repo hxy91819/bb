@@ -41,5 +41,5 @@ Team and Steward are outside the distribution. See [ADR 0005](adr/0005-personal-
 ## Updating external plugins
 
 1. Check `bb plugin source <id> --json`, the installed version, enabled state and compatibility with the target SDK. Preserve the previous revision, settings and data for recovery.
-2. Use `bb plugin outdated --json` and `bb plugin update <id>` for tracked Git or npm sources. Respect pinned versions. Built-ins ship with bb. Local paths need a separate source check, build and reload following the plugin's instructions. Preserve local edits and verify release archives before replacing files.
+2. For tracked Git or npm sources, check candidates with `bb plugin outdated --json`. For authorized non-interactive updates, run `bb plugin update <id> --yes` for each plugin and wait for completion. Check the resolved revision and plugin state. Respect pinned versions. Built-ins ship with bb. Local paths need a separate source check, build and reload following the plugin's instructions. Preserve local edits and verify release archives before replacing files.
 3. Check for an existing official replacement before loading an external copy. After upgrade, verify one registration per plugin, enabled states, saved bookmarks, Todo data, sidebar preferences, ACP provider choices and any continuation batches.
