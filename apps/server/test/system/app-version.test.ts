@@ -418,7 +418,7 @@ describe("Linux archive updates", () => {
     });
     await service.getSystemVersion();
     expect(calls.map((c) => c.url)).toEqual([
-      "https://api.github.com/repos/hxy91819/bb/releases?per_page=30",
+      "https://api.github.com/repos/invclaw/bb/releases?per_page=30",
     ]);
   });
   it("never offers npm or a downgrade when the feed is absent or behind", async () => {

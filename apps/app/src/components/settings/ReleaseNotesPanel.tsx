@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import { useQuery } from "@tanstack/react-query";
 import { Icon } from "@bb/shared-ui/icon";
 import { OverflowFade } from "@bb/shared-ui/overflow-fade";
+import { forkReleaseTagUrl } from "@bb/config/fork-release";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import {
   CHANGELOG_ENTRIES,
@@ -169,9 +170,7 @@ export function ForkReleaseNotes({
   version: string;
   release: { tag: string; notes: string };
 }) {
-  const href =
-    "https://github.com/hxy91819/bb/releases/tag/" +
-    encodeURIComponent(release.tag);
+  const href = forkReleaseTagUrl + encodeURIComponent(release.tag);
   return (
     <section
       id={id}
