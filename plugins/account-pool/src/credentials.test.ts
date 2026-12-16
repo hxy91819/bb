@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { homedir, tmpdir } from "node:os";
-import { afterEach, describe, expect, it } from "vitest";
+import os, { homedir, tmpdir } from "node:os";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  importClaudeCredentials,
   importCodexCredentials,
   parseCodexCredentials,
 } from "./credentials.js";
@@ -112,4 +113,86 @@ describe("Codex credential import", () => {
       ),
     ).toThrow("ChatGPT account id");
   });
+});
+
+const execHostFile = vi.hoisted(() => vi.fn());
+vi.mock("@get-bb/plugin-sdk/process", () => ({
+  experimental_execHostFile: execHostFile,
+}));
+
+describe("Claude credential import", () => {
+  const platform = process.platform;
+  const credentials = (accessToken: string) =>
+    JSON.stringify({ claudeAiOauth: { accessToken, refreshToken: "refresh" } });
+
+  beforeEach(async () => {
+    const home = await fs.mkdtemp(path.join(tmpdir(), "bb-pool-claude-"));
+    temporaryDirs.push(home);
+    await fs.mkdir(path.join(home, ".claude"));
+    await fs.writeFile(
+      path.join(home, ".claude", ".credentials.json"),
+      credentials("file"),
+    );
+    vi.spyOn(os, "homedir").mockReturnValue(home);
+    Object.defineProperty(process, "platform", { value: "darwin" });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+    vi.restoreAllMocks();
+    execHostFile.mockReset();
+  });
+
+  it("prefers the user's Keychain credentials over the file", async () => {
+    execHostFile.mockResolvedValueOnce({ stdout: credentials("keychain") });
+    expect(await importClaudeCredentials()).toMatchObject({
+      accessToken: "keychain",
+    });
+  });
+
+  it("retries without the username after a non-zero exit", async () => {
+    execHostFile
+      .mockRejectedValueOnce(
+        Object.assign(new Error("not found"), { code: 44 }),
+      )
+      .mockResolvedValueOnce({
+        stdout: Buffer.from(credentials("service")).toString("hex"),
+      });
+    expect(await importClaudeCredentials()).toMatchObject({
+      accessToken: "service",
+    });
+    expect(execHostFile).toHaveBeenNthCalledWith(
+      1,
+      "security",
+      [
+        "find-generic-password",
+        "-s",
+        "Claude Code-credentials",
+        "-a",
+        os.userInfo().username,
+        "-w",
+      ],
+      { timeout: 10_000 },
+    );
+    expect(execHostFile).toHaveBeenNthCalledWith(
+      2,
+      "security",
+      ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+      { timeout: 10_000 },
+    );
+  });
+
+  it.each([
+    ["missing binary", { code: "ENOENT" }],
+    ["timeout", { killed: true, signal: "SIGTERM" }],
+  ] as const)(
+    "falls back to the file on Keychain %s",
+    async (reason, details) => {
+      execHostFile.mockRejectedValue(Object.assign(new Error(reason), details));
+      expect(await importClaudeCredentials()).toMatchObject({
+        accessToken: "file",
+      });
+      expect(execHostFile).toHaveBeenCalledTimes(2);
+    },
+  );
 });

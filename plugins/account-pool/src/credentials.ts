@@ -1,12 +1,10 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { JsonValue } from "@get-bb/plugin-sdk";
+import { experimental_execHostFile as execHostFile } from "@get-bb/plugin-sdk/process";
 import { z } from "zod";
 
-const execFileAsync = promisify(execFile);
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 
 const credentialsFileSchema = z
@@ -204,7 +202,7 @@ async function readKeychainCredentials(): Promise<string | null> {
   ];
   for (const args of argumentSets) {
     try {
-      const result = await execFileAsync("security", args, { timeout: 10_000 });
+      const result = await execHostFile("security", args, { timeout: 10_000 });
       if (result.stdout.trim()) return result.stdout.trim();
     } catch {}
   }
