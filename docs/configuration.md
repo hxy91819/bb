@@ -793,6 +793,14 @@ bb plugin config provider-acp set customAgents '[
 ]'
 ```
 
+The Linux x64 enhanced archive also bundles `agy` and `cursor-sdk`.
+Custom entries with these ids take precedence, including entries in an enabled
+`acp-extensions` plugin. Remove the matching entry and restart to switch.
+Use `bin/bb-cursor login` for SDK login. For AGY, install and sign in to the
+official CLI. Set `AGY_BIN` to its absolute executable path if needed.
+Check `bin/bb-agy status` and use `bin/bb-agy repair` to reinstall the hook.
+AGY uses Full access.
+
 Each entry needs `id` (lowercase letters, digits, and dashes), `displayName`,
 and `command`. bb derives the provider id `acp-<id>`, which never changes once
 a thread has used it. `grok` is reserved; an entry with an id bb lists only

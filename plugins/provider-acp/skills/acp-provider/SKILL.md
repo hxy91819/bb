@@ -279,6 +279,14 @@ official ACP registry are added to the same setting by `bb acp add <agent-id>`.
 The plugin re-registers its providers as soon as the setting changes; no
 restart is needed.
 
+The Linux x64 enhanced archive also bundles `agy` and `cursor-sdk`.
+Custom entries with these ids take precedence, including entries in an enabled
+`acp-extensions` plugin. Remove the matching entry and restart to switch.
+Use `bin/bb-cursor login` for SDK login. For AGY, install and sign in to the
+official CLI. Set `AGY_BIN` to its absolute executable path if needed.
+Check `bin/bb-agy status` and use `bin/bb-agy repair` to reinstall the hook.
+AGY uses Full access.
+
 - Required: `id` (lowercase letters, digits, and dashes; permanent),
   `displayName`, and `command`. The provider id is `acp-<id>`. `grok` is
   reserved; an entry with id `opencode`, `omp`, `hermes-agent`,
