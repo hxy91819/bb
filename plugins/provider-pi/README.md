@@ -68,6 +68,15 @@ install in a temporary prefix, say. The plugin declares them as environment
 passthrough, so a value set on the host daemon's environment reaches the
 bridge process; bb strips every other inherited `BB_*` variable.
 
+`PI_CACHE_RETENTION` is passthrough too. The `promptCacheRetention` setting
+(`default` or `long`, default `default`) is derived into the session's
+provider options; `long` starts pi with `PI_CACHE_RETENTION=long`, which pi
+turns into a longer prompt cache on the providers that support one (`ttl:
+"1h"` on Anthropic Messages). `default` adds nothing, so a host-set value still
+reaches pi. The value is read when a pi process starts: a change applies to the
+next session (a new thread, or a resume after the session was released), not
+to a running one.
+
 ## Bridge channel
 
 Besides pi's RPC stdin and stdout, the injected extension talks to the bridge
