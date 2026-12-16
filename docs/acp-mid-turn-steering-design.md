@@ -12,7 +12,7 @@ Adapters can turn supported attachments into text references. AGY saves images t
 
 The following sections record the original implementation design, including the former automatic interrupt fallback.
 
-Reviewed source: local aggregate `a4923f542`. This document lives on the independent `fix/acp-mid-turn-steering-design` worktree, based on `desktop-v0.43.1` (`267938526`). The aggregate includes additional ACP service-tier, goal, and DSH work beyond that tag; an implementation must account for those dependencies explicitly rather than use the aggregate as an upstream PR base.
+The reviewed revision `a4923f542` included ACP service-tier, goal and DSH work beyond `desktop-v0.43.1` (`267938526`). Account for these dependencies when implementing the design.
 
 ## Provider adapter architecture
 
