@@ -1025,3 +1025,17 @@ it("clears the thread draft through the official composer plus menu", async () =
     }),
   );
 });
+
+it("prevents clearing a draft while files are still being added", async () => {
+  await registerComposerPlugin();
+  const { setAttachments } = renderSurface(SURFACES[0], {
+    ...CONTRACT_ATTACHMENTS,
+    isAttaching: true,
+  });
+  await openMenuRows("Prompt actions");
+  expect(menuRow("Clear all").getAttribute("aria-disabled")).toBe("true");
+  setAttachments({ ...CONTRACT_ATTACHMENTS, isAttaching: false });
+  await waitFor(() =>
+    expect(menuRow("Clear all").getAttribute("aria-disabled")).not.toBe("true"),
+  );
+});

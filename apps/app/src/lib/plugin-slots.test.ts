@@ -309,6 +309,17 @@ it("keeps one search panel when upgrading with the old frontend still registered
       threadPanelActions: [
         { id: "find", title: "Old search", component: () => null },
       ],
+      commandPaletteActions: ["find", "next", "previous"].map((id) => ({
+        target: "app",
+        id,
+        title: "Legacy",
+        defaultShortcut: null,
+        run: () => {},
+      })),
+      threadHeaderActions: [
+        { id: "find", title: "Old search", component: () => null },
+        { id: "other", title: "Other", component: () => null },
+      ],
     }),
   );
   expect(
@@ -318,4 +329,19 @@ it("keeps one search panel when upgrading with the old frontend still registered
       )
       .map((action) => action.title),
   ).toEqual(["Find in conversation"]);
+  const { tabs, threadHeaderActions, commandPaletteActions } =
+    getPluginSlotSnapshot();
+  expect(
+    tabs.filter((t) => t.pluginId === "thread-search").map((t) => t.id),
+  ).toEqual(["find"]);
+  expect(
+    threadHeaderActions
+      .filter((t) => t.pluginId === "thread-search")
+      .map((t) => t.id),
+  ).toEqual(["other"]);
+  expect(
+    commandPaletteActions
+      .filter((t) => t.pluginId === "thread-search")
+      .map((t) => t.id),
+  ).toEqual(["find", "next", "previous"]);
 });

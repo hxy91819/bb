@@ -3620,6 +3620,7 @@ export function PromptBoxInternal({
                   aria-live="polite"
                 >
                   <ComposerPlusMenuSlot
+                    isAttaching={isAttaching}
                     actions={promptActions}
                     onAttach={
                       onAttachFiles

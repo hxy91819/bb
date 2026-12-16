@@ -20,7 +20,7 @@ export default definePluginApp((app) => {
         label: "Clear all",
         icon: "Trash2",
         description:
-          "Remove text, quotes, mentions and attachments from this draft.",
+          "Remove text, quotes, mentions and uploaded attachments from this draft.",
         disabled: (composer) => composer.isEmpty || composer.isSubmitting,
         run: ({ composer }) => {
           composer.replace({ text: "", mentions: [], attachments: [] });

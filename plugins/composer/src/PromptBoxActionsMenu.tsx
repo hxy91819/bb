@@ -21,6 +21,7 @@ import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@/components/ui/chro
 type PromptBoxActionKind = PromptBoxAction["kind"];
 
 interface PromptBoxActionsMenuProps {
+  isAttaching?: boolean;
   actions?: readonly PromptBoxAction[];
   onAttach?: () => void;
   onAction: (action: PromptBoxAction) => void;
@@ -71,6 +72,7 @@ function orderedPromptActions(
 }
 
 export function PromptBoxActionsMenu({
+  isAttaching,
   actions = [],
   onAttach,
   onAction,
@@ -199,7 +201,16 @@ export function PromptBoxActionsMenu({
           <plugins.MenuEntry
             key={contribution.key}
             kind="plus"
-            contribution={contribution}
+            contribution={
+              isAttaching &&
+              contribution.pluginId === "bb--composer" &&
+              contribution.item.id === "clear-all"
+                ? {
+                    ...contribution,
+                    item: { ...contribution.item, disabled: true },
+                  }
+                : contribution
+            }
             onSelected={(selection) => {
               selectedItemRef.current = true;
               pluginSelectionRef.current = selection;

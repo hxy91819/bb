@@ -39,7 +39,7 @@
     + *::before,
   [data-promptbox-compact-content]
     .ProseMirror[contenteditable]
-    :where(blockquote)
+    :where(.prompt-quote-content)
     > *
     + *::before {
     content: " ";
@@ -177,7 +177,7 @@
   [data-promptbox][data-promptbox-collapsed]:not([data-promptbox-voice-active])
     [data-promptbox-editor-content]
     .ProseMirror[contenteditable]
-    :where(blockquote)
+    :where(.prompt-quote-content)
     > *
     + *::before {
     content: " ";

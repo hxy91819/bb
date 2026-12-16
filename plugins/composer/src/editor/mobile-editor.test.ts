@@ -71,3 +71,34 @@ it("focuses a wide iPad touch without scrolling and leaves caret taps alone", ()
     editor.remove();
   }
 });
+
+it.each([
+  ["desktop", "MacIntel", 0, 1024, "touch", "p"],
+  ["narrow", "iPad", 5, 767, "touch", "p"],
+  ["mouse", "iPad", 5, 1024, "mouse", "p"],
+  ["control", "iPad", 5, 1024, "touch", "button"],
+  ["link", "iPad", 5, 1024, "touch", "a"],
+] as const)(
+  "leaves %s interaction to the browser",
+  (_, platform, maxTouchPoints, width, pointerType, tag) => {
+    const editor = document.createElement("div");
+    const child = editor.appendChild(document.createElement(tag));
+    vi.stubGlobal("innerWidth", width);
+    const focus = vi.spyOn(editor, "focus");
+    const dispose = bindTabletFocus(editor, {
+      userAgent: platform + " AppleWebKit/605",
+      platform,
+      maxTouchPoints,
+    });
+    try {
+      child.dispatchEvent(
+        new PointerEvent("pointerdown", { pointerType, isPrimary: true }),
+      );
+      child.dispatchEvent(new MouseEvent("mousedown"));
+      expect(focus).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      vi.unstubAllGlobals();
+    }
+  },
+);
