@@ -209,7 +209,20 @@ step "插件 API 契约"
 if [ -f "$wt/apps/server/test/services/plugins/plugin-authoring-docs.test.ts" ]; then
   run_stage plugin-contract "$iso" --profile package -- pnpm -C "$wt" exec turbo run test --filter=@bb/server --concurrency=1 --output-logs=errors-only -- test/services/plugins/plugin-authoring-docs.test.ts
 else
-  run_stage plugin-contract "$iso" --profile package -- pnpm -C "$wt" exec turbo run test --filter=bb-plugin-plugin-api-docs --concurrency=1 --output-logs=errors-only -- test/api-symbols.test.ts
+  run_stage plugin-contract "$iso" --profile package -- pnpm -C "$wt" exec turbo run test --filter=bb-plugin-plugin-api-docs --concurrency=1 --output-logs=errors-only --force -- test/api-symbols.test.ts || {
+    code=$?
+    log="$state.plugin-contract.log"
+    if [ -f "$log" ]; then
+      if grep -Eq 'heap out of memory|out-of-memory|exited \(137\)|SIGKILL' "$log"; then
+        echo "==> 插件 API 契约：进程终止或内存不足"
+      elif grep -q 'Failed:.*@get-bb/plugin-sdk#' "$log"; then
+        echo "==> 插件 API 契约：SDK 构建失败"
+      elif grep -q 'Failed:.*bb-plugin-plugin-api-docs#test' "$log"; then
+        echo "==> 插件 API 契约：符号测试失败"
+      fi
+    fi
+    exit "$code"
+  }
 fi
 
 if [ "${#test_filters[@]}" = 1 ] && [ "${test_filters[0]}" = "[$previous]" ]; then
