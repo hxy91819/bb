@@ -531,10 +531,22 @@ function collectKind<K extends SlotKind>(
     ...EMPTY_PLUGIN_SLOT_SNAPSHOT[kind],
   ];
   for (const pluginId of pluginIds) {
-    if (pluginId === searchId) continue;
     const flattened = flattenedByPluginId.get(pluginId);
     if (flattened === undefined) continue;
-    for (const slot of flattened[kind]) collected.push(slot);
+    for (const slot of flattened[kind]) {
+      if (
+        pluginId === searchId &&
+        "id" in slot &&
+        (((kind === "tabs" ||
+          kind === "threadPanelActions" ||
+          kind === "threadHeaderActions") &&
+          slot.id === searchTab.id) ||
+          (kind === "commandPaletteActions" &&
+            searchCommands.some((command) => command.id === slot.id)))
+      )
+        continue;
+      collected.push(slot);
+    }
   }
   return collected;
 }

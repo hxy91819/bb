@@ -1,7 +1,7 @@
-import { SearchButton, searchTab } from "./thread-search";
+import { createPluginPanelController } from "@/lib/plugin-panel-controller";
+import { SearchButton, searchId } from "./thread-search";
 import { AppPanelTabsPublisher } from "@/lib/app-panel-tabs";
 import {
-  getThreadFixedTabOwnerId,
   useAppPanelController,
   useSetFixedTabTarget,
 } from "@/lib/app-fixed-tab-navigation";
@@ -1445,15 +1445,7 @@ function ThreadDetailViewInternal(
           <>
             <SearchButton
               threadId={thread.id}
-              open={() =>
-                panel.openTab({
-                  tab: {
-                    ownerId: getThreadFixedTabOwnerId(searchTab.pluginId),
-                    tabId: searchTab.id,
-                  },
-                  availability: "action",
-                })
-              }
+              panel={createPluginPanelController(searchId, () => panel)}
             />
             <PluginThreadHeaderActions
               threadId={thread.id}

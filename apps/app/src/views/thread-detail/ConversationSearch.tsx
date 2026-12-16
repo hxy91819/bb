@@ -30,7 +30,8 @@ function Results({ threadId }: { threadId: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState("");
   const [active, setActive] = useState(-1);
-  const pending = useRef(false);
+  const [closeFailed, setCloseFailed] = useState(false);
+  const revealed = useRef<number | null>(null);
   const query = useDebouncedValue(value.trim(), 150);
   const offset = Math.floor(Math.max(0, active) / limit) * limit;
   const enabled = visible && query !== "" && query === value.trim();
@@ -55,15 +56,16 @@ function Results({ threadId }: { threadId: string }) {
   const total = data?.total ?? 0;
   const select = useCallback(
     (index: number) => {
+      if (index !== active) revealed.current = null;
       setActive(index);
       const match = data?.matches[index - offset];
-      pending.current = !match;
-      if (match) navigate.toThread(threadId, { messageSeq: match.sourceSeq });
+      if (index === active && match)
+        navigate.toThread(threadId, { messageSeq: match.sourceSeq });
     },
-    [data, offset, navigate, threadId],
+    [active, data, offset, navigate, threadId],
   );
   const move = useCallback(
-    (direction: number) => {
+    (direction: 1 | -1) => {
       if (total)
         select(
           active < 0
@@ -98,8 +100,8 @@ function Results({ threadId }: { threadId: string }) {
   useEffect(() => {
     if (!data || result.isFetching) return;
     const match = data.matches[active - offset];
-    if (pending.current && match) {
-      pending.current = false;
+    if (match && revealed.current !== match.sourceSeq) {
+      revealed.current = match.sourceSeq;
       navigate.toThread(threadId, { messageSeq: match.sourceSeq });
     }
   }, [data, total, active, offset, navigate, threadId, result.isFetching]);
@@ -115,7 +117,7 @@ function Results({ threadId }: { threadId: string }) {
           const { selectedKey, tabs } = panel.getTabs();
           const tab = tabs.find((t) => t.key === selectedKey);
           if (tab?.detail.kind === "plugin" && tab.detail.pluginId === searchId)
-            panel.closeTab(tab.key);
+            setCloseFailed(!panel.closeTab(tab.key));
         }
       }}
     >
@@ -129,7 +131,7 @@ function Results({ threadId }: { threadId: string }) {
         onChange={(e) => {
           setValue(e.target.value);
           setActive(-1);
-          pending.current = false;
+          revealed.current = null;
         }}
         onKeyDown={(e) => {
           if (isNonImeKey(e, "Enter")) {
@@ -164,6 +166,9 @@ function Results({ threadId }: { threadId: string }) {
           Refresh
         </button>
       </div>
+      {closeFailed && (
+        <p role="alert">Cannot close search. Press Escape to retry.</p>
+      )}
       {enabled && result.error && <p role="alert">{result.error.message}</p>}
       <ol
         aria-label="Matching messages"

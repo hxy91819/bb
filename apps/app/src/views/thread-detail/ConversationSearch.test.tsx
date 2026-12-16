@@ -54,6 +54,22 @@ it("wraps backwards to the last page, shows message time and reveals the exact s
     expect(search).toHaveBeenLastCalledWith(
       expect.objectContaining({ query: "cafe", offset: 25, limit: 25 }),
     );
+    search.mockResolvedValueOnce({
+      total: 26,
+      matches: [
+        {
+          sourceKind: "assistant_message",
+          sourceSeq: 7,
+          timestamp: null,
+          text: "café",
+          highlightRanges: [{ start: 0, end: 4 }],
+        },
+      ],
+    });
+    fireEvent.click(view.getByText("Refresh"));
+    await waitFor(() =>
+      expect(reveal).toHaveBeenLastCalledWith("thr_a", { messageSeq: 7 }),
+    );
   } finally {
     view.unmount();
     client.clear();

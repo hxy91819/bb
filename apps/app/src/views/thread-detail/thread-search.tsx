@@ -1,3 +1,4 @@
+import type { ExperimentalPanelController } from "@get-bb/plugin-sdk";
 import { Icon } from "@bb/shared-ui/icon";
 import { lazyComponent } from "@/lib/lazy-component";
 import type {
@@ -8,7 +9,7 @@ import type {
 export const searchId = "thread-search";
 export const searchPanels = new Map<
   string,
-  { focus(): void; move(direction: number): void }
+  { focus(): void; move(direction: 1 | -1): void }
 >();
 const title = "Find in conversation";
 const actionId = "find";
@@ -19,12 +20,15 @@ const tab = {
   context: { kind: "thread" },
   availability: "action",
 } as const;
+function openSearch(threadId: string, panel: ExperimentalPanelController) {
+  if (panel.openTab({ tab })) searchPanels.get(threadId)?.focus();
+}
 export function SearchButton({
   threadId,
-  open,
+  panel,
 }: {
   threadId: string;
-  open: () => boolean;
+  panel: ExperimentalPanelController;
 }) {
   return (
     <button
@@ -32,7 +36,7 @@ export function SearchButton({
       className="inline-flex size-7 items-center justify-center rounded hover:bg-state-hover"
       aria-label={title}
       onClick={() => {
-        if (open()) searchPanels.get(threadId)?.focus();
+        openSearch(threadId, panel);
       }}
     >
       <Icon name="Search" />
@@ -60,8 +64,7 @@ export const searchCommands: PluginCommandPaletteActionSlot[] = [
     defaultShortcut: { ...modifiers, key: "f", shift: true },
     isAvailable: ({ threadId }) => threadId !== null,
     run: ({ threadId, panel }) => {
-      if (threadId && panel.openTab({ tab }))
-        searchPanels.get(threadId)?.focus();
+      if (threadId) openSearch(threadId, panel);
     },
   },
 ];

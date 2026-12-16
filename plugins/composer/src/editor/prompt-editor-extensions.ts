@@ -28,6 +28,7 @@ export function promptEditorExtensions({
         return ({ editor, getPos }) => {
           const dom = document.createElement("blockquote");
           const contentDOM = document.createElement("div");
+          contentDOM.className = "prompt-quote-content";
           const button = document.createElement("button");
           button.type = "button";
           button.contentEditable = "false";
