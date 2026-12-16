@@ -28,7 +28,6 @@
 
 | 遇到的问题 | 维护仓库或目录 | 从这里查起 |
 | --- | --- | --- |
-| 管家会话、工作簿、要求帐、管家浮窗与检查 | BB 仓库 `plugins/steward`，ID `steward`；技能在 `mason-skills/common-skills/bb-steward` | 用户指定在 BB 仓库维护；独立 path 安装，不列官方商店。看门狗 register/unregister 自动同步；Git-ref 入口在插件内按 SHA 只读展示，历史流水账统计不适用，标准摘要读取 Python 检查结果 |
 | 订阅额度看板、Account Limits、多来源/账号池额度展示、重置预测、每周节奏 | [`bb-plugin-account-limits`](https://github.com/hxy91819/bb-plugin-account-limits)，ID `account-limits` | 该仓库 README 与架构说明；读取公共额度接口，不注册可执行 agent，也不改变账号或模型路由 |
 | 本地 token 用量、费用估算、Usage 采集与报表 | [`bb-plugin-usage`](https://github.com/hxy91819/bb-plugin-usage)，ID `usage` | 使用个人 fork 的安装来源与发布说明；AGY 采集支持 `transcript.jsonl` 与 `conversations/<cid>.db` 的 `steps.metadata` 回退；token/费用与订阅剩余额度是两个不同 owner |
 | fork 服务部署后机器级 `bb` 版本落后、shim 指向旧包 | 本仓库 `fork-tooling` | [部署技能](../.bb/skills/local-aggregate-deploy/SKILL.md)、`scripts/fork-cutover.mjs` 和 `scripts/fork-machine-cli.mjs`；机器注册安装看 `apps/server/src/assets/install-machine.sh`，Release 直接启动脚本看 `packages/bb-app/src/cli-launcher.ts` 和 [CLI 配置](local-aggregate-web-maintenance.md#多目标配置) |
@@ -113,3 +112,5 @@ bb plugin install 'git:https://github.com/hxy91819/bb-plugin-account-limits.git@
 本机 Steward 插件安装与技能核验见[安装工作簿](steward/steward-plugin-install.md)。
 
 2026-11-05 本地遗留目录已收口：旧 local-agents、注册 provider 的 account-limits 0.5.0 与停用的 local-providers 源码保存于集合 [archive/unmanaged-local-20261105](https://github.com/hxy91819/bb-plugins/tree/archive/unmanaged-local-20261105)，不再作为安装来源。CodeBuddy 沿用集合 acp-compat；当前独立 Account Limits 看板的仓库和安装源保持原样。
+
+2026-12-16 管家插件（steward）按用户要求改为非必装并从本机卸载；源码分支 `feature/steward` 保留，需要时按插件 README 手动 path 安装，不再随聚合。
