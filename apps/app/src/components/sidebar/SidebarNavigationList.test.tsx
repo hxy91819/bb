@@ -10,6 +10,7 @@ import {
 import { useSyncExternalStore } from "react";
 import type { ExperimentalBadge } from "@get-bb/plugin-sdk";
 import { createStore, Provider } from "jotai";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
@@ -106,6 +107,7 @@ function renderList(
     store.set(pluginNavPanelOrderAtom, ALL_KEYS);
     store.set(pluginNavVisiblePanelKeysAtom, options.visibleKeys);
   }
+  const { wrapper } = createQueryClientTestHarness();
   return render(
     <Provider store={store}>
       <MemoryRouter initialEntries={[initialPath]}>
@@ -120,6 +122,7 @@ function renderList(
         </CompactViewportOverrideProvider>
       </MemoryRouter>
     </Provider>,
+    { wrapper },
   );
 }
 
