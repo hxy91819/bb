@@ -203,6 +203,7 @@ const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1" || failResume;
 const forkSession = process.env.FAKE_ACP_FORK_SESSION === "1";
 const closeSession = process.env.FAKE_ACP_CLOSE_SESSION === "1";
 const deleteSession = process.env.FAKE_ACP_DELETE_SESSION === "1";
+const checkpointFork = process.env.FAKE_ACP_CHECKPOINT_FORK === "1";
 const systemPromptCapability = process.env.FAKE_ACP_SYSTEM_PROMPT === "1";
 const agentMeta = process.env.FAKE_ACP_AGENT_META
   ? JSON.parse(process.env.FAKE_ACP_AGENT_META)
@@ -1363,6 +1364,9 @@ async function handlePrompt(message) {
       id: message.id,
       result: {
         stopReason,
+        ...(checkpointFork
+          ? { _meta: { "cursor-acp/checkpoint": "fake-checkpoint" } }
+          : {}),
         ...(grokContext
           ? { _meta: { usage: { inputTokens: 17_504, totalTokens: 17_531 } } }
           : {}),
@@ -1413,7 +1417,11 @@ async function handleMessage(message) {
             systemPromptCapability
               ? {
                   sessionCapabilities: {
-                    ...(forkSession ? { fork: {} } : {}),
+                    ...(forkSession ? {
+                      fork: checkpointFork
+                        ? { _meta: { "cursor-acp/checkpoint": true } }
+                        : {},
+                    } : {}),
                     ...(resumeSession ? { resume: {} } : {}),
                     ...(closeSession ? { close: {} } : {}),
                     ...(deleteSession ? { delete: {} } : {}),
