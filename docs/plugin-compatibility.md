@@ -2,19 +2,19 @@
 
 Our required compatibility baseline is the stable public plugin contract of [get-bb/bb desktop-v0.52.0](https://github.com/get-bb/bb/releases/tag/desktop-v0.52.0) (`d7a3c5d715c00f32decdbaf309e9b74e1ae89de7`, SDK 0.6.255). This is the nearest upstream desktop tag in the history of our verified release `fork-v0.52.0-20261216.3` (`4909806832737a1332a0f2edb9d640218100f9f3`). It is a published, non-prerelease ancestor of both that release and the candidate. Advancing it requires new evidence.
 
-**Merge blocker for the consolidated product.** An exhaustive consumer of the public `ThreadDeltaKind` type passes on 0.6.255 and fails on 0.6.256. The candidate falls short of the baseline here. The successful host examples below do not clear this failure.
+**Bridge regression resolved in [#66](https://github.com/invclaw/bb/issues/66).** The unchanged exhaustive `ThreadDeltaKind` consumer passes against upstream and the corrected candidate. Both the failing and passing candidates report SDK 0.6.256. The [reproduction below](#stable-bridge-regression) distinguishes them.
 
 ## What authors can rely on
 
 - Preserve valid plugin manifests, engine checks, installation, activation, disable and reload, settings and stored data. Preserve documented stable SDK entry points and the types and behavior reachable through them. This includes server registration, CLI commands, storage and migrations, RPC, events, SDK calls, app contributions and composer handles, host and process APIs, provider contracts and public testing helpers. Preserve accepted inputs, return guarantees, defaults, ordering and cleanup. Stable regressions block merge under [ADR 0003](adr/0003-plugin-compatibility.md).
 - Use the [baseline SDK](https://github.com/get-bb/bb/tree/d7a3c5d715c00f32decdbaf309e9b74e1ae89de7/packages/plugin-sdk) and [audit list](https://github.com/get-bb/bb/blob/d7a3c5d715c00f32decdbaf309e9b74e1ae89de7/docs/api_to_audit.md) together. Report experimental APIs separately, including `experimental_` members, associated experimental types and documented previews such as prompt history, panel tabs and provider bridge registration. Official plugins can use these too. Private workspace modules, internal SDK paths and DOM structure are outside the public contract.
-- Distribution extensions include experimental thread creation context, list grouping and row decorations, activity queries, provider host option derivation and native root provider options. Detect them and provide a fallback or declare a dependency on this distribution. The distribution also adds the `input.delivery` and `input.rejected` bridge deltas and `turn/input/delivery` event. Never assume upstream accepts these values.
+- Distribution extensions include experimental thread creation context, list grouping and row decorations, activity queries, provider host option derivation and native root provider options. Detect them and provide a fallback or declare a dependency on this distribution. The [opt-in steering grammar](provider-plugin-api.md) adds `input.delivery` and `input.rejected` outside the default bridge vocabulary. The distribution also adds the `turn/input/delivery` event. Never assume upstream accepts these values.
 
 ## Verification record
 
-Linux x86-64, Node 24.22.1, pnpm 12.26.0. Candidate `9810f0374e6db093b9873f99b9459923f4c4b1ad`, workspace SDK 0.6.256, source server and CLI from the same revision. The upstream review found the baseline itself as merge base with no upstream-only patch or trial conflicts. Inspection of the public entry points and contract changes found additions including the extensions above. The provider delta grammar also changes outside the SDK directory. The SDK package suite reported 512 passing tests with Turbo cache reuse.
+Linux x86-64, Node 24.22.1, pnpm 12.26.0. Candidate `6e8a5eafd057c9f4e912d6b8e28e6df4d111669e`, workspace SDK 0.6.256, source server and CLI from the same revision. The upstream review found the baseline itself as merge base with no upstream-only patch or trial conflicts. Inspection of the public entry points and contract changes found additions including the extensions above. The provider delta grammar also changes outside the SDK directory. The SDK package suite reported 515 passing tests with Turbo cache reuse.
 
-All five upstream packages below typechecked against candidate declarations and produced plugin bundles from unmodified tag sources. Official IDs are reserved. Local path attempts for Memory and Tasks were refused, and Custom Instructions and Prompt Library were already installed. For the host run we extracted upstream Memory and Tasks into their identical bundled source locations before installing via the supported registry. We used automatic installations for the other three, whose source trees also match the tag.
+We repeated the plugin builds and host operations after #66. All five upstream packages below typechecked against candidate declarations and produced plugin bundles from unmodified tag sources. Official IDs are reserved. Local path attempts for Memory and Tasks were refused, and Custom Instructions and Prompt Library were already installed. For the host run we extracted upstream Memory and Tasks into their identical bundled source locations before installing via the supported registry. We used automatic installations for the other three, whose source trees also match the tag.
 
 | Origin and plugin            | Version | Observed on isolated server                                                                                  |
 | ---------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
@@ -100,9 +100,11 @@ Stop only the temporary Node server identified by its unique `BB_DATA_DIR`, wait
 
 ## Stable bridge regression
 
-The [public bridge facade](../packages/plugin-sdk/src/provider-bridge.ts) exports `ThreadDeltaKind` without an experimental marker. The experimental registration hook does not mark that type experimental. Commit `753c369f14` expanded the union. A baseline lookup table compiled with the upstream SDK but failed with TS2739 on the candidate because it lacks both new keys. This establishes a source break even though an existing bridge emitting only old deltas may still run. Preserve the old public vocabulary and expose the extension separately, or resolve a baseline change and migration before merge. Consumers adopting the new vocabulary need handlers for both keys.
+The [public bridge facade](../packages/plugin-sdk/src/provider-bridge.ts) exports `ThreadDeltaKind` without an experimental marker. The experimental registration hook does not mark that type experimental. Commit `753c369f14` expanded the union. The unchanged lookup table below compiled with the upstream SDK but failed with TS2739 on `9810f0374e6db093b9873f99b9459923f4c4b1ad` because it lacked both new keys. At `6e8a5eafd0` the same consumer exited 0 against both sets of bundled declarations. This clears the source compatibility blocker.
 
-Run this independent probe from the candidate checkout using the variables above.
+The built candidate SDK accepted `input.accepted` under both schemas. Only the opt-in schema accepted `input.delivery` and `input.rejected`. These probes cover declarations and runtime validation. They do not exercise a live ACP session.
+
+Run these probes from the candidate checkout using the variables above.
 
 ```bash
 git clone --shared . "$d/up"
@@ -127,6 +129,16 @@ for root in "$d/up" "$PWD"; do
   ln -sfn "$root/plugins/prompt-library/node_modules" "$d/fixture/node_modules"
   node_modules/.bin/tsrs --ignoreConfig --noEmit --skipLibCheck --strict --module esnext --moduleResolution bundler "$d/fixture/bridge.ts" || echo "consumer=$?"
 done
+node --input-type=module <<'JS'
+import { threadDeltaSchema, experimental_steeringThreadDeltaSchema as steering }
+  from "./packages/plugin-sdk/dist/provider-bridge.js";
+const clientRequestId = "creq_abcdefghjk";
+for (const delta of [
+  {kind: "input.accepted", clientRequestId},
+  {kind: "input.delivery", clientRequestId, delivery: "queued"},
+  {kind: "input.rejected", clientRequestId, reason: "steer_not_sent", message: "Stopped"}
+]) console.log(delta.kind, threadDeltaSchema.safeParse(delta).success, steering.safeParse(delta).success);
+JS
 ```
 
 ## Scratch controls
