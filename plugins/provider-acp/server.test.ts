@@ -781,7 +781,12 @@ it("defers overlapping launches when external settings are unavailable and refre
   await vi.waitFor(() => expect(registeredIds(host)).toContain("acp-grok"));
   expect(registeredIds(host)).toContain("acp-work");
   enabled = true;
+  saved = undefined;
+  await host.harness.setSettings({ customAgents: profile + "  " });
+  await vi.waitFor(() => expect(registeredIds(host)).toEqual([]));
+  saved = profile;
   await host.harness.setSettings({ customAgents: profile });
+  await vi.waitFor(() => expect(registeredIds(host)).toContain("acp-fx"));
   await vi.waitFor(() => expect(registeredIds(host)).not.toContain("acp-grok"));
   expect(registeredIds(host)).not.toContain("acp-work");
 });

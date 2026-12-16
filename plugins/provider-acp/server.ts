@@ -170,7 +170,13 @@ export default async function acpProvidersPlugin(
     preferBundledAgy,
   }: Settings): Promise<void> {
     external = await externalProviderIds(bb);
-    if (!external || probeAbort.signal.aborted) return;
+    if (probeAbort.signal.aborted) return;
+    if (!external) {
+      agents.clear();
+      probes.clear();
+      reconcile([]);
+      return;
+    }
     const resolved = resolveConfiguredAcpAgents({
       settingValue,
       reservedProviderIds: RESERVED_ACP_PROVIDER_IDS,
