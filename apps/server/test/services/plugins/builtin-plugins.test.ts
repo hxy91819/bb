@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import { EventEmitter } from "node:events";
 import {
   cp,
@@ -32,7 +33,10 @@ import {
   superviseBuiltinPluginSourceWatcher,
   type PluginService,
 } from "../../../src/services/plugins/plugin-service.js";
-import { resolveBuiltinPluginRootPath } from "../../../src/services/plugins/builtin-registry.js";
+import {
+  listBundledPluginRegistrations,
+  resolveBuiltinPluginRootPath,
+} from "../../../src/services/plugins/builtin-registry.js";
 import { copyPluginRuntime } from "@bb/plugin-build";
 import { testLogger } from "../../helpers/test-app.js";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
@@ -193,6 +197,7 @@ async function copyPackagedBuiltinRuntime(
 function createService(args: {
   dataDir: string;
   db: DbConnection;
+  registrations?: ReturnType<typeof listBundledPluginRegistrations>;
   builtinName?: string;
   autoInstall?: boolean;
   defaultEnabled?: boolean;
@@ -216,7 +221,8 @@ function createService(args: {
     dataDir: args.dataDir,
     appVersion: "0.9.0",
     bundledPlugins:
-      args.includeBuiltin === false
+      args.registrations ??
+      (args.includeBuiltin === false
         ? []
         : [
             {
@@ -226,7 +232,7 @@ function createService(args: {
               rootDir: args.rootDir ?? fixtureRoot,
               defaultEnabled: args.defaultEnabled ?? true,
             },
-          ],
+          ]),
     watchBuiltinPluginSources: args.watchBuiltinPluginSources,
     loadTimeoutMs: 2000,
   });
@@ -287,6 +293,68 @@ describe("builtin plugin reconciliation", () => {
     db.$client.close();
     await rm(workDir, { recursive: true, force: true });
   });
+
+  it("loads external Todo and Bookmarks data under the same IDs and toggles independently", async () => {
+    const dataDir = join(workDir, "data");
+    const ids = ["bookmarks", "todo"];
+    const registrations = listBundledPluginRegistrations().filter((p) =>
+      ids.includes(p.pluginId),
+    );
+    for (const id of ids) {
+      const dir = join(dataDir, "plugins", id);
+      await mkdir(dir, { recursive: true });
+      const legacy = new Database(join(dir, "data.db"));
+      try {
+        legacy.exec(
+          await readFile(
+            resolve(fixtureRoot, "..", id + "-external.sql"),
+            "utf8",
+          ),
+        );
+      } finally {
+        legacy.close();
+      }
+      setPluginSettingsValues(db, id, { legacy: id });
+    }
+    service = createService({ db, dataDir, registrations });
+    await service.start();
+    for (const id of ids)
+      await service.install("builtin:" + id, { kind: "root" });
+    const commands = (instance: PluginService) =>
+      instance
+        .listCliContributions()
+        .map((c) => c.name)
+        .sort();
+    expect(commands(service)).toEqual(ids);
+    await service.setEnabled("bookmarks", false);
+    await service.stop();
+    service = createService({ db, dataDir, registrations });
+    await service.start();
+    expect(commands(service)).toEqual(["todo"]);
+    expect(
+      await service.runCliCommand("todo", ["show", "T-7", "--json"], {}),
+    ).toMatchObject({
+      exitCode: 0,
+      stdout: expect.stringContaining("Keep me"),
+    });
+    await service.setEnabled("todo", false);
+    await service.setEnabled("bookmarks", true);
+    expect(commands(service)).toEqual(["bookmarks"]);
+    expect(
+      await service.runCliCommand("bookmarks", ["show", "saved", "--json"], {}),
+    ).toMatchObject({
+      exitCode: 0,
+      stdout: expect.stringContaining("Selection"),
+    });
+    expect(
+      service
+        .list()
+        .map((p) => p.id)
+        .sort(),
+    ).toEqual(ids);
+    for (const id of ids)
+      expect(getPluginSettingsValues(db, id)).toEqual({ legacy: id });
+  }, 30000);
 
   it("installs and loads a declared builtin on a fresh database", async () => {
     service = createService({ db, dataDir: join(workDir, "data") });

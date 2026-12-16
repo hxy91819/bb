@@ -1,0 +1,40 @@
+import { test, expect } from "vitest";
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import plugin from "./server.js";
+
+test("bb todo and panel RPC share notes, order and bulk actions across reload", async () => {
+  let { bb, harness } = createFakePluginHost({ pluginId: "todo" });
+  try {
+    await plugin(bb);
+    for (const title of ["One", "Two", "Three"]) {
+      const result = await harness.behavior.runCli([
+        "add",
+        title,
+        "--notes",
+        "Keep me",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+    }
+    const ids = ["T-3", "T-2"];
+    await harness.behavior.callRpc("reorder", { ids, beforeId: "T-1" });
+    ({ harness } = await harness.lifecycle.reload(plugin));
+    expect(await harness.behavior.callRpc("listSnapshot", {})).toMatchObject({
+      buckets: {
+        focus: [{ id: "T-3", notes: "Keep me" }, { id: "T-2" }, { id: "T-1" }],
+      },
+    });
+    const result = await harness.behavior.runCli([
+      "batch",
+      "complete",
+      ...ids,
+      "--json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(await harness.behavior.callRpc("listSnapshot", {})).toMatchObject({
+      buckets: { focus: [{ id: "T-1" }] },
+    });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
