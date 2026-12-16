@@ -1,6 +1,9 @@
 # Contributing
 
-Thanks for helping improve bb.
+Please direct issues and pull requests to [invclaw/bb](https://github.com/invclaw/bb).
+Our [development principles](docs/DEVELOPMENT.md) cover short-lived branches,
+plugin compatibility and upstream changes. For a plugin API change, include the
+plugins and versions you tested and any migration steps.
 
 ## Before You Open A Pull Request
 
@@ -18,9 +21,9 @@ bb approves new contributors before it reviews their pull requests. Anyone can o
 
 1. Open an issue for the change, or find an existing one. Feature requests and UI changes need sign-off first; see below.
 2. Open the pull request with `Fixes #<number>` in its description. The gate closes it because you are not approved yet. That is expected.
-3. Join the #contributors channel in Discord ([invite link](https://discord.gg/kvBU6tJhcJ)), post a link to the closed pull request, and explain what it changes and why.
+3. Link the closed pull request in the issue on invclaw/bb and explain what it changes and why. Request approval from this repository's maintainers there.
 
-A maintainer then adds your name to `.github/APPROVED_CONTRIBUTORS` and reopens the pull request. Authors with a merged change in main already have approval.
+A maintainer can add your name to `.github/APPROVED_CONTRIBUTORS` and reopen the pull request.
 
 A maintainer can also approve you with `/approve @your-name` on the pull request.
 
@@ -28,7 +31,7 @@ A maintainer can also approve you with `/approve @your-name` on the pull request
 
 Every pull request from outside the bb team must close an open issue in this repo.
 
-A pull request is one attempt at a change, and many attempts do not land as written. We may ask for rework, a pull request closes after two weeks open, or we may solve the problem another way. The issue records the problem itself, so it stays visible and tracked whatever happens to any one pull request.
+The issue tracks the problem even if the implementation changes or the pull request closes.
 
 Write `Fixes #<number>`, `Closes #<number>`, or `Resolves #<number>` in the pull request description. A mention without one of these words does not count.
 
