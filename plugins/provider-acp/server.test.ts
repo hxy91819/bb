@@ -533,6 +533,61 @@ describe("the ACP registry", () => {
     vi.unstubAllGlobals();
   });
 
+  it("updates, removes and adds Registry agents after overlapping settings migrate", async () => {
+    stubRegistry(() => Response.json(REGISTRY_DOCUMENT));
+    const host = await loadPlugin({
+      customAgents: customAgents(
+        { id: "custom", displayName: "Active", command: "active" },
+        { id: "claude-acp", command: "invalid" },
+        { id: "custom", displayName: "Old", command: "old" },
+        {
+          id: "claude-acp",
+          displayName: "Work",
+          command: "npx",
+          args: ["-y", "@agentclientprotocol/claude-agent-acp@0.80.0"],
+        },
+        { id: "claude-acp", displayName: "Shadowed", command: "other" },
+      ),
+    });
+    const id = "claude-acp";
+    const before = await host.harness.callRpc("listRegistry", {
+      refresh: false,
+    });
+    expect(statuses(before)[id]).toBe("update-available");
+    const updated = await host.harness.callRpc("addRegistryAgent", { id });
+    expect(statuses(updated)[id]).toBe("added");
+    await vi.waitFor(() =>
+      expect(
+        host.harness.registrations.providerRegistrations.filter(
+          (agent) => agent.id === "acp-claude-acp",
+        ),
+      ).toMatchObject([
+        {
+          displayName: "Work",
+          experimental_bridgeOptions: {
+            acpLaunchSpec: {
+              args: ["-y", "@agentclientprotocol/claude-agent-acp@0.88.0"],
+            },
+          },
+        },
+      ]),
+    );
+    expect(await host.harness.runCli(["remove", id])).toMatchObject({
+      exitCode: 0,
+    });
+    await vi.waitFor(() =>
+      expect(registeredIds(host)).not.toContain("acp-claude-acp"),
+    );
+    expect(await host.harness.runCli(["add", id])).toMatchObject({
+      exitCode: 0,
+    });
+    expect(
+      host.harness.registrations.providerRegistrations.filter(
+        (agent) => agent.id === "acp-custom",
+      ),
+    ).toMatchObject([{ displayName: "Active" }]);
+  });
+
   it("adds a registry agent as a provider and removes it again, through RPC and the CLI", async () => {
     const fetchMock = stubRegistry(() => Response.json(REGISTRY_DOCUMENT));
     const host = await loadPlugin({

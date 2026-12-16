@@ -154,10 +154,14 @@ export function customAcpAgentDefinition(
 export function parseCustomAcpAgents(args: {
   entries: readonly unknown[];
   reservedProviderIds: ReadonlySet<string>;
-}): { agents: CustomAcpAgent[]; problems: string[] } {
+}): {
+  agents: CustomAcpAgent[];
+  problems: string[];
+  acceptedIndices: ReadonlyMap<string, number>;
+} {
   const agents: CustomAcpAgent[] = [];
   const problems: string[] = [];
-  const seen = new Set<string>();
+  const acceptedIndices = new Map<string, number>();
   for (const [index, entry] of args.entries.entries()) {
     const parsed = customAcpAgentSchema.safeParse(entry);
     if (!parsed.success) {
@@ -173,7 +177,7 @@ export function parseCustomAcpAgents(args: {
       );
       continue;
     }
-    if (seen.has(providerId)) {
+    if (acceptedIndices.has(parsed.data.id)) {
       problems.push(`agent "${parsed.data.id}" is configured more than once`);
       continue;
     }
@@ -186,8 +190,8 @@ export function parseCustomAcpAgents(args: {
       );
       continue;
     }
-    seen.add(providerId);
+    acceptedIndices.set(parsed.data.id, index);
     agents.push(parsed.data);
   }
-  return { agents, problems };
+  return { agents, problems, acceptedIndices };
 }
