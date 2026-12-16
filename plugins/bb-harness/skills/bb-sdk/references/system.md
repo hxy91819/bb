@@ -592,7 +592,7 @@ Returns: `{ [x: string]: { [x: string]: unknown; status: "ok"; accountEmail: str
 }
 ```
 
-Returns: `{ currentCommit: string | null; installKind: "source" | "desktop" | "npm" | null; currentVersion: string; latestVersion: string | null; source: "npm"; updateAvailable: boolean; isDevelopment: boolean; upgradeCommand: string; }`
+Returns: `{ currentCommit: string | null; installKind: "source" | "fork" | "desktop" | "npm" | null; currentVersion: string; latestVersion: string | null; source: "npm" | "github"; updateAvailable: boolean; isDevelopment: boolean; upgradeCommand: string; forkRelease?: { tag: string; notes: string; } | undefi…`
 
 ## Types named above
 

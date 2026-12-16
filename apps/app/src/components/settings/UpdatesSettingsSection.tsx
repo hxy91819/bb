@@ -129,7 +129,7 @@ import {
   type ReleaseVersionInput,
 } from "./release-notes-model";
 import { recordReleaseNotesOpened } from "./release-notes";
-import { ReleaseNotesPanel } from "./ReleaseNotesPanel";
+import { ForkReleaseNotes, ReleaseNotesPanel } from "./ReleaseNotesPanel";
 
 const BULK_RETRY_THRESHOLD = 1;
 
@@ -869,9 +869,11 @@ function InAppUpdateRow({
     <RowName
       name={rowName}
       detail={
-        installKind === "source" ? (
+        installKind === "source" || installKind === "fork" ? (
           <span className="shrink-0 text-xs text-muted-foreground">
-            Source checkout
+            {installKind === "fork"
+              ? "GitHub · hxy91819/bb"
+              : "Source checkout"}
           </span>
         ) : undefined
       }
@@ -952,7 +954,8 @@ function InAppUpdateRow({
   if (status.blocked !== null) {
     return row(
       name,
-      ((status.support.kind === "supported" && status.support.mode === "npm") ||
+      ((status.support.kind === "supported" &&
+        status.support.mode !== "source") ||
         status.desktopUpdateSupported === true) &&
         status.blocked.reason === "fetch-failed"
         ? unavailableCheckControl
@@ -2346,12 +2349,15 @@ export function UpdatesSettingsSection() {
         };
   const useServerUpdate =
     serverRunsSeparately || appUpdate?.desktopUpdateSupported === true;
-  const releaseNotesVersion = resolveReleaseNotesVersion({
-    isDesktop: !useServerUpdate && isDesktop,
-    desktopInfo: useServerUpdate ? null : desktopInfo,
-    appUpdate,
-    systemVersion: inventory.systemVersion,
-  });
+  const forkRelease = inventory.systemVersion?.forkRelease;
+  const releaseNotesVersion = forkRelease
+    ? (inventory.systemVersion?.latestVersion ?? null)
+    : resolveReleaseNotesVersion({
+        isDesktop: !useServerUpdate && isDesktop,
+        desktopInfo: useServerUpdate ? null : desktopInfo,
+        appUpdate,
+        systemVersion: inventory.systemVersion,
+      });
   const serverSourceUpdate = resolveSourceUpdateNotes(appUpdate);
   const releaseNotesVersions: Record<ReleaseNotesRow, string | null> = {
     server:
@@ -2386,6 +2392,14 @@ export function UpdatesSettingsSection() {
   }
   function releaseNotesPanel(row: ReleaseNotesRow): ReactNode {
     const version = releaseNotesVersions[row];
+    if (row === "server" && openReleaseNotes === row && forkRelease && version)
+      return (
+        <ForkReleaseNotes
+          id={RELEASE_NOTES_PANEL_IDS.server}
+          version={version}
+          release={forkRelease}
+        />
+      );
     return openReleaseNotes === row && version !== null ? (
       <ReleaseNotesPanel
         id={RELEASE_NOTES_PANEL_IDS[row]}

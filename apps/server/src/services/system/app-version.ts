@@ -1,13 +1,18 @@
 import type { AppInstallKind } from "@bb/config/app-install";
 import semver from "semver";
 import { z } from "zod";
-import { isNightlyAppVersion } from "@bb/config/app-update";
+import {
+  isNightlyAppVersion,
+  runningLinuxFork,
+  forkReleasesApi,
+  parseLinuxRelease,
+} from "@bb/config/app-update";
 import type { SystemVersionResponse } from "@bb/server-contract";
 import type { ServerLogger, ServerRuntimeConfig } from "../../types.js";
 
 const NPM_REGISTRY_PACKAGE_URL = "https://registry.npmjs.org/bb-app";
-const NPM_LATEST_TIMEOUT_MS = 5_000;
-const NPM_LATEST_CACHE_TTL_MS = 60 * 60 * 1000;
+const LATEST_TIMEOUT_MS = 5_000;
+const LATEST_CACHE_TTL_MS = 60 * 60 * 1000;
 
 function resolveDistTag(appVersion: string): "latest" | "nightly" {
   return isNightlyAppVersion(appVersion) ? "nightly" : "latest";
@@ -37,16 +42,18 @@ interface CreateAppVersionServiceArgs {
   logger: ServerLogger;
   cacheTtlMs?: number;
   now?: () => number;
+  fork?: typeof runningLinuxFork;
 }
 
 type NpmDistTag = "latest" | "nightly";
 
-interface NpmLatestRelease {
+interface LatestRelease {
+  forkRelease?: { tag: string; notes: string };
   distTag: NpmDistTag;
   version: string;
 }
 
-interface NpmLatestCacheEntry extends NpmLatestRelease {
+interface LatestCacheEntry extends LatestRelease {
   cachedAt: number;
 }
 
@@ -54,7 +61,7 @@ export function createAppVersionService(
   args: CreateAppVersionServiceArgs,
 ): AppVersionService {
   const fetchImpl = args.fetchImpl ?? fetch;
-  const cacheTtlMs = args.cacheTtlMs ?? NPM_LATEST_CACHE_TTL_MS;
+  const cacheTtlMs = args.cacheTtlMs ?? LATEST_CACHE_TTL_MS;
   const now = args.now ?? (() => Date.now());
   const logger = args.logger;
   const config = args.config;
@@ -62,15 +69,52 @@ export function createAppVersionService(
   const sourceCommit = args.sourceCommit;
   const distTag = resolveDistTag(config.appVersion);
 
-  let cache: NpmLatestCacheEntry | null = null;
-  let inflight: Promise<NpmLatestRelease | null> | null = null;
+  const fork =
+    installKind === "npm" && !config.isDevelopment
+      ? (args.fork ?? runningLinuxFork)
+      : null;
+
+  async function fetchForkLatest(): Promise<LatestRelease | null> {
+    try {
+      const response = await fetchImpl(forkReleasesApi + "?per_page=30", {
+        headers: { accept: "application/vnd.github+json" },
+        signal: AbortSignal.timeout(LATEST_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const releases = z.array(z.unknown()).parse(await response.json());
+      const latest = releases
+        .map(parseLinuxRelease)
+        .filter((r) => r !== null)
+        .filter((r) => semver.valid(r.version) !== null)
+        .sort((a, b) => semver.rcompare(a.version, b.version))[0];
+      if (!latest) throw new Error("No published Linux x64 release");
+      if (fork && semver.lt(latest.version, fork.updateVersion)) {
+        return {
+          distTag: "latest",
+          version: fork.updateVersion,
+          forkRelease: { tag: fork.tag, notes: "" },
+        };
+      }
+      return {
+        distTag: "latest",
+        version: latest.version,
+        forkRelease: { tag: latest.tag, notes: latest.notes },
+      };
+    } catch (error) {
+      logger.warn({ error: String(error) }, "BB fork release lookup failed");
+      return null;
+    }
+  }
+
+  let cache: LatestCacheEntry | null = null;
+  let inflight: Promise<LatestRelease | null> | null = null;
 
   async function fetchNpmDistTag(tag: NpmDistTag): Promise<string | null> {
     const npmDistTagUrl = `${NPM_REGISTRY_PACKAGE_URL}/${tag}`;
     const controller = new AbortController();
     const timeoutHandle = setTimeout(
       () => controller.abort(),
-      NPM_LATEST_TIMEOUT_MS,
+      LATEST_TIMEOUT_MS,
     );
     try {
       const response = await fetchImpl(npmDistTagUrl, {
@@ -106,7 +150,7 @@ export function createAppVersionService(
     }
   }
 
-  async function fetchNpmLatest(): Promise<NpmLatestRelease | null> {
+  async function fetchNpmLatest(): Promise<LatestRelease | null> {
     if (distTag === "latest") {
       const version = await fetchNpmDistTag("latest");
       return version === null ? null : { distTag: "latest", version };
@@ -129,7 +173,7 @@ export function createAppVersionService(
 
   async function getLatestVersion(args?: {
     forceRefresh?: boolean;
-  }): Promise<NpmLatestRelease | null> {
+  }): Promise<LatestRelease | null> {
     const currentTime = now();
     if (
       args?.forceRefresh !== true &&
@@ -142,7 +186,7 @@ export function createAppVersionService(
       return inflight;
     }
     const requestPromise = (async () => {
-      const result = await fetchNpmLatest();
+      const result = fork ? await fetchForkLatest() : await fetchNpmLatest();
       if (result !== null) {
         cache = { ...result, cachedAt: now() };
       }
@@ -163,14 +207,15 @@ export function createAppVersionService(
       args: AppVersionGetSystemVersionArgs = {},
     ): Promise<SystemVersionResponse> {
       const baseResponse: SystemVersionResponse = {
-        currentCommit: installKind === "source" ? sourceCommit : null,
-        installKind,
-        currentVersion: config.appVersion,
+        currentCommit:
+          fork?.source ?? (installKind === "source" ? sourceCommit : null),
+        installKind: fork ? "fork" : installKind,
+        currentVersion: fork?.updateVersion ?? config.appVersion,
         latestVersion: null,
-        source: "npm",
+        source: fork ? "github" : "npm",
         updateAvailable: false,
         isDevelopment: config.isDevelopment,
-        upgradeCommand: `npx bb-app@${distTag}`,
+        upgradeCommand: fork ? "bb updates app apply" : `npx bb-app@${distTag}`,
       };
 
       if (config.isDevelopment || installKind === "source") {
@@ -187,15 +232,17 @@ export function createAppVersionService(
       const releaseResponse: SystemVersionResponse = {
         ...baseResponse,
         latestVersion,
-        upgradeCommand: `npx bb-app@${release.distTag}`,
+        ...(release.forkRelease
+          ? { forkRelease: release.forkRelease }
+          : { upgradeCommand: `npx bb-app@${release.distTag}` }),
       };
 
-      const parsedCurrent = semver.parse(config.appVersion);
+      const parsedCurrent = semver.parse(baseResponse.currentVersion);
       const parsedLatest = semver.parse(latestVersion);
       if (parsedCurrent === null || parsedLatest === null) {
         logger.warn(
           {
-            currentVersion: config.appVersion,
+            currentVersion: fork?.updateVersion ?? config.appVersion,
             latestVersion,
           },
           "Skipping update check because a version is not valid semver",
