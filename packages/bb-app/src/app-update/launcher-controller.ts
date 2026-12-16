@@ -1,6 +1,8 @@
+import { installLinuxFork } from "./linux-fork.js";
 import { randomUUID } from "node:crypto";
 import {
   APP_UPDATE_RESTART_EXIT_CODE,
+  runningLinuxFork,
   mutateAppUpdateState,
   readAppUpdateState,
   serverToLauncherMessageSchema,
@@ -178,7 +180,8 @@ export function createLauncherAppUpdateController(
     setStep: (step: string) => void,
   ): Promise<AppRevision> => {
     if (target.kind === "npm") {
-      return installNpmRevision({
+      const install = runningLinuxFork ? installLinuxFork : installNpmRevision;
+      return install({
         dataDir: args.dataDir,
         onLine: (line) => {
           output.push(line);

@@ -7,6 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { installLinuxFork } from "../src/app-update/linux-fork.js";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -218,4 +219,44 @@ describe("pruneNpmRevisions", () => {
       "1.2.0",
     ]);
   });
+});
+
+it("discards a corrupt Linux download before extraction and keeps the previous install", async () => {
+  const dataDir = scratchDir();
+  const runner = fakeNpm({});
+  const tag = "fork-v0.52.0-20261215.2";
+  const old = formatNpmRevisionPackageRoot(dataDir, "0.52.0-fork.20261215.1");
+  writePackage(old, "0.52.0");
+  const metadata = {
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    assets: [
+      {
+        name: "bb-" + tag + "-linux-x64.tar.gz",
+        digest: "sha256:" + "0".repeat(64),
+        size: 4,
+      },
+    ],
+  };
+  await expect(
+    installLinuxFork(
+      {
+        dataDir,
+        version: "0.52.0-fork.20261215.2",
+        runner: runner.runner,
+        onStep: () => undefined,
+        onLine: () => undefined,
+      },
+      async (url) =>
+        String(url).endsWith(tag)
+          ? Response.json(metadata)
+          : new Response("oops"),
+    ),
+  ).rejects.toThrow("checksum mismatch");
+  expect(runner.calls).toHaveLength(0);
+  expect(readdirSync(formatAppUpdateVersionsDir(dataDir))).toEqual([
+    "0.52.0-fork.20261215.1",
+  ]);
+  expect(existsSync(join(old, "package.json"))).toBe(true);
 });

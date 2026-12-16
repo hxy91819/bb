@@ -1,0 +1,121 @@
+import { createHash } from "node:crypto";
+import { createWriteStream, existsSync } from "node:fs";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
+import {
+  forkReleasesApi,
+  parseLinuxRelease,
+  readLinuxFork,
+  runningLinuxFork,
+} from "@bb/config/app-update";
+import {
+  formatNpmRevisionInstallDir,
+  formatNpmRevisionPackageRoot,
+  isUsableNpmRevision,
+  type InstallNpmRevisionArgs,
+} from "./npm-revision.js";
+import { runCheckedCommand } from "./run-command.js";
+
+export function forkRuntimeRoot(packageRoot: string) {
+  return resolve(packageRoot, "../..");
+}
+
+export async function installLinuxFork(
+  args: InstallNpmRevisionArgs,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const match = /^(\d+\.\d+\.\d+)-fork\.(\d{8})\.(\d+)$/u.exec(args.version);
+  if (!match || args.version === runningLinuxFork?.updateVersion)
+    throw new Error("Invalid Linux fork target");
+  const tag = "fork-v" + match[1] + "-" + match[2] + "." + match[3];
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(600000),
+    ...(args.signal ? [args.signal] : []),
+  ]);
+  args.onStep("Checking GitHub release " + tag);
+  const metadata = await fetchImpl(forkReleasesApi + "/tags/" + tag, {
+    signal,
+  });
+  if (!metadata.ok)
+    throw new Error("GitHub release lookup failed: HTTP " + metadata.status);
+  const release = parseLinuxRelease(await metadata.json());
+  if (release?.version !== args.version)
+    throw new Error("Missing or mismatched Linux x64 release");
+  const dir = formatNpmRevisionInstallDir(args.dataDir, args.version);
+  const revision = {
+    kind: "npm" as const,
+    packageRoot: formatNpmRevisionPackageRoot(args.dataDir, args.version),
+    version: args.version,
+  };
+  await mkdir(resolve(dir, ".."), { recursive: true });
+  const temp = await mkdtemp(resolve(dir, "../.staging-"));
+  try {
+    args.onStep("Downloading " + release.archive);
+    const response = await fetchImpl(
+      "https://github.com/hxy91819/bb/releases/download/" +
+        tag +
+        "/" +
+        release.archive,
+      { signal },
+    );
+    if (!response.ok || !response.body)
+      throw new Error("Linux package download failed: HTTP " + response.status);
+    const archive = join(temp, release.archive);
+    const hash = createHash("sha256");
+    let size = 0;
+    await pipeline(
+      response.body,
+      async function* (chunks) {
+        for await (const chunk of chunks) {
+          size += chunk.length;
+          if (size > release.size)
+            throw new Error("Linux archive exceeds the published size");
+          hash.update(chunk);
+          yield chunk;
+        }
+      },
+      createWriteStream(archive),
+      { signal },
+    );
+    if (size !== release.size || hash.digest("hex") !== release.sha256)
+      throw new Error("Linux archive checksum mismatch");
+    args.onStep("Verifying " + tag);
+    await runCheckedCommand(args.runner, "Extract Linux runtime", {
+      command: "tar",
+      args: ["-xzf", archive],
+      cwd: temp,
+      signal,
+      onLine: args.onLine,
+      timeoutMs: 120000,
+    });
+    const root = join(temp, "bb-" + tag + "-linux-x64");
+    const pkg = join(root, "node_modules/bb-app");
+    if (
+      readLinuxFork(root)?.tag !== tag ||
+      !isUsableNpmRevision({ ...revision, packageRoot: pkg }, true) ||
+      !["bb", "bb-app", "bb-agy", "bb-cursor"].every((name) =>
+        existsSync(join(root, "bin", name)),
+      )
+    )
+      throw new Error("Incomplete or mismatched Linux runtime");
+    const check = await runCheckedCommand(args.runner, "Check Linux runtime", {
+      command: join(root, "bin/node"),
+      args: [
+        "-e",
+        "require('better-sqlite3')(':memory:').close();require('node-pty')",
+      ],
+      cwd: pkg,
+      signal,
+      onLine: args.onLine,
+      timeoutMs: 60000,
+    });
+    if (check.signal !== null) throw new Error("Runtime check interrupted");
+    signal.throwIfAborted();
+    await rm(dir, { recursive: true, force: true });
+    await rename(root, dir);
+    return revision;
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
