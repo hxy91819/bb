@@ -29,7 +29,7 @@ This page lists the names only. Before calling a method whose arguments you do n
 
 ## What a script cannot call
 
-9 of the 287 methods cannot work from a script. Calling one fails with the reason and what to use instead.
+9 of the 289 methods cannot work from a script. Calling one fails with the reason and what to use instead.
 
 - They subscribe to live events: `experimental_desktopBrowsers.subscribe`, `subscribe`.
 - They need a function as an argument: `experimental_access.pairDevice`.
