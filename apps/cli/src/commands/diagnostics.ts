@@ -1,3 +1,4 @@
+import { createCliBbSdk } from "../client.js";
 import { outputJson } from "../command-result.js";
 import { rmSync } from "node:fs";
 import { Command } from "commander";
@@ -52,10 +53,47 @@ export function tallyCliErrors(
   );
 }
 
-export function registerDiagnosticsCommands(program: Command): void {
+export function registerDiagnosticsCommands(
+  program: Command,
+  getUrl: () => string,
+): void {
   const diagnostics = program
     .command("diagnostics")
-    .description("Inspect local bb CLI diagnostics");
+    .description("Inspect bb diagnostics");
+
+  diagnostics
+    .command("page-starts")
+    .description(
+      "Show the last 100 page starts, newest first. Causes include app (shows the reason), abnormal-termination (missing pagehide), unmarked-reload and navigation.",
+    )
+    .option("--json", "Print machine-readable JSON output")
+    .action(
+      action(async (opts: { json?: boolean }) => {
+        const starts =
+          await createCliBbSdk(getUrl()).system.experimental_pageStarts();
+        if (outputJson(opts, starts)) return;
+        if (starts.length === 0) console.log("No page starts recorded.");
+        for (const start of starts) {
+          const date = new Date(start.startedAt);
+          console.log(
+            [
+              Number.isNaN(date.getTime())
+                ? "unknown time"
+                : date.toISOString(),
+              start.marker?.reason ?? start.cause,
+              start.navigationType,
+              start.sincePreviousStartMs === null
+                ? "first"
+                : `+${start.sincePreviousStartMs}ms`,
+              `${start.width}x${start.height}@${start.dpr}`,
+              start.appVersion,
+              start.entry,
+              start.userAgent,
+            ].join(" "),
+          );
+        }
+      }),
+    );
 
   diagnostics
     .command("cli-errors")

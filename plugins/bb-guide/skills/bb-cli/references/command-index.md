@@ -359,6 +359,7 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 
 - `bb diagnostics`
 - `bb diagnostics cli-errors`
+- `bb diagnostics page-starts`
 
 ## voice
 
