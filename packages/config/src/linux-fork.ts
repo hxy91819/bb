@@ -6,7 +6,7 @@ const tagPattern =
   /^fork-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))-([1-9]\d{7})\.([1-9]\d*)$/u;
 const manifestSchema = z.object({
   platform: z.literal("linux"),
-  arch: z.literal("x64"),
+  arch: z.enum(["x64", "arm64"]),
   tag: z.string().regex(tagPattern),
   source: z.string().regex(/^[a-f0-9]{40}$/u),
   version: z.string(),
@@ -27,6 +27,7 @@ export function readLinuxFork(root: string) {
   if (!raw || typeof raw !== "object" || !("updateVersion" in raw)) return null;
   const release = manifestSchema.parse(raw);
   if (
+    release.arch !== process.arch ||
     forkVersion(release.tag) !== release.updateVersion ||
     release.version !== release.updateVersion.split("-")[0]
   )
@@ -35,7 +36,8 @@ export function readLinuxFork(root: string) {
 }
 
 export const runningLinuxFork =
-  process.platform === "linux" && process.arch === "x64"
+  process.platform === "linux" &&
+  (process.arch === "x64" || process.arch === "arm64")
     ? readLinuxFork(dirname(dirname(process.execPath)))
     : null;
 
@@ -55,12 +57,15 @@ const githubRelease = z.object({
   ),
 });
 
-export function parseLinuxRelease(value: unknown) {
+export function parseLinuxRelease(
+  value: unknown,
+  arch: z.infer<typeof manifestSchema>["arch"],
+) {
   const parsed = githubRelease.safeParse(value);
   if (!parsed.success) return null;
   const { tag_name: tag, body, assets } = parsed.data;
   const version = forkVersion(tag);
-  const archive = "bb-" + tag + "-linux-x64.tar.gz";
+  const archive = `bb-${tag}-linux-${arch}.tar.gz`;
   const asset = assets.find((item) => item.name === archive);
   if (
     !version ||

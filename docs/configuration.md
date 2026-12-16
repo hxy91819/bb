@@ -199,7 +199,8 @@ do not set it yourself.
 
 ## In-App Updates
 
-The hxy91819 Linux x64 archive checks GitHub Releases. Settings → Updates,
+The hxy91819 Linux x64 and ARM64 archives check GitHub Releases for builds
+matching the installed architecture. Settings → Updates,
 `bb updates app status` and `sdk.system.appUpdate({ force: true })` show the
 full fork revision. Use `bb updates app apply --when-idle` or the same
 update controls as other installs. Keep the original installation as the
@@ -793,7 +794,7 @@ bb plugin config provider-acp set customAgents '[
 ]'
 ```
 
-The Linux x64 enhanced archive also bundles `agy` and `cursor-sdk`.
+The Linux x64 and ARM64 enhanced archives also bundle `agy` and `cursor-sdk`.
 Custom entries with these ids take precedence, including entries in an enabled
 `acp-extensions` plugin. Remove the matching entry and restart to switch.
 Use `bin/bb-cursor login` for SDK login. For AGY, install and sign in to the

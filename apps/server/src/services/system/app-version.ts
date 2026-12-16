@@ -74,7 +74,9 @@ export function createAppVersionService(
       ? (args.fork ?? runningLinuxFork)
       : null;
 
-  async function fetchForkLatest(): Promise<LatestRelease | null> {
+  async function fetchForkLatest(
+    current: NonNullable<typeof runningLinuxFork>,
+  ): Promise<LatestRelease | null> {
     try {
       const response = await fetchImpl(forkReleasesApi + "?per_page=30", {
         headers: { accept: "application/vnd.github+json" },
@@ -83,16 +85,17 @@ export function createAppVersionService(
       if (!response.ok) throw new Error("HTTP " + response.status);
       const releases = z.array(z.unknown()).parse(await response.json());
       const latest = releases
-        .map(parseLinuxRelease)
+        .map((release) => parseLinuxRelease(release, current.arch))
         .filter((r) => r !== null)
         .filter((r) => semver.valid(r.version) !== null)
         .sort((a, b) => semver.rcompare(a.version, b.version))[0];
-      if (!latest) throw new Error("No published Linux x64 release");
-      if (fork && semver.lt(latest.version, fork.updateVersion)) {
+      if (!latest)
+        throw new Error(`No published Linux ${current.arch} release`);
+      if (semver.lt(latest.version, current.updateVersion)) {
         return {
           distTag: "latest",
-          version: fork.updateVersion,
-          forkRelease: { tag: fork.tag, notes: "" },
+          version: current.updateVersion,
+          forkRelease: { tag: current.tag, notes: "" },
         };
       }
       return {
@@ -186,7 +189,9 @@ export function createAppVersionService(
       return inflight;
     }
     const requestPromise = (async () => {
-      const result = fork ? await fetchForkLatest() : await fetchNpmLatest();
+      const result = fork
+        ? await fetchForkLatest(fork)
+        : await fetchNpmLatest();
       if (result !== null) {
         cache = { ...result, cachedAt: now() };
       }
