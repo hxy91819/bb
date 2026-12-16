@@ -95,6 +95,11 @@ function fixture() {
     "-q",
     "origin",
     "main",
+    "fork-tooling",
+    "security/baseline",
+    "fork-base/desktop-v1.0.0",
+    "fix/a",
+    "fix/b",
     "HEAD:refs/heads/aggregate",
     "refs/tags/desktop-v1.0.0",
   );
@@ -135,6 +140,110 @@ function fixture() {
   };
 }
 
+test("fresh remote tips win over stale local manifest, base, security and feature branches", () => {
+  const f = fixture();
+  const { git, root, commit } = f;
+  try {
+    git("checkout", "-q", "fix/a");
+    writeFileSync(join(root, "feature"), "published");
+    commit("remote");
+    git("push", "-q", "origin", "fix/a");
+    git("update-ref", "refs/remotes/origin/fix/a", f.base);
+    writeFileSync(join(root, "feature"), "unpublished");
+    writeFileSync(
+      join(root, ".fork/branches"),
+      "base desktop-v1.0.0\nfix/local internal\n",
+    );
+    const stale = commit("local");
+    git("checkout", "-q", "main");
+    for (const name of [
+      "fork-tooling",
+      "security/baseline",
+      "fork-base/desktop-v1.0.0",
+    ])
+      git("branch", "-f", name, stale);
+    const result = f.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(git("show", "aggregate-next:feature"), "published");
+    git("remote", "rename", "origin", "fork");
+    git("remote", "rename", "upstream", "origin");
+    const second = f.run("--promote");
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(git("show", "fork/aggregate:feature"), "published");
+    git("push", "-q", "fork", "--delete", "fix/a");
+    const missing = f.run();
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /fix\/a/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("generated SDK conflicts pass preflight and produce one fresh catalog commit after all merges", () => {
+  const f = fixture();
+  const { git, root, commit } = f;
+  const catalog = "plugins/bb-harness/src/generated/sdk-catalog.snapshot.json";
+  try {
+    git("checkout", "-q", "fork-base/desktop-v1.0.0");
+    mkdirSync(join(root, "plugins/bb-harness/src/generated"), {
+      recursive: true,
+    });
+    mkdirSync(join(root, "plugins/bb-harness/scripts"));
+    writeFileSync(
+      join(root, "plugins/bb-harness/scripts/generate-sdk-catalog.mjs"),
+      "",
+    );
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(
+      join(root, "scripts/run-resource-isolated"),
+      '#!/bin/sh\nshift 3\nexec "$@"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(root, ".git/microbin/pnpm"),
+      `#!/bin/sh
+set -eu
+case "$*" in
+  *install*) mkdir -p node_modules ;;
+  *build:types*) cat a b > node_modules/types ;;
+  *generate:sdk*) cat node_modules/types > ${catalog} ;;
+  *) exit 1 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    for (const branch of ["fork-base/desktop-v1.0.0", "fix/a", "fix/b"]) {
+      git("checkout", "-q", branch);
+      mkdirSync(join(root, "plugins/bb-harness/src/generated"), {
+        recursive: true,
+      });
+      writeFileSync(join(root, catalog), branch);
+      if (branch.startsWith("fix/"))
+        writeFileSync(join(root, branch.slice(4)), branch + "\n");
+      commit(branch);
+      git("push", "-q", "origin", branch);
+    }
+    git("checkout", "-q", "main");
+    const result = f.run();
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(git("show", "aggregate-next:" + catalog), "fix/a\nfix/b");
+    assert.equal(
+      git("log", "-1", "--format=%s", "aggregate-next"),
+      "Regenerate aggregate SDK catalog",
+    );
+    assert.equal(
+      git("diff", "--name-only", "aggregate-next^", "aggregate-next"),
+      catalog,
+    );
+    assert.equal(
+      git("log", "-1", "--format=%s", "aggregate-next^"),
+      "Merge fix/b",
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("preflight snapshot pins branch, tooling, security, base and previous through merge and promotion", () => {
   const f = fixture();
   const { root, git, env, commit, base } = f;
@@ -142,6 +251,7 @@ test("preflight snapshot pins branch, tooling, security, base and previous throu
     git("checkout", "-q", "fix/a");
     writeFileSync(join(root, "feature"), "frozen\n");
     const tip = commit("feature");
+    git("push", "-q", "origin", "HEAD");
     git("checkout", "-q", "main");
     const inputs = snapshot(root);
     assert.equal(preflight(root, inputs).length, 0);
@@ -206,6 +316,7 @@ test("interbranch conflicts retain both intentions and rerere replays the record
       git("checkout", "-q", `fix/${name}`);
       writeFileSync(join(root, "file"), `${name}\n`);
       commit(name);
+      git("push", "-q", "origin", "HEAD");
     }
     git("checkout", "-q", "main");
     let result = f.run();
@@ -219,6 +330,20 @@ test("interbranch conflicts retain both intentions and rerere replays the record
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /rerere\s+fix\/b/);
     assert.equal(git("show", "aggregate-next:file"), "a\nb");
+    git("push", "-q", "origin", "aggregate-next:aggregate");
+    rmSync(join(root, ".git/rr-cache"), { recursive: true, force: true });
+    result = f.run();
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(git("show", "aggregate-next:file"), "a\nb");
+    rmSync(join(root, ".git/rr-cache"), { recursive: true, force: true });
+    git("checkout", "-q", "fix/a");
+    writeFileSync(join(root, "file"), "new intent\n");
+    commit("different conflict");
+    git("push", "-q", "origin", "fix/a");
+    git("checkout", "-q", "main");
+    result = f.run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /CONFLICT fix\/b/);
   } finally {
     f.cleanup();
   }
@@ -497,6 +622,7 @@ for (const target of ["PACKAGE_SHELL", "PACKAGE_STAGE"]) {
         { mode: 0o755 },
       );
       commit("signal during install");
+      git("push", "-q", "origin", "HEAD");
       git("checkout", "-q", "main");
       writeFileSync(
         join(root, ".git/microbin/node"),
@@ -619,6 +745,7 @@ test("only an upgrade with default coverage runs compatibility checks before ful
     );
     writeFileSync(join(root, ".gitignore"), ".turbo/\n", { flag: "a" });
     commit("fixture package runner");
+    git("push", "-q", "origin", "HEAD");
     git("checkout", "-q", "main");
     writeFileSync(
       join(root, ".git/microbin/pnpm"),
@@ -660,6 +787,13 @@ test("only an upgrade with default coverage runs compatibility checks before ful
     );
     git("tag", "desktop-v1.1.0", next);
     git("branch", "fork-base/desktop-v1.1.0", next);
+    git(
+      "push",
+      "-q",
+      "origin",
+      "fork-base/desktop-v1.1.0",
+      "refs/tags/desktop-v1.1.0",
+    );
     const upgrade = verify("--base", "desktop-v1.1.0");
     assert.equal(upgrade.status, "failed");
     assert.equal(upgrade.result.delivery.verification, "failed");
@@ -711,7 +845,10 @@ test("package entry synchronizes once and seals its snapshot before a missing bu
     assert.equal(record.result.delivery.promotion, "skipped");
     const inputs = JSON.parse(readFileSync(record.result.snapshot, "utf8"));
     assert.equal(inputs.baseSha, f.base);
-    assert.equal(inputs.baseRef, "refs/heads/fork-base/desktop-v1.0.0");
+    assert.equal(
+      inputs.baseRef,
+      "refs/remotes/origin/fork-base/desktop-v1.0.0",
+    );
     assert.equal(inputs.security, f.base);
     const state = JSON.parse(readFileSync(record.verificationState, "utf8"));
     assert.equal(state.completed.install, undefined);
@@ -2393,5 +2530,100 @@ test("browser stages reject empty successes and recheck external inputs on resum
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("package preparation reports missing inputs together and preserves local settings", () => {
+  const f = fixture();
+  try {
+    const path = join(f.root, "config/local-aggregate-web.json");
+    const probe = () =>
+      spawnSync(
+        process.execPath,
+        [new URL("./fork-setup.mjs", import.meta.url).pathname, "check"],
+        {
+          cwd: f.root,
+          env: {
+            ...f.env,
+            BB_WEBKIT_HOME: join(f.root, "missing"),
+            BB_PLUGINS_DIR: join(f.root, "plugins"),
+          },
+          encoding: "utf8",
+        },
+      );
+    const result = probe();
+    assert.notEqual(result.status, 0);
+    for (const name of [
+      "local-aggregate-web.json",
+      "bb-plugins",
+      "Chromium",
+      "WebKit",
+    ])
+      assert.ok(result.stderr.includes(name), result.stderr);
+    assert.equal(result.stderr.match(/--setup/g)?.length, 1);
+    mkdirSync(join(f.root, "config"));
+    writeFileSync(path, "{}");
+    assert.notEqual(probe().status, 0);
+    assert.equal(readFileSync(path, "utf8"), "{}");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("release requests report a published tag or failed stage and clear only the request label", () => {
+  const f = fixture();
+  const { root, env } = f;
+  try {
+    const events = join(root, ".git/events");
+    writeFileSync(
+      join(root, ".git/microbin/gh"),
+      '#!/bin/bash\nprintf "%s\\n" "$*" >> .git/events\ncase "$1 $2" in\n"issue list") echo 42;;\n"issue edit") if [[ $FAIL == edit ]]; then exit 5; fi;;\n"release view") echo https://github.com/hxy91819/bb/releases/tag/fork-v1.0.0-20260101.1;;\nesac\n',
+      { mode: 0o755 },
+    );
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(
+      join(root, "scripts/fork-package"),
+      '#!/bin/bash\necho built >> .git/events\necho "==> 测试"\nif [[ $FAIL == 1 ]]; then exit 1; fi\necho "tag fork-v1.0.0-20260101.1 -> sha"\n',
+      { mode: 0o755 },
+    );
+    const run = (fail) =>
+      spawnSync(
+        "bash",
+        [new URL("./fork-request", import.meta.url).pathname, "poll"],
+        { cwd: root, env: { ...env, FAIL: fail }, encoding: "utf8" },
+      );
+    const result = run("0");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      readFileSync(events, "utf8"),
+      /issue comment 42[^]*releases\/tag\/fork-v1\.0\.0-20260101\.1[^]*issue edit 42.*--remove-label release-request/,
+    );
+    writeFileSync(events, "");
+    assert.notEqual(run("1").status, 0);
+    assert.match(
+      readFileSync(events, "utf8"),
+      /issue comment 42[^]*测试[^]*\.log[^]*issue edit 42.*--remove-label release-request/,
+    );
+    writeFileSync(events, "");
+    assert.equal(run("edit").status, 5);
+    assert.equal(run("0").status, 0);
+    const retried = readFileSync(events, "utf8");
+    assert.equal(retried.match(/built/g)?.length, 1);
+    assert.equal(retried.match(/issue comment/g)?.length, 1);
+    assert.equal(retried.match(/issue edit/g)?.length, 2);
+    const concurrent = spawnSync(
+      "flock",
+      [
+        join(root, ".git/fork-package/requests/worker.lock"),
+        "bash",
+        new URL("./fork-request", import.meta.url).pathname,
+        "manual",
+      ],
+      { cwd: root, env },
+    );
+    assert.equal(concurrent.status, 75);
+    assert.equal(readFileSync(events, "utf8"), retried);
+  } finally {
+    f.cleanup();
   }
 });

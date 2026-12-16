@@ -91,6 +91,48 @@ scripts/run-resource-isolated --profile package -- pnpm exec turbo run test --fi
 
 ## 2. 聚合打包
 
+### 首次准备
+
+本地完整打包面向 Linux x64，使用 Node 24、npm、仓库指定的 pnpm、Git、curl、unzip、dpkg-deb、flock、可用的 systemd user manager 与 cgroup v2。浏览器需要宿主的常规 Playwright 系统依赖。其他平台可直接[向维护机请求打包](#向维护机请求打包)。
+
+从个人 fork 完整 clone 后执行以下命令。已有维护检出时直接进入它并先快进到远端 fork-tooling。
+
+```bash
+git clone https://github.com/hxy91819/bb.git
+cd bb
+git remote add upstream https://github.com/get-bb/bb.git
+git worktree add -b fork-tooling .worktrees/fork-tooling origin/fork-tooling
+cd .worktrees/fork-tooling
+scripts/fork-package --setup
+```
+
+准备步骤只安装和自检，不聚合、推送或打 tag。重复运行保留已有配置。新 clone 的 Git 本地排除文件会忽略 `.worktrees/`、`.local/` 和 `config/local-aggregate-web.json`，安全基线无需提交这些路径。
+
+- 在 tooling 的 `scripts/fork-browser` 执行 `npm ci --ignore-scripts`。同级 `bb-plugins` 不存在时克隆集合，已有目录使用当前版本。可用绝对路径 `BB_PLUGINS_DIR` 指定检出。按集合锁文件安装根依赖，以集合指定的 runtime 执行 `node scripts/verify.mjs ci`，再用 composer-tools 安装 Chromium。可设置 `BB_PLUGINS_RUNTIME_DIR` 复用已解压的配套 runtime。
+- 从固定 URL 下载并校验 WebKit 1860、Ubuntu 22.04 的 libicu70 与 libvpx7。默认在 BB 根目录的 `.local/fork-webkit`，也可设置 `BB_WEBKIT_HOME`。缓存归档在 `downloads/`，解包到 `pw/webkit-1860` 与 `libs/usr/lib/x86_64-linux-gnu`。只给该 WebKit 进程指定兼容库。
+- 从 tooling 的 `config/local-aggregate-web.example.json` 生成根目录的本地配置。默认使用当前 Node、当前仓库、`~/.bb` 和 `bb-app.service`。首次生成可设置 `BB_NODE_EXECUTABLE`、`BB_DATA_DIR`、`BB_SYSTEMD_UNIT` 和 `BB_SERVE_URL`，已有文件按本机情况编辑。打包只用构建与查询所需的字段，不配置服务。
+- 准备结束与正式构建前使用同一自检，检查配置、Node ABI、包管理器、锁定的依赖与集合脚本，实际启动 Chromium 和 WebKit 16.4。缺项会集中列出，按提示运行一次 `scripts/fork-package --setup`。仅验证或跳过构建时无需浏览器环境。
+
+### 向维护机请求打包
+
+先推送变更分支和 fork-tooling 清单，在任一已登录个人 fork 的环境执行：
+
+```bash
+gh issue create -R hxy91819/bb --label release-request --title '请求发布当前聚合' --body '已推送并登记本轮改动。'
+```
+
+BB 脚本自动化每 15 分钟检查带该标签的开放 issue，空队列静默退出。只读取 issue 编号，按编号从小到大串行执行。每次快进专用发布检出的 fork-tooling，按当时的远端清单打包。成功后等到非草稿 Release 可见再评论 tag 与链接，失败时评论阶段与维护机日志路径。两种结果都移除标签，保留 issue 状态。重新加标签可再次请求。评论或去标签失败时，下一轮复用本地结果。
+
+手动发布在 BB 的「BB 聚合打包 · 手动发布」点击运行，或执行：
+
+```bash
+bb automation run auto_0guomwaqgc4 --project proj_2ebd3hy82m
+```
+
+手动入口的定时计划保持暂停。两个入口都调用 `scripts/fork-request-launch <manual|poll> <个人远端名>`，工作目录为专用发布检出的 fork-tooling。由独立的 systemd user 服务 `bb-fork-package` 运行 `scripts/fork-request`，避免 BB 脚本超时中断长构建。BB 运行记录反映派发状态，最终结果见 `journalctl --user -u bb-fork-package` 与该检出 Git common directory 下的 `fork-package/requests/`。固定服务名、请求锁与正式打包锁阻止并发打包。自动化不部署或切换服务。
+
+### 执行流程
+
 以下命令从 `fork-tooling` 的独立 worktree 运行；根目录 `main` 是安全基线，维护脚本从 `fork-tooling` 调用。
 
 ```bash
@@ -105,10 +147,10 @@ scripts/fork-aggregate --preflight         # 不改聚合 worktree，一次列�
 `fork-package` 把整个打包流程串成一条命令，每一步都在单个 `run-resource-isolated` scope 里串行执行，失败就停在原地；
 Agent 只需要在它停下时处理冲突或失败，不要自己把步骤拆开并行跑。它依次做：
 
-0. 持有 Git common directory 的执行锁，一轮只同步 upstream/origin 各一次，按 local 优先解析稳定 tag 对象、安全 tip、tooling 清单 blob、有序分支 tip 和 previous aggregate，保存本轮私有输入快照。后续基线、预检、真实 merge 和提升只消费固定 SHA；执行期间 refs 移动留到下轮，远端普通推送冲突则停止。
+0. 持有 Git common directory 的执行锁，按仓库 URL 识别个人 fork 和上游，兼容本机 fork/origin 与普通 clone 的 origin/upstream。先 fetch 稳定 tag 和个人 fork 的全部分支，清理已删除的远端跟踪引用。只从个人 fork 的远端跟踪引用固定安全基线、fork-base、fork-tooling 清单、有序分支及上一次 aggregate，忽略同名本地分支，远端缺少清单分支即停止。后续基线、预检、真实 merge 和提升只消费固定 SHA；执行期间 refs 移动留到下轮，远端普通推送冲突则停止。
 1. `scripts/fork-base`：确保 `fork-base/<tag>` 已包含最新的 `security/baseline`；`fork-package` 会自动执行，单独聚合时需要先手动运行。
 2. `scripts/fork-aggregate`：先只读预检所有输入与 `fork-base/<tag>` 的冲突，集中报告；通过后从该分支开始依次 `merge --no-ff`，生成 `.worktrees/aggregate-next`，并在结束时断言 `security/baseline` 是结果的祖先。merge 提交的时间固定取基线、各分支 tip 和上一版 aggregate 中最新的提交时间。生成候选后用 ours merge 保留上一版 aggregate 为祖先，文件树仍完全取本次清单结果，使普通推送能够快进；文件树与上一版相同且基线已包含时复用上一版 SHA。相同输入得到同一个 SHA。
-3. 把 `aggregate-next` 改名为 `.worktrees/aggregate-deploy-<短 SHA>` 并 detach。之后的安装、验证、构建、服务切换都用这一个检出，不再第二次安装依赖。
+3. 把 `aggregate-next` 改名为 `.worktrees/aggregate-deploy-<短 SHA>` 并 detach。SDK 生成前已在候选目录安装 frozen 依赖，移动后按正式安装流程复核依赖、原生模块与回执。
 4. 显式 `CI=true NODE_ENV=development npm_config_production=false pnpm install --frozen-lockfile --prod=false` 后先按改动范围跑定向预检，通过后运行维护脚本测试与上面的两个契约检查，再运行全仓 `typecheck --concurrency=1` 和相关包 `test`。全仓检查带 `--continue`，一次收集失败。包测试默认只跑 `--filter='[<上一次 aggregate>]'`；即使显式覆盖包过滤器，也不跳过前置契约检查。为控制共享 worker 的内存，脚本用 Turbo dry run 读取所选任务，只有选中 server 或 app 时才将其从普通批次分出，通过上游 BB_CI_TEST_SHARD 分别串行跑完 12 或 8 片。任一批次失败均不提升。
 5. `scripts/fork-aggregate --base <固定tag> --promote-only --result <已验证sha>`：把 `aggregate` 更新到已验证的提交并普通推送 origin，保留根目录 `main`，不依赖可能已被其他任务移动的 `aggregate-next`。
 6. 按 `config/local-aggregate-web.json` 的 Node 做运行时构建和原生模块检查，再用 Turbo 构建 bb-app，运行下方四项浏览器验证（`--no-build` 跳过构建与发布）。
@@ -174,7 +216,7 @@ scripts/fork-aggregate --promote            # 重新聚合并提升到 aggregate
 
 ### 浏览器兼容与侧栏门槛
 
-适用于 0.52 Linux x64。用 Node 24，在 tooling 检出执行 `npm ci --ignore-scripts --prefix scripts/fork-browser`，再执行 `node scripts/fork-browser/node_modules/playwright-core/cli.js install webkit` 并备齐该版系统库。按集合 README 安装 bb-plugins 依赖及 Chromium，默认与 BB 根目录同级，可用绝对路径 `BB_PLUGINS_DIR` 指定。维护机已有独立的旧 WebKit 缓存和兼容库时，设置 `BB_WEBKIT_HOME` 指向含 `pw/webkit-1860` 和 `libs/usr/lib/x86_64-linux-gnu` 的目录，仅旧 WebKit 使用它。
+首次运行按[首次准备](#首次准备)安装浏览器。独立执行以下检查时把 `BB_WEBKIT_HOME` 设为准备目录，打包入口自动解析默认位置。
 
 构建后按顺序运行四项，每项使用独立的 package scope。候选用临时目录链接构建出的 packages/bb-app 和配置的 Node，写入候选 SHA 和版本，沿用集合 fixture 的独立 HOME、数据库、112 个合成会话与本地服务。这里不验证归档安装，归档由 Release 流水线验收。
 
@@ -193,7 +235,11 @@ done
 
 ### 冲突怎么解决
 
-脚本遇到冲突会停下，并判断是哪一类：
+产品修复只提交到对应分支，聚合 merge 提交只能合并已有内容。聚合允许新增内容的唯一例外是 **SDK 生成文件独立提交**。路径统一在 [fork-generated.mjs](../scripts/fork-generated.mjs) 定义，涵盖 bb-harness 的目录快照、bb-sdk 的 SKILL.md 和 references、references/full 下的生成页。
+
+预检和实际合并都只对已知生成文件允许自动取当前侧。产品冲突仍按 Git rerere 记录处理。新 clone 缺少本地记录时，仅当上一版远端 aggregate 有相同第二父提交，且所有未解决产品文件的路径、模式、三方对象完全一致时，复用对应合并的历史结果。任何未匹配的产品冲突都停止，按下表处理。
+
+所有分支合入后，即使没有冲突，也先安装 frozen 依赖，再执行 `pnpm exec turbo run build:types --filter=@get-bb/plugin-sdk` 和 `pnpm --filter bb-plugin-bb--harness generate:sdk`。只有生成结果有变化时才提交 `Regenerate aggregate SDK catalog`。生成范围外的改动会中止流程。随后再比较上一次聚合树并保留历史，清单不再维护 `fix/aggregate-sdk-catalog`。
 
 | 类型                  | 判断                                         | 处理                                                                                                                                              |
 | --------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |

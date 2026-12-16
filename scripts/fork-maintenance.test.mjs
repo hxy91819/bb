@@ -17,12 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { replacementDropIn } from "./fork-cutover.mjs";
-import {
-  latestStable,
-  preflight,
-  readInputs,
-  resolveBaseRef,
-} from "./fork-inputs.mjs";
+import { latestStable, preflight, readInputs } from "./fork-inputs.mjs";
 import { runStage } from "./fork-package-state.mjs";
 
 test("stable selection ignores prereleases and compares version components", () => {
@@ -33,41 +28,6 @@ test("stable selection ignores prereleases and compares version components", () 
     "desktop-v0.10.1",
   );
   assert.throws(() => latestStable("desktop-v0.11.0-rc.1"), /稳定/);
-});
-
-test("fork-base wins over the upstream tag", () => {
-  const root = mkdtempSync(join(tmpdir(), "bb-fork-base-"));
-  const env = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-  };
-  const git = (...args) =>
-    execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
-  try {
-    git("init", "-q", "-b", "main");
-    git("config", "user.name", "Test");
-    git("config", "user.email", "test@example.com");
-    git("config", "commit.gpgsign", "false");
-    writeFileSync(join(root, "file"), "base\n");
-    git("add", ".");
-    git("commit", "-qm", "initial");
-    git("tag", "desktop-v1.1.0");
-    git("checkout", "-qb", "fork-base/desktop-v1.1.0");
-    writeFileSync(join(root, "file"), "security\n");
-    git("add", ".");
-    git("commit", "-qm", "security");
-    assert.equal(
-      resolveBaseRef(root, "desktop-v1.1.0"),
-      "refs/heads/fork-base/desktop-v1.1.0",
-    );
-    assert.equal(
-      git("rev-parse", "refs/heads/fork-base/desktop-v1.1.0"),
-      git("rev-parse", "HEAD"),
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test("preflight reports every upstream conflict without touching worktrees or refs", () => {
@@ -108,6 +68,9 @@ test("preflight reports every upstream conflict without touching worktrees or re
     git("commit", "-qm", "upstream");
     git("tag", "desktop-v1.1.0");
     git("branch", "fork-tooling");
+    git("remote", "add", "origin", ".");
+    for (const name of ["fork-tooling", "fix/a", "fix/b", "fix/c"])
+      git("update-ref", "refs/remotes/origin/" + name, name);
     const refs = git("show-ref");
     const worktrees = git("worktree", "list", "--porcelain");
     const conflicts = preflight(root, readInputs(root));
@@ -391,6 +354,7 @@ for (const pinned of [false, true]) {
         "origin",
         "main",
         "fork-tooling",
+        "fork-base/desktop-v1.0.0",
         "local/aggregate",
         "refs/tags/desktop-v1.0.0",
       );
@@ -692,6 +656,7 @@ for (const dirty of [false, true]) {
         "-q",
         "origin",
         "main",
+        "fork-tooling",
         "security/baseline",
         "fork-base/desktop-v1.0.0",
         "refs/tags/desktop-v1.0.0",
@@ -809,6 +774,9 @@ test("aggregate rebuild retains push history while dropping removed product file
       "-q",
       "origin",
       "main",
+      "fork-tooling",
+      "security/baseline",
+      "fork-base/desktop-v1.0.0",
       "aggregate",
       "refs/tags/desktop-v1.0.0",
     );

@@ -1,3 +1,4 @@
+import { generatedOnly } from "./fork-generated.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -31,32 +32,39 @@ export function latestStable(tags) {
   return versions[0];
 }
 
-function refExists(root, ref) {
-  return (
-    spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd: root })
-      .status === 0
+function remotes(root) {
+  const names = git(root, "remote").split("\n").filter(Boolean);
+  const urls = new Map(
+    names.map((name) => [name, git(root, "remote", "get-url", name)]),
   );
+  const find = (owner) =>
+    names.find((name) =>
+      new RegExp("[/:]" + owner + "/bb(?:\\.git)?/?$", "i").test(
+        urls.get(name),
+      ),
+    );
+  const upstream =
+    find("get-bb") ??
+    (urls.has("upstream")
+      ? "upstream"
+      : urls.has("fork") && urls.has("origin")
+        ? "origin"
+        : "https://github.com/get-bb/bb.git");
+  const fork = find("hxy91819") ?? (urls.has("fork") ? "fork" : "origin");
+  if (!urls.has(fork) || fork === upstream)
+    throw new Error("找不到个人 fork 远端 hxy91819/bb");
+  return { fork, upstream };
 }
 
-export function resolveBaseRef(root, base) {
-  for (const ref of [
-    `refs/heads/fork-base/${base}`,
-    `refs/remotes/origin/fork-base/${base}`,
-    `refs/tags/${base}`,
-  ])
-    if (refExists(root, ref)) return ref;
-  throw new Error(`找不到基线 ${base} 或 fork-base/${base}`);
-}
-
-function captureRefs(root) {
+function captureRefs(root, fork) {
   return new Map(
     git(
       root,
       "for-each-ref",
       "--format=%(refname) %(objectname)",
-      "refs/heads",
-      "refs/remotes/origin",
-      "refs/tags",
+      "refs/heads/main",
+      "refs/remotes/" + fork,
+      "refs/tags/desktop-v*",
     )
       .split("\n")
       .filter(Boolean)
@@ -64,10 +72,14 @@ function captureRefs(root) {
   );
 }
 
-export function readInputs(root, baseOverride, refs = captureRefs(root)) {
-  const listSha =
-    refs.get("refs/heads/fork-tooling") ??
-    refs.get("refs/remotes/origin/fork-tooling");
+export function readInputs(
+  root,
+  baseOverride,
+  fork = remotes(root).fork,
+  refs = captureRefs(root, fork),
+) {
+  const prefix = "refs/remotes/" + fork + "/";
+  const listSha = refs.get(prefix + "fork-tooling");
   if (!listSha) throw new Error("找不到 fork-tooling");
   const rows = git(root, "show", `${listSha}:.fork/branches`)
     .split("\n")
@@ -76,28 +88,20 @@ export function readInputs(root, baseOverride, refs = captureRefs(root)) {
   const base = baseOverride ?? rows.find(([name]) => name === "base")?.[1];
   if (!/^desktop-v\d+\.\d+\.\d+$/.test(base ?? ""))
     throw new Error("无效的稳定基线 tag");
-  const baseRef = [
-    `refs/heads/fork-base/${base}`,
-    `refs/remotes/origin/fork-base/${base}`,
-    `refs/tags/${base}`,
-  ].find((ref) => refs.has(ref));
+  const baseRef = [prefix + "fork-base/" + base, "refs/tags/" + base].find(
+    (ref) => refs.has(ref),
+  );
   if (!baseRef) throw new Error(`找不到基线 ${base}`);
   const baseSha = git(root, "rev-parse", `${refs.get(baseRef)}^{commit}`);
   const branches = rows
     .filter(([name]) => name !== "base")
     .map(([name, status]) => {
-      const local = refs.get(`refs/heads/${name}`);
-      const remote = refs.get(`refs/remotes/origin/${name}`);
-      if (local && remote && local !== remote)
-        console.error(
-          `警告：${name} 本地与 origin 不一致，使用本地（记得推送）`,
-        );
-      if (!local && !remote)
-        throw new Error(`找不到分支 ${name}（本地或 origin）`);
+      const remote = refs.get(prefix + name);
+      if (!remote) throw new Error("找不到远端分支 " + fork + "/" + name);
       return {
         name,
         status,
-        sha: git(root, "rev-parse", `${local ?? remote}^{commit}`),
+        sha: git(root, "rev-parse", `${remote}^{commit}`),
       };
     });
   if (new Set(branches.map(({ name }) => name)).size !== branches.length)
@@ -106,23 +110,14 @@ export function readInputs(root, baseOverride, refs = captureRefs(root)) {
 }
 
 export function snapshot(root, baseOverride) {
-  const refs = captureRefs(root);
-  const inputs = readInputs(root, baseOverride, refs);
+  const { fork } = remotes(root);
+  const refs = captureRefs(root, fork);
+  const inputs = readInputs(root, baseOverride, fork, refs);
   const sha = (ref) =>
     refs.has(ref) ? git(root, "rev-parse", `${refs.get(ref)}^{commit}`) : "";
-  const local = sha("refs/heads/security/baseline");
-  const remote = sha("refs/remotes/origin/security/baseline");
-  let security = local || remote;
-  if (local && remote && local !== remote) {
-    const ancestor = (a, b) =>
-      spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: root })
-        .status === 0;
-    if (ancestor(local, remote)) security = remote;
-    else if (!ancestor(remote, local))
-      throw new Error("security/baseline 与 origin 分叉");
-  }
-  const tooling =
-    sha("refs/heads/fork-tooling") || sha("refs/remotes/origin/fork-tooling");
+  const remote = (name) => sha("refs/remotes/" + fork + "/" + name);
+  const security = remote("security/baseline");
+  const tooling = remote("fork-tooling");
   return {
     ...inputs,
     id: randomUUID(),
@@ -133,11 +128,10 @@ export function snapshot(root, baseOverride) {
     security,
     tooling,
     manifest: git(root, "rev-parse", `${tooling}:.fork/branches`),
-    baseLocal: sha(`refs/heads/fork-base/${inputs.base}`),
-    baseRemote: sha(`refs/remotes/origin/fork-base/${inputs.base}`),
-    mainRemote: sha("refs/remotes/origin/main"),
+    baseRemote: remote("fork-base/" + inputs.base),
+    mainRemote: remote("main"),
     mainLocal: sha("refs/heads/main"),
-    previous: sha("refs/remotes/origin/aggregate"),
+    previous: remote("aggregate"),
   };
 }
 
@@ -156,14 +150,9 @@ function loadSnapshot(path) {
     !["baseSha", "tagObject", "tagSha", "tooling", "manifest"].every((key) =>
       isSha(inputs[key]),
     ) ||
-    ![
-      "security",
-      "baseLocal",
-      "baseRemote",
-      "mainLocal",
-      "mainRemote",
-      "previous",
-    ].every((key) => inputs[key] === "" || isSha(inputs[key])) ||
+    !["security", "baseRemote", "mainLocal", "mainRemote", "previous"].every(
+      (key) => inputs[key] === "" || isSha(inputs[key]),
+    ) ||
     !Array.isArray(inputs.branches) ||
     !inputs.branches.every(
       (branch) => typeof branch.name === "string" && isSha(branch.sha),
@@ -173,8 +162,8 @@ function loadSnapshot(path) {
   return inputs;
 }
 
+const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 function shellSnapshot(inputs) {
-  const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
   const values = {
     base: inputs.base,
     base_ref: inputs.baseSha,
@@ -184,7 +173,6 @@ function shellSnapshot(inputs) {
     previous_aggregate: inputs.previous,
     main_before: inputs.mainRemote,
     snapshot_main_local: inputs.mainLocal,
-    snapshot_base_local: inputs.baseLocal,
     snapshot_base_remote: inputs.baseRemote,
   };
   for (const [key, value] of Object.entries(values))
@@ -220,12 +208,21 @@ export function preflight(root, inputs) {
       throw new Error(`无法比较 ${branch.name} 与基线`);
     const merge = spawnSync(
       "git",
-      ["merge-tree", "--write-tree", inputs.baseSha, branch.sha],
+      [
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "-z",
+        inputs.baseSha,
+        branch.sha,
+      ],
       { cwd: root, encoding: "utf8" },
     );
-    if (merge.status === 1)
-      conflicts.push({ name: branch.name, detail: merge.stdout.trim() });
-    else if (merge.status !== 0)
+    if (merge.status === 1) {
+      const files = merge.stdout.split("\0\0")[0].split("\0").slice(1);
+      if (!generatedOnly(files))
+        conflicts.push({ name: branch.name, detail: files.join("\n") });
+    } else if (merge.status !== 0)
       throw new Error(merge.stderr.trim() || `无法预检 ${branch.name}`);
   }
   console.log(
@@ -242,7 +239,11 @@ if (
 ) {
   try {
     const [command, root = process.cwd(), base] = process.argv.slice(2);
-    if (command === "snapshot") {
+    if (command === "remotes") {
+      const { fork, upstream } = remotes(root);
+      console.log("fork_remote=" + quote(fork));
+      console.log("upstream_remote=" + quote(upstream));
+    } else if (command === "snapshot") {
       writeSnapshot(process.argv[5], snapshot(root, base || undefined));
     } else if (command === "shell") {
       shellSnapshot(loadSnapshot(root));
@@ -252,14 +253,18 @@ if (
       git(inputs.root, "merge-base", "--is-ancestor", inputs.tagSha, base);
       git(inputs.root, "merge-base", "--is-ancestor", inputs.security, base);
       inputs.baseSha = base;
-      inputs.baseRef = `refs/heads/fork-base/${inputs.base}`;
+      inputs.baseRef =
+        "refs/remotes/" +
+        remotes(inputs.root).fork +
+        "/fork-base/" +
+        inputs.base;
       writeSnapshot(root, inputs);
     } else if (command === "latest") {
       const refs = git(
         root,
         "ls-remote",
         "--tags",
-        "upstream",
+        remotes(root).upstream,
         "refs/tags/desktop-v*",
       );
       console.log(
