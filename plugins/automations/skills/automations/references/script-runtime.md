@@ -73,6 +73,11 @@ BB_CLI                 The absolute BB CLI path, when available
 
 The plugin does not inject `BB_ENVIRONMENT_ID` or `BB_HOST_DAEMON_PORT`.
 
+When a script invokes `bb thread spawn` or `bb thread create` with
+`BB_AUTOMATION_ID` set, the CLI automatically attributes the new thread to
+`automations` (`originPluginId: "automations"`). Detached or manually triggered
+scripts can pass `--origin-plugin automations` explicitly.
+
 The plugin resolves `bb` from `BB_CLI`, `BB_CLI_DIR`, `PATH`, and common macOS
 install paths. It adds the selected directory to `PATH`.
 
