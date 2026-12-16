@@ -428,6 +428,7 @@ function cacheTarget(path, caches) {
 }
 
 export function receipt(cwd, install, cache = {}, selectedRoots) {
+  const timestampCutoff = Date.now() - 1000;
   const selected = selectedRoots ?? roots(cwd, install);
   const installation = install && !selectedRoots;
   const ignored = installation ? installationCaches(cwd, selected) : new Set();
@@ -479,11 +480,11 @@ export function receipt(cwd, install, cache = {}, selectedRoots) {
       files[relative] = {
         signature,
         mode: stat.mode,
-        ...(install && !selectedRoots
+        ...(installation && stat.ctimeMs < timestampCutoff
           ? {}
           : {
               hash:
-                previous?.signature === signature
+                !installation && previous?.signature === signature
                   ? previous.hash
                   : digest(readFileSync(path)),
             }),
@@ -499,9 +500,9 @@ export function validReceipt(cwd, files, downstream = []) {
     return false;
   if (!["install", "outputs", "explicit"].includes(files.$receipt.kind))
     return false;
-  const signaturesOnly = files.$receipt.version >= 3;
+  const strictSignatures = files.$receipt.version >= 3;
   const cacheAware = files.$receipt.version >= 4;
-  if (signaturesOnly && files.$receipt.kind !== "install") return false;
+  if (strictSignatures && files.$receipt.kind !== "install") return false;
   const added = new Set();
   if (files.$receipt.kind === "outputs") {
     for (const later of downstream) {
@@ -571,11 +572,16 @@ export function validReceipt(cwd, files, downstream = []) {
       } else {
         if (!stat.isFile() || stat.mode !== expected.mode) return false;
         const signature = fileSignature(stat);
-        if (
+        if (strictSignatures) {
+          if (signature !== expected.signature) return false;
+          if (expected.hash && digest(readFileSync(path)) !== expected.hash)
+            return false;
+        } else if (
           signature !== expected.signature &&
-          (signaturesOnly || digest(readFileSync(path)) !== expected.hash)
-        )
+          digest(readFileSync(path)) !== expected.hash
+        ) {
           return false;
+        }
       }
     } catch {
       return false;

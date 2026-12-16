@@ -2137,6 +2137,10 @@ test("pnpm workspace dependencies in later lockfile documents still invalidate i
     assert.equal(validReceipt(f.root, saved), true);
     writeFileSync(dep, "changed");
     assert.equal(validReceipt(f.root, saved), false);
+
+    const name = "apps/cli/node_modules/local.js";
+    saved[name].signature = receipt(f.root, true)[name].signature;
+    assert.equal(validReceipt(f.root, saved), false);
   } finally {
     f.cleanup();
   }
