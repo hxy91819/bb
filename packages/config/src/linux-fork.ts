@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { forkReleasesApiUrl } from "./fork-release.js";
 
 const tagPattern =
   /^fork-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))-([1-9]\d{7})\.([1-9]\d*)$/u;
@@ -41,8 +42,7 @@ export const runningLinuxFork =
     ? readLinuxFork(dirname(dirname(process.execPath)))
     : null;
 
-export const forkReleasesApi =
-  "https://api.github.com/repos/hxy91819/bb/releases";
+export const forkReleasesApi = forkReleasesApiUrl;
 const githubRelease = z.object({
   tag_name: z.string().regex(tagPattern),
   draft: z.literal(false),

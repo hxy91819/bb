@@ -1,5 +1,4 @@
 import { test } from "node:test";
-import { testBatches } from "./fork-tests.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
@@ -17,172 +16,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { replacementDropIn } from "./fork-cutover.mjs";
-import { latestStable, preflight, readInputs } from "./fork-inputs.mjs";
-import { runStage } from "./fork-package-state.mjs";
-
-test("stable selection ignores prereleases and compares version components", () => {
-  assert.equal(
-    latestStable(
-      "desktop-v0.9.8\ndesktop-v0.10.1\ndesktop-v0.10.2-beta.1\ndesktop-v0.10.1^{}\ndesktop-v0.10.0",
-    ),
-    "desktop-v0.10.1",
-  );
-  assert.throws(() => latestStable("desktop-v0.11.0-rc.1"), /稳定/);
-});
-
-test("preflight reports every upstream conflict without touching worktrees or refs", () => {
-  const root = mkdtempSync(join(tmpdir(), "bb-preflight-"));
-  const env = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-  };
-  const git = (...args) =>
-    execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
-  try {
-    git("init", "-q", "-b", "main");
-    git("config", "user.name", "Test");
-    git("config", "user.email", "test@example.com");
-    git("config", "commit.gpgsign", "false");
-    mkdirSync(join(root, ".fork"));
-    writeFileSync(
-      join(root, ".fork/branches"),
-      "base desktop-v1.1.0\nfix/a needs-feedback\nfix/b needs-feedback\nfix/c needs-feedback\n",
-    );
-    writeFileSync(join(root, "file"), "base\n");
-    git("add", ".");
-    git("commit", "-qm", "initial");
-    const initial = git("rev-parse", "HEAD");
-    for (const name of ["a", "b", "c"]) {
-      git("checkout", "-qb", `fix/${name}`, initial);
-      writeFileSync(
-        join(root, name === "c" ? "independent" : "file"),
-        `${name}\n`,
-      );
-      git("add", ".");
-      git("commit", "-qm", name);
-    }
-    git("checkout", "-q", "main");
-    writeFileSync(join(root, "file"), "upstream\n");
-    git("add", ".");
-    git("commit", "-qm", "upstream");
-    git("tag", "desktop-v1.1.0");
-    git("branch", "fork-tooling");
-    git("remote", "add", "origin", ".");
-    for (const name of ["fork-tooling", "fix/a", "fix/b", "fix/c"])
-      git("update-ref", "refs/remotes/origin/" + name, name);
-    const refs = git("show-ref");
-    const worktrees = git("worktree", "list", "--porcelain");
-    const conflicts = preflight(root, readInputs(root));
-    assert.deepEqual(
-      conflicts.map(({ name }) => name),
-      ["fix/a", "fix/b"],
-    );
-    assert.equal(git("show-ref"), refs);
-    assert.equal(git("worktree", "list", "--porcelain"), worktrees);
-    assert.equal(git("status", "--porcelain"), "");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("package stages reuse success, retry failure and invalidate changed commands and sources", async () => {
-  const root = mkdtempSync(join(tmpdir(), "bb-package-state-"));
-  const path = join(root, "state.json");
-  const counter = join(root, "counter");
-  const marker = join(root, "ready");
-  const command = [
-    process.execPath,
-    "-e",
-    "const fs=require('node:fs'); if(!fs.existsSync(process.argv[2])) process.exit(23); fs.appendFileSync(process.argv[1], 'x');",
-    counter,
-    marker,
-  ];
-  try {
-    writeFileSync(
-      path,
-      JSON.stringify({
-        source: "a".repeat(40),
-        base: "desktop-v1.0.0",
-        previous: "b".repeat(40),
-        completed: {},
-      }),
-    );
-    await assert.rejects(runStage(path, "tests", root, command), /exit 23/);
-    assert.equal(
-      JSON.parse(readFileSync(path, "utf8")).completed.tests,
-      undefined,
-    );
-    writeFileSync(marker, "ready");
-    await runStage(path, "tests", root, command);
-    await runStage(path, "tests", root, command);
-    assert.equal(readFileSync(counter, "utf8"), "x");
-    await runStage(path, "tests", root, [...command, "changed-filter"]);
-    assert.equal(readFileSync(counter, "utf8"), "xx");
-    const state = JSON.parse(readFileSync(path, "utf8"));
-    state.source = "c".repeat(40);
-    writeFileSync(path, JSON.stringify(state));
-    await runStage(path, "tests", root, [...command, "changed-filter"]);
-    assert.equal(readFileSync(counter, "utf8"), "xxx");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("resuming after a test shard or toolchain change executes the required validation", () => {
-  const root = mkdtempSync(join(tmpdir(), "bb-package-env-"));
-  const path = join(root, "state.json");
-  const counter = join(root, "executed");
-  const script = new URL("./fork-package-state.mjs", import.meta.url).pathname;
-  const command = [
-    process.execPath,
-    "-e",
-    "require('node:fs').appendFileSync(process.argv[1], JSON.stringify([process.env.BB_CI_TEST_SHARD ?? 'full', process.env.BB_BUILD_TOOLCHAIN]) + '\\n')",
-    counter,
-  ];
-  const env = { ...process.env, BB_BUILD_TOOLCHAIN: "before" };
-  delete env.BB_CI_TEST_SHARD;
-  const run = (runtimeEnv) =>
-    spawnSync(
-      process.execPath,
-      [script, "run", path, "tests", root, ...command],
-      { env: runtimeEnv, encoding: "utf8" },
-    );
-  try {
-    writeFileSync(
-      path,
-      JSON.stringify({
-        source: "a".repeat(40),
-        base: "desktop-v1.0.0",
-        previous: "b".repeat(40),
-        completed: {},
-      }),
-    );
-    for (const runtimeEnv of [
-      { ...env, BB_CI_TEST_SHARD: "1/2" },
-      env,
-      { ...env, BB_BUILD_TOOLCHAIN: "after" },
-      { ...env, BB_BUILD_TOOLCHAIN: "after" },
-    ]) {
-      const result = run(runtimeEnv);
-      assert.equal(result.status, 0, result.stderr);
-    }
-    assert.deepEqual(
-      readFileSync(counter, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line)),
-      [
-        ["1/2", "before"],
-        ["full", "before"],
-        ["full", "after"],
-      ],
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("installed cutover changes both pointers and retains data, flags and other directives", () => {
   const oldDirectory = "/opt/old";
   const dropIn =
@@ -263,141 +96,6 @@ for (const dataDirectory of ["/data/bb", "/src/old/data"]) {
   });
 }
 
-for (const dirty of ["tracked", "untracked"]) {
-  test(`promote refuses ${dirty} roots without changing files or HEAD`, () => {
-    const root = mkdtempSync(join(tmpdir(), "bb-promote-"));
-    try {
-      const env = {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      };
-      const git = (...args) =>
-        execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
-      git("init", "-q", "-b", "main");
-      git("config", "user.name", "Test");
-      git("config", "user.email", "test@example.com");
-      mkdirSync(join(root, ".fork"));
-      writeFileSync(join(root, ".fork/branches"), "base desktop-v1.0.0\n");
-      writeFileSync(
-        join(root, "AGENTS.md"),
-        "<!-- fork-maintenance:start -->\n",
-      );
-      git("add", ".");
-      git("commit", "-qm", "fixture");
-      const before = git("rev-parse", "HEAD");
-      if (dirty === "tracked")
-        writeFileSync(
-          join(root, "AGENTS.md"),
-          "<!-- fork-maintenance:start -->\ndirty\n",
-        );
-      if (dirty === "untracked")
-        writeFileSync(join(root, "user-work"), "preserve\n");
-      const status = git("status", "--porcelain");
-      const result = spawnSync(
-        "bash",
-        [
-          new URL("./fork-aggregate", import.meta.url).pathname,
-          "--promote-only",
-        ],
-        { cwd: root, env, encoding: "utf8" },
-      );
-      assert.equal(result.status, 1);
-      assert.match(result.stderr, /未提交或未跟踪/);
-      assert.equal(git("rev-parse", "HEAD"), before);
-      assert.equal(git("status", "--porcelain"), status);
-      if (dirty === "untracked")
-        assert.equal(
-          readFileSync(join(root, "user-work"), "utf8"),
-          "preserve\n",
-        );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-}
-
-for (const pinned of [false, true]) {
-  test(`a clean main root promotes the ${pinned ? "explicit" : "staged"} verified SHA to origin/aggregate`, () => {
-    const root = mkdtempSync(join(tmpdir(), "bb-promote-clean-"));
-    try {
-      const env = {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      };
-      const git = (...args) =>
-        execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
-      git("init", "-q", "-b", "main");
-      git("config", "user.name", "Test");
-      git("config", "user.email", "test@example.com");
-      mkdirSync(join(root, ".fork"));
-      writeFileSync(join(root, ".fork/branches"), "base desktop-v1.0.0\n");
-      writeFileSync(
-        join(root, "AGENTS.md"),
-        "<!-- fork-maintenance:start -->\n",
-      );
-      git("add", ".");
-      git("commit", "-qm", "base");
-      git("tag", "desktop-v1.0.0");
-      git("branch", "fork-tooling");
-      git("branch", "fork-base/desktop-v1.0.0");
-      git("branch", "local/aggregate");
-      const previous = git("rev-parse", "HEAD");
-      const remote = join(root, ".git", "remote.git");
-      git("init", "--bare", "-q", "-b", "main", remote);
-      git("remote", "add", "upstream", remote);
-      git("remote", "add", "origin", remote);
-      git(
-        "push",
-        "-q",
-        "origin",
-        "main",
-        "fork-tooling",
-        "fork-base/desktop-v1.0.0",
-        "local/aggregate",
-        "refs/tags/desktop-v1.0.0",
-      );
-      const next = git(
-        "commit-tree",
-        "HEAD^{tree}",
-        "-p",
-        "HEAD",
-        "-m",
-        "verified candidate",
-      );
-      git("branch", "aggregate-next", pinned ? previous : next);
-      const result = spawnSync(
-        "bash",
-        [
-          new URL("./fork-aggregate", import.meta.url).pathname,
-          "--promote-only",
-          ...(pinned ? ["--result", next] : []),
-        ],
-        { cwd: root, env, encoding: "utf8" },
-      );
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(git("branch", "--show-current"), "main");
-      assert.equal(git("rev-parse", "HEAD"), previous);
-      assert.equal(
-        git("ls-remote", "origin", "refs/heads/aggregate").split("\t")[0],
-        next,
-      );
-      assert.equal(
-        git("ls-remote", "origin", "refs/heads/local/aggregate").split("\t")[0],
-        previous,
-      );
-      const clone = join(root, ".git", "clone");
-      git("clone", "-q", remote, clone);
-      assert.equal(git("-C", clone, "branch", "--show-current"), "main");
-      assert.equal(git("-C", clone, "rev-parse", "HEAD"), previous);
-      assert.equal(git("status", "--porcelain"), "");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-}
-
 test("SDK source identity rejects wrong SHA, tag and dirty input while allowing ignored build outputs", async () => {
   const { checkSource } = await import("./fork-release/sdk-artifact.mjs");
   const root = mkdtempSync(join(tmpdir(), "bb-sdk-source-"));
@@ -460,6 +158,7 @@ test("release publication requires both Linux runtimes and SDK identity and comp
       "sdk-artifact.mjs",
       "verify-sdk.mjs",
       "publish.sh",
+      "tag.sh",
       "windows-desktop.mjs",
     ])
       copyFileSync(
@@ -524,7 +223,7 @@ test("release publication requires both Linux runtimes and SDK identity and comp
     }));
     writeFileSync(
       join(root, "bin/git"),
-      '#!/bin/sh\nprintf "%s\\trefs/tags/%s\\n" "$GITHUB_SHA" "$RELEASE_TAG"\n',
+      '#!/bin/sh\nif [ "$1" = rev-parse ]; then echo "$GITHUB_SHA"; fi\n',
     );
     writeFileSync(
       join(root, "bin/gh"),
@@ -545,7 +244,7 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       symlinkSync(target, join(root, "bin", name));
     const env = {
       ...process.env,
-      GH_REPO: "hxy91819/bb",
+      GH_REPO: "invclaw/bb",
       RELEASE_TAG: tag,
       GITHUB_SHA: source,
       FIXTURE_ROOT: root,
@@ -595,6 +294,12 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       );
       assert.notEqual(invoke().status, 0);
     }
+    state(true, assets.slice(1));
+    assert.notEqual(invoke().status, 0);
+    assert.doesNotMatch(
+      readFileSync(join(root, "calls"), "utf8"),
+      /--draft=false/,
+    );
     state(true);
     result = invoke();
     assert.equal(result.status, 0, result.stderr);
@@ -648,190 +353,6 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
     assert.notEqual(invoke().status, 0);
     rmSync(archive);
     assert.notEqual(invoke().status, 0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-for (const dirty of [false, true]) {
-  test(`fork-base preserves remote and ${dirty ? "dirty" : "clean"} local main`, () => {
-    const root = mkdtempSync(join(tmpdir(), "bb-secure-main-"));
-    const env = {
-      ...process.env,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-    };
-    const git = (...args) =>
-      execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
-    const script = new URL("./fork-base", import.meta.url).pathname;
-    try {
-      git("init", "-q", "-b", "main");
-      git("config", "user.name", "Test");
-      git("config", "user.email", "test@example.com");
-      git("config", "commit.gpgsign", "false");
-      writeFileSync(join(root, ".gitignore"), ".worktrees/\n");
-      writeFileSync(join(root, "lockfile"), "vulnerable\n");
-      mkdirSync(join(root, ".fork"));
-      writeFileSync(join(root, ".fork/branches"), "base desktop-v1.0.0\n");
-      git("add", ".");
-      git("commit", "-qm", "stable");
-      git("tag", "desktop-v1.0.0");
-      git("branch", "fork-tooling");
-      git("branch", "fork-base/desktop-v1.0.0");
-      git("branch", "security/baseline");
-      const initial = git("rev-parse", "HEAD");
-      const remote = join(root, ".git/remote.git");
-      git("init", "--bare", "-q", "-b", "main", remote);
-      git("remote", "add", "origin", remote);
-      git("remote", "add", "upstream", remote);
-      git(
-        "push",
-        "-q",
-        "origin",
-        "main",
-        "fork-tooling",
-        "security/baseline",
-        "fork-base/desktop-v1.0.0",
-        "refs/tags/desktop-v1.0.0",
-      );
-      git("checkout", "-qb", "remote-security");
-      writeFileSync(join(root, "lockfile"), "fixed\n");
-      git("add", ".");
-      git("commit", "-qm", "security");
-      const secure = git("rev-parse", "HEAD");
-      git(
-        "push",
-        "-q",
-        "origin",
-        "HEAD:refs/heads/security/baseline",
-        "HEAD:refs/heads/fork-base/desktop-v1.0.0",
-      );
-      git("checkout", "-q", "main");
-      if (dirty) writeFileSync(join(root, "user-work"), "preserve\n");
-      const run = () =>
-        spawnSync("bash", [script], { cwd: root, env, encoding: "utf8" });
-      let result = run();
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(
-        git("ls-remote", "origin", "refs/heads/main").split("\t")[0],
-        initial,
-      );
-      assert.equal(git("rev-parse", "main"), initial);
-      assert.equal(git("show", "origin/main:lockfile"), "vulnerable");
-      if (dirty) {
-        assert.equal(
-          readFileSync(join(root, "user-work"), "utf8"),
-          "preserve\n",
-        );
-        rmSync(join(root, "user-work"));
-      }
-      git("checkout", "-q", "main");
-      result = spawnSync("bash", [script, "--base", "desktop-v1.1.0"], {
-        cwd: root,
-        env,
-        encoding: "utf8",
-      });
-      assert.notEqual(result.status, 0);
-      assert.equal(
-        git("ls-remote", "origin", "refs/heads/main").split("\t")[0],
-        initial,
-      );
-      git("tag", "desktop-v1.1.0", initial);
-      git("push", "-q", "upstream", "refs/tags/desktop-v1.1.0");
-      result = spawnSync("bash", [script, "--base", "desktop-v1.1.0"], {
-        cwd: root,
-        env,
-        encoding: "utf8",
-      });
-      assert.equal(result.status, 0, result.stderr);
-      const current = git("rev-parse", "main");
-      assert.equal(current, initial);
-      assert.equal(
-        git("ls-remote", "origin", "refs/heads/main").split("\t")[0],
-        current,
-      );
-      git("merge-base", "--is-ancestor", secure, "fork-base/desktop-v1.1.0");
-      assert.equal(git("status", "--porcelain"), "");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-}
-
-test("aggregate rebuild retains push history while dropping removed product files", () => {
-  const root = mkdtempSync(join(tmpdir(), "bb-aggregate-history-"));
-  const env = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-  };
-  const git = (...args) =>
-    execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
-  try {
-    git("init", "-q", "-b", "main");
-    git("config", "user.name", "Test");
-    git("config", "user.email", "test@example.com");
-    git("config", "commit.gpgsign", "false");
-    mkdirSync(join(root, ".fork"));
-    writeFileSync(
-      join(root, ".fork/branches"),
-      "base desktop-v1.0.0\nsecurity/baseline internal\n",
-    );
-    writeFileSync(join(root, ".gitignore"), ".worktrees/\n");
-    git("add", ".");
-    git("commit", "-qm", "secured stable");
-    const baseline = git("rev-parse", "HEAD");
-    git("tag", "desktop-v1.0.0");
-    for (const branch of [
-      "fork-tooling",
-      "security/baseline",
-      "fork-base/desktop-v1.0.0",
-    ])
-      git("branch", branch);
-    git("checkout", "-qb", "aggregate");
-    writeFileSync(join(root, "removed-product"), "old feature\n");
-    git("add", ".");
-    git("commit", "-qm", "old aggregate");
-    const previous = git("rev-parse", "HEAD");
-    git("checkout", "-q", "main");
-    const remote = join(root, ".git/remote.git");
-    git("init", "--bare", "-q", remote);
-    for (const name of ["upstream", "origin"])
-      git("remote", "add", name, remote);
-    git(
-      "push",
-      "-q",
-      "origin",
-      "main",
-      "fork-tooling",
-      "security/baseline",
-      "fork-base/desktop-v1.0.0",
-      "aggregate",
-      "refs/tags/desktop-v1.0.0",
-    );
-    const script = new URL("./fork-aggregate", import.meta.url).pathname;
-    const run = (...args) =>
-      spawnSync("bash", [script, ...args], {
-        cwd: root,
-        env,
-        encoding: "utf8",
-      });
-    let result = run("--promote");
-    assert.equal(result.status, 0, result.stderr);
-    const candidate = git("rev-parse", "origin/aggregate");
-    git("merge-base", "--is-ancestor", previous, candidate);
-    assert.equal(
-      git("rev-parse", `${candidate}^{tree}`),
-      git("rev-parse", `${baseline}^{tree}`),
-    );
-    assert.equal(git("rev-parse", "HEAD"), baseline);
-    assert.equal(
-      git("ls-remote", "origin", "refs/heads/aggregate").split("\t")[0],
-      candidate,
-    );
-    result = run("--promote");
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(git("rev-parse", "origin/aggregate"), candidate);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1003,33 +524,4 @@ exec "$runtime" "$entry" "$@"
   writeFileSync(shim, wrapper(old));
   writeFileSync(launcher, "#!/bin/sh\necho unknown\n");
   await assert.rejects(run("check"), /launcher/i);
-});
-
-test("package tests keep selected workspaces and cover every large-suite shard once", () => {
-  const tasks = ["@bb/server", "@bb/db", "@bb/app"].map((pkg) => ({
-    taskId: pkg + "#test",
-    package: pkg,
-    task: "test",
-  }));
-  const filters = ["--filter=[abc123]"];
-  const [normal, ...shards] = testBatches(tasks, filters);
-  assert.deepEqual(normal.filters, [
-    ...filters,
-    "--filter=!@bb/server",
-    "--filter=!@bb/app",
-  ]);
-  assert.deepEqual(
-    shards,
-    [
-      ["@bb/server", 12],
-      ["@bb/app", 8],
-    ].flatMap(([pkg, count]) =>
-      Array.from({ length: count }, (_, index) => ({
-        filters: ["--filter=" + pkg],
-        shard: index + 1 + "/" + count,
-      })),
-    ),
-  );
-  assert.deepEqual(testBatches([tasks[1]], filters), [{ filters, shard: "" }]);
-  assert.deepEqual(testBatches([tasks[0]], filters), shards.slice(0, 12));
 });

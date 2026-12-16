@@ -1,20 +1,26 @@
-name: Release fork aggregate
+name: Release verified main
 
 on:
-  push:
-    tags:
-      - "fork-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (fork-vX.Y.Z-YYYYMMDD.N)"
+        type: string
+        required: true
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: fork-release-${{ github.ref }}
+  group: fork-release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
   runtime:
-    if: github.repository == 'hxy91819/bb'
+    if: github.repository == 'invclaw/bb' && github.ref == 'refs/heads/main'
     name: Runtime (${{ matrix.platform }}-${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -31,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace-tools
         with:
@@ -38,7 +45,6 @@ jobs:
           node-version: 24.15.0
       - name: Verify release target
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
           EXPECTED_PLATFORM: ${{ matrix.platform }}
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
@@ -53,14 +59,12 @@ jobs:
       - name: Verify kernel resource limits
         run: scripts/run-resource-isolated --profile package -- node scripts/fork-release/verify-resource-scope.mjs
       - name: Test fork maintenance
-        run: scripts/run-resource-isolated --profile package -- node --test scripts/resource-profile.test.mjs scripts/fork-maintenance.test.mjs scripts/fork-flow.test.mjs scripts/fork-browser/check.test.mjs scripts/fork-release/windows-desktop.test.mjs
+        run: scripts/run-resource-isolated --profile package -- node --test scripts/resource-profile.test.mjs scripts/fork-maintenance.test.mjs scripts/fork-flow.test.mjs scripts/daily-security.test.mjs scripts/fork-release/windows-desktop.test.mjs
       - name: Typecheck and test launcher
         run: pnpm exec turbo run typecheck test --filter=bb-app --concurrency=1 --output-logs=errors-only
       - name: Build and verify packed application
         run: pnpm exec turbo run smoke:tarball --filter=bb-app --concurrency=1 --output-logs=errors-only
       - name: Package standalone runtime
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/fork-release/package-runtime.mjs . release "$RELEASE_TAG"
       - name: Verify extracted runtime
         env:
@@ -69,18 +73,19 @@ jobs:
           node --test scripts/fork-release/enhanced/launch.test.mjs
           archives=(release/*.tar.gz)
           test "${#archives[@]}" = 1
-          test "${archives[0]}" = "release/bb-${GITHUB_REF_NAME}-linux-${EXPECTED_ARCH}.tar.gz"
+          test "${archives[0]}" = "release/bb-${RELEASE_TAG}-linux-${EXPECTED_ARCH}.tar.gz"
           node scripts/fork-release/smoke-runtime.mjs "${archives[0]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: runtime-${{ matrix.platform }}-${{ matrix.arch }}
           path: release/*
+          overwrite: true
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
   windows:
-    if: github.repository == 'hxy91819/bb'
+    if: github.repository == 'invclaw/bb' && github.ref == 'refs/heads/main'
     name: Windows x64 desktop
     runs-on: windows-2025
     timeout-minutes: 60
@@ -90,6 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
@@ -100,8 +106,6 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Set fork desktop version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/fork-release/windows-desktop.mjs configure . "$env:RELEASE_TAG" "$env:GITHUB_SHA"
       - name: Package Windows installer
         env:
@@ -115,25 +119,25 @@ jobs:
       - name: Generate update metadata
         run: pnpm --dir apps/desktop run desktop:version-feed
       - name: Stage and verify Windows assets
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/fork-release/windows-desktop.mjs stage . "$env:RELEASE_TAG" "$env:GITHUB_SHA" release
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: windows-desktop-x64
           path: release/*
+          overwrite: true
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
   sdk:
-    if: github.repository == 'hxy91819/bb'
+    if: github.repository == 'invclaw/bb' && github.ref == 'refs/heads/main'
     name: Universal Plugin SDK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace-tools
         with:
@@ -141,8 +145,6 @@ jobs:
           node-version: 24.15.0
       - run: pnpm install --frozen-lockfile
       - name: Package and cold-install SDK
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           node scripts/fork-release/package-sdk.mjs . release "$RELEASE_TAG" "$GITHUB_SHA"
           node scripts/fork-release/smoke-sdk.mjs release "$RELEASE_TAG" "$GITHUB_SHA"
@@ -150,6 +152,7 @@ jobs:
         with:
           name: sdk-universal
           path: release/*
+          overwrite: true
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
@@ -166,7 +169,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.15.0
+          package-manager-cache: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: runtime-*
@@ -184,5 +191,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: bash scripts/fork-release/publish.sh

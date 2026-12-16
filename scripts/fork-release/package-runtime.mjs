@@ -35,8 +35,10 @@ const source = execFileSync("git", ["rev-parse", "HEAD"], {
   cwd: repo,
   encoding: "utf8",
 }).trim();
+if (source !== process.env.GITHUB_SHA)
+  throw new Error("Runtime checkout does not match release SHA");
 const name = `bb-${tag}-${process.platform}-${process.arch}`;
-const temp = await mkdtemp(join(tmpdir(), "bb-fork-package-"));
+const temp = await mkdtemp(join(tmpdir(), "bb-runtime-"));
 const runtime = join(temp, name);
 const nodeRoot = resolve(dirname(process.execPath), "..");
 function run(command, args, cwd = temp) {
@@ -118,7 +120,7 @@ try {
   );
   await writeFile(
     join(runtime, "README.txt"),
-    `BB fork release ${tag}\nSource: ${source}\nPlatform: ${process.platform} ${process.arch}\n\nRun bin/bb-app to start BB, or bin/bb --help for the CLI.\nNode and production dependencies are included. No npm install is needed.\nKeep this directory intact; invoke the launchers directly instead of symlinking them.\nUser data stays in the normal BB data directory and is not included in this archive.\n${setup}\nDocumentation: https://github.com/hxy91819/bb/blob/${tag}/docs/fork-maintenance.md\n`,
+    `BB fork release ${tag}\nSource: ${source}\nPlatform: ${process.platform} ${process.arch}\n\nRun bin/bb-app to start BB, or bin/bb --help for the CLI.\nNode and production dependencies are included. No npm install is needed.\nKeep this directory intact; invoke the launchers directly instead of symlinking them.\nUser data stays in the normal BB data directory and is not included in this archive.\n${setup}\nDocumentation: https://github.com/invclaw/bb/blob/${tag}/docs/fork-maintenance.md\n`,
   );
   const archive = join(output, `${name}.tar.gz`);
   run("tar", ["-czf", archive, "-C", temp, name]);

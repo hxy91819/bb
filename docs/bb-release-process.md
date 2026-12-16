@@ -1,3 +1,5 @@
+For invclaw/bb use [Release bb from main](fork-maintenance.md). The npm and desktop instructions below describe upstream channels.
+
 # Releasing bb-app
 
 This runbook is for agents preparing and publishing the `bb-app` npm package.

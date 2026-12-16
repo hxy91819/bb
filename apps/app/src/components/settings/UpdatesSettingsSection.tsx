@@ -16,6 +16,7 @@ import type {
   SystemVersionResponse,
 } from "@bb/server-contract";
 import { MobilePlatformIcon } from "@bb/shared-ui/mobile-platform-icon";
+import { forkRepo } from "@bb/config/fork-release";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import {
   RECOMMENDED_MOBILE_APP,
@@ -872,7 +873,7 @@ function InAppUpdateRow({
         installKind === "source" || installKind === "fork" ? (
           <span className="shrink-0 text-xs text-muted-foreground">
             {installKind === "fork"
-              ? "GitHub · hxy91819/bb"
+              ? "GitHub · " + forkRepo
               : "Source checkout"}
           </span>
         ) : undefined

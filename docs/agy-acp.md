@@ -2,7 +2,7 @@
 
 在 BB 中使用 [bb-plugins 的 AGY 启动器](https://github.com/hxy91819/bb-plugins/tree/main/tools/agy-launch)及其锁定的 antigravity-acp。调用链是 `BB → Bun → tools/agy-launch/agy-entry.mjs → antigravity-acp → agy -p`。模型预热和执行使用同一个 AGY，登录状态由执行机提供。原生 `agy acp` 有独立的模型发现与轮次行为。
 
-本文与[配置模板](../config/agy-acp.example.json)维护在 BB fork 的 `fork-tooling` 分支。安装及更新以集合中的 lockfile 为准。
+本文与[配置模板](../config/agy-acp.example.json)维护在 BB fork 的 `main` 分支。安装及更新以集合中的 lockfile 为准。
 
 ## 1. 准备执行机器
 
@@ -49,7 +49,7 @@ bun --version
 
 ## 2. 注册完整配置，保留其他 provider
 
-[模板](../config/agy-acp.example.json)提供新建 `agy` 条目的默认值。以下脚本在 BB 仓库的 `fork-tooling` checkout 中运行。第二个参数是已安装的启动器目录。脚本只更新现有 `agy` 条目的启动路径和 binary 配置，保留其余设置及其他 provider。
+[模板](../config/agy-acp.example.json)提供新建 `agy` 条目的默认值。以下脚本在 BB 仓库的 `main` checkout 中运行。第二个参数是已安装的启动器目录。脚本只更新现有 `agy` 条目的启动路径和 binary 配置，保留其余设置及其他 provider。
 
 ```sh
 python3 - config/agy-acp.example.json "$HOME/.local/share/bb-plugins/tools/agy-launch" <<'PY'

@@ -116,7 +116,7 @@ if (
       encoding: "utf8",
     }).trim();
   if (actualSource !== source)
-    throw new Error("Target source SHA does not match the verified aggregate");
+    throw new Error("Target source SHA does not match the verified release");
   const replacement = replacementDropIn({
     dropIn,
     oldDirectory,

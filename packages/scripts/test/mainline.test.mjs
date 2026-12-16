@@ -72,7 +72,9 @@ for (const job of gate.needs) {
   });
 }
 it("does not publish packages on a push to main", () => {
-  expect(workflow("fork-release").on.push).toEqual({ tags: ["fork-v*"] });
+  expect(Object.keys(workflow("fork-release").on)).toEqual([
+    "workflow_dispatch",
+  ]);
   expect(workflow("bb-box").jobs.publish.if).toBe(
     "${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}",
   );

@@ -6,7 +6,7 @@
 
 - [x] 阶段 1：核心 `feature/thread-message-navigation`，`BbNavigate.toThread` 支持 `experimental_messageSeq`（f7b53a6004）
 - [x] 阶段 2：独立插件 `~/code/bb-plugin-bookmarks`（选区菜单加书签、侧栏底部与全页列表、CLI），dev 实例已验收（ecd59a4）
-- [x] 阶段 3：分支登记 `.fork/branches`，聚合打包发布，部署后在本机 BB 安装插件，补测真实 assistant 选区菜单（本机已安装，实测通过）
+- [x] 阶段 3：打包发布，部署后在本机 BB 安装插件，补测真实 assistant 选区菜单（本机已安装，实测通过）
 - [x] 阶段 4：入口改为右侧面板标签页（默认当前项目，可取消过滤看全部；加书签后自动打开并定位），移除侧栏底部与全页入口，支持 GitHub 直装，生产已从 GitHub 安装实测（3ab1b9a）
 - [x] 阶段 5：曾支持界面中英文（阶段 7 按用户要求移除）；修复会话标题未命名（9f7b9d1，生产已更新）
 - [x] 阶段 6：右侧常驻书签标签与复制/备注/删除的悬停、指针及键盘焦点反馈；核心 `feature/plugin-pinned-thread-panels` 提供通用 `experimental_pinned`，插件自行启用（核心 09bc4d7824，插件集合 b2bcbba；已发布并部署 `fork-v0.46.1-20261021.1`）。浏览器实测无需“+”、刷新不重复、旧标签与选择保留、关闭快捷键收起面板、按钮反馈、复制文字与备注取消；书签数据、配置及插件启停状态不变。

@@ -3,7 +3,7 @@
 The integration merge for [#53](https://github.com/invclaw/bb/issues/53) uses these revisions from `invclaw/bb`.
 
 - First parent, `origin/main` and initial `origin/feature/mainline-consolidation` — `69acb2f0ffad3c3d983326fed7ce179efb1bee44`
-- Second parent, verified release `fork-v0.52.0-20261216.3` and `origin/aggregate` — `4909806832737a1332a0f2edb9d640218100f9f3`
+- Second parent, verified release `fork-v0.52.0-20261216.3` — `4909806832737a1332a0f2edb9d640218100f9f3`
 - Security baseline, `origin/security/baseline` — `c3274d1b42c006b070cf1f7040d6103cae845b31`
 - Tooling reference, `origin/fork-tooling` — `cb5c58b45391b89de411709a20db467faa5046b6`
 

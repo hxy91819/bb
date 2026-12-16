@@ -1,10 +1,7 @@
 name: Check fork maintenance
 
 on:
-  push:
-    branches:
-      - "fork-tooling"
-      - "refactor/fork-build-flow"
+  pull_request:
 
 permissions:
   contents: read
@@ -15,7 +12,7 @@ concurrency:
 
 jobs:
   maintenance:
-    if: github.repository == 'hxy91819/bb'
+    if: github.repository == 'invclaw/bb'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
@@ -35,4 +32,4 @@ jobs:
       - name: Verify kernel resource limits
         run: scripts/run-resource-isolated --profile package -- node scripts/fork-release/verify-resource-scope.mjs
       - name: Test fork maintenance
-        run: scripts/run-resource-isolated --profile package -- node --test scripts/resource-profile.test.mjs scripts/fork-maintenance.test.mjs scripts/fork-flow.test.mjs scripts/fork-browser/check.test.mjs scripts/fork-release/windows-desktop.test.mjs
+        run: scripts/run-resource-isolated --profile package -- node --test scripts/resource-profile.test.mjs scripts/fork-maintenance.test.mjs scripts/fork-flow.test.mjs scripts/daily-security.test.mjs scripts/fork-release/enhanced/launch.test.mjs scripts/fork-release/windows-desktop.test.mjs

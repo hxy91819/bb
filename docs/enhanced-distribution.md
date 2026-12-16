@@ -1,6 +1,6 @@
 # BB 增强版交付计划
 
-Linux 默认包为 `bb-<tag>-linux-<arch>.tar.gz`（x64 或 arm64），参阅[安装与可选插件](../scripts/fork-release/enhanced/README.md)和[验收规格](enhanced-distribution-spec.md)。[发行决定](adr/0001-enhanced-distribution.md)和[术语表](../GLOSSARY.md)定义了首版范围。
+Linux 默认包为 `bb-<tag>-linux-<arch>.tar.gz`（x64 或 arm64），参阅[安装与更新](../scripts/fork-release/enhanced/README.md)和[验收规格](enhanced-distribution-spec.md)。[发行决定](adr/0001-enhanced-distribution.md)和[术语表](../GLOSSARY.md)定义了首版范围。
 
 ## 用户路径
 
@@ -23,7 +23,7 @@ Linux 默认包为 `bb-<tag>-linux-<arch>.tar.gz`（x64 或 arm64），参阅[�
 ### 1. 先验证适配器版本
 
 - AGY 的[历史分叉](https://github.com/hxy91819/antigravity-acp/commit/b625b513151a20483748300a87708dadc9d2288f)和[模型绑定、Steer 及定时续办](https://github.com/hxy91819/antigravity-acp/commit/4a0fc08e68b49a300227f8692f172fa24a0ab7db)已在[增强适配器](https://github.com/hxy91819/antigravity-acp/commit/68c78e53a2f78341b525446180782dedaee5778e)合并，已更新[启动器](https://github.com/hxy91819/bb-plugins/tree/main/tools/agy-launch)的依赖锁。历史分叉需要 AGY 1.5.28 或更高版本。现有手动配置模板关闭了分叉，不能直接照搬。
-- 验证 [Cursor SDK 适配器](https://github.com/hxy91819/cursor-acp/tree/local/aggregate)在只安装随包运行时、没有 `cursor-agent` 的机器上能完成登录、选择模型和对话。
+- 验证 [Cursor SDK 适配器](https://github.com/hxy91819/cursor-acp/tree/d1cbf7dd1a4d5d7fcf99ef87cb59a41e8910cd5d)在只安装随包运行时、没有 `cursor-agent` 的机器上能完成登录、选择模型和对话。
 - 两个适配器和配套插件均按已验收的源码提交及依赖锁构建。发布记录列出对应版本，用户升级时无需自行匹配。
 
 ### 2. 打包 Linux x64 和 ARM64 运行时

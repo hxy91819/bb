@@ -1,7 +1,6 @@
-# 本机聚合网页服务维护
+# 本机网页服务维护
 
-本说明适用于把 `aggregate` 作为本机 Tailnet 网页服务运行的场景。
-它是本地运维资料：验证后按仓库规则提交并推送到个人 fork；绝不推送到上游 `upstream`，也不要从保存聚合结果的 `aggregate` 创建上游 PR。
+本说明适用于把 a verified main revision 作为本机 Tailnet 网页服务运行的场景。
 
 ## 文件与保密边界
 
@@ -39,7 +38,7 @@ git check-ignore -v config/local-aggregate-web.json
 
 ## 服务模型
 
-- 先检查实际 unit 的 ExecStart 和 WorkingDirectory，区分源码运行与 Release 包运行。源码服务从通过隔离构建的聚合 worktree 启动 `packages/bb-app/src/bin/bb-app.ts`；Release 服务使用校验和安装 smoke 通过的包内 `bin/bb-app`。切换计划必须同时核对两个指针，按 [local-aggregate-deploy](../.bb/skills/local-aggregate-deploy/SKILL.md) 生成。`scripts/start-bb.mjs` 会重新构建，不用于这个常驻服务入口。
+- 先检查实际 unit 的 ExecStart 和 WorkingDirectory，区分源码运行与 Release 包运行。源码服务从通过隔离构建的worktree 启动 `packages/bb-app/src/bin/bb-app.ts`；Release 服务使用校验和安装 smoke 通过的包内 `bin/bb-app`。切换计划必须同时核对两个指针，按 [local-aggregate-deploy](../.bb/skills/local-aggregate-deploy/SKILL.md) 生成。`scripts/start-bb.mjs` 会重新构建，不用于这个常驻服务入口。
 - 服务使用既有数据目录；升级代码不会迁移或复制该目录。
 - Tailscale Serve 仅反向代理 loopback 的网页端口。保持 Tailnet-only，绝不使用 Funnel。
 - `scripts/run-resource-isolated -- scripts/bb-dev-app current` 使用受限资源、隔离端口和隔离数据目录，只用于开发验证；不要把正式 Tailnet 网页入口指向它。
@@ -53,7 +52,7 @@ git check-ignore -v config/local-aggregate-web.json
 
 ## 首次配置
 
-以下步骤用于首次建立源码服务。Release 包安装使用 [Fork 维护的安装流程](fork-maintenance.md#在其他机器安装)，服务替换仍按部署技能执行。
+以下步骤用于首次建立源码服务。Release 包安装使用 [Fork 维护的安装流程](fork-maintenance.md#installation-and-rollback)，服务替换仍按部署技能执行。
 
 1. 安装满足 `package.json` engines 的持久 Node 运行时，并把绝对二进制路径写进本机 JSON。systemd 不会加载交互 shell 的 `nvm`，因此不要让单元依赖 `nvm use` 或 `/tmp` 下的运行时。
 2. 在 Node 的 `bin` 目录为项目锁定的 pnpm 启用 Corepack：
@@ -62,7 +61,7 @@ git check-ignore -v config/local-aggregate-web.json
    <node-bin-directory>/corepack enable --install-directory <node-bin-directory>
    ```
 
-3. 在要部署的 `aggregate` 检出（干净的 worktree）里安装依赖并执行运行时预构建：
+3. 在要部署的 main 检出（干净的 worktree）里安装依赖并执行运行时预构建：
 
    ```bash
    scripts/run-resource-isolated --profile package -- <node-bin-directory>/pnpm install --frozen-lockfile
@@ -109,19 +108,17 @@ git check-ignore -v config/local-aggregate-web.json
 
 每次升级同时执行 [功能索引的外置插件更新流程](feature-index.md#升级时同步外置插件)，包括路径来源的源码检查、构建与重载；外置插件更新属于已授权环境升级的收尾。实际版本从本机与远端读取，保留本机配置、数据和启停状态。
 
-聚合按 [Fork 维护](fork-maintenance.md) 用 `scripts/fork-aggregate --promote` 生成并推送；
 构建与服务替换以 [local-aggregate-deploy](../.bb/skills/local-aggregate-deploy/SKILL.md) 为唯一入口。
 
-- 本机：在干净的独立聚合检出（与 `origin/aggregate` 同一 commit）上构建，根目录 `main` 保持安全基线。
-- 另一台机器：`git fetch origin`，在现有工作区之外用 `git worktree add --detach <path> origin/aggregate` 建干净 worktree，记下该 SHA，在里面安装依赖和构建。
+- Fetch the release tag and use `git worktree add --detach <path> <verified-sha>` outside the active installation.
 - 没有明确服务部署授权时，到构建和原生 ABI 检查完成为止，不修改 systemd、Tailscale 或本机目标配置。
 - 切换后，在浏览器强制刷新一次以加载新的前端 bundle，并打开一个既有会话确认数据可见。
 
 ## 外部 Cursor SDK 适配器
 
-`Cursor (SDK)` 由独立 fork [hxy91819/cursor-acp](https://github.com/hxy91819/cursor-acp) 提供；本机使用 cursor-acp 仓库自己的 `local/aggregate` 构建入口；这是外部适配器的分支名，BB 的聚合入口为 `aggregate`，`main` 保存安全基线。拉取或重新聚合后，在 `/data/code/cursor-acp` 执行 `nub install && nub run build`。SDK 凭据与 `cursor-agent` 登录相互独立：在运行 BB host daemon 的用户下执行 `node /data/code/cursor-acp/dist/index.js login`，凭据保存在 `~/.cursor/sdk/auth.json`；也可由 host 环境提供 `CURSOR_API_KEY`。不要把 key 放进 BB 插件设置或 `customAgents.env`。
+Use the [bundled Cursor SDK adapter](../scripts/fork-release/enhanced/README.md) on enhanced installations. Preserve existing custom agents when upgrading.
 
-在 ACP providers 插件的 `customAgents` 设置中登记下列条目；保留原有条目。设置保存后立即生效，无需重启 BB。`nativeSkillRoots` 只决定 composer `/` 菜单列出哪些技能；全局提示词和技能是否进入 SDK 模型上下文由适配器负责。技能根不写 `recursive`：BB 的递归扫描会跳过软链接技能目录，非递归的用户根才会跟随软链接；`.agents/skills/.system` 因此单独列出。原则、分工和验证方法以 cursor-acp 仓库的 [docs/environment-discovery.md](https://github.com/hxy91819/cursor-acp/blob/fork-tooling/docs/environment-discovery.md) 为准，增删技能根时同步核对适配器实际加载的目录。
+在 ACP providers 插件的 `customAgents` 设置中登记下列条目；保留原有条目。设置保存后立即生效，无需重启 BB。`nativeSkillRoots` 只决定 composer `/` 菜单列出哪些技能；全局提示词和技能是否进入 SDK 模型上下文由适配器负责。技能根不写 `recursive`：BB 的递归扫描会跳过软链接技能目录，非递归的用户根才会跟随软链接；`.agents/skills/.system` 因此单独列出。
 
 ```json
 {
@@ -149,7 +146,7 @@ git check-ignore -v config/local-aggregate-web.json
 
 ## 回退
 
-代码问题：修复或回退提交放回拥有该改动的 `feature/*`/`fix/*` 分支，重新聚合并构建；
+Submit fixes and reverts through a PR to main.
 紧急时可把服务切回旧的构建目录/旧 SHA。不要让两个服务同时访问同一数据目录，也不要为了回退删除数据目录。
 
 如果服务无法启动，先查看：

@@ -9,6 +9,7 @@ import {
   readLinuxFork,
   runningLinuxFork,
 } from "@bb/config/app-update";
+import { forkReleaseDownloadUrl } from "@bb/config/fork-release";
 import {
   formatNpmRevisionInstallDir,
   formatNpmRevisionPackageRoot,
@@ -56,10 +57,7 @@ export async function installLinuxFork(
   try {
     args.onStep("Downloading " + release.archive);
     const response = await fetchImpl(
-      "https://github.com/hxy91819/bb/releases/download/" +
-        tag +
-        "/" +
-        release.archive,
+      forkReleaseDownloadUrl + "/" + tag + "/" + release.archive,
       { signal },
     );
     if (!response.ok || !response.body)
