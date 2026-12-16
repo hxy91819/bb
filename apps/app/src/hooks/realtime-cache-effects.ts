@@ -19,6 +19,7 @@ import {
   invalidateRealtimeQueriesFetchedBeforeInitialConnect,
   refetchErroredRealtimeQueriesOnInitialConnect,
 } from "./cache-owners/system-cache-effects";
+import { registerSidebarRefreshScheduler } from "./cache-owners/sidebar-refresh";
 import { createBufferedEnvironmentInvalidator } from "./buffered-environment-invalidator";
 import {
   isDocumentVisible,
@@ -31,6 +32,7 @@ import {
   executeRealtimeDirtyHandlers,
   getCachedThreadEnvironmentId,
   invalidateSidebarNavigation,
+  refreshSidebarOnce,
   REALTIME_ENVIRONMENT_CHANGE_REGISTRY,
   REALTIME_HOST_CHANGE_REGISTRY,
   REALTIME_PROJECT_CHANGE_REGISTRY,
@@ -92,6 +94,7 @@ interface DeferredNonThreadChanges {
 }
 
 interface ThreadChangeState {
+  sidebarDirty: boolean;
   changedThreadKinds: Map<string, Set<ThreadChangeKind>>;
   globalChangeKinds: Set<ThreadChangeKind>;
   metadataByThreadId: Map<string, ThreadChangeMetadata>;
@@ -172,6 +175,7 @@ function mergeThreadChangeMetadata({
 
 function createThreadChangeState(): ThreadChangeState {
   return {
+    sidebarDirty: false,
     changedThreadKinds: new Map<string, Set<ThreadChangeKind>>(),
     globalChangeKinds: new Set<ThreadChangeKind>(),
     metadataByThreadId: new Map<string, ThreadChangeMetadata>(),
@@ -179,6 +183,7 @@ function createThreadChangeState(): ThreadChangeState {
 }
 
 function resetThreadChangeState(state: ThreadChangeState): void {
+  state.sidebarDirty = false;
   state.changedThreadKinds.clear();
   state.globalChangeKinds.clear();
   state.metadataByThreadId.clear();
@@ -204,6 +209,7 @@ function flushThreadInvalidations(
   state: ThreadChangeState,
 ): void {
   const flushOnce = createFlushOncePredicate();
+  if (state.sidebarDirty) refreshSidebarOnce(queryClient, flushOnce, 0);
   for (const changeKind of state.globalChangeKinds) {
     executeRealtimeDirtyHandlers({
       context: {
@@ -411,6 +417,13 @@ export function createRealtimeCacheEffects({
       flushThreadInvalidations(queryClient, threadChangeState);
     },
   });
+  const unregisterSidebarRefresh = registerSidebarRefreshScheduler(
+    queryClient,
+    () => {
+      threadChangeState.sidebarDirty = true;
+      invalidationScheduler.schedule();
+    },
+  );
   const hiddenSidebarRefreshScheduler = createDebouncedCallbackScheduler({
     debounceMs: HIDDEN_SIDEBAR_REFRESH_DEBOUNCE_MS,
     maxWaitMs: HIDDEN_SIDEBAR_REFRESH_MAX_WAIT_MS,
@@ -604,6 +617,7 @@ export function createRealtimeCacheEffects({
   return {
     dispose: () => {
       unsubscribeVisibility();
+      unregisterSidebarRefresh();
       wakeTags.clear();
       invalidationScheduler.dispose();
       hiddenSidebarRefreshScheduler.dispose();
