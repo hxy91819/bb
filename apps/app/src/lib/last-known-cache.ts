@@ -1,5 +1,18 @@
 import type { z } from "zod";
-import { createJsonLocalStorage } from "@/lib/browser-storage";
+import { createJsonLocalStorage, getLocalStorage } from "@/lib/browser-storage";
+
+const externalAdditions = new Map<string, number>();
+
+function trackExternalAddition(event: StorageEvent) {
+  const { key, oldValue, storageArea } = event;
+  if (key === null || oldValue !== null || storageArea !== getLocalStorage())
+    return;
+  for (const [family, count] of externalAdditions) {
+    if (key === family || key.startsWith(`${family}.`)) {
+      externalAdditions.set(family, count + 1);
+    }
+  }
+}
 
 interface LastKnownCache<T> {
   key(...scope: ReadonlyArray<string | null>): string;
@@ -51,12 +64,23 @@ export function createLastKnownCache<T>({
       for (const key of stale) window.localStorage.removeItem(key);
     } catch {}
   };
+  let checkedAt: number | undefined;
   const pruneExcessEntries = (
     currentKey: string,
     reservesCurrentKey: boolean,
   ) => {
     if (maxEntries === undefined) return;
     try {
+      if (checkedAt === undefined) {
+        window.addEventListener?.("storage", trackExternalAddition);
+        if (!externalAdditions.has(zeroScopeKey))
+          externalAdditions.set(zeroScopeKey, 0);
+      } else if (
+        !reservesCurrentKey &&
+        checkedAt === externalAdditions.get(zeroScopeKey)
+      ) {
+        return;
+      }
       const otherKeys: string[] = [];
       let hasCurrentKey = false;
       for (let index = 0; index < window.localStorage.length; index += 1) {
@@ -85,7 +109,10 @@ export function createLastKnownCache<T>({
         const key = otherKeys[index];
         if (key !== undefined) window.localStorage.removeItem(key);
       }
-    } catch {}
+      checkedAt = externalAdditions.get(zeroScopeKey);
+    } catch {
+      checkedAt = undefined;
+    }
   };
   const ownedKeys = (): string[] => {
     const owned: string[] = [];
