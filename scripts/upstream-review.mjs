@@ -14,7 +14,7 @@ if (
   throw new Error("Expected project SHA, stable release tag and upstream SHA");
 }
 
-function git(cwd, ...args) {
+function invokeGit(cwd, ...args) {
   const { status, stdout, stderr, error } = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
@@ -31,8 +31,10 @@ function git(cwd, ...args) {
   if (error) throw error;
   if (status !== 0 && !(args[0] === "merge-tree" && status === 1))
     throw new Error(stderr || "Git comparison failed");
-  return stdout;
+  return { status, stdout };
 }
+
+const git = (cwd, ...args) => invokeGit(cwd, ...args).stdout;
 
 const here = process.cwd();
 if (
@@ -61,7 +63,8 @@ try {
       .filter(Boolean);
   const local = new Set(paths(project));
   const overlap = paths(release).filter((path) => local.has(path));
-  const trial = run(
+  const trial = invokeGit(
+    scratch,
     "merge-tree",
     "--write-tree",
     "--name-only",
@@ -70,7 +73,7 @@ try {
     project,
     release,
   );
-  const conflicts = trial.split("\0").slice(1).filter(Boolean);
+  const conflicts = trial.stdout.split("\0").slice(1).filter(Boolean);
   const apiChanges = (tip) =>
     run(
       "diff",
@@ -111,6 +114,7 @@ try {
         base,
         apiDiff: apiChanges(release),
         localApiDiff: apiChanges(project),
+        conflicted: trial.status === 1,
         conflicts,
         overlap,
         candidateFixes,

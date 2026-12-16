@@ -16,4 +16,4 @@ These ideas are unscheduled and listed in no particular order.
 
 ## Get involved
 
-Look for an existing [issue](https://github.com/invclaw/bb/issues) before proposing or taking on work. Describe the use case, current problem and desired outcome. Link the tracking issue here when work starts.
+For these roadmap ideas, look for an existing [issue](https://github.com/invclaw/bb/issues) before proposing or taking on work. Describe the use case, current problem and desired outcome. Link the tracking issue here when work starts.
