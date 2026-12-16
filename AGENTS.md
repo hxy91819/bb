@@ -57,7 +57,9 @@ BB 团队协作的管家工作簿在 [docs/steward/team-collaboration.md](docs/s
 
 ## Fork 维护
 
-本仓库是个人 fork（远端 `origin` = invclaw/bb，本机 checkout 中该远端名为 `fork`；上游 `upstream` = get-bb/bb，本机为 `origin`）。目标只有三个：每个改动是独立、可追溯的分支（用户规则：不再向 get-bb/bb 提 PR）；方便本机聚合打包；能纳入上游稳定版。完整流程见 [docs/fork-maintenance.md](docs/fork-maintenance.md)，不要引入领域分支、补丁登记表或冻结清单；`security/baseline` 是唯一的安全基线例外。维护脚本与完整文档以 `origin/fork-tooling` 为准；安全入口未包含文档时用 `git show origin/fork-tooling:docs/fork-maintenance.md` 读取，在 tooling worktree 中执行维护脚本。
+`invclaw/bb` 独立维护 bb，优先兼容现有 bb 插件。产品方向与上游同步策略见 [main 的路线图](https://github.com/invclaw/bb/blob/main/docs/ROADMAP.md)。不为回流上游单独维护分支。
+
+以下是迁移期间仍在使用的聚合流程。`scripts/fork-base` 会重写 `main`，切换基线前先核对候选提交包含现有 `main` 的改动。统一主干时需同步迁移每日安全维护、分支创建和发布入口。脚本与[维护说明](https://github.com/invclaw/bb/blob/fork-tooling/docs/fork-maintenance.md)在 `fork-tooling` 工作树。
 
 - 根目录永远检出 `main`，个人 fork 的默认分支也设为 `main`：它等于 `fork-base/<tag>`（上游稳定 tag + `security/baseline`），普通 clone 和 BB 默认 worktree 因此包含安全修复。`origin/HEAD` 指向 `origin/main`；`scripts/fork-base` 同步远端 main 与干净的本地 main。不在根目录写产品代码；可以从已同步的 main 拉独立分支。
 - **功能路由**：修改功能或排查问题前，先查[功能维护与插件更新索引](https://github.com/invclaw/bb/blob/fork-tooling/docs/feature-index.md)，按症状找到维护仓库、插件 ID 和源码入口，再进入对应目录。默认 `main` 可用 `git show origin/fork-tooling:docs/feature-index.md` 读取。新增功能、改变职责、插件 ID 或迁仓时同步索引。业务定制优先使用公开插件扩展点。
