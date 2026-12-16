@@ -1467,6 +1467,10 @@ function ThreadDetailViewInternal(
         onCreateNewThreadInEnvironment,
         onOpenThreadInfo: openThreadInfo,
         permissionPolicy: "editable",
+        sideChatAvailable:
+          thread.environmentId !== null &&
+          thread.archivedAt === null &&
+          threadProviderInfo?.capabilities.supportsFork === true,
       }}
       environment={environment ?? null}
       presentation={THREAD_DETAIL_SCREEN_PRESENTATION}
