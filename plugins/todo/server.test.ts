@@ -68,6 +68,55 @@ test("a list-scoped acceptance leaves unrelated proposals pending", async () => 
   }
 });
 
+test("bulk acceptance matches the current list and the proposed destination", async () => {
+  const { bb, harness } = createFakePluginHost({ pluginId: "todo" });
+  try {
+    await plugin(bb);
+    for (const [title, listName] of [
+      ["Move", "Beta"],
+      ["Edit", "Alpha"],
+    ])
+      await harness.behavior.callRpc("quickAdd", { title, listName });
+    for (const [id, flag, value] of [
+      ["1", "--list", "Alpha"],
+      ["2", "--title", "Updated"],
+    ]) {
+      const result = await harness.behavior.runCli([
+        "suggest",
+        id,
+        flag,
+        value,
+        "--reason",
+        "Review",
+        "--no-link",
+        "--json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+    }
+    expect(
+      await harness.behavior.callRpc("acceptAllSuggestions", {
+        listFilter: "Gamma",
+      }),
+    ).toMatchObject({ accepted: [] });
+    expect(
+      await harness.behavior.callRpc("acceptAllSuggestions", {
+        listFilter: "Alpha",
+      }),
+    ).toMatchObject({ accepted: [{ id: "S-2" }, { id: "S-1" }] });
+    expect(await harness.behavior.callRpc("listSnapshot", {})).toMatchObject({
+      suggestions: [],
+      buckets: {
+        focus: expect.arrayContaining([
+          expect.objectContaining({ title: "Move", listName: "Alpha" }),
+          expect.objectContaining({ title: "Updated", listName: "Alpha" }),
+        ]),
+      },
+    });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
 test("undo cannot overwrite a later change if its affected items cannot be decoded", async () => {
   const { bb, harness } = createFakePluginHost({ pluginId: "todo" });
   try {
@@ -75,11 +124,13 @@ test("undo cannot overwrite a later change if its affected items cannot be decod
     await harness.behavior.callRpc("quickAdd", { title: "First" });
     const db = bb.storage.database();
     db.prepare(
-      "INSERT INTO todo_revisions(item_seq,action,actor,summary,before_snapshot,created_at) VALUES (2,'update','cli','Legacy batch','{}','2026-01-01')",
-    ).run();
-    expect(
-      (await harness.behavior.runCli(["undo", "1", "--json"])).exitCode,
-    ).toBe(1);
+      "INSERT INTO todo_revisions(item_seq,action,actor,summary,before_snapshot,created_at) VALUES (2,'update','cli','Legacy batch',?,'2026-01-01')",
+    ).run(JSON.stringify({ item: { seq: 99 }, threads: [], logs: [] }));
+    const result = await harness.behavior.runCli(["undo", "1", "--json"]);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout ?? "null")).toMatchObject({
+      error: { code: "command_failed" },
+    });
     expect(await harness.behavior.callRpc("listSnapshot", {})).toMatchObject({
       buckets: { focus: [{ title: "First" }] },
     });
