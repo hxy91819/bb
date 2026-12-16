@@ -15,6 +15,7 @@ import type {
   DeltaNoTurnFallback,
   DeltaTextChannel,
   ThreadDelta,
+  SteeringThreadDelta,
 } from "../thread-delta.js";
 import { THREAD_DELTA_KEY_SEPARATOR } from "../thread-delta.js";
 import { THREAD_DELTA_GRAMMAR_V3 } from "../version.js";
@@ -158,13 +159,15 @@ export interface CreateDeltaAssemblerOptions {
   stableItemId?: (threadId: string, providerItemId: string) => string;
 }
 
-export interface AssembleDeltasArgs {
+export interface AssembleDeltasArgs<
+  D extends SteeringThreadDelta = ThreadDelta,
+> {
   threadId: string;
-  deltas: readonly ThreadDelta[];
+  deltas: readonly D[];
 }
 
-export interface DeltaAssembler {
-  assemble(args: AssembleDeltasArgs): ThreadEvent[];
+export interface DeltaAssembler<D extends SteeringThreadDelta = ThreadDelta> {
+  assemble(args: AssembleDeltasArgs<D>): ThreadEvent[];
   getBbItemId(threadId: string, providerItemId: string): string | undefined;
   getProviderItemId(threadId: string, bbItemId: string): string | undefined;
   getBbTurnId(threadId: string, providerTurnId: string): string | undefined;
@@ -213,9 +216,9 @@ function trimOldestEntries<T>(map: Map<string, T>, max: number): void {
   }
 }
 
-export function createDeltaAssembler(
-  options: CreateDeltaAssemblerOptions,
-): DeltaAssembler {
+export function createDeltaAssembler<
+  D extends SteeringThreadDelta = ThreadDelta,
+>(options: CreateDeltaAssemblerOptions): DeltaAssembler<D> {
   const entropyPrefix =
     options.entropyPrefix ?? `da${randomUUID().slice(0, 8)}`;
   const progressThrottleMs = options.progressThrottleMs ?? 500;
@@ -1298,7 +1301,7 @@ export function createDeltaAssembler(
 
   function handleDelta(
     state: ThreadAssemblyState,
-    delta: ThreadDelta,
+    delta: SteeringThreadDelta,
     events: EventSink,
   ): void {
     switch (delta.kind) {
@@ -2251,7 +2254,7 @@ export function createDeltaAssembler(
   }
 
   return {
-    assemble(args: AssembleDeltasArgs): ThreadEvent[] {
+    assemble(args: AssembleDeltasArgs<D>): ThreadEvent[] {
       const events: ThreadEvent[] = [];
       const sink: EventSink = {
         push: (...newEvents: ThreadEvent[]): void => {

@@ -40,6 +40,7 @@ import {
   BRIDGE_JSON_RPC_ERRORS,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
   THREAD_DELTA_NOTIFICATION_METHOD,
+  threadDeltaNotificationParamsSchema,
 } from "@bb/provider-bridge-protocol";
 import {
   assembleCapturedThreadEvents,
@@ -54,7 +55,11 @@ import type {
 } from "@bb/provider-bridge-protocol/testing";
 
 import * as agentConnection from "./agent-connection.js";
-import { handleLine } from "./bridge.js";
+import {
+  handleLine,
+  experimental_providerBridge as baselineBridge,
+  steeringAcpProviderBridge,
+} from "./bridge.js";
 import { ACP_BRIDGE_MCP_SERVER_NAME } from "./tool-proxy-mcp.js";
 
 const modelListResultSchema = z.object({
@@ -81,7 +86,11 @@ function requestId(): number {
   return nextRequestId;
 }
 
-function sendRequest(method: string, params: object): number {
+function sendRequest(
+  method: string,
+  params: object,
+  dispatch = handleLine,
+): number {
   const id = requestId();
   sentRequestIds.add(id);
   if (
@@ -93,7 +102,7 @@ function sendRequest(method: string, params: object): number {
   ) {
     threadStartRequests.set(id, params.threadId);
   }
-  handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+  dispatch(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
   return id;
 }
 
@@ -483,14 +492,19 @@ function sendTurnRequest(
   method: "turn/start" | "turn/steer",
   providerThreadId: string,
   params: Record<string, unknown>,
+  dispatch = handleLine,
 ): number {
-  return sendRequest(method, {
-    threadId: bbThreadIdFor(providerThreadId),
-    providerThreadId,
-    clientRequestId: CLIENT_REQUEST_ID,
-    options: executionOptions({}),
-    ...params,
-  });
+  return sendRequest(
+    method,
+    {
+      threadId: bbThreadIdFor(providerThreadId),
+      providerThreadId,
+      clientRequestId: CLIENT_REQUEST_ID,
+      options: executionOptions({}),
+      ...params,
+    },
+    dispatch,
+  );
 }
 
 function compactCommandInput(): unknown[] {
@@ -5382,64 +5396,103 @@ describe("acp bridge", () => {
     expect(threadEventsOfType("turn/completed")).toHaveLength(1);
   });
 
-  it("reports an unconfirmed steer without replaying it or cancelling the primary", async () => {
-    const requestLog = join(workspaceDir, "steer-unconfirmed-requests.jsonl");
-    const promptLog = join(workspaceDir, "steer-unconfirmed-prompts.jsonl");
-    const { providerThreadId } = await startThread({
-      envVars: {
-        FAKE_ACP_MID_TURN_STEERING: "1",
-        FAKE_ACP_CONCURRENT_PROMPTS: "1",
-        FAKE_ACP_REQUEST_LOG: requestLog,
-        FAKE_ACP_PROMPT_LOG: promptLog,
-        FAKE_ACP_PROMPT_FAIL_TEXT: "unconfirmed-steer",
-      },
-    });
-    await waitForResponse(
-      sendTurnRequest("turn/start", providerThreadId, {
-        input: [{ type: "text", text: "slow primary", mentions: [] }],
-      }),
-    );
-    await waitForResponse(
-      sendTurnRequest("turn/steer", providerThreadId, {
-        expectedTurnId: "turn-1",
-        input: [{ type: "text", text: "unconfirmed-steer", mentions: [] }],
-        clientRequestId: "creq_strfa22223",
-      }),
-    );
+  it.each([true, false])(
+    "reports unconfirmed and delivered steers only with steering deltas enabled (%s)",
+    async (enabled) => {
+      const dispatch = (enabled ? steeringAcpProviderBridge : baselineBridge)
+        .handleLine;
+      const requestLog = join(workspaceDir, "steer-unconfirmed-requests.jsonl");
+      const promptLog = join(workspaceDir, "steer-unconfirmed-prompts.jsonl");
+      const { providerThreadId } = await startThread({
+        envVars: {
+          FAKE_ACP_MID_TURN_STEERING: "1",
+          FAKE_ACP_CONCURRENT_PROMPTS: "1",
+          FAKE_ACP_REQUEST_LOG: requestLog,
+          FAKE_ACP_PROMPT_LOG: promptLog,
+          FAKE_ACP_PROMPT_FAIL_TEXT: "unconfirmed-steer",
+        },
+      });
+      await waitForResponse(
+        sendTurnRequest(
+          "turn/start",
+          providerThreadId,
+          {
+            input: [{ type: "text", text: "slow primary", mentions: [] }],
+          },
+          dispatch,
+        ),
+      );
+      await waitForResponse(
+        sendTurnRequest(
+          "turn/steer",
+          providerThreadId,
+          {
+            expectedTurnId: "turn-1",
+            input: [{ type: "text", text: "unconfirmed-steer", mentions: [] }],
+            clientRequestId: "creq_strfa22223",
+          },
+          dispatch,
+        ),
+      );
 
-    await waitFor(
-      () => threadEventsOfType("client/turn/rejected").at(-1),
-      "the unconfirmed steer to settle",
-    );
-    await waitForResponse(
-      sendTurnRequest("turn/steer", providerThreadId, {
-        expectedTurnId: "turn-1",
-        clientRequestId: "creq_strfa22224",
-        input: [{ type: "text", text: "later steer", mentions: [] }],
-      }),
-    );
-    expect(await waitForTurnCompleted()).toMatchObject({ status: "completed" });
-    expect(loggedPrompts(promptLog)).toEqual([
-      "slow primary",
-      "unconfirmed-steer",
-      "later steer",
-    ]);
-    expect(
-      loggedAcpRequests(requestLog).some(
-        (entry) => entry.method === "session/cancel",
-      ),
-    ).toBe(false);
-    expect(turnInputDeliveries("creq_strfa22223")).toEqual([]);
-    expect(turnInputDeliveries("creq_strfa22224")).toMatchObject([
-      { delivery: "steer" },
-    ]);
-    expect(threadEventsOfType("provider/warning")).toContainEqual(
-      expect.objectContaining({
-        summary: "ACP agent did not confirm the steer",
-        details: "Fake prompt failure",
-      }),
-    );
-  });
+      await waitFor(
+        () =>
+          threadEventsOfType("provider/warning").find(
+            (event) => event.summary === "ACP agent did not confirm the steer",
+          ),
+        "the unconfirmed steer to settle",
+      );
+      await waitForResponse(
+        sendTurnRequest(
+          "turn/steer",
+          providerThreadId,
+          {
+            expectedTurnId: "turn-1",
+            clientRequestId: "creq_strfa22224",
+            input: [{ type: "text", text: "later steer", mentions: [] }],
+          },
+          dispatch,
+        ),
+      );
+      expect(await waitForTurnCompleted()).toMatchObject({
+        status: "completed",
+      });
+      expect(loggedPrompts(promptLog)).toEqual([
+        "slow primary",
+        "unconfirmed-steer",
+        "later steer",
+      ]);
+      expect(
+        loggedAcpRequests(requestLog).some(
+          (entry) => entry.method === "session/cancel",
+        ),
+      ).toBe(false);
+      if (!enabled) {
+        const batches = notifications(THREAD_DELTA_NOTIFICATION_METHOD).map(
+          (message) =>
+            threadDeltaNotificationParamsSchema.parse(message.params),
+        );
+        expect(
+          batches.flatMap((batch) => batch.deltas.map((delta) => delta.kind)),
+        ).toContain("input.accepted");
+      }
+      expect(turnInputDeliveries("creq_strfa22223")).toEqual([]);
+      expect(threadEventsOfType("client/turn/rejected")).toMatchObject(
+        enabled
+          ? [{ requestId: "creq_strfa22223", reason: "steer_unconfirmed" }]
+          : [],
+      );
+      expect(turnInputDeliveries("creq_strfa22224")).toMatchObject(
+        enabled ? [{ delivery: "steer" }] : [],
+      );
+      expect(threadEventsOfType("provider/warning")).toContainEqual(
+        expect.objectContaining({
+          summary: "ACP agent did not confirm the steer",
+          details: "Fake prompt failure",
+        }),
+      );
+    },
+  );
 
   it("keeps later steers behind an earlier input with a delayed busy rejection", async () => {
     const requestLog = join(workspaceDir, "steer-busy-sticky-requests.jsonl");

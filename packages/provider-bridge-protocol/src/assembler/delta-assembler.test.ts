@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ClientTurnRequestId, ThreadEvent } from "@bb/domain";
 import { threadScope, turnScope } from "@bb/domain";
-import type { DeltaItemShape, ThreadDelta } from "../thread-delta.js";
+import type {
+  DeltaItemShape,
+  SteeringThreadDelta,
+  ThreadDelta,
+} from "../thread-delta.js";
 import {
   createDeltaAssembler,
   type DeltaAssembler,
@@ -12,7 +16,7 @@ const THREAD_ID = "thr_1";
 const CREQ = "creq_abcdefghjk" as ClientTurnRequestId;
 const CREQ_2 = "creq_bcdefghjkm" as ClientTurnRequestId;
 
-function createAssembler(): DeltaAssembler {
+function createAssembler(): DeltaAssembler<SteeringThreadDelta> {
   return createDeltaAssembler({
     providerId: "pi",
     entropyPrefix: "as-test",
@@ -21,8 +25,8 @@ function createAssembler(): DeltaAssembler {
 }
 
 function assemble(
-  assembler: DeltaAssembler,
-  ...deltas: ThreadDelta[]
+  assembler: DeltaAssembler<SteeringThreadDelta>,
+  ...deltas: SteeringThreadDelta[]
 ): ThreadEvent[] {
   return assembler.assemble({ threadId: THREAD_ID, deltas });
 }

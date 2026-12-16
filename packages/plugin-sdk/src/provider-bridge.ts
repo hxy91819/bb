@@ -89,6 +89,8 @@ export {
   bridgeErrorDataSchema,
   threadDeltaNotificationParamsSchema,
   threadDeltaSchema,
+  steeringThreadDeltaSchema as experimental_steeringThreadDeltaSchema,
+  steeringThreadDeltaNotificationParamsSchema as experimental_steeringThreadDeltaNotificationParamsSchema,
   initializeParamsSchema,
   commandListParamsSchema,
   commandListResultSchema,
@@ -166,6 +168,8 @@ export type {
   InitializeResult,
   ThreadDelta,
   ThreadDeltaKind,
+  SteeringThreadDelta,
+  SteeringThreadDeltaKind,
   ThreadDeltaNotificationParams,
 } from "@bb/provider-bridge-protocol";
 

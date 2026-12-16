@@ -8,7 +8,7 @@ import {
   deltaItemShapeSchema,
   deltaPresentationSchema,
   providerRecoveryNotificationSchema,
-  threadDeltaSchema,
+  steeringThreadDeltaSchema,
 } from "../index.js";
 import type { z } from "zod";
 import {
@@ -44,7 +44,7 @@ describe("guardrail G3: delta grammar shape is paired with the protocol version"
   it("matches the committed grammar snapshot", async () => {
     const grammar = {
       protocolVersion: PROVIDER_BRIDGE_PROTOCOL_VERSION,
-      deltaKinds: fieldsByDiscriminator(threadDeltaSchema, "kind"),
+      deltaKinds: fieldsByDiscriminator(steeringThreadDeltaSchema, "kind"),
       itemShapes: fieldsByDiscriminator(deltaItemShapeSchema, "type"),
       presentation: zodObjectFields(deltaPresentationSchema),
       capabilities: zodObjectFields(bridgeCapabilitiesSchema),

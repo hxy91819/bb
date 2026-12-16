@@ -82,6 +82,8 @@
 import type { AcpLaunchSpec } from "@bb/provider-bridge-acp";
 
 export { acpProviderBridge as experimental_acpProviderBridge } from "@bb/provider-bridge-acp";
+/** Opt into distribution-specific input.delivery and input.rejected notifications. */
+export { steeringAcpProviderBridge as experimental_steeringAcpProviderBridge } from "@bb/provider-bridge-acp";
 /**
  * Add an agent dialect to the bridge in this host artifact. Call it at
  * module load, before the bridge handles a command. Throws for an empty id

@@ -28,7 +28,7 @@ import {
 import type {
   BridgeExecutionOptions,
   InitializeResult,
-  ThreadDelta,
+  SteeringThreadDelta,
 } from "@bb/provider-bridge-protocol";
 import {
   BridgeRecoveryError,
@@ -227,6 +227,7 @@ interface AcpPendingTurnInput {
   options: BridgeExecutionOptions;
   source: "turn" | "steer";
   interrupt: boolean;
+  steeringDeltas: boolean;
   delivery: AcpInputDelivery | undefined;
 }
 
@@ -435,7 +436,7 @@ let configuredSkillRoots: AcpSkillRoot[] | null = null;
 
 function sendThreadDeltas(
   threadId: string,
-  deltas: readonly ThreadDelta[],
+  deltas: readonly SteeringThreadDelta[],
 ): void {
   if (deltas.length === 0) {
     return;
@@ -3672,6 +3673,7 @@ function emitInputDelivery(
     return;
   }
   pending.delivery = delivery;
+  if (!pending.steeringDeltas) return;
   sendThreadDeltas(session.bbThreadId, [
     {
       kind: "input.delivery",
@@ -3908,6 +3910,7 @@ function rejectSteerInput(
   reason: "steer_not_sent" | "steer_unconfirmed",
   message: string,
 ): void {
+  if (!pending.steeringDeltas) return;
   sendThreadDeltas(session.bbThreadId, [
     {
       kind: "input.rejected",
@@ -4987,6 +4990,7 @@ function maintenanceTarget(
 
 async function handleRequest(
   request: AcpBridgeCommand & { id: string | number },
+  steeringDeltas: boolean,
 ): Promise<void> {
   switch (request.method) {
     case "initialize":
@@ -5179,6 +5183,7 @@ async function handleRequest(
         options: params.options,
         source: "turn",
         interrupt: true,
+        steeringDeltas,
         delivery: undefined,
       };
       if (isStandaloneBuiltinCompactCommand(params.input)) {
@@ -5208,6 +5213,7 @@ async function handleRequest(
             options: params.options,
             source: "steer",
             interrupt: params.interrupt ?? true,
+            steeringDeltas,
             delivery: undefined,
           },
           true,
@@ -5230,6 +5236,7 @@ async function handleRequest(
         options: params.options,
         source: "steer",
         interrupt: params.interrupt ?? true,
+        steeringDeltas,
         delivery: undefined,
       };
       session.queuedInputs.push(pending);
@@ -5270,7 +5277,7 @@ async function handleRequest(
   }
 }
 
-function handleParsedMessage(parsed: unknown): void {
+function handleParsedMessage(parsed: unknown, steeringDeltas: boolean): void {
   const response = decodeBridgeJsonRpcResponse(parsed);
   if (response && typeof response.id === "number") {
     const pending = pendingRuntimeRequests.get(response.id);
@@ -5304,14 +5311,21 @@ function handleParsedMessage(parsed: unknown): void {
   runBridgeRequest({
     request: decoded.request,
     handleRequest: (request) =>
-      handleRequest(request).catch((error: unknown) => {
+      handleRequest(request, steeringDeltas).catch((error: unknown) => {
         throw withAcpAuthRequiredRecovery(error);
       }),
     sendError,
   });
 }
 
-export const handleLine = createBridgeLineHandler({ handleParsedMessage });
+function createAcpLineHandler(steeringDeltas: boolean) {
+  return createBridgeLineHandler({
+    handleParsedMessage: (message) =>
+      handleParsedMessage(message, steeringDeltas),
+  });
+}
+
+export const handleLine = createAcpLineHandler(true);
 
 async function stopAllSessions(): Promise<void> {
   const sessions = Array.from(sessionsByBbThreadId.values());
@@ -5371,8 +5385,13 @@ if (process.argv.includes("--mcp-stdio")) {
 }
 
 export const experimental_providerBridge = experimental_defineProviderBridge({
-  handleLine,
+  handleLine: createAcpLineHandler(false),
   onClose: shutdownBridge,
   onSigterm: shutdownBridge,
   onSigint: shutdownBridge,
+});
+
+export const steeringAcpProviderBridge = experimental_defineProviderBridge({
+  ...experimental_providerBridge,
+  handleLine,
 });
