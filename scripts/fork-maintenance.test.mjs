@@ -545,7 +545,7 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       symlinkSync(target, join(root, "bin", name));
     const env = {
       ...process.env,
-      GH_REPO: "hxy91819/bb",
+      GH_REPO: "invclaw/bb",
       RELEASE_TAG: tag,
       GITHUB_SHA: source,
       FIXTURE_ROOT: root,

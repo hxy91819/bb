@@ -15,12 +15,13 @@
 | 引用                 | 作用                                                                     |
 | -------------------- | ------------------------------------------------------------------------ |
 | `upstream`           | 上游 get-bb/bb，只读                                                     |
-| `origin`             | 个人 fork hxy91819/bb，所有推送都去这里                                  |
+| `origin`             | 个人 fork invclaw/bb，所有推送都去这里                                  |
 | `desktop-v*` tag     | 上游稳定版，`fork-base/<tag>` 的起点                                     |
 | `security/baseline`  | 纯依赖/锁文件安全修复的集成分支                                          |
 | `fork-base/<tag>`    | 基线 tag + `security/baseline`，所有 worktree 和聚合的起点               |
 | `feature/*`、`fix/*` | 每个改动一个分支，基于 `fork-base/<tag>`                                 |
 | `fork-tooling`       | 维护规则、`.fork/branches`、聚合脚本、部署 skill；和其他分支一样被 merge |
+| `.fork/repo`         | 个人 fork 的 `owner/name`；`scripts/fork-request` 据此调用 `gh`（`BB_FORK_REPO` 可覆盖），项目迁移时只改这一行 |
 | `aggregate`          | 已验证的聚合产物，供打包、部署和分享                                     |
 | `main`               | 个人 fork 默认分支，等于 fork-base/<tag>，根目录检出它                   |
 
@@ -98,7 +99,7 @@ scripts/run-resource-isolated --profile package -- pnpm exec turbo run test --fi
 从个人 fork 完整 clone 后执行以下命令。已有维护检出时直接进入它并先快进到远端 fork-tooling。
 
 ```bash
-git clone https://github.com/hxy91819/bb.git
+git clone https://github.com/invclaw/bb.git
 cd bb
 git remote add upstream https://github.com/get-bb/bb.git
 git worktree add -b fork-tooling .worktrees/fork-tooling origin/fork-tooling
@@ -118,7 +119,7 @@ scripts/fork-package --setup
 先推送变更分支和 fork-tooling 清单，在任一已登录个人 fork 的环境执行：
 
 ```bash
-gh issue create -R hxy91819/bb --label release-request --title '请求发布当前聚合' --body '已推送并登记本轮改动。'
+gh issue create -R invclaw/bb --label release-request --title '请求发布当前聚合' --body '已推送并登记本轮改动。'
 ```
 
 BB 脚本自动化每 15 分钟检查带该标签的开放 issue，空队列静默退出。只读取 issue 编号，按编号从小到大串行执行。每次快进专用发布检出的 fork-tooling，按当时的远端清单打包。成功后等到非草稿 Release 可见再评论 tag 与链接，失败时评论阶段与维护机日志路径。两种结果都移除标签，保留 issue 状态。重新加标签可再次请求。评论或去标签失败时，下一轮复用本地结果。
@@ -268,7 +269,7 @@ done
 
 ## 3. 发布预编译聚合包
 
-`.github/workflows/fork-release.yml` 只在 `hxy91819/bb` 的 `fork-v*` tag 推送时运行。它直接构建 tag 对应的聚合代码，不在 CI 里重新聚合或 rebase，也不发布到 npm。
+`.github/workflows/fork-release.yml` 只在 `invclaw/bb` 的 `fork-v*` tag 推送时运行。它直接构建 tag 对应的聚合代码，不在 CI 里重新聚合或 rebase，也不发布到 npm。
 
 ### 发布
 
@@ -299,7 +300,7 @@ git ls-remote origin 'refs/tags/fork-v0.44.0-20261001.1^{}'
 
 workflow 接受以 `fork-v` 和数字开头、后续只含字母、数字、点、下划线或连字符的 tag。新增发布使用新 tag；源码里的上游 package version 保持原值，包内 `release.json` 另行记录 fork tag、聚合 SHA、平台和 Node 版本。
 
-在 [fork 的 Actions](https://github.com/hxy91819/bb/actions) 查看 `Release fork aggregate`。默认构建 Linux x64 和 ARM64 自部署包、Windows x64 桌面安装器和通用 Plugin SDK。Linux 使用 GitHub 托管 runner 构建、检查 launcher、运行 tarball 集成验证，再解压验证 CLI、server/host-daemon 健康和内置插件。Windows 使用原生 Windows runner，复用上游 NSIS 打包与真实 Electron 启动验证。SDK 从同一个 tag/SHA 构建并冷安装检查全部 exports 的 runtime/types。所有任务通过才发布 [GitHub Release](https://github.com/hxy91819/bb/releases)。
+在 [fork 的 Actions](https://github.com/invclaw/bb/actions) 查看 `Release fork aggregate`。默认构建 Linux x64 和 ARM64 自部署包、Windows x64 桌面安装器和通用 Plugin SDK。Linux 使用 GitHub 托管 runner 构建、检查 launcher、运行 tarball 集成验证，再解压验证 CLI、server/host-daemon 健康和内置插件。Windows 使用原生 Windows runner，复用上游 NSIS 打包与真实 Electron 启动验证。SDK 从同一个 tag/SHA 构建并冷安装检查全部 exports 的 runtime/types。所有任务通过才发布 [GitHub Release](https://github.com/invclaw/bb/releases)。
 
 | 包名后缀           | 目标机器                                              |
 | ------------------ | ----------------------------------------------------- |
@@ -345,7 +346,7 @@ SDK 是通用 npm tarball，不是平台服务包。每次新 Release 额外包�
 tag=fork-v0.46.0-20261014.1
 source_sha='替换为该Release的40位聚合SHA'
 stem="bb-plugin-sdk-${tag}"
-url="https://github.com/hxy91819/bb/releases/download/${tag}"
+url="https://github.com/invclaw/bb/releases/download/${tag}"
 curl -fLO "${url}/${stem}.tgz"
 curl -fLO "${url}/${stem}.tgz.sha256"
 curl -fLO "${url}/${stem}.json"
@@ -373,15 +374,15 @@ node /path/to/fork-tooling/scripts/fork-release/smoke-sdk.mjs /tmp/sdk-candidate
 从 Release 下载与本机架构匹配的 `.tar.gz` 和同名 `.sha256`：
 
 ```bash
-tag=$(gh release view -R hxy91819/bb --json tagName --jq .tagName)
+tag=$(gh release view -R invclaw/bb --json tagName --jq .tagName)
 case "$(uname -m)" in
   x86_64) arch=x64 ;;
   aarch64) arch=arm64 ;;
   *) echo "Unsupported architecture" >&2; exit 1 ;;
 esac
 asset="bb-${tag}-linux-${arch}.tar.gz"
-curl -fLO "https://github.com/hxy91819/bb/releases/download/${tag}/${asset}"
-curl -fLO "https://github.com/hxy91819/bb/releases/download/${tag}/${asset}.sha256"
+curl -fLO "https://github.com/invclaw/bb/releases/download/${tag}/${asset}"
+curl -fLO "https://github.com/invclaw/bb/releases/download/${tag}/${asset}.sha256"
 sha256sum --check "${asset}.sha256"
 mkdir -p "$HOME/.local/opt/bb"
 tar -xzf "$asset" -C "$HOME/.local/opt/bb"

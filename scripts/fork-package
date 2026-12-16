@@ -298,7 +298,7 @@ if [ "$release" = 1 ]; then
   remote_tag="$(git ls-remote "$fork_remote" "refs/tags/$tag^{}" | cut -f1)"
   [ "$remote_tag" = "$result" ] || { echo "远端 tag $tag 指向 $remote_tag，不是 $result" >&2; exit 1; }
   node "$state_tool" result "$state" tag "$tag"
-  echo "tag $tag -> $result；流水线：https://github.com/hxy91819/bb/actions/workflows/fork-release.yml"
+  echo "tag $tag -> $result；流水线：https://github.com/invclaw/bb/actions/workflows/fork-release.yml"
 fi
 
 step "清理被取代的候选"

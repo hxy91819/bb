@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   runtime:
-    if: github.repository == 'hxy91819/bb'
+    if: github.repository == 'invclaw/bb'
     name: Runtime (${{ matrix.platform }}-${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -80,7 +80,7 @@ jobs:
           retention-days: 7
 
   windows:
-    if: github.repository == 'hxy91819/bb'
+    if: github.repository == 'invclaw/bb'
     name: Windows x64 desktop
     runs-on: windows-2025
     timeout-minutes: 60
@@ -127,7 +127,7 @@ jobs:
           retention-days: 7
 
   sdk:
-    if: github.repository == 'hxy91819/bb'
+    if: github.repository == 'invclaw/bb'
     name: Universal Plugin SDK
     runs-on: ubuntu-24.04
     timeout-minutes: 45

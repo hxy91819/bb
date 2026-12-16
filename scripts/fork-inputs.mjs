@@ -50,9 +50,12 @@ function remotes(root) {
       : urls.has("fork") && urls.has("origin")
         ? "origin"
         : "https://github.com/get-bb/bb.git");
-  const fork = find("hxy91819") ?? (urls.has("fork") ? "fork" : "origin");
+  const fork =
+    find("invclaw") ??
+    find("hxy91819") ??
+    (urls.has("fork") ? "fork" : "origin");
   if (!urls.has(fork) || fork === upstream)
-    throw new Error("找不到个人 fork 远端 hxy91819/bb");
+    throw new Error("找不到个人 fork 远端 invclaw/bb");
   return { fork, upstream };
 }
 

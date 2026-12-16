@@ -72,6 +72,7 @@ function fixture() {
     join(root, ".fork/branches"),
     "base desktop-v1.0.0\nfix/a internal\nfix/b internal\n",
   );
+  writeFileSync(join(root, ".fork/repo"), "invclaw/bb\n");
   writeFileSync(
     join(root, ".gitignore"),
     ".worktrees/\nnode_modules/\ndist/\n",
@@ -2601,7 +2602,7 @@ test("release requests report a published tag or failed stage and clear only the
     const events = join(root, ".git/events");
     writeFileSync(
       join(root, ".git/microbin/gh"),
-      '#!/bin/bash\nprintf "%s\\n" "$*" >> .git/events\ncase "$1 $2" in\n"issue list") echo 42;;\n"issue edit") if [[ $FAIL == edit ]]; then exit 5; fi;;\n"release view") echo https://github.com/hxy91819/bb/releases/tag/fork-v1.0.0-20260101.1;;\nesac\n',
+      '#!/bin/bash\nprintf "%s\\n" "$*" >> .git/events\ncase "$1 $2" in\n"issue list") echo 42;;\n"issue edit") if [[ $FAIL == edit ]]; then exit 5; fi;;\n"release view") echo https://github.com/invclaw/bb/releases/tag/fork-v1.0.0-20260101.1;;\nesac\n',
       { mode: 0o755 },
     );
     mkdirSync(join(root, "scripts"));
@@ -2661,7 +2662,7 @@ for (const failure of ["blocked", "preflight", "manual"]) {
       const events = join(root, ".git/events");
       writeFileSync(
         join(root, ".git/microbin/gh"),
-        '#!/bin/sh\necho "$*" >> .git/events\nif [ "$2" = list ]; then echo 43; fi\nif [ "$2" = view ]; then echo https://github.com/hxy91819/bb/releases/tag/fork-v1; fi\n',
+        '#!/bin/sh\necho "$*" >> .git/events\nif [ "$2" = list ]; then echo 43; fi\nif [ "$2" = view ]; then echo https://github.com/invclaw/bb/releases/tag/fork-v1; fi\n',
         { mode: 0o755 },
       );
       mkdirSync(join(root, "scripts"));

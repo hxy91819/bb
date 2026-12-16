@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo=hxy91819/bb
+repo=""
+registry="$(cd "$(dirname "$0")/.." && pwd)/.fork/repo"
+if [ -f "$registry" ]; then
+  repo="$(awk 'NF && $1 !~ /^#/ { print $1; exit }' "$registry")"
+fi
+repo="${BB_FORK_REPO:-$repo}"
+[[ "$repo" == */* ]] || { echo "缺少 .fork/repo 中的 fork 仓库" >&2; exit 2; }
 mode="$1"
 remote="${2:-}"
+if [ "$mode" = repo ]; then
+  echo "$repo"
+  exit 0
+fi
 directory="$(git rev-parse --path-format=absolute --git-common-dir)/fork-package/requests"
 mkdir -p "$directory"
 exec 9>"$directory/worker.lock"

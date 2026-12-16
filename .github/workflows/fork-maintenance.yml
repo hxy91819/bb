@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   maintenance:
-    if: github.repository == 'hxy91819/bb'
+    if: github.repository == 'invclaw/bb'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:

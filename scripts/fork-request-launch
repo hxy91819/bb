@@ -2,13 +2,14 @@
 set -euo pipefail
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export PATH="$HOME/.local/bin:$PATH"
+here="$(cd "$(dirname "$0")" && pwd)"
 if [ "$1" = poll ]; then
-  number="$(gh issue list -R hxy91819/bb --state open --label release-request --limit 1 --json number --jq '.[0].number // ""')"
+  repo="$("$here/fork-request" repo)"
+  number="$(gh issue list -R "$repo" --state open --label release-request --limit 1 --json number --jq '.[0].number // ""')"
   [ -n "$number" ] || exit 0
 elif [ "$1" != manual ]; then
   exit 2
 fi
-here="$(cd "$(dirname "$0")" && pwd)"
 unit=bb-fork-package
 if systemctl --user is-active --quiet "$unit.service"; then
   [ "$1" = poll ] || echo "$unit 正在处理打包"
@@ -16,4 +17,4 @@ if systemctl --user is-active --quiet "$unit.service"; then
 fi
 exec systemd-run --user --collect --unit="$unit" --working-directory="$PWD" \
   --setenv=PATH="$PATH" --setenv=BB_WEBKIT_HOME="${BB_WEBKIT_HOME:-}" --setenv=BB_PLUGINS_DIR="${BB_PLUGINS_DIR:-}" \
-  "$here/fork-request" "$1" "$2"
+  "$here/fork-request" "$1" "${2:-}"
