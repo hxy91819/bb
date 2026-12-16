@@ -37,6 +37,7 @@ export interface AcpAgentCapabilities {
   steering: boolean;
   authMethods: AcpAuthMethod[];
   meta: AcpJsonObject;
+  initializeMeta: AcpJsonObject;
 }
 
 export class AcpUnsupportedProtocolVersionError extends Error {
@@ -169,5 +170,6 @@ export function readAcpAgentCapabilities(
     ),
     authMethods: decodeAuthMethods(initializeResult["authMethods"]),
     meta: readMeta(agent) ?? {},
+    initializeMeta: readMeta(initializeResult) ?? {},
   };
 }
