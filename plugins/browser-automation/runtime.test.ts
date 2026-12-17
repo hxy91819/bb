@@ -194,10 +194,13 @@ describeOnPosix("runtime session", () => {
     const root = await mkdtemp(join(tmpdir(), "browser-runtime-test-"));
     dirs.push(root);
     const binary = join(root, "dev-browser");
+    const endpointFile = join(root, "endpoint");
     await writeScript(
       binary,
-      `if (process.argv[2] !== "daemon") fs.writeSync(1, ${JSON.stringify(JSON.stringify(done))} + "\\n");
-else { fs.writeFileSync(process.env.DEV_BROWSER_HOME + "/daemon.pid", String(process.pid)); setInterval(() => {}, 1000); }`,
+      `if (process.argv[2] !== "daemon") {
+  fs.writeFileSync(${JSON.stringify(endpointFile)}, process.argv[process.argv.indexOf("--connect") + 1]);
+  fs.writeSync(1, ${JSON.stringify(JSON.stringify(done))} + "\\n");
+} else { fs.writeFileSync(process.env.DEV_BROWSER_HOME + "/daemon.pid", String(process.pid)); setInterval(() => {}, 1000); }`,
     );
     const argsFile = join(root, "chrome-args.json");
     await mkdir(join(root, "runtime"));
@@ -222,6 +225,9 @@ setInterval(() => {}, 1000);`,
       signal: AbortSignal.timeout(10_000),
     });
     await session.close();
+    expect(await readFile(endpointFile, "utf8")).toBe(
+      "ws://127.0.0.1:9222/devtools/browser/test",
+    );
     expect(JSON.parse(await readFile(argsFile, "utf8"))).toContain(
       "--disable-features=MacAppCodeSignClone",
     );
