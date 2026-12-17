@@ -103,7 +103,7 @@ try {
   write(
     "plugins/demo/app.tsx",
     readFileSync(join(root, "plugins/demo/app.tsx"), "utf8") +
-      'function test(){if(typeof Highlight==="undefined")return;new Highlight()}',
+      'function test(){if(typeof Highlight==="undefined")return;new Highlight();const root=el.shadowRoot;const sheet=new CSSStyleSheet();root.adoptedStyleSheets=[sheet];root.adoptedStyleSheets=[];if(typeof document.startViewTransition==="function")document.startViewTransition(()=>{});return <Custom popover="auto" />;}',
   );
   write(
     "packages/demo/src/browser.ts",
@@ -161,6 +161,34 @@ try {
   assert.equal(run().status, 1);
   write("plugins/demo/app.tsx", "fallback(raw) ?? URL.canParse?.(raw)");
   assert.equal(run().status, 1);
+  write(
+    "plugins/demo/app.tsx",
+    [
+      "const sharedSheet = new CSSStyleSheet();",
+      "function mount(root, roots, el) {",
+      "  root.adoptedStyleSheets = [sharedSheet];",
+      "  root.adoptedStyleSheets.push(sharedSheet);",
+      "  const loopSheet = new CSSStyleSheet();",
+      "  for (const r of roots) { r.adoptedStyleSheets = [loopSheet]; }",
+      "  document.startViewTransition(() => {});",
+      "  const re1 = /[a-z]/v;",
+      '  const re2 = new RegExp("[a-z]", "gv");',
+      '  el.setAttribute("popover", "auto");',
+      '  return <div popover="auto" popoverTarget="menu">{re1.source + re2.source}</div>;',
+      "}",
+    ].join("\n"),
+  );
+  const patterns = run();
+  assert.equal(patterns.status, 1, patterns.stdout + patterns.stderr);
+  const patternOutput = patterns.stdout + patterns.stderr;
+  for (const expected of [
+    "Sharing a CSSStyleSheet across ShadowRoot.adoptedStyleSheets crashes WebKit 16.4",
+    "Document.startViewTransition is unavailable",
+    "RegExp v flag is unavailable",
+    "HTML popover attribute is unavailable",
+  ]) {
+    assert.ok(patternOutput.includes(expected), patternOutput);
+  }
   symlinkSync(
     join(import.meta.dirname, "../../node_modules"),
     join(root, "node_modules"),
