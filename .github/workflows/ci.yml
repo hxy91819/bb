@@ -83,7 +83,7 @@ jobs:
           pnpm --filter . install --frozen-lockfile --ignore-scripts
           node scripts/check-format.mjs
           bash -n scripts/daily-security
-          pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review{,.test}.mjs
+          pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review{,.test}.mjs scripts/ci-status{,.test}.mjs
 
       - name: Select live provider probe
         id: provider-probe
@@ -132,6 +132,9 @@ jobs:
       - name: Test daily security proposals
         run: node --test scripts/daily-security.test.mjs
 
+      - name: Test CI status diagnostics
+        run: node --test scripts/ci-status.test.mjs
+
       - name: Check branch ref owner
         run: node scripts/check-branch-ref-owner.mjs
 
@@ -152,6 +155,9 @@ jobs:
       - name: Validate frozen dependency installation
         timeout-minutes: 5
         run: bash .github/actions/setup-workspace/install-dependencies.sh --ignore-scripts
+      - name: Audit dependency vulnerabilities
+        timeout-minutes: 2
+        run: pnpm audit --audit-level moderate
 
   windows-dependency-cache:
     name: Warm Windows dependencies
@@ -276,7 +282,7 @@ jobs:
 
   windows-app-smoke:
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
+    if: ${{ fromJSON(needs.plan.outputs.selection).windowsPackaging }}
     name: Windows app smoke (Node 22.x)
     runs-on: windows-2025
     timeout-minutes: 40
@@ -365,7 +371,7 @@ jobs:
 
   windows-desktop-smoke:
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
+    if: ${{ fromJSON(needs.plan.outputs.selection).windowsPackaging }}
     name: Windows desktop smoke (Node 22.x)
     runs-on: windows-2025
     timeout-minutes: 40
@@ -1164,18 +1170,9 @@ jobs:
   package-smoke:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
-    name: Package Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
-    runs-on: ${{ matrix.os }}
+    name: Package Smoke (ubuntu-24.04, Node 22.x)
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            node-version: "22.x"
-          - os: macos-15
-            node-version: "22.x"
 
     steps:
       - name: Checkout repository
@@ -1184,7 +1181,7 @@ jobs:
       - name: Setup workspace tools
         uses: ./.github/actions/setup-workspace-tools
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
           pnpm-version: ${{ env.PNPM_VERSION }}
 
       - name: Restore React Compiler cache
@@ -1198,12 +1195,65 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/cache-workspace
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
           cache-prefix: package-smoke
-          turbo-cache-max-size-mb: ${{ runner.os == 'macOS' && '256' || '1024' }}
+          turbo-cache-max-size-mb: "1024"
 
       - name: Restore pnpm cache
-        if: runner.os != 'Windows'
+        id: pnpm-cache
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/cache-pnpm
+
+      - name: Install dependencies
+        timeout-minutes: 5
+        env:
+          TURBO_CACHE_RESTORE_OUTCOME: ${{ steps.cache.outcome }}
+          PNPM_CACHE_RESTORE_OUTCOME: ${{ steps.pnpm-cache.outcome }}
+        run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
+
+      - name: Package Linux artifacts and smoke bb-app tarball
+        run: pnpm exec turbo run 'bb-app#smoke:tarball' '@bb/desktop#desktop:build:linux' --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4 --continue=dependencies-successful
+
+      - name: Smoke Linux AppImage mount lifecycle
+        run: xvfb-run -a pnpm exec turbo run smoke:appimage-lifecycle --filter=@bb/desktop --force --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only
+
+      - name: Bound saved Turbo cache
+        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 1024 --keep-run-summaries .turbo/runs
+
+  package-smoke-macos:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.selection).packagingMacos }}
+    name: Package Smoke (macos-15, Node 22.x)
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup workspace tools
+        uses: ./.github/actions/setup-workspace-tools
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+          pnpm-version: ${{ env.PNPM_VERSION }}
+
+      - name: Restore React Compiler cache
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/cache-react-compiler
+
+      - name: Restore workspace caches
+        id: cache
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/cache-workspace
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+          cache-prefix: package-smoke
+          turbo-cache-max-size-mb: "256"
+
+      - name: Restore pnpm cache
         id: pnpm-cache
         timeout-minutes: 1
         continue-on-error: true
@@ -1217,19 +1267,10 @@ jobs:
         run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
 
       - name: Smoke bb-app tarball
-        if: ${{ runner.os != 'Linux' }}
         run: pnpm exec turbo run smoke:tarball --filter=bb-app --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4
 
-      - name: Package Linux artifacts and smoke bb-app tarball
-        if: ${{ runner.os == 'Linux' }}
-        run: pnpm exec turbo run 'bb-app#smoke:tarball' '@bb/desktop#desktop:build:linux' --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4 --continue=dependencies-successful
-
-      - name: Smoke Linux AppImage mount lifecycle
-        if: ${{ runner.os == 'Linux' }}
-        run: xvfb-run -a pnpm exec turbo run smoke:appimage-lifecycle --filter=@bb/desktop --force --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only
-
       - name: Bound saved Turbo cache
-        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb ${{ runner.os == 'macOS' && '256' || '1024' }} --keep-run-summaries .turbo/runs
+        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 256 --keep-run-summaries .turbo/runs
 
   node-compat-smoke:
     name: Node Compatibility Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
@@ -1314,6 +1355,7 @@ jobs:
         plugin-forks,
         mcp-gateway-conformance,
         package-smoke,
+        package-smoke-macos,
       ]
     runs-on: ubuntu-24.04
     permissions:
