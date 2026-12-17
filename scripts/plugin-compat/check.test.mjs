@@ -114,7 +114,10 @@ await test("old optional reads and closed event tables remain valid", (t) => {
 });
 
 await test("narrowing a nested method input rejects old callers", (t) => {
-  const rows = probe(t, original.replace("key: string", 'key: "only"'));
+  const rows = probe(
+    t,
+    original.replace("read(key: string)", 'read(key: "only")'),
+  );
   assert.ok(
     rows.some(
       (r) => r.symbol === "BbPluginApi.storage.read" && r.result === "break",
