@@ -1136,11 +1136,9 @@ export function searchThreadMessages(
     isNotNull(threadSearchSegments.sourceSeq),
     sql`instr(bb_search_normalize(${threadSearchSegments.text}), ${normalizeThreadSearchText(args.query)}) > 0`,
   );
-  const total =
-    db.select({ total: count() }).from(threadSearchSegments).where(where).get()
-      ?.total ?? 0;
   const rows = db
     .select({
+      total: sql<number>`count(*) over ()`,
       text: threadSearchSegments.text,
       timestamp: events.createdAt,
       sourceKind: sql<
@@ -1162,6 +1160,15 @@ export function searchThreadMessages(
     .limit(args.limit)
     .offset(args.offset)
     .all();
+  const total =
+    rows[0]?.total ??
+    (args.offset === 0
+      ? 0
+      : (db
+          .select({ total: count() })
+          .from(threadSearchSegments)
+          .where(where)
+          .get()?.total ?? 0));
   return {
     total,
     matches: rows.map((row) => ({
