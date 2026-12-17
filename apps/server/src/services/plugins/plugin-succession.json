@@ -8,10 +8,6 @@
     "successor": "bb--composer"
   },
   {
-    "predecessor": "todo",
-    "successor": "todo"
-  },
-  {
     "predecessor": "bookmarks",
     "successor": "bookmarks"
   },

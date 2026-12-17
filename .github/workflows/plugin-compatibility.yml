@@ -26,7 +26,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 https://github.com/get-bb/bb.git "$(jq -er .upstream scripts/plugin-compat/pins.json)"
           git init --bare "$RUNNER_TEMP/collection"
-          git -C "$RUNNER_TEMP/collection" fetch --no-tags --depth=1 https://github.com/hxy91819/bb-plugins.git "$(jq -er .collection scripts/plugin-compat/pins.json)"
+          git -C "$RUNNER_TEMP/collection" fetch --no-tags --depth=1 https://github.com/invclaw/bb-plugins.git "$(jq -er .collection scripts/plugin-compat/pins.json)"
       - name: Install frozen dependencies
         run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
       - name: Verify mutation controls

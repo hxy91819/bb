@@ -4,7 +4,9 @@ import {
   listPathInstalledPluginSources,
 } from "@bb/db";
 import { isHostPathWithin } from "@bb/domain";
+// oxlint-disable-next-line no-restricted-imports
 import { realpathSync } from "node:fs";
+// oxlint-disable-next-line no-restricted-imports
 import { cp, rename, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isFsErrorWithCode } from "../lib/fs-errors.js";
@@ -328,12 +330,25 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
     }
   }
 
+  function orphanedBuiltinReplacementFrom(
+    existing: InstalledPluginRow | undefined,
+  ): InstalledPluginRow | undefined {
+    if (existing === undefined || existing.sourceKind !== "builtin") {
+      return undefined;
+    }
+    const stillBundled = bundledPlugins.some(
+      (bundled) => bundled.name === existing.sourceBuiltinName,
+    );
+    return stillBundled ? undefined : existing;
+  }
+
   function assertInstallRegistrationAvailable(
     existing: InstalledPluginRow | undefined,
     identity: InstallRegistrationIdentity,
     pluginId: string,
   ): void {
     if (existing === undefined) return;
+    if (orphanedBuiltinReplacementFrom(existing) !== undefined) return;
     if (
       !rowMatchesInstallSource(
         existing,
@@ -400,7 +415,9 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
       const existing = getInstalledPlugin(deps.db, manifest.id);
       isFreshInstall = existing === undefined;
       assertInstallRegistrationAvailable(existing, args, manifest.id);
-      const movedFrom = pathSourceMoveFrom(existing, args);
+      const movedFrom =
+        pathSourceMoveFrom(existing, args) ??
+        orphanedBuiltinReplacementFrom(existing);
       await disposeOne(manifest.id);
       try {
         await args.beforePersist?.();

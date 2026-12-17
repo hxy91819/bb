@@ -230,7 +230,7 @@ describe("external plugin succession", () => {
   });
 
   it("adopts same-ID plugins in place and retains their stores with the release catalog", async () => {
-    const ids = ["todo", "bookmarks"];
+    const ids = ["bookmarks"];
     for (const id of ids) {
       const rootDir = await writePathPlugin(workDir, id);
       upsertInstalledPlugin(db, {
@@ -261,10 +261,10 @@ describe("external plugin succession", () => {
     }
     await service.setEnabled("bookmarks", false);
     await restart(...ids);
-    expect(running()).toEqual(["todo"]);
+    expect(running()).toEqual([]);
     await service.setEnabled("bookmarks", true);
     await restart(...ids);
-    expect(running()).toEqual(["bookmarks", "todo"]);
+    expect(running()).toEqual(["bookmarks"]);
     for (const id of ids) {
       expect(service.list().find((p) => p.id === id)?.source).toBe(
         "builtin:" + id,
@@ -281,7 +281,7 @@ describe("external plugin succession", () => {
     await rm(join(workDir, "official"), { recursive: true });
     for (let start = 0; start < 2; start++) {
       await restart();
-      expect(running()).toEqual(["bookmarks", "todo"]);
+      expect(running()).toEqual(["bookmarks"]);
       for (const id of ids) {
         expect(service.list().find((p) => p.id === id)?.rootDir).toBe(
           join(workDir, "bb-plugin-" + id),
