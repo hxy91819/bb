@@ -14,7 +14,7 @@ import {
   type ExperimentalChildProcessTracker,
 } from "@get-bb/plugin-sdk/testing";
 import * as appServer from "./app-server-connection.js";
-import { handleLine } from "./bridge.js";
+import { experimental_killAllChildrenForTests, handleLine } from "./bridge.js";
 import {
   cleanupBridgeProcessTest,
   spawnedAppServerPids,
@@ -145,6 +145,15 @@ it("waits for the previous writer before resuming during a settings rebuild", as
   expect(rebuiltTurn.error).toBeUndefined();
   expect(rebuiltTurn.result).toEqual({ threadId: THREAD_ID });
 }, 30_000);
+
+it("waits for the writer to release its lock before test cleanup returns", async () => {
+  await resumeThread(1);
+  expect(existsSync(writerLockPath)).toBe(true);
+
+  await experimental_killAllChildrenForTests();
+
+  expect(existsSync(writerLockPath)).toBe(false);
+});
 
 it("finishes releasing the writer before acknowledging thread stop", async () => {
   await resumeThread(1);

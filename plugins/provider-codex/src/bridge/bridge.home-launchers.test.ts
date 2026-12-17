@@ -88,7 +88,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  experimental_killAllChildrenForTests();
+  await experimental_killAllChildrenForTests();
   await children.waitForExit();
   children.dispose();
   harness.restore();

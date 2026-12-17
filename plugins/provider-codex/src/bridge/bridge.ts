@@ -3228,17 +3228,19 @@ function handleParsedMessage(parsed: unknown): void {
 
 export const handleLine = createBridgeLineHandler({ handleParsedMessage });
 
-function killAllChildren(): void {
+async function killAllChildren(): Promise<void> {
+  const exits: Promise<void>[] = [];
   for (const session of sessionsByBbThreadId.values()) {
     session.closing = true;
-    void session.connection?.kill();
+    if (session.connection) exits.push(session.connection.kill());
     session.connection = null;
   }
   sessionsByBbThreadId.clear();
   for (const connection of maintenanceConnections) {
-    void connection.kill();
+    exits.push(connection.kill());
   }
   maintenanceConnections.clear();
+  await Promise.all(exits);
 }
 
 /** @internal Test cleanup for bridge tests that create a persistent child. */
@@ -3247,15 +3249,15 @@ export const experimental_killAllChildrenForTests = killAllChildren;
 export const experimental_providerBridge = experimental_defineProviderBridge({
   handleLine,
   onClose: () => {
-    killAllChildren();
+    void killAllChildren();
     process.exit(0);
   },
   onSigterm: () => {
-    killAllChildren();
+    void killAllChildren();
     process.exit(0);
   },
   onSigint: () => {
-    killAllChildren();
+    void killAllChildren();
     process.exit(0);
   },
 });
