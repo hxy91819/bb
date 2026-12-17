@@ -1,6 +1,6 @@
 # Proposal for cross-version plugin checks
 
-Pending maintainer decision. No analyzer or CI gate is installed by this proposal.
+The maintainer approved option 2 on 2026-12-17. See the [report-only trial and promotion criteria](plugin-compatibility-trial.md).
 
 ## Decision
 

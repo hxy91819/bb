@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { compare } from "./contract.mjs";
+import { verdict } from "./report.mjs";
+
+const original = `
+export type EventKind = "open" | "close";
+export type Setup = (api:BbPluginApi)=>void;
+export type Box<T> = { value: T };
+export declare class Token { private secret: string }
+export interface BbPluginApi { maybe?: string; readonly storage: { read(key: string): string } }
+export declare function experimental_threadDisplayTitle(): string;
+`;
+function probe(
+  t,
+  changed,
+  runtime = "export class Token {} export function experimental_threadDisplayTitle() {}",
+) {
+  const root = mkdtempSync(join(tmpdir(), "compat-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  function pack(side, types, js) {
+    const dir = join(root, side, "node_modules/@get-bb/plugin-sdk");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "@get-bb/plugin-sdk",
+        version: "0.6.255",
+        type: "module",
+        exports: { ".": { types: "./index.d.ts", import: "./index.js" } },
+      }),
+    );
+    writeFileSync(join(dir, "index.d.ts"), types);
+    writeFileSync(join(dir, "index.js"), js);
+    return join(root, side);
+  }
+  return compare(
+    pack(
+      "base",
+      original,
+      "export class Token {} export function experimental_threadDisplayTitle() {}",
+    ),
+    pack("next", changed, runtime),
+  );
+}
+
+test("stable storage rename breaks unchanged consumers even with equal versions", (t) => {
+  const evidence = probe(t, original.replace("storage", "storageProbe"));
+  assert.equal(verdict(evidence), "break");
+  assert.ok(
+    evidence.some(
+      (row) => row.symbol === "BbPluginApi.storage" && row.result === "break",
+    ),
+  );
+});
+
+test("an independent public type is an addition", (t) => {
+  const rows = probe(t, original + "export type ProbeLabel = string;");
+  assert.equal(rows.find((r) => r.symbol === "ProbeLabel")?.result, "addition");
+  assert.ok(rows.every((r) => ["pass", "addition"].includes(r.result)));
+});
+
+test("renaming a preview produces separate experimental evidence", (t) => {
+  const rows = probe(
+    t,
+    original.replace("experimental_threadDisplayTitle", "experimental_probe"),
+    "export class Token {} export function experimental_probe() {}",
+  );
+  assert.equal(
+    rows.find((r) => r.symbol === "experimental_threadDisplayTitle")?.result,
+    "experimental",
+  );
+  assert.ok(rows.every((r) => ["pass", "experimental"].includes(r.result)));
+});
+
+test("a missing runtime re-export cannot hide behind a declaration", (t) => {
+  const rows = probe(t, original + "export declare function run(): void;", "");
+  assert.ok(
+    rows.some((r) => r.symbol === "run" && r.result === "inconclusive"),
+  );
+});
+
+test("unresolved declarations invalidate evidence", (t) => {
+  assert.throws(
+    () => probe(t, original + "export type Foo = Missing;"),
+    /Missing/,
+  );
+});
+
+test("unchanged generic and branded exports compare across distinct installs", (t) => {
+  const rows = probe(t, original);
+  assert.ok(rows.every((row) => row.result === "pass"));
+});
+
+test("old optional reads and closed event tables remain valid", (t) => {
+  const rows = probe(
+    t,
+    original
+      .replace("maybe?: string;", "")
+      .replace('"open" | "close"', '"open" | "close" | "new"'),
+  );
+  assert.ok(
+    rows.some((r) => r.symbol === "BbPluginApi.maybe" && r.result === "break"),
+  );
+  assert.ok(
+    rows.some((r) => r.symbol === "EventKind" && r.result === "review"),
+  );
+});
+
+test("narrowing a nested method input rejects old callers", (t) => {
+  const rows = probe(t, original.replace("key: string", 'key: "only"'));
+  assert.ok(
+    rows.some(
+      (r) => r.symbol === "BbPluginApi.storage.read" && r.result === "break",
+    ),
+  );
+});
+
+test("an extra preview registration on a host builder is experimental through callbacks", (t) => {
+  const rows = probe(
+    t,
+    original.replace("maybe?:", "experimental_new(): void; maybe?:"),
+  );
+  assert.ok(
+    rows.some(
+      (r) =>
+        r.symbol === "BbPluginApi.experimental_new" &&
+        r.result === "experimental",
+    ),
+  );
+  assert.ok(rows.every((r) => ["experimental", "pass"].includes(r.result)));
+});
+
+test("extra required arguments and weaker returns break the old call", (t) => {
+  const rows = probe(
+    t,
+    original.replace(
+      "read(key: string): string",
+      "read(key: string, count: number): string | null",
+    ),
+  );
+  assert.equal(verdict(rows), "break");
+});

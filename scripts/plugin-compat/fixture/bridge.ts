@@ -1,0 +1,32 @@
+import type { ThreadDeltaKind } from "@get-bb/plugin-sdk/provider-bridge";
+type Known =
+  | "input.accepted"
+  | "input.provider"
+  | "turn.open"
+  | "turn.mainRun"
+  | "turn.boundary"
+  | "item.open"
+  | "item.close"
+  | "item.progress"
+  | "item.textDelta"
+  | "item.textClose"
+  | "item.outputDelta"
+  | "command.outputSnapshot"
+  | "usage"
+  | "contextWindow"
+  | "context.compacted"
+  | "context.cleared"
+  | "turn.diff"
+  | "thread.started"
+  | "thread.identity"
+  | "thread.name"
+  | "extension.state"
+  | "provider.rateLimits"
+  | "provider.error"
+  | "provider.modelFallback"
+  | "provider.warning"
+  | "unhandled"
+  | "session.ended"
+  | "session.reset";
+declare const labels: Record<Known, string>;
+export const exhaustive: Record<ThreadDeltaKind, string> = labels;
