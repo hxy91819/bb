@@ -11,6 +11,7 @@ export interface PluginHooks { recheck(): void; }
 export interface SendInput { text:string; }
 export type EventKind = "open" | "close";
 export type Setup = (api:BbPluginApi)=>void;
+export interface Preview<T> { experimental_value?: T; experimental_tab(key: string): string; experimental_tab(key: number): number; }
 export type Box<T> = { value: T };
 export declare class Token { private secret: string }
 export interface BbPluginApi { experimental_hooks:PluginHooks; experimental_newMethod():string; maybe?: string; readonly storage: { read(key: string): string } }
@@ -206,6 +207,26 @@ await test("hook methods inherit their baseline experimental designation", (t) =
   assert.ok(
     rows.some(
       (r) => r.symbol === "PluginHooks.recheck" && r.result === "experimental",
+    ),
+  );
+  assert.equal(verdict(rows), "pass");
+});
+await test("unchanged generic members and overloads produce no preview differences", (t) => {
+  const differences = probe(t, original).filter((r) => r.result !== "pass");
+  assert.deepEqual(differences, []);
+});
+await test("a changed preview overload is reported without breaking the parent", (t) => {
+  const rows = probe(
+    t,
+    original.replace(
+      "experimental_tab(key: number): number;",
+      "experimental_tab(key: boolean): boolean;",
+    ),
+  );
+  assert.ok(
+    rows.some(
+      (r) =>
+        r.symbol === "Preview.experimental_tab" && r.result === "experimental",
     ),
   );
   assert.equal(verdict(rows), "pass");

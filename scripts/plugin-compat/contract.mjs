@@ -74,16 +74,23 @@ function projectedDeclarations(source, other, rows, checker, side) {
       (d) => ts.isInterfaceDeclaration(d) && d.name.text === name,
     );
     if (!peer) continue;
-    for (const member of decl.members) {
-      const key = member.name?.getText();
+    const byName = (m) => m.name?.getText();
+    const peers = Map.groupBy(peer.members, byName);
+    for (const [key, members] of Map.groupBy(decl.members, byName)) {
       if (!key?.startsWith("experimental_")) continue;
-      const match = peer.members.find((m) => m.name?.getText() === key);
-      if (match && member.getText() === match.getText()) {
-        const here = checker.getTypeAtLocation(member);
-        const there = checker.getTypeAtLocation(match);
+      const matches = peers.get(key);
+      if (
+        matches?.length === members.length &&
+        members.every((member, i) => member.getText() === matches[i].getText())
+      ) {
+        const here = checker.getSymbolAtLocation(members[0].name);
+        const there = checker.getSymbolAtLocation(matches[0].name);
+        const a = checker.getTypeAtLocation(members[0]);
+        const b = checker.getTypeAtLocation(matches[0]);
         if (
-          checker.isTypeAssignableTo(here, there) &&
-          checker.isTypeAssignableTo(there, here)
+          (checker.isTypeAssignableTo(a, b) &&
+            checker.isTypeAssignableTo(b, a)) ||
+          sameGraph(checker, here, there)
         )
           continue;
       }
@@ -92,13 +99,13 @@ function projectedDeclarations(source, other, rows, checker, side) {
         symbol: name + "." + key,
         kind: "member",
         result: "experimental",
-        detail: { side, declaration: member.getText() },
+        detail: { side, declarations: members.map((m) => m.getText()) },
       });
-      edits.push(member);
+      edits.push(...members);
     }
   }
   let text = source.text;
-  for (const member of edits.reverse())
+  for (const member of edits.sort((a, b) => b.pos - a.pos))
     text = text.slice(0, member.getStart()) + text.slice(member.end);
   return text + "\n" + helpers.join("\n");
 }
