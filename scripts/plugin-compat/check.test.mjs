@@ -13,7 +13,7 @@ export type EventKind = "open" | "close";
 export type Setup = (api:BbPluginApi)=>void;
 export type Box<T> = { value: T };
 export declare class Token { private secret: string }
-export interface BbPluginApi { experimental_hooks:PluginHooks; maybe?: string; readonly storage: { read(key: string): string } }
+export interface BbPluginApi { experimental_hooks:PluginHooks; experimental_newMethod():string; maybe?: string; readonly storage: { read(key: string): string } }
 export declare function experimental_threadDisplayTitle(): string;
 `;
 function probe(
@@ -136,15 +136,59 @@ await test("an extra preview registration on a host builder is experimental thro
   assert.ok(rows.every((r) => ["experimental", "pass"].includes(r.result)));
 });
 
-await test("extra required arguments and weaker returns break the old call", (t) => {
+await test("an extra required argument breaks the old call", (t) => {
   const rows = probe(
     t,
     original.replace(
       "read(key: string): string",
-      "read(key: string, count: number): string | null",
+      "read(key: string, count: number): string",
     ),
   );
-  assert.equal(verdict(rows), "break");
+  assert.ok(
+    rows.some(
+      (r) =>
+        r.symbol === "BbPluginApi.storage.read" &&
+        r.kind === "parameter" &&
+        r.result === "break",
+    ),
+  );
+});
+await test("a weaker return breaks the old call", (t) => {
+  const rows = probe(
+    t,
+    original.replace(
+      "read(key: string): string",
+      "read(key: string): string | null",
+    ),
+  );
+  assert.ok(
+    rows.some(
+      (r) =>
+        r.symbol === "BbPluginApi.storage.read" &&
+        r.kind === "return" &&
+        r.result === "break",
+    ),
+  );
+});
+await test("changed preview signatures stay visible without invalidating the parent", (t) => {
+  const rows = probe(
+    t,
+    original
+      .replace("experimental_hooks:PluginHooks", "experimental_hooks?:string")
+      .replace(
+        "experimental_newMethod():string",
+        "experimental_newMethod():number",
+      ),
+  );
+  for (const name of ["experimental_hooks", "experimental_newMethod"]) {
+    assert.ok(
+      rows.some(
+        (r) =>
+          r.symbol === "BbPluginApi." + name && r.result === "experimental",
+      ),
+    );
+  }
+  assert.equal(verdict(rows), "pass");
 });
 
 await test("existing inputs include every previous union variant and object shape", (t) => {

@@ -54,7 +54,7 @@ function surface(dir) {
   return { file, entries, runtime, dir };
 }
 
-function projectedDeclarations(source, other, rows) {
+function projectedDeclarations(source, other, rows, checker, side) {
   const edits = [];
   const helpers = [];
   for (const decl of source.statements) {
@@ -76,24 +76,23 @@ function projectedDeclarations(source, other, rows) {
     if (!peer) continue;
     for (const member of decl.members) {
       const key = member.name?.getText();
-      if (
-        key === "experimental_hooks" &&
-        peer.members.some((m) => m.name?.getText() === key)
-      ) {
-        edits.push(member);
-        continue;
+      if (!key?.startsWith("experimental_")) continue;
+      const match = peer.members.find((m) => m.name?.getText() === key);
+      if (match && member.getText() === match.getText()) {
+        const here = checker.getTypeAtLocation(member);
+        const there = checker.getTypeAtLocation(match);
+        if (
+          checker.isTypeAssignableTo(here, there) &&
+          checker.isTypeAssignableTo(there, here)
+        )
+          continue;
       }
-      if (
-        !key?.startsWith("experimental_") ||
-        peer.members.some((m) => m.name?.getText() === key)
-      )
-        continue;
       rows.push({
         entry: source.fileName.split(sdk + "/").at(-1),
         symbol: name + "." + key,
         kind: "member",
         result: "experimental",
-        detail: member.getText(),
+        detail: { side, declaration: member.getText() },
       });
       edits.push(member);
     }
@@ -140,7 +139,16 @@ function compile(inputs, rows) {
     const other = original.getSourceFile(
       source.fileName.replace(roots[index], roots[1 - index]),
     );
-    files.set(source.fileName, projectedDeclarations(source, other, rows));
+    files.set(
+      source.fileName,
+      projectedDeclarations(
+        source,
+        other,
+        rows,
+        original.getTypeChecker(),
+        index === 0 ? "baseline" : "candidate",
+      ),
+    );
   }
   const read = host.readFile;
   host.readFile = (file) => files.get(file) ?? read(file);

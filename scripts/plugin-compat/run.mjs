@@ -61,10 +61,7 @@ function save() {
     scenarios,
     symbols,
     elapsedMs: Date.now() - started,
-    verdict:
-      complete || scenarios.some((s) => s.result === "break")
-        ? verdict([...scenarios, ...symbols])
-        : "inconclusive",
+    verdict: verdict([...scenarios, ...symbols], complete),
   };
   writeFileSync(join(output, "report.json"), JSON.stringify(report, null, 2));
   return report;

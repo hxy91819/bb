@@ -48,3 +48,10 @@ await test("upgrade attribution needs a successful baseline restart", () => {
     "break",
   );
 });
+await test("unfinished runs preserve a proven break but cannot pass", () => {
+  assert.equal(verdict([{ result: "pass" }], false), "inconclusive");
+  assert.equal(
+    verdict([{ result: "break" }, { result: "inconclusive" }], false),
+    "break",
+  );
+});

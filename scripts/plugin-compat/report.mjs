@@ -1,6 +1,7 @@
-export function verdict(rows) {
+export function verdict(rows, complete = true) {
   if (rows.some((row) => row.result === "break")) return "break";
   if (
+    !complete ||
     !rows.length ||
     rows.some(
       (row) =>
