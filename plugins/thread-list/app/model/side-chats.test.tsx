@@ -188,9 +188,14 @@ describe("side-chat unread", () => {
       const list = async ({ offset = 0 }: { offset?: number } = {}) => {
         if (offset === 100 && !shifted) {
           shifted = true;
-          if (change === "pin-state-changed") rows.unshift(rows.pop()!);
-          else rows.shift();
-          notify(change === "pin-state-changed" ? "100" : "0", change);
+          if (change === "pin-state-changed") {
+            const pinned = rows.pop()!;
+            rows.unshift(pinned);
+            notify(pinned.id, change);
+          } else {
+            const deleted = rows.shift()!;
+            setTimeout(() => notify(deleted.id, change), 100);
+          }
         }
         return rows.slice(offset, offset + 100);
       };

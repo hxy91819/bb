@@ -134,16 +134,13 @@ function startSync(sdk: PluginBrowserBbSdk, store: Store) {
   const unsubscribe = sdk.subscribe({
     event: "thread:changed",
     callback: ({ id, changes }) => {
-      const mayShiftPageBoundary =
-        loading &&
-        (changes.includes("pin-state-changed") ||
-          changes.includes("thread-deleted"));
       if (
         !id ||
         changes.includes("thread-created") ||
         changes.includes("archived-changed") ||
         changes.includes("title-changed") ||
-        mayShiftPageBoundary ||
+        changes.includes("pin-state-changed") ||
+        changes.includes("thread-deleted") ||
         known.has(id)
       ) {
         schedule(250);
