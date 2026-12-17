@@ -130,6 +130,33 @@ function makeSdk() {
 }
 
 describe("bindSdkToPlugin", () => {
+  it("keeps fork version details separate from the stable plugin fields", async () => {
+    const { sdk, queryClient } = makeSdk();
+    const version = {
+      currentCommit: null,
+      currentVersion: "1.0.0",
+      latestVersion: null,
+      installKind: "fork",
+      source: "github",
+      updateAvailable: false,
+      isDevelopment: false,
+      upgradeCommand: "bb updates app apply",
+    } as const;
+    sdk.system = { ...sdk.system, version: vi.fn(async () => version) };
+    const bound = bindSdkToPlugin(sdk, "updates", queryClient);
+    expect(await bound.system.version({ force: true })).toEqual({
+      ...version,
+      installKind: "npm",
+      source: "npm",
+      distribution: { installKind: "fork", source: "github" },
+    });
+    expect(sdk.system.version).toHaveBeenCalledWith({ force: true });
+    expect(await sdk.system.version()).toMatchObject({
+      installKind: "fork",
+      source: "github",
+    });
+  });
+
   it("stamps the plugin as the origin of spawned and forked threads", async () => {
     const { sdk, queryClient, threads } = makeSdk();
     const bound = bindSdkToPlugin(sdk, "thread-list", queryClient);

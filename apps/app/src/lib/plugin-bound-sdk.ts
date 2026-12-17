@@ -1,4 +1,4 @@
-import { pluginThreadEventReads } from "@bb/sdk/core";
+import { pluginSystemArea, pluginThreadEventReads } from "@bb/sdk/core";
 import {
   markThreadReadMutationOptions,
   markThreadUnreadMutationOptions,
@@ -57,6 +57,7 @@ export function bindSdkToPlugin(
   const threadMutations = createThreadMutationBatcher(sdk.threads, queryClient);
   return {
     ...sdk,
+    system: pluginSystemArea(sdk.system),
     environments: {
       ...sdk.environments,
       async commit(args) {
