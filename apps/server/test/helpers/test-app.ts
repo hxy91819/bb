@@ -531,6 +531,18 @@ export async function startTestServer(
         });
       });
       await closeWebSockets();
+      if (
+        "closeIdleConnections" in server &&
+        typeof server.closeIdleConnections === "function"
+      ) {
+        server.closeIdleConnections();
+      }
+      if (
+        "closeAllConnections" in server &&
+        typeof server.closeAllConnections === "function"
+      ) {
+        server.closeAllConnections();
+      }
       await closeServer;
       await pluginService.stop();
       await harness.cleanup();

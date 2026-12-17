@@ -144,8 +144,44 @@ function skillFile(name: string, description = name): string {
   return `---\nname: ${name}\ndescription: ${description}\n---\n`;
 }
 
+async function hasGitAncestor(dir: string): Promise<boolean> {
+  let current = path.resolve(dir);
+  while (true) {
+    try {
+      await readdir(path.join(current, ".git"));
+      return true;
+    } catch {
+      try {
+        await import("node:fs/promises").then((fs) =>
+          fs.lstat(path.join(current, ".git")),
+        );
+        return true;
+      } catch {}
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return false;
+    }
+    current = parent;
+  }
+}
+
+async function resolveGitFreeTempBase(): Promise<string> {
+  const candidates = [
+    tmpdir(),
+    ...(process.platform !== "win32" ? ["/var/tmp"] : []),
+  ];
+  for (const candidate of candidates) {
+    if (!(await hasGitAncestor(candidate))) {
+      return candidate;
+    }
+  }
+  return tmpdir();
+}
+
 beforeEach(async () => {
-  tempRoot = await mkdtemp(path.join(tmpdir(), "bb-command-discovery-"));
+  const base = await resolveGitFreeTempBase();
+  tempRoot = await mkdtemp(path.join(base, "bb-command-discovery-"));
 });
 
 afterEach(async () => {

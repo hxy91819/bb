@@ -65,8 +65,9 @@ fi
 
 if [[ "${1:-}" == '--status' ]]; then
   user_manager_env
-  exec systemctl --user show "${unit_name}.scope" \
+  systemctl --user show "${unit_name}.scope" \
     -p ActiveState \
+    -p ActiveEnterTimestamp \
     -p ControlGroup \
     -p CPUQuotaPerSecUSec \
     -p MemoryHigh \
@@ -75,6 +76,18 @@ if [[ "${1:-}" == '--status' ]]; then
     -p LoadState \
     -p OOMPolicy \
     -p TasksMax
+  control_group="$(systemctl --user show "${unit_name}.scope" -p ControlGroup --value)"
+  if [[ -n "${control_group}" && -r "/sys/fs/cgroup${control_group}/cgroup.procs" ]]; then
+    mapfile -t holder_pids < "/sys/fs/cgroup${control_group}/cgroup.procs"
+    printf 'HolderProcessCount=%s\n' "${#holder_pids[@]}"
+    for pid in "${holder_pids[@]:0:10}"; do
+      if [[ -r "/proc/${pid}/cmdline" ]]; then
+        cmd="$(tr '\0' ' ' < "/proc/${pid}/cmdline" | cut -c1-160)"
+        printf 'HolderPID=%s %s\n' "${pid}" "${cmd}"
+      fi
+    done
+  fi
+  exit 0
 fi
 
 if [[ "${1:-}" == '--profile' ]]; then
@@ -149,5 +162,28 @@ exec systemd-run --user --scope --collect --quiet "${slice_args[@]}" \
   -p "CPUQuota=${cpu_quota}%" \
   -p "TasksMax=${tasks_max}" \
   env BB_RESOURCE_SCOPE_ACTIVE=1 \
-  bash -c 'systemctl --user set-property --runtime "$1.scope" "MemoryHigh=$2" MemorySwapMax=0 || exit; shift 2; tool="$1"; profile="$2"; shift 2; group="$(awk -F: '"'"'$1 == "0" {print $3}'"'"' /proc/self/cgroup)"; node "$tool" verify "$profile" "$group" || exit; exec "$@"' \
+  bash -c '
+    unit="$1"; mem_high="$2"; tool="$3"; profile="$4"; shift 4
+    systemctl --user set-property --runtime "${unit}.scope" "MemoryHigh=${mem_high}" MemorySwapMax=0 || exit
+    group="$(awk -F: '\''$1 == "0" {print $3}'\'' /proc/self/cgroup)"
+    node "$tool" verify "$profile" "$group" || exit
+    child_pid=""
+    cleanup() {
+      local status=$?
+      if [[ -n "${child_pid}" ]]; then
+        kill -TERM -"${child_pid}" 2>/dev/null || kill -TERM "${child_pid}" 2>/dev/null || true
+      fi
+      if [[ -n "${group}" && -r "/sys/fs/cgroup${group}/cgroup.procs" ]]; then
+        while read -r pid; do
+          [[ -n "$pid" && "$pid" != "$$" ]] && kill -TERM "$pid" 2>/dev/null || true
+        done < "/sys/fs/cgroup${group}/cgroup.procs"
+      fi
+      exit "$status"
+    }
+    trap cleanup EXIT INT TERM
+    set -m
+    "$@" &
+    child_pid=$!
+    wait "$child_pid"
+  ' \
   bash "${unit_name}" "${memory_high}" "${budget_tool}" "${profile}" "$@"

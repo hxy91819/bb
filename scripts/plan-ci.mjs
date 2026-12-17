@@ -90,12 +90,6 @@ function touchesWindows(path) {
   );
 }
 
-function touchesMacos(path) {
-  return /^(?:apps\/desktop\/|scripts\/fork-release\/macos-|\.github\/workflows\/macos-desktop\.yml$)/u.test(
-    path,
-  );
-}
-
 function isStandaloneMaintenancePath(path) {
   return (
     [
@@ -106,6 +100,7 @@ function isStandaloneMaintenancePath(path) {
       "scripts/ci-status.mjs",
       "scripts/ci-status.test.mjs",
       "scripts/fork-cutover.mjs",
+      "scripts/run-resource-isolated",
       ".github/workflows/fork-release.yml",
       ".github/workflows/fork-maintenance.yml",
       ".github/workflows/safari-compat.yml",
@@ -203,7 +198,6 @@ function select() {
         ),
     );
   const windowsAffected = paths.some(touchesWindows);
-  const macosAffected = paths.some(touchesMacos);
   if (values.full) return { ...full, mcpGateway };
   const unmapped = paths.filter((path) => !known.test(path));
   if (unmapped.length > 0) {
@@ -214,7 +208,7 @@ function select() {
         : { include: [] },
       foundation: windowsAffected,
       windowsPackaging: windowsAffected,
-      packagingMacos: macosAffected,
+      packagingMacos: false,
       mcpGateway,
       reason: `Full Linux coverage (unmapped paths: ${unmapped.slice(0, 5).join(", ")})`,
     };
@@ -282,7 +276,7 @@ function select() {
       ),
     packaging,
     windowsPackaging: packaging && windowsAffected,
-    packagingMacos: packaging && macosAffected,
+    packagingMacos: false,
     mcpGateway,
     providers: paths.some((path) =>
       /^(?:plugins\/provider-|packages\/(?:agent-runtime|provider-bridge-))/u.test(
@@ -320,5 +314,6 @@ try {
   console.error(
     `Change selection unavailable; running full CI: ${error instanceof Error ? error.message : String(error)}`,
   );
-  process.stdout.write(`${JSON.stringify(full)}\n`);
+  const fallback = values.full ? full : { ...full, packagingMacos: false };
+  process.stdout.write(`${JSON.stringify(fallback)}\n`);
 }

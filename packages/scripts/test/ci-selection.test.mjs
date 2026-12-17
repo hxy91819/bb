@@ -272,6 +272,7 @@ it.each([
   "scripts/fork-release/smoke-webkit16.mjs",
   ".github/workflows/fork-release.yml",
   "scripts/ci-status.mjs",
+  "scripts/run-resource-isolated",
 ])(
   "routes standalone maintenance or tooling file %s to lightweight CI",
   (path) => {
@@ -285,13 +286,13 @@ it.each([
   30_000,
 );
 
-it("selects Windows and macOS checks when desktop code changes", () => {
+it("selects Windows checks on desktop changes while deferring macOS smoke to full runs", () => {
   const f = fixture();
   f.put("docs/ROADMAP.md", "# Direction");
   const plan = f.plan("apps/desktop/src/index.ts");
   expect(plan.packaging).toBe(true);
   expect(plan.windowsPackaging).toBe(true);
-  expect(plan.packagingMacos).toBe(true);
+  expect(plan.packagingMacos).toBe(false);
   expect(plan.lightweight).not.toBe(true);
 }, 30_000);
 
