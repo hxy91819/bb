@@ -741,7 +741,7 @@ function ThreadRowComponent({
           !shortcut &&
             !isEditing &&
             !isCustomizingActions &&
-            (hasHiddenChildren
+            (hasHiddenChildren && !badge && !date
               ? "pr-(--bb-sidebar-hover-actions-inset) [@media(hover:none)]:pr-0"
               : SIDEBAR_HOVER_ACTIONS_INSET_CLASS),
         )}
@@ -812,7 +812,10 @@ function ThreadRowComponent({
               <span
                 className={cn(
                   "bb-thread-title",
-                  crossProjectLabel !== null && "min-w-0 truncate",
+                  (crossProjectLabel !== null ||
+                    badge !== null ||
+                    date !== null) &&
+                    "min-w-0 truncate",
                 )}
                 title={labelTitle}
                 onPointerDownCapture={recordTitlePointer}
@@ -854,25 +857,33 @@ function ThreadRowComponent({
               collapseAtRest={!isParentCollapsed}
             />
           ) : null}
+          {badge && (
+            <span
+              data-sidebar-thread-project-name=""
+              title={`Project: ${badge}`}
+              className={cn(
+                "pointer-events-none ml-auto shrink-0 truncate rounded-sm bg-muted/50 px-1.5 py-0.5 text-2xs leading-none text-subtle-foreground",
+                isCompactViewport ? "max-w-20" : "max-w-24",
+              )}
+            >
+              {badge}
+            </span>
+          )}
+          {date && (
+            <time
+              dateTime={date.iso}
+              data-sidebar-thread-date=""
+              title={date.full}
+              className={cn(
+                "shrink-0 text-2xs leading-none tabular-nums text-subtle-foreground",
+                !badge && "ml-auto",
+              )}
+            >
+              {date.compact}
+            </time>
+          )}
+          {renderDecorations("trailing")}
         </span>
-        {badge && (
-          <span
-            title={`Project: ${badge}`}
-            className="min-w-0 max-w-[38%] shrink-0 truncate rounded bg-muted px-1 text-ui-xs text-muted-foreground"
-          >
-            {badge}
-          </span>
-        )}
-        {date && (
-          <time
-            dateTime={date.iso}
-            title={date.full}
-            className="shrink-0 text-ui-xs text-muted-foreground"
-          >
-            {date.compact}
-          </time>
-        )}
-        {renderDecorations("trailing")}
         {!showRowMetadata || isEditing || isCustomizingActions ? null : (
           <span
             className={cn(

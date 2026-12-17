@@ -40,7 +40,10 @@ import {
   makeSidebarThread,
   makePluginProject,
 } from "../model/fixtures.js";
-import { sidebarShowRowMetadataAtom } from "../preferences/atoms.js";
+import {
+  sidebarOrganizationModeAtom,
+  sidebarShowRowMetadataAtom,
+} from "../preferences/atoms.js";
 import { SidebarProjectNamesContext } from "../model/use-sidebar-data.js";
 import type { ThreadRowOptions } from "./ThreadRow.js";
 import {
@@ -1176,5 +1179,60 @@ it("shows a collapsed child's unread side chat independently of the parent's rea
     draft.unmount();
   } finally {
     store.set(sideChatsAtom, []);
+  }
+});
+
+it("renders compact right-aligned project badges consistently on parent and plain rows", () => {
+  const store = getDefaultStore();
+  const prevMode = store.get(sidebarOrganizationModeAtom);
+  store.set(sidebarOrganizationModeAtom, "chronological");
+  const projects = [
+    makePluginProject({ id: "proj_test", name: "SaiensCreditSystemRails" }),
+  ];
+  try {
+    const parentSlot = renderThreadRow({
+      thread: createThread({ id: "thr_parent", projectId: "proj_test" }),
+      projects,
+      options: {
+        kind: "parent",
+        depth: 0,
+        isCompact: false,
+        isCollapsed: true,
+        childCount: 1,
+        hiddenThreads: [
+          createThread({
+            id: "thr_child",
+            parentThreadId: "thr_parent",
+            projectId: "proj_test",
+          }),
+        ],
+        onToggleCollapsed: vi.fn(),
+      },
+    });
+    const parentBadge = parentSlot.container.querySelector<HTMLElement>(
+      "[data-sidebar-thread-project-name]",
+    );
+    expect(parentBadge?.textContent).toBe("SaiensCreditSystemRails");
+    expect(parentBadge?.className).toContain("text-2xs");
+    expect(parentBadge?.className).toContain("leading-none");
+    expect(parentBadge?.className).toContain("ml-auto");
+    expect(parentBadge?.className).toContain("max-w-24");
+    expect(
+      parentSlot.container.querySelector(".bb-sidebar-hover-actions-inset"),
+    ).toBeTruthy();
+    parentSlot.unmount();
+
+    const compactSlot = renderThreadRow({
+      thread: createThread({ id: "thr_plain", projectId: "proj_test" }),
+      projects,
+      isCompactViewport: true,
+    });
+    const compactBadge = compactSlot.container.querySelector<HTMLElement>(
+      "[data-sidebar-thread-project-name]",
+    );
+    expect(compactBadge?.className).toContain("max-w-20");
+    compactSlot.unmount();
+  } finally {
+    store.set(sidebarOrganizationModeAtom, prevMode);
   }
 });
