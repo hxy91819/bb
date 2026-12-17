@@ -148,7 +148,7 @@ afterEach(async () => {
     activeTurnId: null,
   });
   await harness.waitForResponse(cleanupId).catch(() => undefined);
-  experimental_killAllChildrenForTests();
+  await experimental_killAllChildrenForTests();
   harness.restore();
   vi.unstubAllEnvs();
   rmSync(workspaceDir, { recursive: true, force: true });
