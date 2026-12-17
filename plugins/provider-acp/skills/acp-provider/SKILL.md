@@ -37,6 +37,15 @@ flow is available from the terminal:
 bb acp login acp-workbuddy --method iOA
 ```
 
+On a headless machine (for example over SSH), pass `--no-wait` to print the
+sign-in URL and session id immediately, open the URL in a local browser, and
+then wait for completion with `--session <id>`:
+
+```sh
+bb acp login acp-workbuddy --method iOA --no-wait
+bb acp login acp-workbuddy --session <session-id>
+```
+
 Without `--method`, `bb acp login` lists the methods the agent advertises when
 there is more than one. Sign-in writes credentials onto the machine that runs
 the agent, so it always targets one specific machine: `--machine <id-or-name>`

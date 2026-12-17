@@ -2309,14 +2309,27 @@ export function ThreadDetailPromptArea({
           <ProviderAuthBanner
             providerId={selectedProviderId}
             displayName={
+              providers.find((provider) => provider.id === selectedProviderId)
+                ?.displayName ??
               providerOptions.find(
                 (option) => option.value === selectedProviderId,
-              )?.label ?? selectedProviderId
+              )?.label ??
+              selectedProviderId
             }
             pluginId={
+              providers.find((provider) => provider.id === selectedProviderId)
+                ?.pluginId ??
               providerOptions.find(
                 (option) => option.value === selectedProviderId,
               )?.pluginId
+            }
+            family={
+              providers.find((provider) => provider.id === selectedProviderId)
+                ?.family
+            }
+            supportsHealth={
+              providers.find((provider) => provider.id === selectedProviderId)
+                ?.maintenance.health
             }
             hostId={environmentHostId}
           />
@@ -2413,6 +2426,7 @@ export function ThreadDetailPromptArea({
       isChildThreadsExpanded,
       environmentHostId,
       selectedProviderId,
+      providers,
       providerOptions,
       expandedBannerSegment,
       contextEnvironmentId,

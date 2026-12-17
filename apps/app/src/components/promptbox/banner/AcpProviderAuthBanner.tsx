@@ -21,6 +21,8 @@ export function AcpProviderAuthBanner({
   providerId,
   displayName,
   pluginId,
+  family,
+  supportsHealth,
   hostId,
   enabled = true,
 }: ProviderAuthBannerProps) {
@@ -40,7 +42,9 @@ export function AcpProviderAuthBanner({
   const shouldCheck =
     enabled &&
     hostId !== null &&
-    pluginId === "provider-acp" &&
+    family === "acp" &&
+    supportsHealth === true &&
+    Boolean(pluginId) &&
     providerId.length > 0;
   const providerIds = useMemo(
     () => (shouldCheck ? [providerId] : []),
@@ -104,7 +108,7 @@ export function AcpProviderAuthBanner({
     };
   }, [dialogOpen, hostId, needsAcpSignIn, providerId, queryClient]);
 
-  if (!needsAcpSignIn || hostId === null) {
+  if (!needsAcpSignIn || hostId === null || !pluginId) {
     return null;
   }
 
@@ -139,6 +143,7 @@ export function AcpProviderAuthBanner({
       <AcpAuthDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
+        pluginId={pluginId}
         providerId={providerId}
         displayName={displayName}
         hostId={hostId}

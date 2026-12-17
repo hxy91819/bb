@@ -1389,7 +1389,8 @@ function RootComposeSurface({
         return <MobileAppUpdateBanner install={mobileApp} />;
       }
       if (
-        selectedProviderInfo?.pluginId === "provider-acp" &&
+        selectedProviderInfo?.family === "acp" &&
+        selectedProviderInfo.maintenance.health &&
         rootProjectHostId !== null
       ) {
         return (
@@ -1397,6 +1398,8 @@ function RootComposeSurface({
             providerId={selectedProviderInfo.id}
             displayName={selectedProviderInfo.displayName}
             pluginId={selectedProviderInfo.pluginId}
+            family={selectedProviderInfo.family}
+            supportsHealth={selectedProviderInfo.maintenance.health}
             hostId={rootProjectHostId}
           />
         );

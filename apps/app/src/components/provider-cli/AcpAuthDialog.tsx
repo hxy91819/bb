@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { z } from "zod";
+import {
+  ACP_AUTH_RPC_METHODS,
+  acpAgentAuthInspectResultSchema,
+  acpAgentAuthStatusSchema,
+  type AcpAgentAuthStatus,
+  type AcpAuthMethodInfo,
+} from "@bb/domain/acp-auth";
 import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Button } from "@bb/shared-ui/button";
 import {
@@ -22,39 +28,17 @@ import {
   retryAuthRequiredExecutionOptions,
 } from "@/hooks/cache-owners/system-cache-effects";
 
-const ACP_PLUGIN_ID = "provider-acp";
 const POLL_INTERVAL_MS = 1_500;
 const AUTH_POPUP_NAME = "bb-acp-auth";
 const AUTH_POPUP_FEATURES = "popup=yes,width=560,height=720";
 
-const authMethodSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  description: z.string().nullable(),
-});
-
-const inspectResultSchema = z.object({
-  reachable: z.boolean(),
-  authenticated: z.boolean().nullable(),
-  accountLabel: z.string().nullable(),
-  methods: z.array(authMethodSchema),
-  error: z.string().nullable(),
-});
-
-const authStatusSchema = z.object({
-  authSessionId: z.string().min(1),
-  status: z.enum(["pending", "succeeded", "failed"]),
-  authUrl: z.string().nullable(),
-  accountLabel: z.string().nullable(),
-  error: z.string().nullable(),
-});
-
-type AuthMethod = z.infer<typeof authMethodSchema>;
-type AuthStatus = z.infer<typeof authStatusSchema>;
+type AuthMethod = AcpAuthMethodInfo;
+type AuthStatus = AcpAgentAuthStatus;
 
 interface AcpAuthDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  pluginId: string;
   providerId: string;
   displayName: string;
   hostId: string;
@@ -64,8 +48,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function cancelSessionRpc(authSessionId: string): void {
-  void callPluginRpc(fetch, ACP_PLUGIN_ID, "cancelProviderAuth", {
+function cancelSessionRpc(pluginId: string, authSessionId: string): void {
+  void callPluginRpc(fetch, pluginId, ACP_AUTH_RPC_METHODS.cancel, {
     authSessionId,
   }).catch(() => undefined);
 }
@@ -123,11 +107,13 @@ function focusCurrentWindow(): void {
 
 function AcpAuthDialogBody({
   onClose,
+  pluginId,
   providerId,
   displayName,
   hostId,
 }: {
   onClose: () => void;
+  pluginId: string;
   providerId: string;
   displayName: string;
   hostId: string;
@@ -160,9 +146,9 @@ function AcpAuthDialogBody({
     const sessionId = activeSessionRef.current;
     activeSessionRef.current = null;
     if (sessionId !== null) {
-      cancelSessionRpc(sessionId);
+      cancelSessionRpc(pluginId, sessionId);
     }
-  }, [closeManagedPopup]);
+  }, [closeManagedPopup, pluginId]);
 
   const completeSignIn = useCallback(
     async (accountLabel: string | null) => {
@@ -206,20 +192,20 @@ function AcpAuthDialogBody({
       const sessionId = activeSessionRef.current;
       activeSessionRef.current = null;
       if (sessionId !== null) {
-        cancelSessionRpc(sessionId);
+        cancelSessionRpc(pluginId, sessionId);
       }
     };
-  }, []);
+  }, [pluginId]);
 
   useEffect(() => {
     let cancelled = false;
-    void callPluginRpc(fetch, ACP_PLUGIN_ID, "inspectProviderAuth", {
+    void callPluginRpc(fetch, pluginId, ACP_AUTH_RPC_METHODS.inspect, {
       providerId,
       hostId,
     })
       .then((raw) => {
         if (cancelled) return;
-        const inspected = inspectResultSchema.parse(raw);
+        const inspected = acpAgentAuthInspectResultSchema.parse(raw);
         if (!inspected.reachable) {
           setError(inspected.error ?? `Could not reach ${displayName}.`);
           return;
@@ -246,7 +232,7 @@ function AcpAuthDialogBody({
     return () => {
       cancelled = true;
     };
-  }, [completeSignIn, displayName, hostId, providerId]);
+  }, [completeSignIn, displayName, hostId, pluginId, providerId]);
 
   const presentAuthUrl = useCallback((url: string) => {
     if (openedAuthUrlRef.current === url) return;
@@ -273,14 +259,14 @@ function AcpAuthDialogBody({
         return;
       }
       inFlight = true;
-      void callPluginRpc(fetch, ACP_PLUGIN_ID, "pollProviderAuth", {
+      void callPluginRpc(fetch, pluginId, ACP_AUTH_RPC_METHODS.poll, {
         authSessionId: pendingSessionId,
       })
         .then((raw) => {
           if (cancelled || activeSessionRef.current !== pendingSessionId) {
             return;
           }
-          const next = authStatusSchema.parse(raw);
+          const next = acpAgentAuthStatusSchema.parse(raw);
           setAuthStatus(next);
           if (next.authUrl) {
             presentAuthUrl(next.authUrl);
@@ -328,6 +314,7 @@ function AcpAuthDialogBody({
     completeSignIn,
     displayName,
     pendingSessionId,
+    pluginId,
     presentAuthUrl,
   ]);
 
@@ -343,7 +330,7 @@ function AcpAuthDialogBody({
         "about:blank",
         `Sign in to ${displayName}`,
       );
-      void callPluginRpc(fetch, ACP_PLUGIN_ID, "startProviderAuth", {
+      void callPluginRpc(fetch, pluginId, ACP_AUTH_RPC_METHODS.start, {
         providerId,
         methodId: method.id,
         hostId,
@@ -354,7 +341,7 @@ function AcpAuthDialogBody({
             closeManagedPopup();
             return;
           }
-          const next = authStatusSchema.parse(raw);
+          const next = acpAgentAuthStatusSchema.parse(raw);
           if (next.status === "succeeded") {
             setAuthStatus(next);
             void completeSignIn(next.accountLabel);
@@ -387,6 +374,7 @@ function AcpAuthDialogBody({
       completeSignIn,
       displayName,
       hostId,
+      pluginId,
       presentAuthUrl,
       providerId,
     ],
@@ -410,10 +398,10 @@ function AcpAuthDialogBody({
     const sessionId = activeSessionRef.current;
     const pollPromise =
       sessionId !== null
-        ? callPluginRpc(fetch, ACP_PLUGIN_ID, "pollProviderAuth", {
+        ? callPluginRpc(fetch, pluginId, ACP_AUTH_RPC_METHODS.poll, {
             authSessionId: sessionId,
           })
-            .then((raw) => authStatusSchema.parse(raw))
+            .then((raw) => acpAgentAuthStatusSchema.parse(raw))
             .catch(() => null)
         : Promise.resolve(null);
 
@@ -425,17 +413,17 @@ function AcpAuthDialogBody({
           void completeSignIn(polled.accountLabel);
           return;
         }
-        return callPluginRpc(fetch, ACP_PLUGIN_ID, "inspectProviderAuth", {
+        return callPluginRpc(fetch, pluginId, ACP_AUTH_RPC_METHODS.inspect, {
           providerId,
           hostId,
         }).then((raw) => {
           if (!mountedRef.current) return;
-          const inspected = inspectResultSchema.parse(raw);
+          const inspected = acpAgentAuthInspectResultSchema.parse(raw);
           if (inspected.reachable && inspected.authenticated === true) {
             const currentSession = activeSessionRef.current;
             activeSessionRef.current = null;
             if (currentSession !== null) {
-              cancelSessionRpc(currentSession);
+              cancelSessionRpc(pluginId, currentSession);
             }
             void completeSignIn(inspected.accountLabel);
             return;
@@ -452,7 +440,15 @@ function AcpAuthDialogBody({
       .finally(() => {
         if (mountedRef.current) setCheckingNow(false);
       });
-  }, [checkingNow, completeSignIn, displayName, finishing, hostId, providerId]);
+  }, [
+    checkingNow,
+    completeSignIn,
+    displayName,
+    finishing,
+    hostId,
+    pluginId,
+    providerId,
+  ]);
 
   const handleCopyAuthUrl = useCallback(() => {
     const url = authStatus?.authUrl;
@@ -585,6 +581,7 @@ function AcpAuthDialogBody({
 export function AcpAuthDialog({
   open,
   onOpenChange,
+  pluginId,
   providerId,
   displayName,
   hostId,
@@ -602,6 +599,7 @@ export function AcpAuthDialog({
         {open ? (
           <AcpAuthDialogBody
             onClose={() => onOpenChange(false)}
+            pluginId={pluginId}
             providerId={providerId}
             displayName={displayName}
             hostId={hostId}

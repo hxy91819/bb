@@ -57,6 +57,8 @@ interface AcpAuthServiceDeps {
   bb: Pick<BbPluginApi, "rpc" | "sdk">;
   host: AcpHostClient;
   getAgent(providerId: string): Promise<AcpAgentDefinition | undefined>;
+  pollIntervalMs?: number;
+  maxWaitMs?: number;
 }
 
 function delay(ms: number): Promise<void> {
@@ -67,6 +69,8 @@ function delay(ms: number): Promise<void> {
 
 export function registerAcpAuthService(deps: AcpAuthServiceDeps) {
   const { bb, host, getAgent } = deps;
+  const pollIntervalMs = deps.pollIntervalMs ?? CLI_AUTH_POLL_INTERVAL_MS;
+  const maxWaitMs = deps.maxWaitMs ?? CLI_AUTH_MAX_WAIT_MS;
 
   const ownedAuthSessions = new Map<
     string,
@@ -222,6 +226,15 @@ export function registerAcpAuthService(deps: AcpAuthServiceDeps) {
         type: "string",
         description: "Execution machine id or name",
       },
+      "no-wait": {
+        type: "boolean",
+        description:
+          "Start sign-in and print the sign-in URL and session id without waiting",
+      },
+      session: {
+        type: "string",
+        description: "Wait for an existing sign-in session id to finish",
+      },
       json: {
         type: "boolean",
         description: "Emit machine-readable JSON",
@@ -229,57 +242,102 @@ export function registerAcpAuthService(deps: AcpAuthServiceDeps) {
     },
     async run(input) {
       const providerId = input.positionals["provider-id"];
-      const hostId = await resolveHostId(input.options.machine);
-      const inspected = await inspectProviderAuth({ providerId, hostId });
-      if (!inspected.reachable) {
-        throw new PluginCliError(
-          inspected.error ?? `Could not reach ${providerId}.`,
-          { code: "acp_auth_unreachable" },
-        );
-      }
-      if (inspected.methods.length === 0) {
-        throw new PluginCliError(
-          `${providerId} does not advertise any ACP sign-in methods.`,
-          { code: "acp_auth_unsupported" },
-        );
-      }
-      const chosenMethodId =
-        input.options.method ??
-        (inspected.methods.length === 1 ? inspected.methods[0]?.id : undefined);
-      if (chosenMethodId === undefined) {
-        const listed = inspected.methods
-          .map((method) => `  ${method.id}  ${method.name}`)
-          .join("\n");
-        if (input.options.json) {
+      const existingSessionId = input.options.session;
+      let current;
+      if (existingSessionId !== undefined) {
+        current = await pollProviderAuth({ authSessionId: existingSessionId });
+      } else {
+        const hostId = await resolveHostId(input.options.machine);
+        const inspected = await inspectProviderAuth({ providerId, hostId });
+        if (!inspected.reachable) {
+          throw new PluginCliError(
+            inspected.error ?? `Could not reach ${providerId}.`,
+            { code: "acp_auth_unreachable" },
+          );
+        }
+        if (inspected.methods.length === 0) {
+          throw new PluginCliError(
+            `${providerId} does not advertise any ACP sign-in methods.`,
+            { code: "acp_auth_unsupported" },
+          );
+        }
+        const chosenMethodId =
+          input.options.method ??
+          (inspected.methods.length === 1
+            ? inspected.methods[0]?.id
+            : undefined);
+        if (chosenMethodId === undefined) {
+          const listed = inspected.methods
+            .map((method) => `  ${method.id}  ${method.name}`)
+            .join("\n");
+          if (input.options.json) {
+            return {
+              exitCode: 0,
+              stdout: JSON.stringify(inspected),
+            };
+          }
           return {
             exitCode: 0,
-            stdout: JSON.stringify(inspected),
+            stdout: `Available sign-in methods for ${providerId}:\n${listed}\nRun \`bb acp login ${providerId} --method <id>\` to sign in.`,
           };
         }
-        return {
-          exitCode: 0,
-          stdout: `Available sign-in methods for ${providerId}:\n${listed}\nRun \`bb acp login ${providerId} --method <id>\` to sign in.`,
-        };
+        current = await startProviderAuth({
+          providerId,
+          methodId: chosenMethodId,
+          hostId,
+          ...(input.options["no-wait"] ? { suppressBrowserOpen: true } : {}),
+        });
+        if (input.options["no-wait"]) {
+          if (input.options.json) {
+            return {
+              exitCode: 0,
+              stdout: JSON.stringify(current),
+            };
+          }
+          if (current.status === "succeeded") {
+            return {
+              exitCode: 0,
+              stdout: current.accountLabel
+                ? `Signed in to ${providerId} as ${current.accountLabel}.`
+                : `Signed in to ${providerId}.`,
+            };
+          }
+          if (current.status === "failed") {
+            throw new PluginCliError(current.error ?? "Sign-in failed.", {
+              code: "acp_auth_failed",
+            });
+          }
+          const lines = [
+            ...(current.authUrl ? [`Sign-in URL: ${current.authUrl}`] : []),
+            `Session id: ${current.authSessionId}`,
+            `Run \`bb acp login ${providerId} --session ${current.authSessionId}\` to wait for completion.`,
+          ];
+          return {
+            exitCode: 0,
+            stdout: lines.join("\n"),
+          };
+        }
       }
-      let current = await startProviderAuth({
-        providerId,
-        methodId: chosenMethodId,
-        hostId,
-      });
-      const deadline = Date.now() + CLI_AUTH_MAX_WAIT_MS;
+      const deadline = Date.now() + maxWaitMs;
       while (current.status === "pending" && Date.now() < deadline) {
-        await delay(CLI_AUTH_POLL_INTERVAL_MS);
+        await delay(pollIntervalMs);
         current = await pollProviderAuth({
           authSessionId: current.authSessionId,
         });
       }
       if (current.status === "pending") {
+        const pendingUrl = current.authUrl;
         await cancelProviderAuth({
           authSessionId: current.authSessionId,
         });
-        throw new PluginCliError("Sign-in timed out before completing.", {
-          code: "acp_auth_timeout",
-        });
+        throw new PluginCliError(
+          pendingUrl
+            ? `Sign-in timed out before completing. Sign-in URL: ${pendingUrl}`
+            : "Sign-in timed out before completing.",
+          {
+            code: "acp_auth_timeout",
+          },
+        );
       }
       if (current.status === "failed") {
         throw new PluginCliError(current.error ?? "Sign-in failed.", {

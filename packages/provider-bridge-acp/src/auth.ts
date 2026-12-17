@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import {
+  acpAgentAuthInspectResultSchema,
+  acpAgentAuthStatusSchema,
+  acpAuthMethodInfoSchema,
+  type AcpAgentAuthInspectResult,
+  type AcpAgentAuthStatus,
+  type AcpAuthMethodInfo,
+} from "@bb/domain/acp-auth";
 import { buildProviderCliEnv } from "@bb/provider-bridge-protocol/bridge-kit";
 import {
   AcpAgentExitedError,
@@ -12,32 +20,16 @@ const AUTH_START_WAIT_MS = 5_000;
 const AUTH_SESSION_TIMEOUT_MS = 5 * 60 * 1000;
 const AUTH_COMPLETED_TTL_MS = 60_000;
 
-export const acpAuthMethodInfoSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  description: z.string().nullable(),
-});
-export type AcpAuthMethodInfo = z.infer<typeof acpAuthMethodInfoSchema>;
-
-export const acpAgentAuthInspectResultSchema = z.object({
-  reachable: z.boolean(),
-  authenticated: z.boolean().nullable(),
-  accountLabel: z.string().nullable(),
-  methods: z.array(acpAuthMethodInfoSchema),
-  error: z.string().nullable(),
-});
-export type AcpAgentAuthInspectResult = z.infer<
-  typeof acpAgentAuthInspectResultSchema
->;
-
-export const acpAgentAuthStatusSchema = z.object({
-  authSessionId: z.string().min(1),
-  status: z.enum(["pending", "succeeded", "failed"]),
-  authUrl: z.string().nullable(),
-  accountLabel: z.string().nullable(),
-  error: z.string().nullable(),
-});
-export type AcpAgentAuthStatus = z.infer<typeof acpAgentAuthStatusSchema>;
+export {
+  acpAgentAuthInspectResultSchema,
+  acpAgentAuthStatusSchema,
+  acpAuthMethodInfoSchema,
+};
+export type {
+  AcpAgentAuthInspectResult,
+  AcpAgentAuthStatus,
+  AcpAuthMethodInfo,
+};
 
 export interface AcpAgentAuthInspectRequest {
   command: string;
