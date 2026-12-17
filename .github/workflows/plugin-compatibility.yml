@@ -24,9 +24,9 @@ jobs:
           pnpm-version: "12.26.0"
       - name: Resolve pinned plugin sources
         run: |
-          git fetch --no-tags --depth=1 https://github.com/get-bb/bb.git d7a3c5d715c00f32decdbaf309e9b74e1ae89de7
+          git fetch --no-tags --depth=1 https://github.com/get-bb/bb.git "$(jq -er .upstream scripts/plugin-compat/pins.json)"
           git init --bare "$RUNNER_TEMP/collection"
-          git -C "$RUNNER_TEMP/collection" fetch --no-tags --depth=1 https://github.com/hxy91819/bb-plugins.git 0e08d8cd8654c6781b6031c7f4504b51fd425d8f
+          git -C "$RUNNER_TEMP/collection" fetch --no-tags --depth=1 https://github.com/hxy91819/bb-plugins.git "$(jq -er .collection scripts/plugin-compat/pins.json)"
       - name: Install frozen dependencies
         run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
       - name: Verify mutation controls
@@ -35,7 +35,7 @@ jobs:
           node --test scripts/plugin-compat/*.test.mjs | tee evidence/controls.log
         shell: bash
       - name: Build candidate host and SDK
-        run: pnpm exec turbo run build --filter=bb-app --filter=@get-bb/plugin-sdk --concurrency=3
+        run: pnpm exec turbo run build build:types --filter=bb-app --filter=@get-bb/plugin-sdk --concurrency=3
       - name: Compare packages and exercise isolated hosts
         run: node --max-old-space-size=6500 scripts/plugin-compat/run.mjs evidence "$RUNNER_TEMP/collection"
       - name: Record incomplete runs

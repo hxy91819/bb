@@ -23,7 +23,7 @@ async function port() {
 }
 
 export async function runHost(
-  { app, home, plugins, log, upgrade = false },
+  { app, home, plugins, log, restart, succession },
   step,
 ) {
   mkdirSync(home, { recursive: true });
@@ -101,7 +101,7 @@ export async function runHost(
       }
     });
     await step("official settings", () => {
-      if (!upgrade) {
+      if (!restart) {
         assert.deepEqual(json("instructions", "get"), { instructions: "" });
         cli("instructions", "set", "compatibility");
       }
@@ -114,7 +114,7 @@ export async function runHost(
       assert.deepEqual(result, { retries: [] });
       return result;
     });
-    if (!upgrade)
+    if (!restart)
       for (const name of ["composer-tools", "file-download", "compat-sample"]) {
         await step("install " + name, () =>
           cli(
@@ -125,10 +125,10 @@ export async function runHost(
           ),
         );
       }
-    const expected = upgrade
+    const expected = restart
       ? ["activate", "seed", "dispose", "activate", "reload", "dispose"]
       : [];
-    expected.push("activate", upgrade ? "upgrade" : "seed");
+    expected.push("activate", restart ? "restart" : "seed");
     await step("stable RPC", async () => {
       const result = await rpc(expected.at(-1));
       assert.deepEqual(result, { ok: true, result: expected });
@@ -165,9 +165,10 @@ export async function runHost(
         assert.equal(matches.length, 1, name);
         assert.equal(
           matches[0].status,
-          upgrade && name === "composer-tools" ? "disabled" : "running",
+          succession && name === "composer-tools" ? "disabled" : "running",
           name,
         );
+        assert.match(matches[0].version, /^\d+\.\d+\.\d+/);
         evidence.push({
           name,
           status: matches[0].status,

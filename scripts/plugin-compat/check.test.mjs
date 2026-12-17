@@ -7,11 +7,13 @@ import { compare } from "./contract.mjs";
 import { verdict } from "./report.mjs";
 
 const original = `
+export interface PluginHooks { recheck(): void; }
+export interface SendInput { text:string; }
 export type EventKind = "open" | "close";
 export type Setup = (api:BbPluginApi)=>void;
 export type Box<T> = { value: T };
 export declare class Token { private secret: string }
-export interface BbPluginApi { maybe?: string; readonly storage: { read(key: string): string } }
+export interface BbPluginApi { experimental_hooks:PluginHooks; maybe?: string; readonly storage: { read(key: string): string } }
 export declare function experimental_threadDisplayTitle(): string;
 `;
 function probe(
@@ -143,4 +145,24 @@ test("extra required arguments and weaker returns break the old call", (t) => {
     ),
   );
   assert.equal(verdict(rows), "break");
+});
+
+test("existing inputs include every previous union variant and object shape", (t) => {
+  const rows = probe(
+    t,
+    original
+      .replace(' | "close"', "")
+      .replace("text:string;", "text:string; count:number;"),
+  );
+  for (const name of ["EventKind", "SendInput"])
+    assert.ok(rows.some((r) => r.symbol === name && r.result === "review"));
+});
+test("hook methods inherit their baseline experimental designation", (t) => {
+  const rows = probe(t, original.replace("recheck(): void;", ""));
+  assert.ok(
+    rows.some(
+      (r) => r.symbol === "PluginHooks.recheck" && r.result === "experimental",
+    ),
+  );
+  assert.equal(verdict(rows), "pass");
 });

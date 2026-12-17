@@ -9,7 +9,7 @@ function preview(entry, name) {
     /^\.\/(environment-provider|machine-provider|provider-bridge\/(acp(-next)?|testing))$/.test(
       entry,
     ) ||
-    /^(experimental_|Experimental|internal_DO_NOT_USE_|InternalDoNotUse|PluginMachineProvider|PluginEnvironmentProvider|PromptHistory|PluginPromptHistory)/.test(
+    /^(experimental_|Experimental|internal_DO_NOT_USE_|InternalDoNotUse|PluginHook|PluginThreadAction(Bulk)?ItemInput$|PluginMachineProvider|PluginEnvironmentProvider|PromptHistory|PluginPromptHistory)/.test(
       name,
     )
   );
@@ -76,6 +76,13 @@ function projectedDeclarations(source, other, rows) {
     if (!peer) continue;
     for (const member of decl.members) {
       const key = member.name?.getText();
+      if (
+        key === "experimental_hooks" &&
+        peer.members.some((m) => m.name?.getText() === key)
+      ) {
+        edits.push(member);
+        continue;
+      }
       if (
         !key?.startsWith("experimental_") ||
         peer.members.some((m) => m.name?.getText() === key)
@@ -350,6 +357,8 @@ export function compare(base, next) {
         symbol.split(".").some((name) => preview(entry, name))
       )
         result = "experimental";
+      if (result === "addition" && /^SteeringThreadDelta/.test(symbol))
+        result = "distribution";
       rows.push({ entry, symbol, kind, result, detail });
     }
     record(entry, "module", !left ? "addition" : !right ? "break" : "pass", [
@@ -385,6 +394,19 @@ export function compare(base, next) {
           const compatible =
             checker.isTypeAssignableTo(to, from) ||
             sameGraph(checker, a.actual, b.actual);
+          if (
+            kind === "type" &&
+            (from.isUnion() || /Input$|Args$|Request$|Options$/.test(symbol)) &&
+            !checker.isTypeAssignableTo(from, to) &&
+            !sameGraph(checker, a.actual, b.actual)
+          ) {
+            record(
+              symbol,
+              "input",
+              "review",
+              "baseline values may no longer be accepted",
+            );
+          }
           if (compatible) {
             record(symbol, kind, "pass");
           } else {

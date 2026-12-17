@@ -4,7 +4,9 @@ export function verdict(rows) {
     !rows.length ||
     rows.some(
       (row) =>
-        !["pass", "addition", "experimental", "break"].includes(row.result),
+        !["pass", "addition", "distribution", "experimental", "break"].includes(
+          row.result,
+        ),
     )
   )
     return "inconclusive";
@@ -16,7 +18,8 @@ export function failure(rows, { phase, name }, code) {
   const reference = {
     candidate: "baseline",
     rebuilt: "baseline-host",
-    upgrade: "baseline-host",
+    prebuilt: "baseline-host",
+    upgrade: "baseline-restart",
   }[phase];
   return code === "ERR_ASSERTION" &&
     reference &&

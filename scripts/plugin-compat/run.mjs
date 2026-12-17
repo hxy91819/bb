@@ -18,8 +18,12 @@ import { compare } from "./contract.mjs";
 import { runHost } from "./host.mjs";
 import { verdict, failure } from "./report.mjs";
 
-const upstream = "d7a3c5d715c00f32decdbaf309e9b74e1ae89de7";
-const collection = "0e08d8cd8654c6781b6031c7f4504b51fd425d8f";
+import pins from "./pins.json" with { type: "json" };
+const { upstream, collection } = pins;
+function version(pkg) {
+  assert.match(pkg.version, /^\d+\.\d+\.\d+/);
+  return pkg.version;
+}
 const official = ["custom-instructions", "provider-retry"];
 const external = ["composer-tools", "file-download"];
 const root = mkdtempSync(join(tmpdir(), "bb-plugin-compat-"));
@@ -57,7 +61,10 @@ function save() {
     scenarios,
     symbols,
     elapsedMs: Date.now() - started,
-    verdict: complete ? verdict([...scenarios, ...symbols]) : "inconclusive",
+    verdict:
+      complete || scenarios.some((s) => s.result === "break")
+        ? verdict([...scenarios, ...symbols])
+        : "inconclusive",
   };
   writeFileSync(join(output, "report.json"), JSON.stringify(report, null, 2));
   return report;
@@ -76,7 +83,7 @@ function steps(phase) {
       row.detail = [error.stack, error.stdout, error.stderr]
         .filter(Boolean)
         .join("\n");
-      throw error;
+      if (!["baseline", "candidate"].includes(phase)) throw error;
     } finally {
       row.ms = Date.now() - start;
       console.log(phase, name, row.result, row.ms);
@@ -192,8 +199,15 @@ function setup() {
     );
   }
   inputs.dependencies = deps;
-  inputs.baselineVersion = json(join(baseline, sdk, "package.json")).version;
-  inputs.candidateVersion = json(join(candidate, sdk, "package.json")).version;
+  inputs.baselineHostVersion = version(
+    json(join(baseline, "host/package.json")),
+  );
+  inputs.candidateHostVersion = version(
+    json(join(candidate, "host/package.json")),
+  );
+  assert.equal(inputs.baselineHostVersion, "0.52.0");
+  inputs.baselineVersion = version(json(join(baseline, sdk, "package.json")));
+  inputs.candidateVersion = version(json(join(candidate, sdk, "package.json")));
   assert.equal(inputs.baselineVersion, "0.6.255");
   for (const name of external)
     inputs[name + "Lock"] = hash(
@@ -204,25 +218,33 @@ function setup() {
 async function consumers(dir, phase) {
   const step = steps(phase);
   const plugins = join(dir, "plugins");
-  await step("bridge codecs", () =>
-    JSON.parse(
+  await step("bridge codecs", () => {
+    const message = {
+      threadId: "t",
+      deltas: [
+        { kind: "turn.open" },
+        { kind: "input.accepted", clientRequestId: "creq_abcdefghjk" },
+      ],
+    };
+    const observed = JSON.parse(
       exec(
         process.execPath,
         [
           "--input-type=module",
           "-e",
           `
- import assert from "node:assert/strict";
  import {threadDeltaSchema,threadDeltaNotificationParamsSchema} from "@get-bb/plugin-sdk/provider-bridge";
- const message={threadId:"t",deltas:[{kind:"turn.open"},{kind:"input.accepted",clientRequestId:"creq_abcdefghjk"}]};
- assert.deepEqual(threadDeltaNotificationParamsSchema.parse(message),message);
- assert.equal(threadDeltaSchema.safeParse({kind:"input.delivery",clientRequestId:"creq_abcdefghjk",delivery:"queued"}).success,false);
- console.log(JSON.stringify(message));`,
+ const batch=threadDeltaNotificationParamsSchema.safeParse(JSON.parse(process.argv[1]));
+ const steering=threadDeltaSchema.safeParse({kind:"input.delivery",clientRequestId:"creq_abcdefghjk",delivery:"queued"});
+ console.log(JSON.stringify({message:batch.data,steering:steering.success}));`,
+          JSON.stringify(message),
         ],
         dir,
       ),
-    ),
-  );
+    );
+    assert.deepEqual(observed, { message, steering: false });
+    return observed;
+  });
   for (const name of ["compat-sample", ...official, ...external]) {
     const path = join(plugins, name);
     await step(name + " compile", () => {
@@ -251,7 +273,7 @@ async function consumers(dir, phase) {
         ],
         path,
       );
-      return { version: pkg.version, engines: pkg.engines };
+      return { version: version(pkg), engines: pkg.engines };
     });
     await step(name + " bundle", () => {
       exec(
@@ -299,34 +321,34 @@ async function run() {
   );
   const fresh = join(root, "fresh");
   const seeded = join(root, "seeded");
-  function host(dir, home, phase, upgrade = false) {
+  function host(dir, home, phase, plugins = dir) {
     return runHost(
       {
         app: app(dir),
         home,
-        plugins: join(dir, "plugins"),
+        plugins: join(plugins, "plugins"),
         log: join(output, phase + ".log"),
-        upgrade,
+        restart: ["upgrade", "baseline-restart"].includes(phase),
+        succession: phase === "upgrade",
       },
       steps(phase),
     );
   }
+  function stageOfficial(source) {
+    for (const name of official) {
+      const target = builtin(candidate, name);
+      rmSync(target, { recursive: true });
+      cpSync(source(name), target, { recursive: true });
+    }
+  }
   await host(baseline, seeded, "baseline-host");
-  for (const name of official) {
-    rmSync(builtin(candidate, name), { recursive: true });
-    cpSync(builtin(baseline, name), builtin(candidate, name), {
-      recursive: true,
-    });
-  }
-  await host(candidate, seeded, "upgrade", true);
-  for (const name of official) {
-    rmSync(builtin(candidate, name), { recursive: true });
-    cpSync(
-      join(candidate, "plugins", name, ".bundled-runtime"),
-      builtin(candidate, name),
-      { recursive: true },
-    );
-  }
+  const restart = join(root, "restart");
+  cpSync(seeded, restart, { recursive: true });
+  await host(baseline, restart, "baseline-restart");
+  stageOfficial((name) => builtin(baseline, name));
+  await host(candidate, join(root, "prebuilt"), "prebuilt", baseline);
+  await host(candidate, seeded, "upgrade");
+  stageOfficial((name) => join(candidate, "plugins", name, ".bundled-runtime"));
   await host(candidate, fresh, "rebuilt");
   complete = true;
 }

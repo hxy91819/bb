@@ -39,3 +39,12 @@ test("only stable mismatches with a successful reference scenario count as regre
     "inconclusive",
   );
 });
+test("upgrade attribution needs a successful baseline restart", () => {
+  const row = { name: "stable RPC", phase: "upgrade" };
+  const seed = { ...row, phase: "baseline-host", result: "pass" };
+  assert.equal(failure([seed], row, "ERR_ASSERTION"), "inconclusive");
+  assert.equal(
+    failure([{ ...seed, phase: "baseline-restart" }], row, "ERR_ASSERTION"),
+    "break",
+  );
+});
