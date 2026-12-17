@@ -5724,6 +5724,65 @@ describe("acp bridge", () => {
     ]);
   });
 
+  it("injects steers carrying skill mentions on steering agents without interrupting", async () => {
+    const requestLog = join(workspaceDir, "steer-skill-requests.jsonl");
+    const promptLog = join(workspaceDir, "steer-skill-prompts.jsonl");
+    const { providerThreadId } = await startThread({
+      envVars: {
+        FAKE_ACP_MID_TURN_STEERING: "1",
+        FAKE_ACP_CONCURRENT_PROMPTS: "1",
+        FAKE_ACP_REQUEST_LOG: requestLog,
+        FAKE_ACP_PROMPT_LOG: promptLog,
+      },
+    });
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "slow primary", mentions: [] }],
+    });
+    await waitForResponse(turnId);
+
+    const steerId = sendTurnRequest("turn/steer", providerThreadId, {
+      expectedTurnId: "turn-1",
+      input: [
+        {
+          type: "text",
+          text: "dispatch to /teamai after checking",
+          mentions: [
+            {
+              start: 12,
+              end: 19,
+              resource: {
+                kind: "command",
+                trigger: "/",
+                name: "teamai",
+                source: "skill",
+                origin: "user",
+                label: "teamai",
+                argumentHint: null,
+              },
+            },
+          ],
+        },
+      ],
+      clientRequestId: "creq_stersk2222",
+    });
+    expect((await waitForResponse(steerId)).error).toBeUndefined();
+
+    const completed = await waitForTurnCompleted();
+    expect(completed).toMatchObject({ status: "completed" });
+    expect(
+      loggedAcpRequests(requestLog).filter(
+        (entry) => entry.method === "session/cancel",
+      ),
+    ).toHaveLength(0);
+    expect(loggedPrompts(promptLog)).toEqual([
+      "slow primary",
+      "dispatch to /teamai after checking",
+    ]);
+    expect(turnInputDeliveries("creq_stersk2222")).toMatchObject([
+      { delivery: "steer" },
+    ]);
+  });
+
   it("keeps a pending permission alive while a native steer is injected", async () => {
     const requestLog = join(workspaceDir, "steer-permission-requests.jsonl");
     const { providerThreadId } = await startThread({
