@@ -19,6 +19,24 @@ git worktree add --quiet --detach "$tmp" "$base"
   pnpm install --lockfile-only --frozen-lockfile --ignore-scripts
   title="Update dependencies for security advisories"
   git commit --quiet -m "$title" -- pnpm-lock.yaml
+  # Compare what each open PR would put on today's main, even if main advanced.
+  open=$(gh api --paginate 'repos/invclaw/bb/pulls?state=open&base=main&per_page=100' \
+    --jq '.[] | select(.head.repo.full_name == "invclaw/bb" and (.head.ref | startswith("security/daily-"))) | [.head.sha, .html_url] | @tsv')
+  proposed=$(git rev-parse 'HEAD^{tree}')
+  while IFS=$'\t' read -r head url; do
+    [[ -n "$head" ]] || continue
+    git fetch --quiet --no-tags origin "$head"
+    if merged=$(git merge-tree --write-tree "$base" "$head"); then
+      if [[ "$merged" == "$proposed" ]]; then
+        echo "$url"
+        pnpm audit
+        exit
+      fi
+    elif [[ $? != 1 ]]; then
+      exit 1
+    fi
+  done <<< "$open"
+
   branch="security/daily-$(git rev-parse --short HEAD)"
   git push origin "HEAD:refs/heads/$branch"
   gh pr create --repo invclaw/bb --base main --head "$branch" --title "$title" \
