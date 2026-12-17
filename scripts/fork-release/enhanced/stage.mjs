@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { bundleOptions, stageAgyUsage } from "./stage-usage.mjs";
 import versions from "./versions.json" with { type: "json" };
 
 const [repoArg, runtimeArg] = process.argv.slice(2);
@@ -91,10 +92,7 @@ try {
     build({
       entryPoints: [entry],
       outfile: join(root, name + ".mjs"),
-      platform: "node",
-      target: "node24",
-      format: "esm",
-      bundle: true,
+      ...bundleOptions,
       ...opts,
     });
   await bundle(join(cursor, "src/index.ts"), "cursor-agent", {
@@ -110,17 +108,7 @@ try {
   );
   run(process.execPath, ["patch.mjs"], root);
   rmSync(join(root, "patch.mjs"));
-  await bundle(
-    join(plugins, "plugins/provider-acp/src/agy-usage.ts"),
-    "usage",
-    {
-      nodePaths: [join(repo, "plugins/provider-acp/node_modules")],
-      conditions: ["source"],
-      banner: {
-        js: 'import { createRequire as bbCreateRequire } from "node:module"; const require = bbCreateRequire(import.meta.url);',
-      },
-    },
-  );
+  await stageAgyUsage(repo, root, build);
   for (const name of ["agy", "cursor"]) {
     const path = join(runtime, "bin", "bb-" + name);
     writeFileSync(

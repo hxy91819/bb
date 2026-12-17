@@ -36,3 +36,17 @@ The gateway requires an address and credentials. Install only the plugin you nee
 ```sh
 bin/bb plugin install git:https://github.com/hxy91819/bb-plugins.git@aee0529b2e492ee7aa494ab8131062f4df732888 --plugin file-download
 ```
+
+## Package sources
+
+The verified bb checkout owns the wrappers, the hook command adaptation and
+the AGY quota query. Staging bundles `plugins/provider-acp/src/agy-usage.ts`
+with the Plugin SDK process helper. The release manifest records that checkout
+as `source` and copies the [adapter pins](versions.json) into `adapters`.
+
+| Component                                                   | Source of truth                                                                                                                                                                                                             |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AGY launcher and its LICENSE                                | [bb-plugins tools/agy-launch](https://github.com/hxy91819/bb-plugins/tree/aee0529b2e492ee7aa494ab8131062f4df732888/tools/agy-launch), pinned by `plugins`. Its repository LICENSE ships separately as `BB-PLUGINS-LICENSE`. |
+| Antigravity ACP and steering hooks                          | [antigravity-acp](https://github.com/hxy91819/antigravity-acp/tree/328fae6a659761f87b6e725ac1bb95c96110bc47), pinned by `agy` and the launcher's npm lockfile. Staging points hook commands to the bundled Bun.             |
+| Cursor adapter, auth, attribution patch, LICENSE and NOTICE | [cursor-acp](https://github.com/hxy91819/cursor-acp/tree/d1cbf7dd1a4d5d7fcf99ef87cb59a41e8910cd5d), pinned by `cursor`.                                                                                                     |
+| Cursor SDK, ACP SDK, Bun and esbuild                        | [Enhanced npm lockfile](package-lock.json) in the verified checkout.                                                                                                                                                        |
