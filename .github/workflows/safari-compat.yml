@@ -1,7 +1,7 @@
 name: Safari compatibility
 on:
   push:
-    branches: [main, feature/safari-compat-lint]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:

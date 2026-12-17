@@ -260,6 +260,39 @@ it("falls back to full coverage for unknown paths", () => {
   ).toBe(true);
 }, 30_000);
 
+it("keeps daily-security changes out of unrelated application and platform jobs", () => {
+  const f = fixture();
+  f.put("scripts/daily-security", "#!/usr/bin/env node\n");
+  const plan = f.plan("scripts/daily-security.test.mjs");
+  expect(plan.tests.include).toHaveLength(0);
+  expect(plan["windows-tests"].include).toHaveLength(0);
+  expect(plan.packaging).toBe(false);
+  expect(plan.lightweight).toBe(true);
+}, 30_000);
+
+it("checks desktop packaging even alongside routine prose", () => {
+  const f = fixture();
+  f.put("docs/ROADMAP.md", "# Direction");
+  const plan = f.plan("apps/desktop/src/index.ts");
+  expect(plan.packaging).toBe(true);
+  expect(plan.lightweight).not.toBe(true);
+}, 30_000);
+
+it("retains SDK consumers and packaging when a public contract changes", () => {
+  const f = fixture();
+  f.put(
+    "packages/plugin-sdk/package.json",
+    JSON.stringify({
+      name: "@get-bb/plugin-sdk",
+      scripts: { build: "echo build", test: "echo test" },
+    }),
+  );
+  const plan = f.plan("packages/plugin-sdk/src/index.ts");
+  expect(plan.packaging).toBe(true);
+  expect(plan.sdkBuild).toBe(true);
+  expect(plan.forks).toBe(true);
+}, 30_000);
+
 it("skips the matrix for CI documentation", () => {
   const plan = fixture().plan("docs/windows-ci.md");
   expect(plan.tests.include).toEqual([]);
