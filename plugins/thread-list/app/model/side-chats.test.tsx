@@ -51,6 +51,8 @@ function subscriptions() {
   let notify!: (
     id: string,
     change?:
+      | "thread-created"
+      | "archived-changed"
       | "title-changed"
       | "read-state-changed"
       | "pin-state-changed"
@@ -94,6 +96,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 describe("side-chat unread", () => {
   it("shares one subscription, stays idle and coalesces changes until the last consumer leaves", async () => {
     vi.useFakeTimers();
@@ -131,10 +139,6 @@ describe("side-chat unread", () => {
       { threadId: "owner", environment: null, params: null },
       { sdk },
     );
-    const advance = (ms: number) =>
-      act(async () => {
-        await vi.advanceTimersByTimeAsync(ms);
-      });
     connected(false);
     await advance(350);
     fireEvent.focus(window);
@@ -168,6 +172,60 @@ describe("side-chat unread", () => {
     fireEvent.focus(window);
     expect(list).toHaveBeenCalledTimes(6);
     expect(dispose).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["thread-created", "archived-changed"] as const)(
+    "shows a newly available chat after %s without refocusing",
+    async (change) => {
+      vi.useFakeTimers();
+      const { subscribe, notify } = subscriptions();
+      const rows: ReturnType<typeof listedChat>[] = [];
+      renderSlot(
+        { component: SideChatsPanel },
+        { threadId: "owner", environment: null, params: null },
+        { sdk: { subscribe, threads: { list: async () => [...rows] } } },
+      );
+      await advance(500);
+      expect(screen.getByText("No side chats")).toBeDefined();
+      rows.push(
+        listedChat({
+          id: "side",
+          visibility: "hidden",
+          sourceThreadId: "owner",
+          title: "Available",
+        }),
+      );
+      notify("side", change);
+      await advance(500);
+      expect(screen.getByRole("button", { name: /Available/ })).toBeDefined();
+    },
+  );
+
+  it("recovers from a temporary list failure without another event", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const chat = listedChat({
+      id: "side",
+      sourceThreadId: "owner",
+      visibility: "hidden",
+      title: "Recovered",
+    });
+    const list = vi
+      .fn(async () => [chat])
+      .mockRejectedValueOnce(new Error("offline"));
+    renderSlot(
+      { component: SideChatsPanel },
+      { threadId: "owner", environment: null, params: null },
+      { sdk: { subscribe: subscriptions().subscribe, threads: { list } } },
+    );
+    await advance(250);
+    expect(list).toHaveBeenCalledTimes(1);
+    await advance(2999);
+    expect(screen.getByText("No side chats")).toBeDefined();
+    await advance(1);
+    expect(screen.getByRole("button", { name: /Recovered/ })).toBeDefined();
+    await advance(6000);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it.each(["pin-state-changed", "thread-deleted"] as const)(
@@ -204,9 +262,7 @@ describe("side-chat unread", () => {
         { threadId: "owner", environment: null, params: null },
         { sdk: { subscribe, threads: { list } } },
       );
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1000);
-      });
+      await advance(1000);
       expect(
         screen.getByRole("img", { name: "Unread side chat" }),
       ).toBeDefined();
