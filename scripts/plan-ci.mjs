@@ -6,6 +6,7 @@ import { changedQueryFiles } from "./lib/pr-query-functions.mjs";
 const { values } = parseArgs({
   options: {
     full: { type: "boolean", default: false },
+    integration: { type: "boolean", default: false },
     base: { type: "string" },
     affected: { type: "string" },
   },
@@ -81,18 +82,8 @@ function touchesRenderedClient(path) {
   return plugin !== null && pluginHasApp(plugin[1]);
 }
 
-function select() {
-  if (values.full && !values.base) return full;
-  if (!values.base || !values.affected)
-    throw new Error("Missing change evidence");
-  const changed = execFileSync(
-    "git",
-    ["diff", "--name-only", "--no-renames", "-z", values.base, "HEAD", "--"],
-    { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
-  )
-    .split("\0")
-    .filter(Boolean);
-  const none = (reason) => ({
+function minimalPlan(reason) {
+  return {
     ...full,
     tests: { include: [] },
     "windows-tests": { include: [] },
@@ -107,22 +98,41 @@ function select() {
     sdkBuild: false,
     renderInvariants: false,
     reason,
-  });
-  const paths = changed.filter(
+  };
+}
+
+function select() {
+  if (values.full && !values.base) return full;
+  if (!values.base || !values.affected)
+    throw new Error("Missing change evidence");
+  const changed = execFileSync(
+    "git",
+    ["diff", "--name-only", "--no-renames", "-z", values.base, "HEAD", "--"],
+    { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+  )
+    .split("\0")
+    .filter(Boolean);
+  const workspace = changed.filter(
     (path) => !/^(?:bb-box\/|\.github\/workflows\/bb-box\.yml$)/u.test(path),
   );
-  if (!values.full && changed.length > 0 && paths.length === 0)
-    return none("bb box only: checked by its own workflow");
-  if (
-    !values.full &&
-    paths.length > 0 &&
-    paths.every((path) =>
-      /^docs\/(?:ci-performance|windows-ci|debugging-and-qa|filing-issues|cli-guide-and-skill)\.md$/u.test(
-        path,
-      ),
-    )
-  )
-    return none("CI and contributor documentation only");
+  if (!values.full && changed.length > 0 && workspace.length === 0)
+    return minimalPlan("bb box only: checked by its own workflow");
+  const prose =
+    /^(?:README|CONTRIBUTING|GLOSSARY|docs\/(?:adr\/[^/]+|ROADMAP|VISION|DEVELOPMENT|ci-performance|windows-ci|debugging-and-qa|filing-issues|feature-index|fork-maintenance|cli-guide-and-skill))\.md$/u;
+  const standalone = new Set([
+    "scripts/daily-security",
+    "scripts/daily-security.test.mjs",
+    "scripts/upstream-review.mjs",
+    "scripts/upstream-review.test.mjs",
+  ]);
+  const paths = workspace.filter(
+    (path) => !prose.test(path) && !standalone.has(path),
+  );
+  if (!values.full && workspace.length > 0 && paths.length === 0)
+    return {
+      ...minimalPlan("Standalone maintenance or documentation"),
+      lightweight: true,
+    };
   const known = /^(?:apps|packages|plugins|examples\/plugins|tests)\//u;
   const result = JSON.parse(readFileSync(values.affected, "utf8"));
   const items = result?.data?.affectedTasks?.items;
@@ -228,7 +238,8 @@ function select() {
       ),
     ),
     forks:
-      !appOnly && tasks.some((task) => task.package.startsWith("bb-plugin-")),
+      paths.some((path) => path.startsWith("packages/plugin-sdk/")) ||
+      (!appOnly && tasks.some((task) => task.package.startsWith("bb-plugin-"))),
     buildNeeded: buildPackages.length > 0,
     staticNeeded: staticPackages.length > 0,
     appBuild: tasks.some(
@@ -245,9 +256,13 @@ function select() {
 }
 
 try {
-  const selection = select();
+  const selection =
+    values.integration && !values.full
+      ? minimalPlan("Main integration checks")
+      : select();
   const queryFunctions =
-    values.full || changedQueryFiles(values.base).length > 0;
+    values.full ||
+    (!values.integration && changedQueryFiles(values.base).length > 0);
   process.stdout.write(`${JSON.stringify({ ...selection, queryFunctions })}\n`);
 } catch (error) {
   console.error(

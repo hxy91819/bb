@@ -2,13 +2,24 @@ name: Check fork maintenance
 
 on:
   pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/fork-*.yml"
+      - ".github/actions/**"
+      - ".bb/skills/local-aggregate-deploy/**"
+      - "apps/desktop/**"
+      - "packages/bb-app/**"
+      - "packages/plugin-sdk/**"
+      - "**/package.json"
+      - "pnpm-*.yaml"
+      - "turbo.json"
 
 permissions:
   contents: read
 
 concurrency:
   group: fork-maintenance-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   maintenance:
