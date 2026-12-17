@@ -157,6 +157,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Verify bb box check gate
+        working-directory: .
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           UNCHANGED: ${{ needs.scope.outputs.unchanged }}

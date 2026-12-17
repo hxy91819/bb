@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyCheck, evaluateShaChecks } from "./ci-status.mjs";
 
-test("classifies macOS runner capacity cancellation separately from test failures", () => {
+await test("classifies macOS runner capacity cancellation separately from test failures", () => {
   const result = classifyCheck(
     {
       id: 1,
@@ -21,7 +21,7 @@ test("classifies macOS runner capacity cancellation separately from test failure
   assert.match(result.reason, /not acquired by Runner/u);
 });
 
-test("classifies timeout annotations distinctly from assertion failures", () => {
+await test("classifies timeout annotations distinctly from assertion failures", () => {
   const timeout = classifyCheck(
     {
       id: 2,
@@ -45,7 +45,7 @@ test("classifies timeout annotations distinctly from assertion failures", () => 
   assert.equal(assertion.category, "test-failure");
 });
 
-test("evaluates exact SHA required checks, keeping latest run per name and flagging missing required contexts", () => {
+await test("evaluates exact SHA required checks, keeping latest run per name and flagging missing required contexts", () => {
   const snapshot = evaluateShaChecks({
     sha: "abcdef1234567890",
     requiredContexts: ["Required PR checks", "safari", "bb box"],
