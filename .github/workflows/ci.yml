@@ -48,7 +48,10 @@ jobs:
         id: mode
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "mode=$(bash scripts/ci-run-mode.sh)" >> "$GITHUB_OUTPUT"
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mode=$(bash scripts/ci-run-mode.sh)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Select affected checks
         id: select
         env:

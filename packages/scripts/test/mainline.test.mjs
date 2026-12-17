@@ -46,10 +46,16 @@ it.skipIf(process.platform === "win32")(
     try {
       writeFileSync(
         join(bin, "gh"),
-        '#!/bin/sh\n[ "$HISTORY" != unavailable ] || exit 1\necho "$HISTORY"\n',
+        '#!/bin/sh\n[ "$HISTORY" != unavailable ] || exit 1\nif [ "$2" = list ]; then echo "$HISTORY"; else echo "$JOBS"; fi\n',
         { mode: 0o755 },
       );
-      const mode = (event, history = "") =>
+      const run = {
+        event: "schedule",
+        conclusion: "success",
+        headSha: "current",
+        databaseId: 42,
+      };
+      const mode = (event, history = run, conclusion = "success") =>
         execFileSync("bash", ["scripts/ci-run-mode.sh"], {
           cwd,
           encoding: "utf8",
@@ -58,14 +64,32 @@ it.skipIf(process.platform === "win32")(
             PATH: `${bin}:${process.env.PATH}`,
             GITHUB_EVENT_NAME: event,
             GITHUB_SHA: "current",
-            HISTORY: history,
+            HISTORY:
+              history === null ? "unavailable" : JSON.stringify([history]),
+            JOBS: JSON.stringify({
+              jobs: [
+                {
+                  name: "Node Compatibility Smoke (Linux, Node 22)",
+                  conclusion,
+                },
+              ],
+            }),
           },
         }).trim();
-      expect(mode("pull_request", "current")).toBe("affected");
+      expect(mode("pull_request")).toBe("affected");
       expect(mode("push")).toBe("integration");
-      expect(mode("workflow_dispatch", "current")).toBe("full");
-      expect(mode("schedule", "current")).toBe("integration");
-      for (const history of ["", "older", "unavailable"])
+      expect(mode("workflow_dispatch")).toBe("full");
+      expect(mode("schedule")).toBe("integration");
+      expect(mode("schedule", { ...run, event: "workflow_dispatch" })).toBe(
+        "integration",
+      );
+      expect(mode("schedule", run, "skipped")).toBe("full");
+      for (const history of [
+        null,
+        { ...run, event: "push" },
+        { ...run, conclusion: "failure" },
+        { ...run, headSha: "older" },
+      ])
         expect(mode("schedule", history)).toBe("full");
     } finally {
       rmSync(bin, { recursive: true, force: true });

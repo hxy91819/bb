@@ -60,6 +60,12 @@ function fixture() {
     ["packages/config", "@bb/config", {}],
     ["packages/text-utils", "@bb/text-utils", {}],
     ["apps/mobile", "@bb/mobile", {}],
+    ["packages/plugin-sdk", "@get-bb/plugin-sdk", {}],
+    [
+      "plugins/sdk-client",
+      "bb-plugin-sdk-client",
+      { "@get-bb/plugin-sdk": "workspace:*" },
+    ],
     [
       "plugins/mcp-gateway",
       "bb-plugin-bb--mcp-gateway",
@@ -280,14 +286,12 @@ it("checks desktop packaging even alongside routine prose", () => {
 
 it("retains SDK consumers and packaging when a public contract changes", () => {
   const f = fixture();
-  f.put(
-    "packages/plugin-sdk/package.json",
-    JSON.stringify({
-      name: "@get-bb/plugin-sdk",
-      scripts: { build: "echo build", test: "echo test" },
-    }),
-  );
   const plan = f.plan("packages/plugin-sdk/src/index.ts");
+  expect(
+    plan.tests.include.some((job) =>
+      job.filter.includes("--filter=bb-plugin-sdk-client"),
+    ),
+  ).toBe(true);
   expect(plan.packaging).toBe(true);
   expect(plan.sdkBuild).toBe(true);
   expect(plan.forks).toBe(true);

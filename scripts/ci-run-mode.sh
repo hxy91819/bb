@@ -5,15 +5,21 @@ case "$GITHUB_EVENT_NAME" in
   pull_request) echo affected ;;
   push) echo integration ;;
   schedule)
-    for event in schedule workflow_dispatch; do
-      if previous=$(gh run list --workflow ci.yml --event "$event" --status success \
-        --commit "$GITHUB_SHA" --limit 1 --json headSha --jq '.[0].headSha // empty') &&
-        [[ -n "$previous" && "$previous" == "$GITHUB_SHA" ]]; then
-        echo integration
-        exit 0
-      fi
-    done
-    echo full
-    ;;
+    # Look for the original full run before later integration-only runs.
+    if runs=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --limit 100 \
+      --json databaseId,headSha,event,conclusion | jq -r --arg sha "$GITHUB_SHA" '
+        reverse[] | select(.headSha == $sha and .conclusion == "success" and
+          (.event == "schedule" or .event == "workflow_dispatch")) | .databaseId'); then
+      while read -r id; do
+        [[ -n "$id" ]] || continue
+        if gh run view "$id" --json jobs | jq -e '
+          [.jobs[] | select(.name | startswith("Node Compatibility Smoke ("))] |
+          length > 0 and all(.conclusion == "success")' >/dev/null; then
+          echo integration
+          exit 0
+        fi
+      done <<< "$runs"
+    fi
+    echo full ;;
   *) echo full ;;
 esac

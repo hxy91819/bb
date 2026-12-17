@@ -97,7 +97,6 @@ function minimalPlan(reason) {
     appBuild: false,
     sdkBuild: false,
     renderInvariants: false,
-    queryFunctions: false,
     reason,
   };
 }
