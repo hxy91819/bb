@@ -1,8 +1,21 @@
+import type { PluginReleaseSelection } from "./plugin-release-selection.js";
 import {
+  builtinSourceId,
+  mergeAcpAgents,
+  PLUGIN_SUCCESSIONS,
+  type PluginSuccession,
+} from "./plugin-succession.js";
+import {
+  type UpsertInstalledPluginInput,
+  type DbQueryConnection,
+  getPluginKvValue,
+  setPluginKvValue,
+  claimPluginSuccession,
   deleteAllPluginKvValues,
   deleteInstalledPlugin,
   getInstalledPlugin,
   getPluginSettingsValues,
+  getPluginSourceInstall,
   getUserPluginChoice,
   listInstalledPlugins,
   listPluginSourceInstalls,
@@ -40,6 +53,7 @@ interface ReleaseWrite {
 }
 
 interface PluginListReconcilerContext {
+  selection: PluginReleaseSelection;
   deps: Pick<PluginServiceDeps, "db" | "logger">;
   emptyPluginUpdateState: () => {
     readonly lastCheckAt: null;
@@ -65,6 +79,20 @@ function readState(deps: PluginListReconcilerContext["deps"]): PluginListState {
   };
 }
 
+function findBundledOffer(
+  sources: readonly PluginOfferSource[],
+  pluginId: string,
+) {
+  for (const source of sources) {
+    const offer = source.offers.find(
+      (candidate) => candidate.pluginId === pluginId,
+    );
+    if (offer?.release.kind === "bundled")
+      return { source, offer, release: offer.release };
+  }
+  return undefined;
+}
+
 export function createPluginListReconciler(
   context: PluginListReconcilerContext,
 ) {
@@ -77,11 +105,10 @@ export function createPluginListReconciler(
     if (row === undefined) return;
     let enabledSuccessor = false;
     if (row.enabled) {
-      const stored = getPluginSettingsValues(deps.db, row.id);
-      const carried = Object.fromEntries(
-        retirement.carriedSettings.flatMap((key) =>
-          Object.hasOwn(stored, key) ? [[key, stored[key]]] : [],
-        ),
+      const carried = getPluginSettingsValues(
+        deps.db,
+        row.id,
+        retirement.carriedSettings,
       );
       if (Object.keys(carried).length > 0) {
         setPluginSettingsValues(deps.db, retirement.successorPluginId, carried);
@@ -134,14 +161,18 @@ export function createPluginListReconciler(
     );
   }
 
-  function writeRelease(step: ReleaseWrite): void {
-    upsertInstalledPlugin(deps.db, {
+  function writeRelease(
+    step: ReleaseWrite,
+    db: DbQueryConnection = deps.db,
+  ): void {
+    const existing = getInstalledPlugin(db, step.pluginId);
+    const release: UpsertInstalledPluginInput = {
       id: step.pluginId,
       source: builtinPluginSource(step.release.name),
       provenance: bundledReleaseProvenance(
         step.release.name,
         step.install,
-        getInstalledPlugin(deps.db, step.pluginId),
+        existing,
       ),
       sourceIntent: { kind: "builtin", name: step.release.name },
       exactResolution: { kind: "builtin" },
@@ -150,8 +181,20 @@ export function createPluginListReconciler(
       rootDir: step.release.rootDir,
       version: step.release.version,
       enabled: step.enabled,
-    });
-    upsertPluginSourceInstall(deps.db, {
+    };
+    if (
+      existing &&
+      existing.sourceKind !== "builtin" &&
+      step.sourceId !== "bb" &&
+      step.sourceId === builtinSourceId(step.pluginId)
+    ) {
+      context.selection.adopt(step.sourceId, release);
+      if (getPluginSourceInstall(db, step.pluginId)?.sourceId === step.sourceId)
+        return;
+    } else {
+      upsertInstalledPlugin(db, release);
+    }
+    upsertPluginSourceInstall(db, {
       pluginId: step.pluginId,
       sourceId: step.sourceId,
       sourceName: step.sourceName,
@@ -171,12 +214,101 @@ export function createPluginListReconciler(
     );
   }
 
+  const pending = new Map<string, string>();
+
+  function finishPendingSuccession(pluginId: string) {
+    const predecessor = pending.get(pluginId);
+    if (predecessor !== undefined)
+      deps.db.transaction((tx) => claimPluginSuccession(tx, predecessor));
+  }
+
+  function applySuccession(
+    sources: readonly PluginOfferSource[],
+    { predecessor, successor, settings = [], kv = [] }: PluginSuccession,
+  ) {
+    const target =
+      successor === null ? null : findBundledOffer(sources, successor);
+    if (
+      target === undefined &&
+      !sources.some((source) =>
+        source.offers.some((offer) => offer.pluginId === successor),
+      )
+    )
+      return;
+    deps.db.transaction((tx) => {
+      const row = getInstalledPlugin(tx, predecessor);
+      if (target === undefined && row) {
+        if (predecessor === successor) return;
+        if (row.enabled && successor !== null) {
+          pending.set(predecessor, predecessor);
+          pending.set(successor, predecessor);
+          return;
+        }
+      }
+      if (!claimPluginSuccession(tx, predecessor) || target === undefined)
+        return;
+      if (!row || row.sourceKind === "builtin") return;
+      if (target === null) {
+        if (row.enabled) setInstalledPluginEnabled(tx, predecessor, false);
+        return;
+      }
+      const { source, offer, release } = target;
+      const successorId = offer.pluginId;
+      const adopt = (enabled: boolean) =>
+        writeRelease(
+          {
+            sourceId: source.id,
+            sourceName: source.displayName,
+            pluginId: successorId,
+            install: offer.install,
+            release,
+            enabled,
+            installedBy:
+              getPluginSourceInstall(tx, successorId)?.installedBy ?? "user",
+          },
+          tx,
+        );
+      if (predecessor === successorId) {
+        adopt(row.enabled);
+        return;
+      }
+      if (!row.enabled) return;
+      const existing = getInstalledPlugin(tx, successorId);
+      if (existing && existing.sourceKind !== "builtin") return;
+      if (settings.length > 0) {
+        const values = getPluginSettingsValues(tx, predecessor, settings);
+        if (
+          successorId === "provider-acp" &&
+          values.customAgents !== undefined
+        ) {
+          const { customAgents } = getPluginSettingsValues(tx, successorId, [
+            "customAgents",
+          ]);
+          if (customAgents !== undefined)
+            values.customAgents = mergeAcpAgents(
+              values.customAgents,
+              customAgents,
+            );
+        }
+        setPluginSettingsValues(tx, successorId, values);
+      }
+      for (const key of kv) {
+        const value = getPluginKvValue(tx, predecessor, key);
+        if (value !== undefined) setPluginKvValue(tx, successorId, key, value);
+      }
+      adopt(true);
+      recordUserPluginEnabledChoice(tx, successorId, true, Date.now());
+      setInstalledPluginEnabled(tx, predecessor, false);
+    });
+  }
+
   async function reconcileBeforeLoad(
     sources: readonly PluginOfferSource[],
   ): Promise<void> {
     for (const step of planRetirements(sources, readState(deps))) {
       await retire(step);
     }
+    for (const rule of PLUGIN_SUCCESSIONS) applySuccession(sources, rule);
     for (const step of planPluginList(sources, readState(deps))) {
       if (step.kind === "withdraw") {
         await withdraw(step);
@@ -207,5 +339,5 @@ export function createPluginListReconciler(
     }
   }
 
-  return { reconcileBeforeLoad };
+  return { reconcileBeforeLoad, finishPendingSuccession };
 }

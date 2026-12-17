@@ -175,6 +175,44 @@ async function findChrome(dataDir: string): Promise<string> {
   );
 }
 
+async function waitForFile(
+  file: string,
+  minimumLines: number,
+  processes: readonly ReturnType<typeof supervise>[],
+  signal: AbortSignal,
+): Promise<string[]> {
+  while (true) {
+    signal.throwIfAborted();
+    if (processes.some((child) => !child.alive()))
+      throw new Error(
+        "Browser runtime exited during startup; check Chrome installation and runtime dependencies.",
+      );
+    const content = await readFile(file, "utf8").catch(() => "");
+    const lines = content.trim().split("\n");
+    if (lines.length >= minimumLines && lines[minimumLines - 1]) return lines;
+    await delay(25, undefined, { signal });
+  }
+}
+
+export async function waitForChromeEndpoint(
+  profile: string,
+  processes: readonly ReturnType<typeof supervise>[],
+  signal: AbortSignal,
+): Promise<string> {
+  const lines = await waitForFile(
+    join(profile, "DevToolsActivePort"),
+    2,
+    processes,
+    signal,
+  );
+  const port = z.coerce.number().int().min(1).max(65535).parse(lines[0]);
+  const path = z
+    .string()
+    .regex(/^\/devtools\/browser\/[a-zA-Z0-9-]+$/)
+    .parse(lines[1]);
+  return `ws://127.0.0.1:${port}${path}`;
+}
+
 export interface RuntimeSession {
   run(
     script: string,
@@ -218,20 +256,6 @@ export async function createRuntime(args: {
     return attempt;
   };
   const startup = AbortSignal.any([args.signal, AbortSignal.timeout(30_000)]);
-  async function waitForFile(path: string): Promise<string> {
-    while (true) {
-      startup.throwIfAborted();
-      if (processes.some((child) => !child.alive()))
-        throw new Error(
-          "Browser runtime exited during startup; check Chrome installation and runtime dependencies.",
-        );
-      try {
-        return await readFile(path, "utf8");
-      } catch {
-        await delay(25, undefined, { signal: startup });
-      }
-    }
-  }
   try {
     let connectionUrl = args.connectionUrl;
     if (connectionUrl === undefined) {
@@ -255,15 +279,7 @@ export async function createRuntime(args: {
           env,
         ),
       );
-      const lines = (await waitForFile(join(profile, "DevToolsActivePort")))
-        .trim()
-        .split("\n");
-      const port = z.coerce.number().int().min(1).max(65535).parse(lines[0]);
-      const path = z
-        .string()
-        .regex(/^\/devtools\/browser\/[a-zA-Z0-9-]+$/)
-        .parse(lines[1]);
-      connectionUrl = `ws://127.0.0.1:${port}${path}`;
+      connectionUrl = await waitForChromeEndpoint(profile, processes, startup);
     }
     const endpoint = new URL(connectionUrl);
     if (
@@ -274,7 +290,7 @@ export async function createRuntime(args: {
         "Desktop connection must be a private loopback WebSocket on the selected host",
       );
     processes.push(supervise(binary, ["daemon"], env));
-    await waitForFile(join(home, "daemon.pid"));
+    await waitForFile(join(home, "daemon.pid"), 1, processes, startup);
     const url = connectionUrl;
     const run = (
       script: string,

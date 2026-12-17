@@ -16,6 +16,7 @@ import type {
   BbRealtimeSubscribeArgsUnion,
   BbRealtimeUnsubscribe,
   SystemRealtimeEvent,
+  ThreadRealtimeEvent,
 } from "./realtime-types.js";
 import type {
   BbRealtimeSocket,
@@ -23,6 +24,12 @@ import type {
   BbRealtimeSocketMessageEvent,
   BbSdkTransport,
 } from "./transport.js";
+
+function isStableThreadChange(
+  message: Extract<ChangedMessage, { entity: "thread" }>,
+): message is ThreadRealtimeEvent {
+  return !message.metadata?.eventTypes?.includes("turn/input/delivery");
+}
 
 const SOCKET_CONNECTING = 0;
 const SOCKET_OPEN = 1;
@@ -531,7 +538,20 @@ export class BbRealtimeClient implements BbRealtime {
   private dispatchChangedMessage(message: ChangedMessage): void {
     switch (message.entity) {
       case "thread":
-        this.dispatchIdScopedChangedMessage("thread:changed", message);
+        this.dispatchIdScopedChangedMessage(
+          "thread:changed",
+          isStableThreadChange(message)
+            ? message
+            : {
+                ...message,
+                metadata: {
+                  ...message.metadata,
+                  eventTypes: message.metadata?.eventTypes?.filter(
+                    (type) => type !== "turn/input/delivery",
+                  ),
+                },
+              },
+        );
         break;
       case "project":
         this.dispatchIdScopedChangedMessage("project:changed", message);

@@ -1,4 +1,7 @@
-export { experimental_providerBridge as acpProviderBridge } from "./bridge/bridge.js";
+export {
+  experimental_providerBridge as acpProviderBridge,
+  steeringAcpProviderBridge,
+} from "./bridge/bridge.js";
 
 export { registerAcpDialect } from "./dialect.js";
 export type {

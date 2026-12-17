@@ -1,3 +1,4 @@
+import { enhancedAgents, enhancedBin } from "./src/enhanced.js";
 import { registerUsageSource } from "./src/usage-source.js";
 import type {
   BbPluginApi,
@@ -6,7 +7,10 @@ import type {
 import type { AcpAgentProbe } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { z } from "zod";
 import { type AcpAgentDefinition } from "./src/agents.js";
-import { resolveConfiguredAcpAgents } from "./src/configured-agents.js";
+import {
+  resolveConfiguredAcpAgents,
+  resolveOverlappingAcpAgents,
+} from "./src/configured-agents.js";
 import { acpHostContract } from "./src/contract.js";
 import { acpProviderDeclaration } from "./src/declaration.js";
 import { applyAcpAgentProbe } from "./src/probe-capabilities.js";
@@ -19,24 +23,65 @@ import {
 const CUSTOM_AGENTS_SETTING_DESCRIPTION =
   "A JSON array of ACP agents to add. Each entry needs id, displayName and command; see the guide for the optional fields.";
 
-const PROBEABLE_ACP_AGENTS = new Map(
-  KNOWN_ACP_AGENTS.filter((agent) => (agent.fork ?? "none") !== "none").map(
-    (agent) => [agent.id, agent],
-  ),
-);
-
 const REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS = ["acp-grok-build"];
+
+async function externalProviderIds(bb: BbPluginApi) {
+  const ids = new Set<string>();
+  const { plugins } = await bb.sdk.plugins.list();
+  const coexist = plugins.some(
+    (plugin) => plugin.id === "acp-extensions" && plugin.enabled,
+  );
+  if (!coexist) return ids;
+  for (const id of ["cursor", "dsh", "opencode", "omp", "grok", "hermes-agent"])
+    ids.add("acp-" + id);
+  try {
+    const { values } = await bb.sdk.plugins.getSettings({
+      pluginId: "acp-extensions",
+    });
+    const { agents } = resolveConfiguredAcpAgents({
+      settingValue: z.string().parse(values.customAgents),
+      reservedProviderIds: new Set(),
+      shippedAgents: [],
+    });
+    for (const agent of agents) ids.add(agent.id);
+  } catch (error) {
+    bb.log.warn(
+      "Deferring ACP registration until acp-extensions settings are available: " +
+        String(error),
+    );
+    return null;
+  }
+  return ids;
+}
+
+function probeKey(agent: AcpAgentDefinition) {
+  const { command, args, env, cwd } = agent.launch;
+  return JSON.stringify([agent.id, command, args, env, cwd, agent.fork]);
+}
 
 export default async function acpProvidersPlugin(
   bb: BbPluginApi,
 ): Promise<void> {
   registerUsageSource(bb);
+  const bin = enhancedBin();
+  const extras = bin ? enhancedAgents(bin) : [];
+  const shippedAgents = [...KNOWN_ACP_AGENTS, ...extras];
   const host = bb.hosts.experimental_client({ contract: acpHostContract });
   const settings = bb.settings.define({
+    preferBundledAgy: {
+      type: "boolean",
+      label: "Use bundled AGY for an existing AGY profile",
+      description:
+        "Use the bundled Full access adapter while retaining the custom command for switching back.",
+      default: false,
+    },
     customAgents: {
       type: "string",
       label: "Custom agents",
-      description: CUSTOM_AGENTS_SETTING_DESCRIPTION,
+      description: bin
+        ? CUSTOM_AGENTS_SETTING_DESCRIPTION +
+          " Custom agy and cursor-sdk entries here or in acp-extensions take precedence. Remove the entry and restart BB to switch to the bundled adapter."
+        : CUSTOM_AGENTS_SETTING_DESCRIPTION,
       experimental_multiline: true,
       experimental_schema: z.string().superRefine((value, context) => {
         const { warnings } = resolveConfiguredAcpAgents({
@@ -61,31 +106,31 @@ export default async function acpProvidersPlugin(
     },
   });
 
-  registerAcpRegistry({
-    bb,
-    readCustomAgents: async () => (await settings.get()).customAgents,
-    writeCustomAgents: async (value) => {
-      await settings.experimental_set({ customAgents: value });
-    },
-    reservedProviderIds: new Set([
-      ...KNOWN_ACP_AGENTS.map((agent) => agent.id),
-      ...REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS,
-    ]),
-  });
-
+  const probeAbort = new AbortController();
+  let external: Set<string> | null = new Set();
   const registered = new Map<string, { key: string; dispose(): void }>();
 
-  const narrowed = new Map<string, AcpAgentDefinition>();
-  let configuredAgents: readonly AcpAgentDefinition[] = [];
+  const probes = new Map<string, Map<string, AcpAgentProbe | null>>();
+  let agents = new Map<string, AcpAgentDefinition>();
 
-  function desiredAgents(): AcpAgentDefinition[] {
-    const configuredIds = new Set(configuredAgents.map((agent) => agent.id));
-    return [
-      ...KNOWN_ACP_AGENTS.filter((agent) => !configuredIds.has(agent.id)).map(
-        (agent) => narrowed.get(agent.id) ?? agent,
-      ),
-      ...configuredAgents,
-    ];
+  function desiredAgents() {
+    return [...agents.values()].map((agent) => {
+      const key = probeKey(agent);
+      let result = agent;
+      for (const byLaunch of probes.values()) {
+        const probe = byLaunch.get(key);
+        if (!probe?.reachable) continue;
+        const next = applyAcpAgentProbe(agent, probe)?.agent ?? agent;
+        if (agent.fork === undefined) {
+          if (next.fork === "checkpoint") return next;
+          if (next.fork === "tip") result = next;
+        } else {
+          if (next.fork === "none") return next;
+          if (next.fork === "tip") result = next;
+        }
+      }
+      return result;
+    });
   }
 
   function register(declaration: PluginProviderDeclaration): void {
@@ -122,7 +167,19 @@ export default async function acpProvidersPlugin(
     }
   }
 
-  function resolveAndReconcile(settingValue: string): void {
+  type Settings = Awaited<ReturnType<typeof settings.get>>;
+  async function resolveAndReconcile({
+    customAgents: settingValue,
+    preferBundledAgy,
+  }: Settings): Promise<void> {
+    external = await externalProviderIds(bb);
+    if (probeAbort.signal.aborted) return;
+    if (!external) {
+      agents.clear();
+      probes.clear();
+      reconcile([]);
+      return;
+    }
     const resolved = resolveConfiguredAcpAgents({
       settingValue,
       reservedProviderIds: RESERVED_ACP_PROVIDER_IDS,
@@ -131,7 +188,35 @@ export default async function acpProvidersPlugin(
     for (const warning of resolved.warnings) {
       bb.log.warn(warning);
     }
-    configuredAgents = resolved.agents;
+    agents = new Map(shippedAgents.map((agent) => [agent.id, agent]));
+    for (const agent of resolved.agents) {
+      const bundled = agents.get(agent.id);
+      agents.set(
+        agent.id,
+        preferBundledAgy && bundled?.enhanced === "agy"
+          ? {
+              ...bundled,
+              displayName: agent.displayName,
+              icon: agent.icon,
+              iconTint: agent.iconTint,
+              launch: {
+                ...bundled.launch,
+                displayName: agent.displayName,
+                env: agent.launch.env,
+                ...(agent.launch.cwd ? { cwd: agent.launch.cwd } : {}),
+                nativeSkillRoots:
+                  agent.launch.nativeSkillRoots ??
+                  bundled.launch.nativeSkillRoots,
+              },
+            }
+          : agent,
+      );
+    }
+    for (const id of external) agents.delete(id);
+    const keys = new Set([...agents.values()].map(probeKey));
+    for (const byLaunch of probes.values())
+      for (const key of byLaunch.keys())
+        if (!keys.has(key)) byLaunch.delete(key);
     reconcile(desiredAgents());
     if (resolved.agents.length > 0) {
       bb.log.info(
@@ -141,7 +226,7 @@ export default async function acpProvidersPlugin(
   }
 
   let pending: Promise<void> = Promise.resolve();
-  function queueReconcile(settingValue: string): Promise<void> {
+  function queueReconcile(settingValue: Settings): Promise<void> {
     pending = pending
       .catch(() => undefined)
       .then(() => resolveAndReconcile(settingValue));
@@ -149,12 +234,23 @@ export default async function acpProvidersPlugin(
   }
 
   async function probeAgent(
-    shipped: AcpAgentDefinition,
+    agent: AcpAgentDefinition,
     hostId: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const agent = narrowed.get(shipped.id) ?? shipped;
-    if ((agent.fork ?? "none") === "none") return;
+    const key = probeKey(agent);
+    const byLaunch =
+      probes.get(hostId) ?? new Map<string, AcpAgentProbe | null>();
+    const current = agents.get(agent.id);
+    if (
+      signal.aborted ||
+      byLaunch.has(key) ||
+      !current ||
+      probeKey(current) !== key
+    )
+      return;
+    probes.set(hostId, byLaunch);
+    byLaunch.set(key, null);
     let probe: AcpAgentProbe;
     try {
       probe = await host.call(
@@ -163,6 +259,7 @@ export default async function acpProvidersPlugin(
           command: agent.launch.command,
           args: agent.launch.args,
           env: agent.launch.env,
+          ...(agent.launch.cwd ? { cwd: agent.launch.cwd } : {}),
         },
         { hostId, signal },
       );
@@ -172,39 +269,63 @@ export default async function acpProvidersPlugin(
       );
       return;
     }
-    const applied = applyAcpAgentProbe(agent, probe);
-    if (applied === null) {
-      return;
-    }
-    bb.log.info(
-      `${agent.id} on host ${hostId}: ${applied.reason}; re-registering.`,
-    );
-    narrowed.set(agent.id, applied.agent);
+    if (signal.aborted || !byLaunch.has(key)) return;
+    byLaunch.set(key, probe);
     reconcile(desiredAgents());
   }
 
-  for (const agent of desiredAgents()) {
-    register(acpProviderDeclaration(agent));
-  }
+  registerAcpRegistry({
+    bb,
+    readCustomAgents: async () => (await settings.get()).customAgents,
+    writeCustomAgents: async (value) => {
+      await settings.experimental_set({ customAgents: value });
+    },
+    async reservedProviderIds() {
+      await queueReconcile(await settings.get());
+      if (!external)
+        throw new Error(
+          "Cannot confirm provider ownership while acp-extensions settings are unavailable.",
+        );
+      return new Set([
+        ...external,
+        ...shippedAgents.map((agent) => agent.id),
+        ...REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS,
+      ]);
+    },
+  });
 
-  const initial = await settings.get();
-  await queueReconcile(initial.customAgents);
+  let initial = await settings.get();
+  const active = resolveOverlappingAcpAgents(
+    initial.customAgents,
+    RESERVED_ACP_PROVIDER_IDS,
+  );
+  if (active !== undefined) {
+    try {
+      await bb.storage.kv.set(
+        "migration:overlappingAgents:v1",
+        initial.customAgents,
+      );
+      initial = await settings.experimental_set({ customAgents: active });
+    } catch (error) {
+      bb.log.warn(`Could not save overlapping ACP launches: ${String(error)}`);
+    }
+  }
+  await queueReconcile(initial);
   settings.onChange((next) => {
-    void queueReconcile(next.customAgents).catch((error: unknown) => {
+    void queueReconcile(next).catch((error: unknown) => {
       bb.log.error(
         `Could not re-register the configured ACP agents: ${String(error)}`,
       );
     });
   });
 
-  const probeAbort = new AbortController();
-  const probedAgentIdsByHostId = new Map<string, Set<string>>();
   bb.events.on("thread.active", async ({ thread }) => {
-    const shipped = PROBEABLE_ACP_AGENTS.get(thread.providerId);
+    await pending;
+    const agent = agents.get(thread.providerId);
     if (
-      shipped === undefined ||
+      agent === undefined ||
       thread.environmentId === null ||
-      configuredAgents.some((agent) => agent.id === shipped.id)
+      agent.fork === "none"
     ) {
       return;
     }
@@ -215,19 +336,15 @@ export default async function acpProvidersPlugin(
       }));
     } catch (error) {
       bb.log.debug(
-        `Could not resolve the host of thread ${thread.id} to probe ${shipped.id}: ${String(error)}`,
+        `Could not resolve the host of thread ${thread.id} to probe ${agent.id}: ${String(error)}`,
       );
       return;
     }
-    const probedAgentIds =
-      probedAgentIdsByHostId.get(hostId) ?? new Set<string>();
-    if (probeAbort.signal.aborted || probedAgentIds.has(shipped.id)) return;
-    probedAgentIds.add(shipped.id);
-    probedAgentIdsByHostId.set(hostId, probedAgentIds);
-    await probeAgent(shipped, hostId, probeAbort.signal);
+    await probeAgent(agent, hostId, probeAbort.signal);
   });
   bb.events.on("experimental_host.deleted", ({ host: deleted }) => {
-    probedAgentIdsByHostId.delete(deleted.id);
+    probes.delete(deleted.id);
+    reconcile(desiredAgents());
   });
 
   bb.onDispose(() => {

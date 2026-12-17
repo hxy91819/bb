@@ -1,0 +1,21 @@
+name: Safari compatibility
+on:
+  push:
+    branches: [main, feature/safari-compat-lint]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  safari:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace-tools
+        with:
+          pnpm-version: "12.26.0"
+          node-version: 24.15.0
+      - run: pnpm --filter . install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec turbo run lint:safari

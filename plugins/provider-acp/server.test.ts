@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { enhancedBin } from "./src/enhanced.js";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,6 +10,11 @@ import {
 import { z } from "zod";
 import { KNOWN_ACP_AGENTS } from "./src/known-agents.js";
 import acpProvidersPlugin from "./server.js";
+
+vi.mock("./src/enhanced.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./src/enhanced.js")>()),
+  enhancedBin: vi.fn(() => null),
+}));
 
 const PLUGIN_ID = "provider-acp";
 
@@ -67,6 +74,7 @@ async function loadPlugin(options: {
             ) as never,
         }),
   });
+  host.harness.sdk.stub("plugins.list", async () => ({ plugins: [] }));
   host.harness.sdk.stub("environments.get", () =>
     Promise.resolve({ hostId: "host_1" }),
   );
@@ -75,6 +83,45 @@ async function loadPlugin(options: {
 }
 
 describe("the ACP plugin's registrations", () => {
+  it("saves only the first valid launch per ID and keeps the pre-migration settings", async () => {
+    const active = {
+      id: "custom",
+      displayName: "Custom",
+      command: "active",
+      args: ["--user"],
+    };
+    const registry = {
+      id: "registry",
+      displayName: "Registry",
+      command: "official",
+      env: { FLAG: "on" },
+    };
+    const original = customAgents(
+      active,
+      { id: "registry", command: "invalid" },
+      { id: "custom", displayName: "Old", command: "old" },
+      registry,
+    );
+    const host = await loadPlugin({ customAgents: original });
+    expect(
+      host.harness.registrations.providerRegistrations
+        .filter((entry) => ["acp-custom", "acp-registry"].includes(entry.id))
+        .map((entry) => entry.displayName)
+        .sort(),
+    ).toEqual(["Custom", "Registry"]);
+    expect(await host.bb.storage.kv.get("migration:overlappingAgents:v1")).toBe(
+      original,
+    );
+    await host.harness.reload(async (bb) => {
+      const settings = bb.settings.define({
+        customAgents: { type: "string", label: "Agents", default: "" },
+      });
+      const saved = (await settings.get()).customAgents;
+      expect(JSON.parse(saved)).toEqual([active, registry]);
+      await host.harness.setSettings({ customAgents: saved });
+    });
+  });
+
   it("registers every shipped agent, and a configured one beside them", async () => {
     const host = await loadPlugin({
       customAgents: customAgents({
@@ -124,15 +171,16 @@ describe("the ACP plugin's registrations", () => {
 });
 
 describe("the ACP plugin's registration bookkeeping", () => {
-  it("registers the shipped agents before the factory's first await", async () => {
+  it("does not transiently register shared agents while checking ownership", async () => {
     const host = createFakePluginHost({
       pluginId: PLUGIN_ID,
       experimental_declaredIconNames: DECLARED_ICON_NAMES,
     });
-
+    host.harness.sdk.stub("plugins.list", async () => ({ plugins: [] }));
     const loading = acpProvidersPlugin(host.bb);
-    expect(registeredIds(host)).toContain("acp-grok");
+    expect(registeredIds(host)).toEqual([]);
     await loading;
+    expect(registeredIds(host)).toContain("acp-grok");
   });
 
   it("restores the shipped agent when its override is removed", async () => {
@@ -353,14 +401,14 @@ describe("the ACP plugin's capability probe", () => {
     );
   });
 
-  it("does not probe a shipped agent a configured agent overrides", async () => {
+  it("probes the configured launch again after its command changes", async () => {
     const host = await loadPlugin({
       customAgents: customAgents({
         id: "opencode",
         displayName: "My opencode",
         command: "/opt/opencode",
       }),
-      probe: () => ({ reachable: true, fork: false }),
+      probe: () => ({ reachable: true, fork: true, checkpointFork: true }),
     });
 
     await host.harness.emitThreadEvent(
@@ -368,7 +416,25 @@ describe("the ACP plugin's capability probe", () => {
       activeThread("acp-opencode"),
     );
 
-    expect(host.harness.experimental_hostRpcCalls).toEqual([]);
+    await vi.waitFor(() =>
+      expect(forkOf(host, "acp-opencode")).toBe("checkpoint"),
+    );
+    await host.harness.setSettings({
+      customAgents: customAgents({
+        id: "opencode",
+        displayName: "New",
+        command: "new",
+        fork: "tip",
+      }),
+    });
+    await host.harness.emitThreadEvent(
+      "thread.active",
+      activeThread("acp-opencode"),
+    );
+    await vi.waitFor(() =>
+      expect(host.harness.experimental_hostRpcCalls).toHaveLength(2),
+    );
+    expect(forkOf(host, "acp-opencode")).toBe("tip");
   });
 
   it("skips a thread without an environment", async () => {
@@ -479,9 +545,72 @@ describe("the ACP registry", () => {
     vi.unstubAllGlobals();
   });
 
+  it("updates, removes and adds Registry agents after overlapping settings migrate", async () => {
+    stubRegistry(() => Response.json(REGISTRY_DOCUMENT));
+    const host = await loadPlugin({
+      customAgents: customAgents(
+        { id: "custom", displayName: "Active", command: "active" },
+        { id: "claude-acp", command: "invalid" },
+        { id: "custom", displayName: "Old", command: "old" },
+        {
+          id: "claude-acp",
+          displayName: "Work",
+          command: "npx",
+          args: ["-y", "@agentclientprotocol/claude-agent-acp@0.80.0"],
+        },
+        { id: "claude-acp", displayName: "Shadowed", command: "other" },
+      ),
+    });
+    const id = "claude-acp";
+    const before = await host.harness.callRpc("listRegistry", {
+      refresh: false,
+    });
+    expect(statuses(before)[id]).toBe("update-available");
+    const updated = await host.harness.callRpc("addRegistryAgent", { id });
+    expect(statuses(updated)[id]).toBe("added");
+    await vi.waitFor(() =>
+      expect(
+        host.harness.registrations.providerRegistrations.filter(
+          (agent) => agent.id === "acp-claude-acp",
+        ),
+      ).toMatchObject([
+        {
+          displayName: "Work",
+          experimental_bridgeOptions: {
+            acpLaunchSpec: {
+              args: ["-y", "@agentclientprotocol/claude-agent-acp@0.88.0"],
+            },
+          },
+        },
+      ]),
+    );
+    expect(await host.harness.runCli(["remove", id])).toMatchObject({
+      exitCode: 0,
+    });
+    await vi.waitFor(() =>
+      expect(registeredIds(host)).not.toContain("acp-claude-acp"),
+    );
+    expect(await host.harness.runCli(["add", id])).toMatchObject({
+      exitCode: 0,
+    });
+    expect(
+      host.harness.registrations.providerRegistrations.filter(
+        (agent) => agent.id === "acp-custom",
+      ),
+    ).toMatchObject([{ displayName: "Active" }]);
+  });
+
   it("adds a registry agent as a provider and removes it again, through RPC and the CLI", async () => {
     const fetchMock = stubRegistry(() => Response.json(REGISTRY_DOCUMENT));
-    const host = await loadPlugin({});
+    const host = await loadPlugin({
+      customAgents: customAgents({
+        id: "grok",
+        displayName: "Work",
+        command: "work-grok",
+        icon: "acp-extensions/grok",
+        fork: "none",
+      }),
+    });
 
     const listed = await host.harness.callRpc("listRegistry", {
       refresh: false,
@@ -511,6 +640,16 @@ describe("the ACP registry", () => {
     );
 
     const readded = await host.harness.runCli(["add", "claude-acp"]);
+    expect(
+      host.harness.registrations.providerRegistrations.filter(
+        (agent) => agent.id === "acp-grok",
+      ),
+    ).toMatchObject([
+      {
+        displayName: "Work",
+        experimental_bridgeOptions: { acpLaunchSpec: { command: "work-grok" } },
+      },
+    ]);
     expect(readded.stdout).toBe(
       "Added Claude Agent 0.88.0 as provider acp-claude-acp\nRuns: npx -y @agentclientprotocol/claude-agent-acp@0.88.0",
     );
@@ -571,4 +710,178 @@ describe("the ACP registry", () => {
       "Could not load the ACP registry: The ACP registry answered 503.",
     );
   });
+});
+
+it("keeps prepared external launches and advertised controls alongside shipped agents", async () => {
+  const host = await loadPlugin({
+    customAgents: customAgents({
+      id: "work",
+      displayName: "Work",
+      command: "node",
+      args: ["proxy", "--acp-compat-proxy=custom", "agent", "acp"],
+      env: { PROFILE: "work" },
+      modelCli: {
+        listArgs: ["proxy", "--acp-compat-proxy=custom", "agent", "--models"],
+        primaryModels: [],
+      },
+      permissionCli: { full: ["--full"], insertAfterArgs: 4 },
+      steeringMode: "prompt",
+      permissionModes: ["full"],
+      reasoningLevels: ["high"],
+      supportsServiceTier: false,
+      providerUsage: true,
+    }),
+  });
+  expect(registeredIds(host)).toEqual(
+    expect.arrayContaining(["acp-work", "acp-cursor", "acp-dsh", "acp-fx"]),
+  );
+  expect(
+    host.harness.registrations.providerRegistrations.find(
+      (p) => p.id === "acp-work",
+    ),
+  ).toMatchObject({
+    capabilities: {
+      permissionModes: ["full"],
+      reasoningLevels: ["high"],
+      supportsServiceTier: false,
+    },
+    maintenance: { usage: true },
+    experimental_bridgeOptions: {
+      acpSteeringMode: "prompt",
+      acpLaunchSpec: {
+        command: "node",
+        env: { PROFILE: "work" },
+        permissionCli: { insertAfterArgs: 4 },
+        modelCli: {
+          listArgs: ["proxy", "--acp-compat-proxy=custom", "agent", "--models"],
+        },
+      },
+    },
+  });
+});
+
+it("leaves shared and custom IDs to enabled acp-extensions while serving other agents", async () => {
+  const host = createFakePluginHost({
+    pluginId: PLUGIN_ID,
+    experimental_declaredIconNames: DECLARED_ICON_NAMES,
+    settings: {
+      customAgents: customAgents({
+        id: "work",
+        displayName: "Work",
+        command: "work",
+      }),
+    },
+  });
+  host.harness.sdk.stub("plugins.list", async () => ({
+    plugins: [{ id: "acp-extensions", enabled: true }],
+  }));
+  host.harness.sdk.stub("plugins.getSettings", async () => ({
+    values: {
+      customAgents: customAgents({
+        id: "work",
+        displayName: "Work",
+        command: "custom",
+      }),
+    },
+  }));
+  await acpProvidersPlugin(host.bb);
+  expect(registeredIds(host).sort()).toEqual(["acp-antigravity", "acp-fx"]);
+});
+
+it("switches a transferred AGY profile back to its custom command without changing Cursor SDK", async () => {
+  vi.mocked(enhancedBin).mockReturnValueOnce("/bin");
+  const host = createFakePluginHost({
+    pluginId: PLUGIN_ID,
+    experimental_declaredIconNames: DECLARED_ICON_NAMES,
+    settings: {
+      preferBundledAgy: true,
+      customAgents: customAgents({
+        id: "agy",
+        displayName: "Work",
+        command: "custom",
+        env: { PROFILE: "work" },
+      }),
+    },
+  });
+  host.harness.sdk.stub("plugins.list", async () => ({ plugins: [] }));
+  await acpProvidersPlugin(host.bb);
+  const launch = () =>
+    host.harness.registrations.providerRegistrations.find(
+      (p) => p.id === "acp-agy",
+    )?.experimental_bridgeOptions?.acpLaunchSpec;
+  expect(launch()).toMatchObject({
+    command: join("/bin", "bb-agy"),
+    env: { PROFILE: "work" },
+  });
+  await host.harness.setSettings({ preferBundledAgy: false });
+  await vi.waitFor(() => expect(launch()).toMatchObject({ command: "custom" }));
+  expect(registeredIds(host)).toContain("acp-cursor-sdk");
+});
+
+it("passes the Cursor shortlist to model discovery and keeps Grok probe preferences", async () => {
+  const host = await loadPlugin({});
+  const options = (id: string) =>
+    host.harness.registrations.providerRegistrations.find(
+      (agent) => agent.id === id,
+    )?.experimental_bridgeOptions;
+  expect(options("acp-cursor")).toMatchObject({
+    parameterizedModelPicker: true,
+    acpLaunchSpec: {
+      modelCli: {
+        primaryModels: expect.arrayContaining([
+          "default",
+          "grok-4.6",
+          "composer-2.5",
+        ]),
+      },
+    },
+  });
+  expect(options("acp-grok")).toMatchObject({
+    reasoningProbePriorityModelIds: ["grok-4.6", "grok-4.5"],
+  });
+});
+
+it("defers overlapping launches when external settings are unavailable and refreshes ownership on save", async () => {
+  vi.mocked(enhancedBin).mockReturnValueOnce("/bin");
+  const profile = customAgents({
+    id: "work",
+    displayName: "Work",
+    command: "custom",
+  });
+  const host = createFakePluginHost({
+    pluginId: PLUGIN_ID,
+    experimental_declaredIconNames: DECLARED_ICON_NAMES,
+    settings: { customAgents: profile },
+  });
+  let enabled = true;
+  host.harness.sdk.stub("plugins.list", async () => ({
+    plugins: [{ id: "acp-extensions", enabled }],
+  }));
+  let saved: string | undefined;
+  host.harness.sdk.stub("plugins.getSettings", async () => {
+    if (saved === undefined) throw new Error("not loaded");
+    return { values: { customAgents: saved } };
+  });
+  await acpProvidersPlugin(host.bb);
+  expect(registeredIds(host)).not.toContain("acp-work");
+  expect(registeredIds(host)).not.toContain("acp-agy");
+  saved = "[]";
+  await host.harness.setSettings({ customAgents: profile + " " });
+  await vi.waitFor(() => expect(registeredIds(host)).toContain("acp-work"));
+  saved = profile;
+  await host.harness.setSettings({ customAgents: profile });
+  await vi.waitFor(() => expect(registeredIds(host)).not.toContain("acp-work"));
+  enabled = false;
+  await host.harness.setSettings({ customAgents: profile + " " });
+  await vi.waitFor(() => expect(registeredIds(host)).toContain("acp-grok"));
+  expect(registeredIds(host)).toContain("acp-work");
+  enabled = true;
+  saved = undefined;
+  await host.harness.setSettings({ customAgents: profile + "  " });
+  await vi.waitFor(() => expect(registeredIds(host)).toEqual([]));
+  saved = profile;
+  await host.harness.setSettings({ customAgents: profile });
+  await vi.waitFor(() => expect(registeredIds(host)).toContain("acp-fx"));
+  await vi.waitFor(() => expect(registeredIds(host)).not.toContain("acp-grok"));
+  expect(registeredIds(host)).not.toContain("acp-work");
 });

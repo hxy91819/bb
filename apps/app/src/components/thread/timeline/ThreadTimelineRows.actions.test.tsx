@@ -93,7 +93,7 @@ function quoted(text: string): string {
   return `${text
     .split("\n")
     .map((line) => (line.length > 0 ? `> ${line}` : ">"))
-    .join("\n")}\n`;
+    .join("\n")}\n\n`;
 }
 
 function messageActionRegistrationSet(
@@ -501,12 +501,12 @@ describe("ThreadTimelineRows actions", () => {
     {
       role: "assistant",
       text: "Quote this agent response.",
-      quote: "> Quote this agent response.\n",
+      quote: "> Quote this agent response.\n\n",
     },
     {
       role: "user",
       text: "  Quote this user prompt.  ",
-      quote: "> Quote this user prompt.\n",
+      quote: "> Quote this user prompt.\n\n",
     },
     { role: "user", text: "", quote: "" },
   ] as const)(
@@ -666,11 +666,54 @@ describe("ThreadTimelineRows actions", () => {
     await flushSelectionFrames();
     fireEvent.click(await screen.findByRole("button", { name: "Add to chat" }));
 
-    expect(composer.draft().text).toBe("> earlier answer\n");
+    expect(composer.draft().text).toBe("> earlier answer\n\n");
   });
 
-  it("shows the floating selection menu on coarse pointers", async () => {
-    mockSelectionMenuMedia({ isPointerCoarse: true });
+  it.each([
+    [
+      "selectionchange",
+      () => fireEvent(document, new Event("selectionchange")),
+    ],
+    ["touchend", fireEvent.touchEnd],
+    ["touchcancel", fireEvent.touchCancel],
+  ] as const)(
+    "offers Add to chat for a touch selection reported through %s",
+    async (_, reportSelection) => {
+      mockSelectionMenuMedia({ isPointerCoarse: true });
+      const composer = testComposer();
+
+      renderWithRouter(
+        <PluginComposerHostProvider value={composer.host}>
+          <ThreadTimelineRows
+            timelineRows={[
+              conversationRow({
+                role: "assistant",
+                text: "Mobile selection should expose chat actions.",
+              }),
+            ]}
+            threadRuntimeDisplayStatus="idle"
+          />
+        </PluginComposerHostProvider>,
+      );
+      const message = screen.getByText(
+        "Mobile selection should expose chat actions.",
+      );
+      fireEvent.pointerDown(message, { pointerType: "touch" });
+      mockWindowSelection({ node: message.firstChild!, text: "chat actions" });
+      await act(async () => {
+        reportSelection(message);
+      });
+
+      const addToChat = await screen.findByRole("button", {
+        name: "Add to chat",
+      });
+      fireEvent.click(addToChat);
+      expect(composer.draft().text).toBe("> chat actions\n\n");
+    },
+  );
+
+  it("keeps the floating selection menu on compact fine-pointer viewports", async () => {
+    mockSelectionMenuMedia({ isCompactViewport: true });
     const composer = testComposer();
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       callback(performance.now());
@@ -684,7 +727,7 @@ describe("ThreadTimelineRows actions", () => {
           timelineRows={[
             conversationRow({
               role: "assistant",
-              text: "Mobile selection should expose chat actions.",
+              text: "Compact fine pointer keeps the floating selection menu.",
             }),
           ]}
           threadRuntimeDisplayStatus="idle"
@@ -692,23 +735,19 @@ describe("ThreadTimelineRows actions", () => {
       </PluginComposerHostProvider>,
     );
     const textNode = screen.getByText(
-      "Mobile selection should expose chat actions.",
+      "Compact fine pointer keeps the floating selection menu.",
     ).firstChild;
     expect(textNode).not.toBeNull();
     mockWindowSelection({
       node: textNode!,
-      text: "chat actions",
+      text: "floating selection menu",
     });
 
-    await act(async () => {
-      fireEvent(document, new Event("selectionchange"));
-    });
+    fireEvent(document, new Event("selectionchange"));
 
-    const addToChat = await screen.findByRole("button", {
-      name: "Add to chat",
-    });
-    fireEvent.click(addToChat);
-    expect(composer.draft().text).toBe("> chat actions\n");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add to chat" })).toBeTruthy(),
+    );
   });
 
   it("ignores thread-search scroll state for a different thread", () => {
@@ -1429,6 +1468,7 @@ describe("ThreadTimelineRows actions", () => {
       sourceThreadId: "thr_main",
       sourceSeqEnd: 7,
       origin: "app",
+      experimental_pluginContext: {},
     });
     await act(async () => {
       rejected.reject(new Error("fork_source_session_unavailable"));
@@ -1506,7 +1546,7 @@ describe("ThreadTimelineRows actions", () => {
       screen.getByRole("button", { name: "Needs composer" }),
     ).not.toBeNull();
     selectMessageMenuItem("Add to chat");
-    expect(queuedEdit.draft().text).toBe("> Quote me.\n");
+    expect(queuedEdit.draft().text).toBe("> Quote me.\n\n");
     expect(otherThread.draft().text).toBe("");
   });
 

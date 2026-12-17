@@ -42,13 +42,17 @@ function acpStrings(agent: AcpAgentDefinition): PluginProviderStrings {
 export function acpProviderDeclaration(
   agent: AcpAgentDefinition,
 ): PluginProviderDeclaration {
+  const supportsServiceTier =
+    !agent.enhanced && (agent.supportsServiceTier ?? true);
   return {
     id: agent.id,
     displayName: agent.displayName,
     family: ACP_FAMILY,
     ...(agent.icon === undefined ? {} : { icon: agent.icon }),
     strings: acpStrings(agent),
-    serviceTiers: [...ACP_SERVICE_TIERS],
+    serviceTiers: !supportsServiceTier
+      ? [ACP_SERVICE_TIERS[0]]
+      : [...ACP_SERVICE_TIERS],
     ...(agent.visibility === undefined
       ? {}
       : { experimental_visibility: agent.visibility }),
@@ -65,6 +69,22 @@ export function acpProviderDeclaration(
       : { experimental_resolvesNativeRoots: true }),
     experimental_bridgeOptions: {
       ...(agent.dialect === undefined ? {} : { acpDialect: agent.dialect }),
+      ...(agent.steeringMode === undefined
+        ? {}
+        : { acpSteeringMode: agent.steeringMode }),
+      ...(agent.parameterizedModelPicker === true
+        ? { parameterizedModelPicker: true }
+        : {}),
+      ...(agent.primaryModels === undefined
+        ? {}
+        : { primaryModels: [...agent.primaryModels] }),
+      ...(agent.reasoningProbePriorityModelIds === undefined
+        ? {}
+        : {
+            reasoningProbePriorityModelIds: [
+              ...agent.reasoningProbePriorityModelIds,
+            ],
+          }),
       acpLaunchSpec: { ...agent.launch },
     },
     models: { scope: agent.modelCatalogScope ?? "host" },
@@ -76,7 +96,16 @@ export function acpProviderDeclaration(
     capabilities: {
       ...ACP_BASE_CAPABILITIES,
       fork: agent.fork ?? DEFAULT_FORK,
-      permissionModes: [...ACP_BASE_CAPABILITIES.permissionModes],
+      permissionModes:
+        agent.enhanced === "agy"
+          ? ["full"]
+          : agent.enhanced === "cursor"
+            ? ["accept-edits"]
+            : [
+                ...(agent.permissionModes ??
+                  ACP_BASE_CAPABILITIES.permissionModes),
+              ],
+      supportsServiceTier,
       ...(agent.supportsManualCompaction === true
         ? { supportsManualCompaction: true }
         : {}),

@@ -10,6 +10,7 @@ import {
   type DbConnection,
   type PluginSourceIntent,
 } from "@bb/db";
+import { listInstalledPlugins } from "@bb/db";
 import { createMigratedConnection } from "@bb/db/testing";
 import {
   CURATED_PLUGIN_MARKETPLACE_NAME,
@@ -131,6 +132,7 @@ describe("plugin catalog service", () => {
       marketplaceUrl: options?.marketplaceUrl ?? MANIFEST_URL,
       dataDir,
       plugins: {
+        listInstalledRows: () => listInstalledPlugins(db),
         installOfficialPlugin: async (name: string) => {
           installedNames.push(name);
           throw new Error("installation stopped by test");

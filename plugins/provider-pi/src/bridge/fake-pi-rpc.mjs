@@ -53,6 +53,12 @@ if (process.env.FAKE_PI_ENV_LOG && sessionFile !== undefined) {
     `${process.env.FAKE_PI_ENV_MARKER ?? ""}\n`,
   );
 }
+if (process.env.FAKE_PI_CACHE_RETENTION_LOG && sessionFile !== undefined) {
+  appendFileSync(
+    process.env.FAKE_PI_CACHE_RETENTION_LOG,
+    `${process.env.PI_CACHE_RETENTION ?? "unset"}\n`,
+  );
+}
 const extensionPath = flag("--extension");
 const processLogPath = process.env.FAKE_PI_PROCESS_LOG;
 const commandLogPath = process.env.FAKE_PI_COMMAND_LOG;

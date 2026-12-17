@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run from the maintenance checkout of invclaw/bb with the scheduler's gh identity.
+set -euo pipefail
+git fetch --quiet --no-tags origin refs/heads/main
+base=$(git rev-parse FETCH_HEAD)
+tmp=$(mktemp -d)
+trap 'git worktree remove --force "$tmp" || rmdir "$tmp"' EXIT
+git worktree add --quiet --detach "$tmp" "$base"
+(
+  cd "$tmp"
+  # Re-resolve within the existing dependency ranges. Report anything left.
+  status=0
+  pnpm audit --fix=update --yes || status=$?
+  if git diff --quiet -- pnpm-lock.yaml; then
+    if ((status)); then exit "$status"; fi
+    pnpm audit
+    exit
+  fi
+  pnpm install --lockfile-only --frozen-lockfile --ignore-scripts
+  title="Update dependencies for security advisories"
+  git commit --quiet -m "$title" -- pnpm-lock.yaml
+  branch="security/daily-$(git rev-parse --short HEAD)"
+  git push origin "HEAD:refs/heads/$branch"
+  gh pr create --repo invclaw/bb --base main --head "$branch" --title "$title" \
+    --body "## Human comments
+
+## What was wrong
+
+pnpm audit identified dependency advisories on $base.
+
+## What changed
+
+Re-resolved pnpm-lock.yaml within the existing dependency ranges.
+
+## How you verified
+
+Checked frozen lockfile resolution. See CI for test results.
+
+> AGENT GENERATED"
+  pnpm audit
+)

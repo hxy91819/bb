@@ -1380,4 +1380,154 @@ describe("bb thread spawn command output", () => {
       expect(post).not.toHaveBeenCalled();
     });
   });
+
+  describe("plugin origin attribution", () => {
+    it("sends plugin origin when --origin-plugin is passed", async () => {
+      const post = vi.fn(async ({ json }: { json: unknown }) => {
+        createThreadRequestSchema.parse(json);
+        return fixtures.makeThread({
+          id: "thread-plugin-origin",
+          projectId: "proj-1",
+          providerId: "codex",
+          originPluginId: "automations",
+        });
+      });
+      stubServerApi({ "v1.threads.$post": post });
+
+      await runCommand(
+        [
+          "thread",
+          "create",
+          "--project",
+          "proj-1",
+          "--prompt",
+          "repair dependencies",
+          "--origin-plugin",
+          "automations",
+        ],
+        register,
+      );
+
+      expect(post).toHaveBeenCalledWith({
+        json: expect.objectContaining({
+          origin: "plugin",
+          originPluginId: "automations",
+        }),
+      });
+    });
+
+    it("attributes spawned threads to automations automatically when BB_AUTOMATION_ID is set", async () => {
+      vi.stubEnv("BB_AUTOMATION_ID", "auto_z5pfvsvylbu");
+      const post = vi.fn(async ({ json }: { json: unknown }) => {
+        createThreadRequestSchema.parse(json);
+        return fixtures.makeThread({
+          id: "thread-auto-env",
+          projectId: "proj-1",
+          providerId: "codex",
+          originPluginId: "automations",
+        });
+      });
+      stubServerApi({ "v1.threads.$post": post });
+
+      await runCommand(
+        ["thread", "spawn", "--project", "proj-1", "--prompt", "scheduled job"],
+        register,
+      );
+
+      expect(post).toHaveBeenCalledWith({
+        json: expect.objectContaining({
+          origin: "plugin",
+          originPluginId: "automations",
+        }),
+      });
+    });
+
+    it("prefers explicit --origin-plugin over BB_AUTOMATION_ID", async () => {
+      vi.stubEnv("BB_AUTOMATION_ID", "auto_z5pfvsvylbu");
+      const post = vi.fn(async ({ json }: { json: unknown }) => {
+        createThreadRequestSchema.parse(json);
+        return fixtures.makeThread({
+          id: "thread-explicit-plugin",
+          projectId: "proj-1",
+          providerId: "codex",
+          originPluginId: "custom-plugin",
+        });
+      });
+      stubServerApi({ "v1.threads.$post": post });
+
+      await runCommand(
+        [
+          "thread",
+          "spawn",
+          "--project",
+          "proj-1",
+          "--prompt",
+          "override",
+          "--origin-plugin",
+          "custom-plugin",
+        ],
+        register,
+      );
+
+      expect(post).toHaveBeenCalledWith({
+        json: expect.objectContaining({
+          origin: "plugin",
+          originPluginId: "custom-plugin",
+        }),
+      });
+    });
+
+    it("keeps cli origin when BB_AUTOMATION_ID is blank", async () => {
+      vi.stubEnv("BB_AUTOMATION_ID", "   ");
+      const post = vi.fn(async ({ json }: { json: unknown }) => {
+        createThreadRequestSchema.parse(json);
+        return fixtures.makeThread({
+          id: "thread-blank-auto-env",
+          projectId: "proj-1",
+          providerId: "codex",
+        });
+      });
+      stubServerApi({ "v1.threads.$post": post });
+
+      await runCommand(
+        ["thread", "spawn", "--project", "proj-1", "--prompt", "hello"],
+        register,
+      );
+
+      expect(post).toHaveBeenCalledWith({
+        json: expect.objectContaining({ origin: "cli" }),
+      });
+      const payload = post.mock.calls[0]?.[0]?.json as Record<string, unknown>;
+      expect(payload).not.toHaveProperty("originPluginId");
+    });
+
+    it.each(["", "   ", "Bad_Plugin", "-leading-dash"])(
+      "rejects invalid --origin-plugin value %j before calling the server",
+      async (badPluginId) => {
+        const post = vi.fn();
+        stubServerApi({ "v1.threads.$post": post });
+
+        await expect(
+          runCommand(
+            [
+              "thread",
+              "spawn",
+              "--project",
+              "proj-1",
+              "--prompt",
+              "hello",
+              "--origin-plugin",
+              badPluginId,
+            ],
+            register,
+          ),
+        ).rejects.toThrow("process.exit:1");
+
+        expect(console.error).toHaveBeenCalledWith(
+          `Error: Invalid --origin-plugin "${badPluginId}": plugin IDs must start with a lowercase letter or digit and contain only lowercase letters, digits, and hyphens.`,
+        );
+        expect(post).not.toHaveBeenCalled();
+      },
+    );
+  });
 });

@@ -224,5 +224,13 @@
   "storage-retention": {
     "category": "tasks-and-workflows",
     "screenshots": []
+  },
+  "bookmarks": {
+    "category": "thread-content",
+    "screenshots": []
+  },
+  "todo": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
   }
 }

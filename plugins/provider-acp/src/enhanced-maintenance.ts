@@ -1,0 +1,108 @@
+import { experimental_execHostFile } from "@get-bb/plugin-sdk/process";
+import { join } from "node:path";
+import {
+  bridgeRequestEnvelopeSchema,
+  createBridgeIo,
+  experimental_defineProviderBridge,
+  providerHealthResultSchema,
+  providerMaintenanceParamsSchema,
+  providerUsageResultSchema,
+  withoutBridgeRuntimeEnv,
+  type ProviderBridgeEntry,
+} from "@get-bb/plugin-sdk/provider-bridge";
+import { experimental_acpLaunchSpecSchema } from "@get-bb/plugin-sdk/provider-bridge/acp";
+import { z } from "zod";
+
+const statusSchema = z.object({
+  status: z.enum(["ready", "unauthenticated", "unknown", "not_installed"]),
+  statusMessage: z.string().nullable().default(null),
+  installedVersion: z.string().nullable().default(null),
+});
+
+export function withEnhancedMaintenance(
+  delegate: ProviderBridgeEntry,
+  bin: string | null,
+  write?: (line: string) => void,
+): ProviderBridgeEntry {
+  if (!bin) return delegate;
+  const io = createBridgeIo({ write });
+  return experimental_defineProviderBridge({
+    ...delegate,
+    handleLine(line) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(line);
+      } catch {
+        return delegate.handleLine(line);
+      }
+      const request = bridgeRequestEnvelopeSchema.safeParse(raw);
+      if (
+        !request.success ||
+        !["provider/health", "provider/usage"].includes(request.data.method)
+      )
+        return delegate.handleLine(line);
+      const { id, method } = request.data;
+      const params = providerMaintenanceParamsSchema.safeParse(
+        request.data.params,
+      );
+      if (!params.success) return delegate.handleLine(line);
+      const cursor = params.data.providerId === "acp-cursor-sdk";
+      const usage = method === "provider/usage";
+      if (params.data.providerId !== "acp-agy" && (!cursor || usage))
+        return delegate.handleLine(line);
+      const command = join(bin, cursor ? "bb-cursor" : "bb-agy");
+      const launch = experimental_acpLaunchSpecSchema.safeParse(
+        params.data.providerOptions?.acpLaunchSpec,
+      );
+      if (!launch.success || launch.data.command !== command)
+        return delegate.handleLine(line);
+      void (async () => {
+        try {
+          const { stdout } = await experimental_execHostFile(
+            command,
+            [usage ? "usage" : "status"],
+            {
+              timeout: 25000,
+              env: withoutBridgeRuntimeEnv({
+                ...process.env,
+                ...params.data.envVars,
+                ...launch.data.env,
+              }),
+            },
+          );
+          const value: unknown = JSON.parse(stdout);
+          if (usage) {
+            io.sendResult(id, providerUsageResultSchema.parse(value));
+            return;
+          }
+          const health = statusSchema.parse(value);
+          io.sendResult(
+            id,
+            providerHealthResultSchema.parse({
+              supported: true,
+              health: {
+                ...health,
+                accountEmail: null,
+                planLabel: null,
+                minimumSupportedVersion: null,
+                canInstall: false,
+                canUpdate: false,
+                loginCommand: cursor
+                  ? "'" + command.replaceAll("'", "'\\''") + "' login"
+                  : "agy login",
+              },
+            }),
+          );
+        } catch {
+          io.sendError(
+            id,
+            -32000,
+            "Could not read enhanced provider status. Run " +
+              command +
+              " status.",
+          );
+        }
+      })();
+    },
+  });
+}

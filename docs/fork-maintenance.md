@@ -1,0 +1,48 @@
+# Release bb from main
+
+Every change goes through a PR, including lockfile proposals from the externally scheduled
+`scripts/daily-security`. Run that job from the maintenance checkout with Git and GitHub CLI
+access to invclaw/bb. Merging a PR does not request a release.
+
+## Request and verify
+
+1. Check the merged revision and the matching base version in `packages/bb-app/package.json`
+   and `apps/desktop/package.json`. Choose a fresh `fork-vX.Y.Z-YYYYMMDD.N` with a positive
+   revision. Use the next revision on the same day.
+2. Dispatch **Release verified main** with
+   `gh workflow run fork-release.yml -R invclaw/bb --ref main -f tag="$tag"`.
+   Record the run ID and its head SHA. The event selects the main commit. Each job checks out
+   that SHA even if main advances. The workflow serializes requests per tag and serializes
+   publication across versions.
+3. Watch with `gh run watch "$run" -R invclaw/bb --exit-status`. Both Linux runners test the
+   launcher and packed app, then exercise startup, update and rollback in an isolated copy.
+   Windows x64 builds and smoke-tests the installer. Configure both WINDOWS_CERTIFICATE_PFX
+   and WINDOWS_CERTIFICATE_PASSWORD for signing or leave both unset for unsigned builds.
+   The universal SDK job packs and cold-installs the SDK.
+4. Only after these checks does the publisher verify the downloaded checksums and provenance,
+   push the exact SHA as a tag and upload to a draft. A tag alone proves no delivery.
+   Check `gh release view "$tag" -R invclaw/bb --json isDraft,body,assets` for a public release
+   with the recorded SHA, both enhanced archives and checksums, SDK tarball, checksum and
+   provenance JSON, installer, checksum, blockmap, latest.yml, desktop-version-windows.json
+   and bb-fork-windows.json. Compare the Windows manifest on `fork-desktop-latest` with the
+   dated release, accounting for any newer release. Linux reads dated GitHub Releases.
+
+## Recovery
+
+Use `gh run rerun "$run" -R invclaw/bb --failed` for a failed job. Rerun the entire original
+run if artifacts expired or packaging was interrupted. A new dispatch can select a different
+commit. A conflicting tag stops the push. Leave existing tags intact. Correct the input or
+use a fresh version for a changed commit. A retry can refill an incomplete draft. Inspect
+unexpected draft assets before removing them. Published assets are immutable in this flow.
+If only Windows feed publication failed, retry the original run to repair the channel from
+the dated release. The watermark prevents an older retry from replacing a newer feed.
+
+## Installation and rollback
+
+Follow the [enhanced Linux guide](../scripts/fork-release/enhanced/README.md) or verify the
+Windows installer SHA-256 and run the per-user installer. Keep the previous installation,
+arguments, data directory and a consistent backup. For a service, switch the working directory,
+launcher and machine CLI together. Verify server and daemon health, CLI path, running version,
+conversations, settings and provider choices on the target. Only this confirms installation.
+If startup fails, stop the replacement, restore the previous paths and backup as needed,
+then verify the old service and CLI. Keep historical releases available.

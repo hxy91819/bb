@@ -94,6 +94,7 @@ import {
 } from "@bb/server-archive";
 import {
   APP_UPDATE_MODE_ENV_NAME,
+  runningLinuxFork,
   APP_UPDATE_SHIM_PROTOCOL_ENV_NAME,
   APP_UPDATE_SHIM_PROTOCOL_VERSION,
   appUpdateModeSchema,
@@ -4040,7 +4041,7 @@ async function resolveOwnAppRevision(args: {
     return {
       kind: "npm",
       packageRoot: args.context.packageRoot,
-      version: args.context.appVersion,
+      version: runningLinuxFork?.updateVersion ?? args.context.appVersion,
     };
   }
   try {
@@ -4258,7 +4259,7 @@ export async function runBbApp(
       bundled: {
         kind: "npm",
         packageRoot: runtime.context.packageRoot,
-        version: runtime.context.appVersion,
+        version: runningLinuxFork?.updateVersion ?? runtime.context.appVersion,
       },
       dataDir: runtime.context.dataDir,
       output: shimOutput,

@@ -1,43 +1,38 @@
-# bb 开发原则
+# Developing bb
 
-[invclaw/bb](https://github.com/invclaw/bb) 独立维护 **bb**。我们自己决定产品方向和发布节奏，持续兼容上游 bb 插件。用户应能升级核心并继续使用原有插件。产品目标见[愿景](VISION.md)，当前优先级见[路线图](ROADMAP.md)。
+[invclaw/bb](https://github.com/invclaw/bb) sets its own [direction](VISION.md), [priorities](ROADMAP.md) and release cadence. Users should be able to upgrade bb and keep using their plugins. See the [glossary](../GLOSSARY.md) for ownership and compatibility terms.
 
-## 一条主干，尽早集成
+## Integrate early on one mainline
 
-`main` 是功能、修复、安全更新、文档和构建工具的共同归宿。目标是检出主干即可构建完整产品。现有聚合流程的切换条件见文末。
+A checkout of `main` should build the complete product. Follow [Contributing](../CONTRIBUTING.md) for every change, including tooling and documentation. [ADR 0002](adr/0002-mainline.md) explains the merge strategy.
 
-- 从最新 `main` 创建短期工作分支。一次改动聚焦一个可验证的结果。大功能拆成可独立交付的小步，避免长期与主干分离。
-- 先验证用户能观察到的行为，再尽快合入 `main`。修复应覆盖原有故障。涉及多个模块时，在整合后的版本上验证它们能一起工作。
-- 用提交、关联的 Issue 或 PR 记录动机、取舍和验证结果。确认改动已合入且没有其他工作或构建依赖该分支后，清理工作树和分支。
-- 安全修复独立验证，优先合入主干，按影响决定是否单独发版。无需等待上游发版或下一轮功能集成。
-- 从验证通过的 `main` 提交打发布标签。保留发布提交、构建产物和变更说明的对应关系。出现回归时回退相关改动或发布修复版本，保留已发布历史。
+- Start from current main. Split large features into short-lived changes with independently verifiable outcomes. Cover the original failure for fixes and exercise interacting modules together.
+- Record motivation, trade-offs and verification in the commit, issue or PR. Remove branches and worktrees after integration once no work or builds depend on them. Rebase only unshared work.
+- Verify security fixes independently and prioritize their PRs. Decide whether to release separately based on impact, without waiting for features or an upstream release.
+- Tag a verified mainline commit on demand. Keep artifacts and release notes traceable to that revision. Revert regressions or ship a fix while preserving shared history and published tags.
 
-## 保持上游 bb 插件兼容
+## Decide where behavior belongs
 
-兼容的首要方向是**使用上游公开 API 编写的插件能在这里原样运行**。以已验证的上游版本为依据。使用本仓库独有能力的插件，应注明依赖，不能据此推断它也能在上游运行。
+Core owns basic workspace behavior and shared lifecycles. Prefer public extension points for independently useful customizations. Maintain official plugins here using public contracts. Integrate enhancements into the existing implementation, preserving upstream behavior, plugin IDs, preferences and data. Check upgrades for duplicate activation.
 
-1. **优先使用公开扩展点。** 可独立安装的定制优先做成插件。确需扩展核心时，优先增加可选能力，保留已有接口、默认值、事件语义和生命周期。核心与插件通过同一套公开接口执行相同操作。
-2. **验证实际插件。** 改动涉及清单、加载器、SDK、协议或扩展点时，选用覆盖该能力的上游插件，在候选版本上验证安装、加载和关键操作。再用依赖该能力的本地插件验证回归。涉及持久化时，检查升级后原配置和数据能否继续使用。
-3. **明确兼容范围。** 记录验证过的上游版本、插件版本和结果。类型检查、SDK 版本号相同或构建成功都不能单独证明运行时兼容。新增能力优先允许插件探测支持情况，并提供可用的降级路径。
-4. **处理不兼容。** 优先在核心保留旧入口或做适配。确实无法兼容时，在合入前说明受影响的插件、替代方案和迁移步骤，在发布说明中标出兼容边界。不要为追随上游版本号而默默破坏现有插件。
+Before merging, invoke [domain review](../.bb/skills/domain-review/SKILL.md) as described in [ADR 0004](adr/0004-maintainer-review.md).
 
-## 如何吸纳上游改动
+## Preserve upstream plugin compatibility
 
-跟踪 [get-bb/bb](https://github.com/get-bb/bb) 的稳定版、重要修复和插件 API 变化。先看用户收益、依赖范围、与本地实现的重叠及长期维护成本，再决定引入方式。安全修复和插件兼容问题优先评估。
+Plugins using the stable public API of the [verified baseline](adr/0003-plugin-compatibility.md) should run unchanged. Identify distribution extensions explicitly and document when plugins require them.
 
-| 情况 | 处理方式 |
-| --- | --- |
-| 稳定版整体有价值，适配成本可控 | 从本地主干开临时集成分支，试合并上游稳定标签。检查语义差异，验证本地特性、插件和升级路径后再合入。 |
-| 只需要个别修复或功能 | 找出必要的前置提交，按依赖顺序 `git cherry-pick -x`。发生冲突时保留来源 SHA，记录本地适配。 |
-| 上游实现与本地架构差异很大 | 先确认要解决的问题，再决定局部移植、沿用本地方案或暂缓。移植时保留来源和许可信息。 |
-| 上游已经覆盖本地实现 | 对照行为和回归测试，确认现有用户和插件仍能正常使用后，删除重复实现。 |
+1. Prefer optional additions with capability detection and a working fallback. Preserve entry points, defaults, event semantics and lifecycle. Route core and plugin actions through the same public implementation.
+2. For manifest, loader, SDK, protocol or extension changes, check the public contract and build relevant unchanged upstream plugins against the candidate SDK. Exercise installation, loading and key actions on the candidate host with upstream and local plugins. Verify existing settings and stored data after upgrades.
+3. Record upstream, artifact and plugin versions, results and coverage gaps. Matching versions, successful builds and type checks alone cannot establish runtime compatibility. Report experimental changes separately.
+4. Breaking a promised stable contract blocks merge. Keep old entry points or adapt in core. If compatibility cannot be preserved, resolve the baseline decision before merging, identify affected plugins, alternatives and migration steps, and document the boundary in release notes.
 
-未共享的短期分支可以 rebase。已共享的 `main` 和发布标签保留历史，不以重置主干的方式跟随上游。评估整版升级时，代码能自动合并仍需验证行为，尤其是会话数据、插件接口和本地发布渠道。
+## Evaluate upstream changes
 
-我们不主动向上游创建、更新或重开 PR，也不为可能的回流保留长期分支。项目讨论和贡献请使用 [invclaw/bb 的 Issues](https://github.com/invclaw/bb/issues) 和[贡献指南](../CONTRIBUTING.md)。
+Use [upstream review](../.bb/skills/upstream-review/SKILL.md) to assess stable releases, significant fixes and API changes from [get-bb/bb](https://github.com/get-bb/bb). Prioritize security and compatibility. Weigh user benefit, dependencies, overlap and ongoing maintenance.
 
-## 从现有聚合流程切换
+- Prefer a trial integration of a stable tag on a temporary branch from main when adaptation is manageable. Even a clean merge needs semantic review and tests for local features, conversation data, plugin contracts, upgrades and release channels.
+- For selected fixes, identify prerequisites and apply them in order with `git cherry-pick -x`. Preserve source SHAs through conflicts and record adaptations.
+- When designs diverge, clarify the problem before choosing a partial port, keeping local behavior or deferring. Retain attribution and licenses.
+- Where upstream covers local work, compare behavior and regressions before removing duplicates. Verify existing users and plugins retain their workflows.
 
-目前完整发布版本仍来自 `aggregate`。切换前继续按[现行发布说明](https://github.com/invclaw/bb/blob/fork-tooling/docs/fork-maintenance.md)操作，保留构建仍引用的分支。旧脚本 `fork-base` 会更新 `main`，不能在它仍可覆盖主干时把新产品提交只放到 `main`。
-
-切换时，以已验证的发布提交为起点，核对发布后尚未包含的改动，保留主干历史和已有安全修复。同步迁移工作树创建、每日维护、CI、打包和更新渠道，撤掉旧流程对 `main` 的覆盖。用干净检出构建完整产品，验证插件、升级和发布产物均来自同一主干提交后，再退役旧聚合清单及不再被引用的分支。
+Direct contributions to [invclaw/bb](https://github.com/invclaw/bb/issues). Do not open, update or reopen upstream PRs or maintain submission branches.

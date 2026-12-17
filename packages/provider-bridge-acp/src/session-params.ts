@@ -6,7 +6,6 @@ import type {
 } from "@bb/domain";
 import type { BridgeMcpServer } from "@bb/provider-bridge-protocol";
 import { withoutThreadIdentityEnv } from "@bb/provider-bridge-protocol/bridge-kit";
-import path from "node:path";
 
 import {
   ACP_DEFAULT_MODEL_ID,
@@ -68,11 +67,14 @@ type AcpModelSelection =
       serviceTier?: ServiceTier;
     };
 
+export type AcpSteeringMode = "auto" | "interrupt" | "prompt";
+
 export interface AcpSessionParams {
   threadId: string;
   cwd: string;
   agent: { command: string; args: string[] };
   dialectId?: string | undefined;
+  steeringMode?: AcpSteeringMode | undefined;
   modelSelection?: AcpModelSelection | undefined;
   launchReasoningLevel?: ReasoningLevel | undefined;
   reasoningCli?: AcpBridgeReasoningCli;
@@ -105,21 +107,23 @@ function buildAcpSkillsInstructions(
   }
 
   const skillLines = skillRoots.flatMap((skillRoot) => {
-    return skillRoot.skills.map((skill) => {
-      const skillFilePath = path.join(
-        skillRoot.skillDirectoryRootPath,
-        skill.name,
-        "SKILL.md",
-      );
-      return `- ${skill.name}: ${sanitizeAcpSkillDescription(skill.description)} (SKILL.md: ${skillFilePath})`;
-    });
+    if (skillRoot.skills.length === 0) {
+      return [];
+    }
+    return [
+      `Skills root: ${skillRoot.skillDirectoryRootPath}`,
+      ...skillRoot.skills.map(
+        (skill) =>
+          `- ${skill.name}: ${sanitizeAcpSkillDescription(skill.description)}`,
+      ),
+    ];
   });
   if (skillLines.length === 0) {
     return undefined;
   }
 
   return [
-    "bb skills are reusable instruction folders. When the current task matches a listed skill description, read that skill's SKILL.md at the absolute path before proceeding; you may read supporting files in the same skill directory that SKILL.md references. If a listed path does not exist, the list is stale and should be ignored.",
+    "bb skills are reusable instruction folders. When the current task matches a listed skill description, read that skill's SKILL.md before proceeding: it lives at <skills root>/<skill name>/SKILL.md under the root declared for its group. You may read supporting files in the same skill directory that SKILL.md references. If a path does not exist, the list is stale and should be ignored.",
     "",
     "Available bb skills:",
     ...skillLines,
@@ -275,6 +279,7 @@ interface BuildAcpSessionParamsArgs {
   additionalWorkspaceWriteRoots: readonly string[];
   cwd: string;
   dialectId?: string | undefined;
+  steeringMode?: AcpSteeringMode | undefined;
   dynamicTools?: readonly DynamicTool[] | undefined;
   mcpServers?: readonly BridgeMcpServer[] | undefined;
   launchSpec: AcpLaunchSpec;
@@ -314,6 +319,9 @@ export function buildAcpSessionParams(
       args: [...launchSpec.args],
     },
     ...(args.dialectId === undefined ? {} : { dialectId: args.dialectId }),
+    ...(args.steeringMode === undefined
+      ? {}
+      : { steeringMode: args.steeringMode }),
     ...buildAcpModelSelectionParams(launchSpec, options),
     ...(launchSpec.reasoningCli !== undefined
       ? { reasoningCli: launchSpec.reasoningCli }

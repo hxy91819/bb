@@ -303,6 +303,34 @@ export function ModelReasoningPicker({
     (p) => p.value === selectedProviderId,
   );
   const ProviderIcon = selectedProvider?.icon;
+  const providerPluginCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const provider of providerOptions) {
+      if (provider.pluginId !== undefined)
+        counts.set(provider.pluginId, (counts.get(provider.pluginId) ?? 0) + 1);
+    }
+    return counts;
+  }, [providerOptions]);
+  const compactLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    if (!isCompactViewport) return labels;
+    const counts = new Map<string, number>();
+    for (const { value, label } of providerOptions) {
+      const suffix = label.split(" · ").at(-1)?.trim() || label;
+      labels.set(value, suffix);
+      counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+    }
+    for (const [value, suffix] of labels) {
+      if (counts.get(suffix) !== 1) labels.delete(value);
+    }
+    return labels;
+  }, [isCompactViewport, providerOptions]);
+  const showNamedProviderTabs = [...providerPluginCounts.values()].some(
+    (count) => count > 1,
+  );
+  const showSelectedProviderLabel =
+    selectedProvider?.pluginId !== undefined &&
+    (providerPluginCounts.get(selectedProvider.pluginId) ?? 0) > 1;
   const selectedModelOption = modelOptions.find((m) => m.value === modelValue);
   const selectedModelLabel =
     selectedModelOption?.label ??
@@ -316,10 +344,13 @@ export function ModelReasoningPicker({
     modelLoadError?.providerId === selectedProviderId;
   const selectedModelLoadFailed =
     modelLoadFailed || selectedModelLoadErrorMatches;
+  const selectedProviderIsHiddenFromPicker =
+    selectedProviderId.length > 0 &&
+    !providerOptions.some((option) => option.value === selectedProviderId);
   const canSwitchProviders =
     hasMultipleProviders &&
     onSelectedProviderChange !== undefined &&
-    providerOptions.length > 1;
+    (providerOptions.length > 1 || selectedProviderIsHiddenFromPicker);
   const queryClient = useQueryClient();
   const prefetchProviderTab = (providerId: string) => {
     if (providerId === selectedProviderId) {
@@ -1039,7 +1070,9 @@ export function ModelReasoningPicker({
                 triggerModelValueIsDestructive && "text-destructive-text",
               )}
             >
-              {triggerModelBase}
+              {showSelectedProviderLabel
+                ? `${selectedProviderLabel}: ${triggerModelBase}`
+                : triggerModelBase}
             </span>
             {triggerModelTag ? (
               <span className="shrink-0 text-subtle-foreground">
@@ -1119,24 +1152,29 @@ export function ModelReasoningPicker({
           <div
             role="group"
             aria-label="Providers"
-            className="flex shrink-0 items-center gap-0.5 border-b border-border bg-background px-2.5 pt-1"
+            className={cn(
+              "flex shrink-0 items-center gap-0.5 border-b border-border bg-background px-2.5 pt-1",
+              showNamedProviderTabs && "overflow-x-auto overscroll-x-contain",
+            )}
           >
             {providerOptions.map((provider) => {
               const TabIcon = provider.icon;
+              const showLabel =
+                provider.pluginId !== undefined &&
+                (providerPluginCounts.get(provider.pluginId) ?? 0) > 1;
               const isActive = provider.value === activeProviderId;
               const isHandoffSource =
                 handoffMode &&
                 handoff !== undefined &&
                 provider.value === handoff.sourceProviderId;
+              const tabName = isHandoffSource
+                ? `${provider.label} (current thread)`
+                : provider.label;
               return (
                 <button
                   key={provider.value}
                   type="button"
-                  title={
-                    isHandoffSource
-                      ? `${provider.label} (current thread)`
-                      : provider.label
-                  }
+                  aria-label={tabName}
                   aria-pressed={isActive}
                   onMouseDown={(event) => event.preventDefault()}
                   onPointerEnter={() => prefetchProviderTab(provider.value)}
@@ -1151,23 +1189,31 @@ export function ModelReasoningPicker({
                     "flex items-center justify-center border-b-2 focus-visible:outline-none",
                     LIST_HOVER_TRANSITION,
                     COARSE_POINTER_PROVIDER_TAB_SIZE_CLASS,
+                    showLabel && "w-auto min-w-max gap-1.5 px-1.5",
                     isActive
                       ? "border-foreground text-foreground"
                       : "border-transparent text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {TabIcon ? (
-                    <TabIcon className={COARSE_POINTER_ICON_SIZE_CLASS} />
-                  ) : (
-                    <span
-                      className={cn(
-                        "font-medium",
-                        COARSE_POINTER_TEXT_SM_CLASS,
-                      )}
-                    >
-                      {provider.label.charAt(0)}
-                    </span>
-                  )}
+                  <span className="contents" title={tabName}>
+                    {TabIcon ? (
+                      <TabIcon className={COARSE_POINTER_ICON_SIZE_CLASS} />
+                    ) : showLabel ? null : (
+                      <span
+                        className={cn(
+                          "font-medium",
+                          COARSE_POINTER_TEXT_SM_CLASS,
+                        )}
+                      >
+                        {provider.label.charAt(0)}
+                      </span>
+                    )}
+                    {showLabel ? (
+                      <span className={COARSE_POINTER_TEXT_SM_CLASS}>
+                        {compactLabels.get(provider.value) ?? provider.label}
+                      </span>
+                    ) : null}
+                  </span>
                 </button>
               );
             })}

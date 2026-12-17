@@ -434,3 +434,25 @@ export const threadDeltaNotificationParamsSchema = z
 export type ThreadDeltaNotificationParams = z.infer<
   typeof threadDeltaNotificationParamsSchema
 >;
+
+export const steeringThreadDeltaSchema = z.discriminatedUnion("kind", [
+  ...threadDeltaSchema.options,
+  z.object({
+    kind: z.literal("input.delivery"),
+    clientRequestId: clientTurnRequestIdSchema,
+    delivery: z.enum(["steer", "interrupted", "queued"]),
+    providerTurnId: providerTurnIdSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal("input.rejected"),
+    clientRequestId: clientTurnRequestIdSchema,
+    reason: z.string().min(1),
+    message: z.string().min(1),
+  }),
+]);
+export type SteeringThreadDelta = z.infer<typeof steeringThreadDeltaSchema>;
+export type SteeringThreadDeltaKind = SteeringThreadDelta["kind"];
+export const steeringThreadDeltaNotificationParamsSchema =
+  threadDeltaNotificationParamsSchema.extend({
+    deltas: z.array(steeringThreadDeltaSchema),
+  });

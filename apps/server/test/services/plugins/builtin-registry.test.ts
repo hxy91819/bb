@@ -17,6 +17,7 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "bb-account",
   "bb-ai",
   "bb-guide",
+  "bookmarks",
   "browser-automation",
   "bulk-reply",
   "concurrency-limit",
@@ -49,6 +50,7 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "tasks",
   "theme-preview",
   "thread-list",
+  "todo",
   "workflows",
 ];
 

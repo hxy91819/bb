@@ -35,17 +35,20 @@ export async function whileShown<T>(
 ): Promise<T | undefined> {
   await untilShown(stop);
   if (stop.aborted) return undefined;
-  const hidden = new AbortController();
+  const wait = new AbortController();
+  const cancel = () => wait.abort(stop.reason);
+  stop.addEventListener("abort", cancel);
   const changed = () => {
-    if (document.visibilityState === "hidden") hidden.abort();
+    if (document.visibilityState === "hidden") wait.abort();
   };
   document.addEventListener("visibilitychange", changed);
   try {
-    return await read(AbortSignal.any([stop, hidden.signal]));
+    return await read(wait.signal);
   } catch (failure) {
-    if (hidden.signal.aborted || stop.aborted) return undefined;
+    if (wait.signal.aborted) return undefined;
     throw failure;
   } finally {
+    stop.removeEventListener("abort", cancel);
     document.removeEventListener("visibilitychange", changed);
   }
 }

@@ -75,8 +75,10 @@ Spawning:
     --file <path>                  CLI-local absolute path, file: URL, or uploaded file path
     --image <path>                 CLI-local absolute path, file: URL, or uploaded image path
     --origin-kind <kind>           Create a fork thread
+    --origin-plugin <id>           Attribute the thread to a plugin ID (defaults to automations when BB_AUTOMATION_ID is set)
     --source-thread <id>           Source thread for a fork
     --source-seq-end <seq>         Fork after the source turn containing this event sequence
+    --experimental-plugin-context <json>  Namespace-to-JSON creation context, independent of origin
 
   Execution defaults resolve from explicit flags, live parent execution, and
   remembered project defaults. With no remembered model, bb uses the explicitly
@@ -88,6 +90,11 @@ Spawning:
   explicit sandbox and approval bypass. Plan mode is separate from permissions.
   Subagents inherit the parent's permission mode by default, adapted to the child provider's supported modes. Explicit requests and a thread's recorded mode take precedence; nesting a thread does not cap its permissions. The host permission ceiling still applies.
   Parenting is opt-in. Inside a thread, pass --parent-self to parent the new thread to the current thread.
+  The user can also speak directly to a child thread. Its completion notice to
+  the parent says when that turn included direct user input. The user's direct
+  instructions to the child take precedence over the parent's earlier ones;
+  do not send corrective or stop instructions because of that notice unless
+  the user asks. Review the child thread first.
   Hidden threads are for plugin/background workers. They remain addressable by
   ID while staying out of sidebar organization and unread/pending favicon
   attention. Thread lists exclude them unless
@@ -175,6 +182,7 @@ Forking:
     --agent-context-seed <text>    Persist agent-only context without a first run
     --file <path>                  CLI-local absolute path, file: URL, or uploaded file path
     --image <path>                 CLI-local absolute path, file: URL, or uploaded image path
+    --experimental-plugin-context <json>  Namespace-to-JSON creation context, independent of origin
 
   Forks clone the source provider session on the same machine and inherit the
   source conversation in their timeline. --source-seq-end anchors the fork on
@@ -193,6 +201,18 @@ Forking:
   idle fork. A visible idle fork without --title is named after its source with
   a numbered prefix: "foo" becomes "(1) foo" and "(1) foo" becomes "(2) foo".
   Forks created with a first prompt get a title from that prompt.
+
+  Creation context for spawn and fork is explicit JSON, for example
+  --experimental-plugin-context '{"my-plugin":{"selection":"A"}}'. The CLI
+  does not read browser selections. SDK spawn/fork use experimental_pluginContext.
+  The map is limited to 32 namespaces and 256 KiB UTF-8 total. Explicit context
+  requires an enabled handler; invalid input, preparation failure, timeout,
+  unload or conflicting legacy seed keys fail without creating a thread.
+  All initial metadata namespaces commit with the thread. Omission and {} both
+  allow enabled backend handlers to prepare absent context, including a plugin's
+  chosen parent inheritance. Existing-thread dispatch and retry keep saved metadata.
+  An unknown response may already have created a thread: there is no automatic
+  replay or creation deduplication. An explicit retry should reuse the same map.
 
 Editing a sent message:
 
@@ -230,3 +250,32 @@ Lifecycle ownership:
   dependents; deleting it deletes them. Unarchive the owner before explicitly
   restoring a dependent. Stop does not cascade. Sidebar parents and ordinary
   forks keep their own policies.
+
+Experimental activity facts:
+
+  bb thread experimental-activity --plugin <id> --key <key> --equals '"member-id"' --from <UTC-ms> --to <UTC-ms> [--project <id>] [--thread <id>] [--limit <1-100>] [--cursor <C>] [--json]
+
+  Omit --thread for summaries; pass it for details under the same metadata/date
+  filters. --equals is a JSON scalar, and --key is an exact top-level key.
+  Defaults to 20 items and compact JSON output (256 KiB hard wire limit).
+  Each item has cursorAfter; resume from the last item actually consumed.
+  totalThreads/totalEvidence are current counts, not frozen across pages.
+  Coverage is retained events with live pagination; archived/hidden threads
+  are included, deleted threads and non-public projects excluded. Agent
+  statements are not verified results. See the Plugin Guide thread metadata
+  card for the experimental API and pagination limitations.
+
+Searching one conversation:
+
+  bb thread search <query> --thread <id> [--limit <1-100>] [--offset <n>]
+
+Thread-scoped search uses a literal substring, ignoring case and accents, and
+supports single characters and punctuation. It searches persisted user messages
+and assistant replies, including unloaded history; titles, system notices,
+agent-only input and tool output are excluded. Results are ordered newest first,
+with message sequence breaking ties. `total` counts matching messages, not
+occurrences. The default page contains 50 messages. Snippets include UTF-16
+`highlightRanges`, `sourceSeq` for navigation, and `timestamp` (Unix milliseconds,
+or null when the original event is unavailable). SDK: `threads.experimental_searchMessages({ threadId, query, limit,
+offset })`; HTTP: `GET /api/v1/threads/:id/search`. Query length is 1-1000
+characters after trimming. `--offset` requires `--thread`.

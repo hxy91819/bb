@@ -78,3 +78,79 @@ describe("live plugin frontend reconcile", () => {
     expect(onChanges).toHaveBeenCalledTimes(1);
   });
 });
+
+it("loads one thread list with extras installed and restores extras when official is disabled", async () => {
+  const state = createPluginFrontendReconcileState();
+  const extras = candidate("thread-list-extras", "old");
+  let current = [extras, candidate("thread-list", "official")];
+  const runtime = deps(() => current);
+  const fetchBundle = vi.fn(async () => ({
+    default: definePluginApp((app) =>
+      app.slots.experimental_threadList({
+        id: "thread-list",
+        title: "Threads",
+        component: () => null,
+      }),
+    ),
+  }));
+  runtime.importModule = fetchBundle;
+  const lists = new Set<string>();
+  runtime.setRegistrations = (id, set) => {
+    if (set.threadLists?.length) lists.add(id);
+  };
+  runtime.removeRegistrations = (id) => {
+    lists.delete(id);
+  };
+  await reconcilePluginFrontends(state, runtime);
+  await reconcilePluginFrontends(state, runtime);
+  expect([...lists]).toEqual(["thread-list"]);
+  expect(fetchBundle).toHaveBeenCalledTimes(1);
+  current = [extras];
+  await reconcilePluginFrontends(state, runtime);
+  expect([...lists]).toEqual(["thread-list-extras"]);
+});
+
+it("keeps the previous list mounted across failures until the official list activates", async () => {
+  const state = createPluginFrontendReconcileState();
+  const current = [candidate("thread-list-extras", "old")];
+  const runtime = deps(() => current);
+  const lists = new Set<string>();
+  let failed = true;
+  const imports: string[] = [];
+  const removed: string[] = [];
+  runtime.importModule = async (url) => {
+    imports.push(url);
+    if (failed && url.includes("/thread-list/"))
+      throw new Error("download failed");
+    return {
+      default: definePluginApp((app) =>
+        app.slots.experimental_threadList({
+          id: "thread-list",
+          title: "Threads",
+          component: () => null,
+        }),
+      ),
+    };
+  };
+  runtime.setRegistrations = (id, set) => {
+    if (set.threadLists?.length) lists.add(id);
+    expect(lists.size).toBe(1);
+  };
+  runtime.removeRegistrations = (id) => {
+    removed.push(id);
+    lists.delete(id);
+  };
+  await reconcilePluginFrontends(state, runtime);
+  current.push(candidate("thread-list", "new"));
+  await reconcilePluginFrontends(state, runtime);
+  await reconcilePluginFrontends(state, runtime);
+  expect([...lists]).toEqual(["thread-list-extras"]);
+  expect(removed).toEqual([]);
+  expect(
+    imports.filter((url) => url.includes("/thread-list-extras/")),
+  ).toHaveLength(1);
+  failed = false;
+  await reconcilePluginFrontends(state, runtime);
+  expect([...lists]).toEqual(["thread-list"]);
+  expect(removed).toEqual(["thread-list-extras"]);
+});

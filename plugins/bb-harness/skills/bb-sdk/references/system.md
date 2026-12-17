@@ -1,6 +1,6 @@
 # bb SDK: system
 
-36 methods of `system`: the server's settings, version and health.
+38 methods of `system`: the server's settings, version and health.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -136,6 +136,36 @@ Returns: `{ installedPath: string | null; onPath: boolean; shadowedBy: { path: s
 Takes no arguments.
 
 Returns: `{ installedPath: string | null; onPath: boolean; shadowedBy: { path: string; source: "machine" | "other" | "npm"; } | null; supported: boolean; }`
+
+## system.experimental_pageStarts
+
+Takes no arguments.
+
+Returns: `RecordedPageStart[]`
+
+## system.experimental_recordPageStart
+
+`input`:
+
+```ts
+{
+  cause: "abnormal-termination" | "app" | "navigation" | "unmarked-reload";
+  dpr: number;
+  entry: string | null;
+  height: number;
+  marker: {
+    at: number;
+    reason: "app-update" | "device-revoked" | "error-boundary" | "pairing" | "session-renewed" | "stale-chunk";
+  } | null;
+  navigationType: "back_forward" | "navigate" | "prerender" | "reload" | "unknown";
+  sincePreviousStartMs: number | null;
+  startedAt: number;
+  userAgent: string;
+  width: number;
+}
+```
+
+Returns: `{ ok: true; progress: "complete" | "in-progress"; }`
 
 ## system.experimental_recordTelemetryEvent
 
@@ -499,6 +529,7 @@ Returns: `{ compactExpiredCache: boolean; serverMove: boolean; performanceDiagno
   confirmThreadArchive?: boolean;
   defaultProviderId: string | null;
   earlyAdopter?: boolean;
+  hiddenProviders?: string[];
   idleProviderSessionTimeoutMinutes?: 0 | 10 | 30 | 5 | 60;
   keepHistoryAfterContextClear?: boolean;
   localNetworkEnabled: boolean;
@@ -524,6 +555,7 @@ Returns: `{ compactExpiredCache: boolean; serverMove: boolean; performanceDiagno
   confirmThreadArchive?: boolean;
   defaultProviderId: string | null;
   earlyAdopter?: boolean;
+  hiddenProviders?: string[];
   idleProviderSessionTimeoutMinutes?: 0 | 10 | 30 | 5 | 60;
   keepHistoryAfterContextClear?: boolean;
   localNetworkEnabled: boolean;
@@ -592,7 +624,7 @@ Returns: `{ [x: string]: { [x: string]: unknown; status: "ok"; accountEmail: str
 }
 ```
 
-Returns: `{ currentCommit: string | null; installKind: "source" | "desktop" | "npm" | null; currentVersion: string; latestVersion: string | null; source: "npm"; updateAvailable: boolean; isDevelopment: boolean; upgradeCommand: string; }`
+Returns: `{ currentCommit: string | null; installKind: "source" | "fork" | "desktop" | "npm" | null; currentVersion: string; latestVersion: string | null; source: "npm" | "github"; updateAvailable: boolean; isDevelopment: boolean; upgradeCommand: string; forkRelease?: { tag: string; notes: string; } | undefi…`
 
 ## Types named above
 

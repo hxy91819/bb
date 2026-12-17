@@ -1,23 +1,19 @@
-# invclaw/bb 路线图
+# invclaw/bb roadmap
 
-我们将继续使用 **bb** 这个名字，独立规划功能和发布节奏。兼容现有 bb 插件是贯穿各项工作的长期目标。详见[项目愿景](VISION.md)。
+We keep the name **bb**, set our own release cadence and aim to preserve existing plugins as the product evolves. See our [vision](VISION.md) and [development principles](DEVELOPMENT.md) for workspace scope, mainline development and upstream compatibility.
 
-## 工程方向
+## In progress
 
-将完整产品、日常开发和发布统一到 `main`。主干迁移、插件兼容和上游同步的具体约定见[开发原则](DEVELOPMENT.md)。迁移期间，完整产品见[发布版本](https://github.com/invclaw/bb/releases)。
+Reduce delays and stuttering in everyday interactions.
 
-## 进行中
+## Ideas under consideration
 
-- **性能优化**。减少日常操作中的等待和卡顿。
+These ideas are unscheduled and listed in no particular order.
 
-## 候选方向
+- Internationalization so developers can use bb in their preferred language.
+- Conversation migration so developers can resume work with their existing context.
+- Doubao support as another agent choice.
 
-以下方向尚未排期，顺序不代表优先级。
+## Get involved
 
-- **国际化（i18n）**。让用户能用自己熟悉的语言操作 BB。
-- **会话迁移**。让用户迁移已有会话后能延续上下文，接着工作。
-- **豆包支持**。让用户能在 BB 中使用豆包完成工作。
-
-## 如何参与
-
-有具体场景或愿意认领其中一项时，先在 [Issues](https://github.com/invclaw/bb/issues) 查找相关讨论。新建 Issue 时，请写明使用场景、当前遇到的问题和期望结果。方向开始推进后，在对应条目下链接跟踪 Issue。
+For these roadmap ideas, look for an existing [issue](https://github.com/invclaw/bb/issues) before proposing or taking on work. Describe the use case, current problem and desired outcome. Link the tracking issue here when work starts.

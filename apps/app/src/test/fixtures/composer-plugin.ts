@@ -8,7 +8,6 @@ import {
   setBuiltinPluginIds,
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
-import { makePluginRegistrationSet } from "./plugins";
 
 const COMPOSER_APP_MODULE = resolve(
   __dirname,
@@ -17,9 +16,7 @@ const COMPOSER_APP_MODULE = resolve(
 
 export const COMPOSER_PLUGIN_ID = "bb--composer";
 
-type ComposerRegistrations = ReturnType<
-  typeof collectPluginAppRegistrations
->["composers"];
+type ComposerRegistrations = ReturnType<typeof collectPluginAppRegistrations>;
 
 let registrations: Promise<ComposerRegistrations> | null = null;
 
@@ -32,7 +29,7 @@ function loadComposerRegistrations(): Promise<ComposerRegistrations> {
     if (!isPluginAppDefinition(module.default)) {
       throw new Error("composer's app.tsx exports no plugin app definition");
     }
-    return collectPluginAppRegistrations(module.default).composers;
+    return collectPluginAppRegistrations(module.default);
   })();
   return registrations;
 }
@@ -41,7 +38,7 @@ export async function registerComposerPlugin(): Promise<void> {
   setBuiltinPluginIds([COMPOSER_PLUGIN_ID]);
   setPluginSlotRegistrations(
     COMPOSER_PLUGIN_ID,
-    makePluginRegistrationSet({ composers: await loadComposerRegistrations() }),
+    await loadComposerRegistrations(),
   );
 }
 

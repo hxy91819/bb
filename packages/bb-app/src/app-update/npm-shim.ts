@@ -1,7 +1,11 @@
+import { forkRuntimeRoot } from "./linux-fork.js";
 import { join } from "node:path";
 import semver from "semver";
 import {
   APP_UPDATE_RESTART_EXIT_CODE,
+  APP_UPDATE_STATE_FILE_NAME,
+  runningLinuxFork,
+  mutateAppUpdateState,
   readAppUpdateStateFile,
   type AppUpdateState,
   type InstalledNpmAppRevision,
@@ -11,6 +15,8 @@ import type { ChildProcessExitResult } from "@bb/config/child-process-exit";
 import { isUsableNpmRevision } from "./npm-revision.js";
 import {
   acquireShimLock,
+  installedNpmRevision,
+  isSameRevision,
   createLauncherEnv,
   installShimSignalForwarding,
   spawnLauncherProcess,
@@ -57,7 +63,7 @@ export function selectNpmRevision(args: {
   ) {
     return { reason: "bundled-newer", revision: args.bundled };
   }
-  if (current.nodeAbi !== args.nodeAbi) {
+  if (!runningLinuxFork && current.nodeAbi !== args.nodeAbi) {
     return { reason: "abi-mismatch", revision: args.bundled };
   }
   return { reason: "installed-newer", revision: current };
@@ -68,12 +74,16 @@ export function spawnNpmLauncher(args: {
   mode: LauncherUpdateMode;
   revision: NpmAppRevision;
 }): LauncherRun {
+  const env = createLauncherEnv(args.mode);
+  const bin = join(forkRuntimeRoot(args.revision.packageRoot), "bin");
+  if (runningLinuxFork) env.PATH = bin + ":" + env.PATH;
   return spawnLauncherProcess({
+    ...(runningLinuxFork ? { node: join(bin, "node") } : {}),
     args: [
       join(args.revision.packageRoot, "dist", "bb-app.js"),
       ...args.cliArgs,
     ],
-    env: createLauncherEnv(args.mode),
+    env,
   });
 }
 
@@ -136,13 +146,51 @@ export async function runNpmShim(args: RunNpmShimArgs): Promise<number> {
     }
     if (initialState === null) {
       args.output.info(
-        "bb-app-update.json was written by a newer bb; in-app updates are off for this run.",
+        `${APP_UPDATE_STATE_FILE_NAME} was written by a newer bb; in-app updates are off for this run.`,
       );
       return toShimExitCode(await run(args.bundled, "passive"));
     }
     let launch = select(initialState);
     for (;;) {
-      const exit = await run(launch, "npm");
+      let exit: ChildProcessExitResult;
+      try {
+        exit = await run(launch, "npm");
+      } catch (error) {
+        if (!runningLinuxFork) throw error;
+        args.output.error(String(error));
+        exit = { code: 1, signal: null };
+      }
+      if (runningLinuxFork && !shuttingDown) {
+        const state = await readAppUpdateStateFile(args.dataDir);
+        const pending = state?.pending;
+        if (
+          pending &&
+          pending.from.kind === "npm" &&
+          isSameRevision(pending.to, launch)
+        ) {
+          const fallback = isUsable(pending.from) ? pending.from : args.bundled;
+          await mutateAppUpdateState(args.dataDir, (previous) => ({
+            ...previous,
+            current: installedNpmRevision(fallback, nodeAbi),
+            pending: null,
+            lastResult: {
+              acknowledged: false,
+              finishedAt: new Date().toISOString(),
+              from: pending.from,
+              to: pending.to,
+              id: pending.id,
+              logTail: [],
+              message:
+                "Linux update failed to start. Restored " + fallback.version,
+              outcome: "failed",
+              phase: "startup",
+            },
+          }));
+          args.output.warn("Restoring BB " + fallback.version);
+          launch = fallback;
+          continue;
+        }
+      }
       if (exit.code !== APP_UPDATE_RESTART_EXIT_CODE) {
         return toShimExitCode(exit);
       }

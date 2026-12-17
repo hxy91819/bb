@@ -11,8 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { strict as assert } from "node:assert";
 import { supervise } from "./process.js";
-import { setTimeout as delay } from "node:timers/promises";
-import { createRuntime } from "./runtime.js";
+import { createRuntime, waitForChromeEndpoint } from "./runtime.js";
 import { z } from "zod";
 
 const binary = z.string().min(1).parse(process.env.DEV_BROWSER_SMOKE_BINARY);
@@ -190,18 +189,11 @@ try {
     process.env,
   );
   attachedBrowsers.push(attachedBrowser);
-  let portFile = "";
-  const deadline = AbortSignal.timeout(15_000);
-  while (!portFile) {
-    deadline.throwIfAborted();
-    try {
-      portFile = await readFile(join(profile, "DevToolsActivePort"), "utf8");
-    } catch {
-      await delay(25);
-    }
-  }
-  const [port, path] = portFile.trim().split("\n");
-  const connectionUrl = `ws://127.0.0.1:${port}${path}`;
+  const connectionUrl = await waitForChromeEndpoint(
+    profile,
+    [attachedBrowser],
+    AbortSignal.timeout(15_000),
+  );
   const attached = await createRuntime({ ...args, connectionUrl });
   sessions.push(attached);
   assert.equal(attached.preview, null);

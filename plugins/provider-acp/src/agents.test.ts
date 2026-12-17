@@ -43,7 +43,7 @@ describe("parseCustomAcpAgents", () => {
         { id: "amp", displayName: "Amp", command: "amp" },
         { id: "amp", displayName: "Amp again", command: "amp" },
       ],
-      reservedProviderIds: reserved,
+      reservedProviderIds: new Set(["acp-grok"]),
     });
 
     expect(parsed.agents.map((agent) => agent.id)).toEqual(["amp"]);
@@ -200,7 +200,7 @@ describe("customAcpAgentDefinition", () => {
       cwd: "/srv/amp",
     });
     expect(definition.supportsManualCompaction).toBe(true);
-    expect(definition.fork).toBe("none");
+    expect(acpProviderDeclaration(definition).capabilities.fork).toBe("none");
   });
 
   it("gives a registry agent launched with npx its dialect from the registry id", () => {

@@ -1067,6 +1067,36 @@ describe("sdk", () => {
     ]);
   });
 
+  it("records activity metadata namespace defaults and explicit overrides", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "active-plugin",
+      sdk: { threads: { experimental_activity: async () => ({ items: [] }) } },
+    });
+    const input = {
+      mode: "details" as const,
+      threadId: "thread-1",
+      metadata: { key: "memberId", equals: "a" },
+      from: 1,
+      to: 2,
+    };
+    await bb.sdk.threads.experimental_activity(input);
+    await bb.sdk.threads.experimental_activity({
+      ...input,
+      metadata: { ...input.metadata, pluginId: "other" },
+    });
+    expect(
+      harness.inspection.sdk.callsTo("threads.experimental_activity"),
+    ).toEqual([
+      [
+        {
+          ...input,
+          metadata: { ...input.metadata, pluginId: "active-plugin" },
+        },
+      ],
+      [{ ...input, metadata: { ...input.metadata, pluginId: "other" } }],
+    ]);
+  });
+
   it("defaults metadata targets, preserves explicit targets, and validates set before stubs", async () => {
     const invoked: unknown[] = [];
     const { bb, harness } = createFakePluginHost({
@@ -2424,5 +2454,76 @@ describe("environment targets", () => {
         remove,
       }),
     ).toThrow(/declare suspend and resume together/);
+  });
+});
+
+describe("thread creation preparation host", () => {
+  it("validates present context, permits absent inheritance, and rejects disposed late output", async () => {
+    const { bb, harness } = createFakePluginHost();
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let pendingSignal: AbortSignal | undefined;
+    const registration = bb.experimental_threadCreationContext.register({
+      input: z.object({ memberId: z.string() }).strict(),
+      async prepare({ context, parentMetadata, signal }) {
+        if (context.present && context.value.memberId === "wait") {
+          pendingSignal = signal;
+          await wait;
+        }
+        return context.present
+          ? { memberId: context.value.memberId }
+          : parentMetadata;
+      },
+    });
+    const args = {
+      creation: {
+        projectId: "proj_context",
+        origin: "sdk" as const,
+        originPluginId: null,
+        originKind: null,
+        parentThreadId: "thr_parent",
+        sourceThreadId: null,
+        startedOnBehalfOf: null,
+      },
+      legacySeed: null,
+      parentMetadata: { memberId: "parent" },
+      sourceMetadata: null,
+    };
+    expect(
+      await harness.experimental_prepareThreadCreationContext({
+        ...args,
+        context: { present: false },
+      }),
+    ).toEqual({ memberId: "parent" });
+    await expect(
+      harness.experimental_prepareThreadCreationContext({
+        ...args,
+        context: { present: true, value: { memberId: 4 } },
+      }),
+    ).rejects.toThrow("plugin_context_invalid_input");
+    expect(
+      await harness.experimental_prepareThreadCreationContext({
+        ...args,
+        context: { present: true, value: { memberId: "B" } },
+      }),
+    ).toEqual({ memberId: "B" });
+    const pending = harness.experimental_prepareThreadCreationContext({
+      ...args,
+      context: { present: true, value: { memberId: "wait" } },
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    registration.dispose();
+    await expect(pending).rejects.toThrow("plugin_context_changed");
+    expect(pendingSignal?.aborted).toBe(true);
+    finish();
+    await expect(
+      harness.experimental_prepareThreadCreationContext({
+        ...args,
+        context: { present: false },
+      }),
+    ).rejects.toThrow("plugin_context_unavailable");
+    await harness.dispose();
   });
 });

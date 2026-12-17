@@ -1,3 +1,5 @@
+import type { ExperimentalPluginThreadActivityArgs } from "./backend-contract.js";
+import type { ExperimentalThreadActivityResult } from "@bb/sdk";
 import type {
   ExperimentalRpcKeyedMethod,
   ExperimentalRpcKeyedValue,
@@ -42,6 +44,7 @@ import type {
 } from "@bb/server-contract";
 import type {
   BbSdkAreas,
+  PluginThreadEventReads,
   PluginThreadMetadataListArgs,
   PluginThreadMetadataListResult,
   ThreadPluginMetadataArgs,
@@ -1199,6 +1202,10 @@ type ExperimentalTabLifecycle<Props, Context> =
     }
   | {
       availability: "action";
+      /** Keep the default thread action tab present and non-closable; parameterized instances remain closable. */
+      experimental_pinned?: Context extends { threadId: string }
+        ? boolean
+        : never;
       component: ComponentType<Props & { params: JsonValue | null }>;
       /** Default persisted params when opened without explicit params. */
       params?: JsonValue;
@@ -1233,6 +1240,8 @@ type ExperimentalTabInput<
       experimental_target?: ExperimentalFixedTabTargetContract<JsonValue>;
     }
   : {
+      /** Keep the default thread action tab present and non-closable. */
+      experimental_pinned?: C extends { kind: "thread" } ? boolean : never;
       component: ComponentType<
         ExperimentalTabContextProps<C> & { params: JsonValue | null }
       >;
@@ -1777,24 +1786,30 @@ export type ExperimentalSaveFileOutcome = "started" | "failed";
  */
 export type PluginBoundThreadsArea = Omit<
   BbSdkAreas["threads"],
+  | keyof PluginThreadEventReads
   | "getPluginMetadata"
   | "updatePluginMetadata"
   | "experimental_listPluginMetadata"
-> & {
-  getPluginMetadata(
-    args: Omit<ThreadPluginMetadataArgs, "pluginId"> & { pluginId?: string },
-  ): Promise<ThreadPluginMetadataResult>;
-  experimental_listPluginMetadata(
-    args: Omit<PluginThreadMetadataListArgs, "pluginId"> & {
-      pluginId?: string;
-    },
-  ): Promise<PluginThreadMetadataListResult>;
-  updatePluginMetadata(
-    args: Omit<ThreadPluginMetadataUpdateArgs, "pluginId"> & {
-      pluginId?: string;
-    },
-  ): Promise<ThreadPluginMetadataResult>;
-};
+  | "experimental_activity"
+> &
+  PluginThreadEventReads & {
+    experimental_activity(
+      args: ExperimentalPluginThreadActivityArgs,
+    ): Promise<ExperimentalThreadActivityResult>;
+    getPluginMetadata(
+      args: Omit<ThreadPluginMetadataArgs, "pluginId"> & { pluginId?: string },
+    ): Promise<ThreadPluginMetadataResult>;
+    experimental_listPluginMetadata(
+      args: Omit<PluginThreadMetadataListArgs, "pluginId"> & {
+        pluginId?: string;
+      },
+    ): Promise<PluginThreadMetadataListResult>;
+    updatePluginMetadata(
+      args: Omit<ThreadPluginMetadataUpdateArgs, "pluginId"> & {
+        pluginId?: string;
+      },
+    ): Promise<ThreadPluginMetadataResult>;
+  };
 
 /**
  * bb's public API client, bound to the calling plugin, for plugin frontends
@@ -1986,6 +2001,8 @@ export interface PluginSidebarThreadActions {
   /**
    * Go to the new-thread screen. Passing `projectId` also makes that project
    * the composer's selection, so the thread is created where you asked.
+   * Without `projectId`, use the current project or the remembered selection,
+   * falling back to recent project activity when neither is set.
    * `sectionId` files the new thread under that section, and
    * `environmentId` reuses that environment (the "New thread in
    * environment" affordance), both exactly as bb's own list does. A missing
@@ -2998,6 +3015,115 @@ export interface PluginThreadActionRegistration<Data = undefined> {
   ): PluginThreadAction | null;
 }
 
+/** A same-origin bundled asset; the host rejects remote and data URLs. */
+export interface experimental_ThreadListAvatar {
+  src: string;
+  alt: string;
+}
+
+/** Stable identity independent of its display label. */
+export interface experimental_ThreadListGroup {
+  key: string;
+  label: string;
+  avatar?: experimental_ThreadListAvatar | null;
+}
+
+/** Loading and failed roots are not the ungrouped bucket. */
+export type experimental_ThreadListGroupProjection =
+  | { status: "ready"; group: experimental_ThreadListGroup | null }
+  | { status: "loading" | "error" };
+
+/** Pure synchronous projection input; requests belong in useData. */
+export interface experimental_ThreadListItemInput<Data> {
+  thread: PluginSidebarThread;
+  data: Data;
+  /** Effective canonical pluginId/registrationId; built-in or fallback lists use null. */
+  groupingKey: string | null;
+}
+
+/** Sorted, deduplicated IDs merged across visible consumers in this app window. */
+export interface experimental_ThreadListDataInput {
+  threadIds: readonly string[];
+}
+
+/**
+ * One selectable primary organization. The host calls useData once app-wide
+ * while selected, with all candidate root IDs before folding or windowing.
+ * Multiple visible lists merge their demands. Hook errors disable this
+ * generation; projection errors disable its selection until it recovers.
+ * Plugin-owned hooks manage batching (metadata reads allow 200 IDs), cache,
+ * realtime invalidation and cleanup. No layout or drag model crosses this interface.
+ */
+export interface experimental_ThreadListGroupingRegistration<Data = undefined> {
+  id: string;
+  title: string;
+  useData?(input: experimental_ThreadListDataInput): Data;
+  projection(
+    input: experimental_ThreadListItemInput<Data>,
+  ): experimental_ThreadListGroupProjection;
+}
+
+/** One bounded, noninteractive addition before or after a row's title. */
+export interface experimental_ThreadRowDecoration {
+  /** 1–80 Unicode characters when present; omission requires a visible avatar. */
+  text?: string | null;
+  /** Defaults to trailing. Leading appears before the provider icon and title. */
+  placement?: "leading" | "trailing";
+  /** 1–160 Unicode characters, independent of the visible abbreviation. */
+  accessibleLabel: string;
+  avatar?: experimental_ThreadListAvatar | null;
+}
+
+/**
+ * useData runs once app-wide with the sorted, deduplicated visible row IDs.
+ * item is pure, returns null to hide this addition, and cannot replace the row.
+ * Errors omit only this contributor; titles, navigation and actions survive.
+ */
+export interface experimental_ThreadRowDecorationRegistration<
+  Data = undefined,
+> {
+  id: string;
+  title: string;
+  useData?(input: experimental_ThreadListDataInput): Data;
+  item(
+    input: experimental_ThreadListItemInput<Data>,
+  ): experimental_ThreadRowDecoration | null;
+}
+
+export interface experimental_ThreadListGroupingInfo {
+  /** Canonical <pluginId>/<registrationId>; IDs contain letters, digits, - and _. */
+  key: string;
+  title: string;
+}
+
+export interface experimental_ThreadListContributionsInput {
+  rootThreadIds: readonly string[];
+  groupingKey: string | null;
+  /** Hidden lists contribute no demand. Defaults to true. */
+  visible?: boolean;
+}
+
+export interface experimental_ThreadListContributions {
+  groupings: readonly experimental_ThreadListGroupingInfo[];
+  /** Null when absent or its useData crashed; preserve the saved selection. */
+  grouping:
+    | ((thread: PluginSidebarThread) => experimental_ThreadListGroupProjection)
+    | null;
+}
+
+/** Custom list consumers supply their actual effective mode, never the saved selection. */
+export interface experimental_ThreadRowDecorationOptions {
+  groupingKey: string | null;
+}
+
+export interface experimental_ThreadRowDecorationEntry {
+  key: string;
+  decoration: experimental_ThreadRowDecoration & {
+    text: string | null;
+    placement: "leading" | "trailing";
+  };
+}
+
 /**
  * Where a thread action shows.
  *
@@ -3518,6 +3644,10 @@ export interface ExperimentalComposerCommandSuggestionGroup {
 
 /** What `experimental_useComposerCommandSearch` returns. */
 export interface ExperimentalComposerCommandSearch {
+  /** Handle action commands before inserting a command mention; false keeps normal insertion. */
+  experimental_select?(
+    suggestion: ExperimentalComposerCommandSuggestion,
+  ): boolean;
   /** `"idle"` without a query. */
   status: "idle" | "loading" | "error" | "ready";
   /** Earlier results are showing while newer ones load. */
@@ -4926,6 +5056,12 @@ export interface PluginAppSlots {
   experimental_threadAction<Data = undefined>(
     registration: PluginThreadActionRegistration<Data>,
   ): void;
+  experimental_threadListGrouping<Data = undefined>(
+    registration: experimental_ThreadListGroupingRegistration<Data>,
+  ): void;
+  experimental_threadRowDecoration<Data = undefined>(
+    registration: experimental_ThreadRowDecorationRegistration<Data>,
+  ): void;
   /** Render a component beside each Browser tab's address bar. */
   experimental_browserToolbarAction(
     registration: ExperimentalPluginBrowserToolbarActionRegistration,
@@ -5126,7 +5262,39 @@ export interface ExperimentalAppIcons {
   register(registration: ExperimentalIconRegistration): void;
 }
 
+export interface experimental_AppThreadCreationContextRegistration {
+  /**
+   * Capture strict JSON synchronously at submission. Return undefined to omit
+   * this plugin's namespace. The host clones and freezes the snapshot; thrown
+   * errors or non-JSON values reject submission without clearing the draft.
+   */
+  capture(): JsonValue | undefined;
+}
+
+export interface experimental_AppThreadCreationContext {
+  /**
+   * Register one contributor per plugin generation. The host binds the plugin
+   * id and unregisters on unload; the returned function disposes early.
+   * Native creation, message forks, handoffs, and browser SDK spawn/fork share
+   * this capture path. Context is limited to 32 namespaces and 256 KiB total
+   * UTF-8 JSON. An explicit map, including {}, skips client recapture but does
+   * not skip backend preparation. Forward a NewThreadRequest snapshot unchanged
+   * through a composer callback or RPC. Explicit transport retries can reuse
+   * the snapshot; unknown responses are not automatically replayed or deduplicated.
+   */
+  register(
+    registration: experimental_AppThreadCreationContextRegistration,
+  ): () => void;
+}
+
 export interface PluginAppBuilder {
+  experimental_threadCreationContext: experimental_AppThreadCreationContext;
+  /**
+   * Version 2 guarantees avatar-only decorations, leading/trailing placement and
+   * effective per-list groupingKey. Missing or 1 means the old text-only contract.
+   * Check >= 2 during setup; SDK package versions do not identify host support.
+   */
+  readonly experimental_threadListContributionVersion: 2;
   experimental_icons: ExperimentalAppIcons;
   commands: PluginAppCommands;
   slots: PluginAppSlots;
@@ -5976,6 +6144,8 @@ export interface ExperimentalPermissionModePickerProps {
  * composer props.
  */
 export interface NewThreadRequest {
+  /** Forward this submission snapshot unchanged, including an empty map. */
+  experimental_pluginContext?: Record<string, JsonValue>;
   /**
    * The selected project id. Choosing "Don't work in a project" submits BB's
    * personal-project id (not `null`) together with a `personal` workspace
@@ -6550,7 +6720,8 @@ export interface BbNavigate {
    * `initialPrompt`; `experimental_replacePrompt: true` replaces that draft
    * with `initialPrompt` instead, as bb's own Create skill and Edit via chat
    * buttons do. It does nothing without `initialPrompt`. `projectId` makes that project the composer's
-   * selection; `placement` files the new thread in a section and pin state.
+   * selection. When omitted, use the current or remembered project, then recent
+   * project activity. `placement` files the new thread in a section and pin state.
    * Without `placement`, the screen keeps the placement it already shows,
    * unless `environmentId` or `hostId` is set, which resets it to unpinned
    * and outside sections. `environmentId` reuses that environment (falling
@@ -7076,6 +7247,14 @@ export interface PluginSdkApp {
    * Experimental: see docs/api_to_audit.md.
    */
   experimental_useThreadActionRegistrations(): readonly PluginThreadActionRegistrationInfo[];
+  experimental_useThreadListContributions(
+    input: experimental_ThreadListContributionsInput,
+  ): experimental_ThreadListContributions;
+  /** Consume only for realized, visible rows; multiple consumers deduplicate IDs. */
+  experimental_useThreadRowDecorations(
+    thread: PluginSidebarThread,
+    options?: experimental_ThreadRowDecorationOptions,
+  ): readonly experimental_ThreadRowDecorationEntry[];
   /**
    * bb's thread menu behind a trigger (see
    * {@link PluginThreadActionsMenuProps}): the same items, order, choice

@@ -21,6 +21,7 @@ export const UNLISTED_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
 ]);
 
 export const INSTALL_ON_REQUEST_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
+  "bookmarks",
   "browser-automation",
   "docs",
   "environment-modal-sandbox",
@@ -29,6 +30,7 @@ export const INSTALL_ON_REQUEST_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
   "tailscale",
   "tasks",
   "theme-preview",
+  "todo",
 ]);
 
 export const OFF_BY_DEFAULT_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([

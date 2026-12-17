@@ -7,6 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { installLinuxFork } from "../src/app-update/linux-fork.js";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,6 +15,7 @@ import { formatAppUpdateVersionsDir } from "@bb/config/app-update";
 import {
   formatNpmRevisionPackageRoot,
   installNpmRevision,
+  isUsableNpmRevision,
   NPM_REVISION_REQUIRED_FILES,
   pruneNpmRevisions,
 } from "../src/app-update/npm-revision.js";
@@ -218,4 +220,67 @@ describe("pruneNpmRevisions", () => {
       "1.2.0",
     ]);
   });
+});
+
+it("does not reuse a cached fork revision built for another architecture", () => {
+  const root = scratchDir();
+  const packageRoot = join(root, "node_modules/bb-app");
+  const version = "0.52.0-fork.20261215.2";
+  const revision = { kind: "npm", packageRoot, version } as const;
+  writePackage(packageRoot, "0.52.0");
+  mkdirSync(join(root, "enhanced"));
+  writeFileSync(join(root, "enhanced/versions.json"), "{}");
+  const manifest = {
+    platform: "linux",
+    tag: "fork-v0.52.0-20261215.2",
+    source: "a".repeat(40),
+    version: "0.52.0",
+    updateVersion: version,
+  };
+  const file = join(root, "release.json");
+  writeFileSync(file, JSON.stringify({ ...manifest, arch: process.arch }));
+  expect(isUsableNpmRevision(revision, true)).toBe(true);
+  const arch = process.arch === "arm64" ? "x64" : "arm64";
+  writeFileSync(file, JSON.stringify({ ...manifest, arch }));
+  expect(isUsableNpmRevision(revision, true)).toBe(false);
+});
+
+it("discards a corrupt Linux download before extraction and keeps the previous install", async () => {
+  const dataDir = scratchDir();
+  const runner = fakeNpm({});
+  const tag = "fork-v0.52.0-20261215.2";
+  const old = formatNpmRevisionPackageRoot(dataDir, "0.52.0-fork.20261215.1");
+  writePackage(old, "0.52.0");
+  const metadata = {
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    assets: [
+      {
+        name: `bb-${tag}-linux-${process.arch}.tar.gz`,
+        digest: "sha256:" + "0".repeat(64),
+        size: 4,
+      },
+    ],
+  };
+  await expect(
+    installLinuxFork(
+      {
+        dataDir,
+        version: "0.52.0-fork.20261215.2",
+        runner: runner.runner,
+        onStep: () => undefined,
+        onLine: () => undefined,
+      },
+      async (url) =>
+        String(url).endsWith(tag)
+          ? Response.json(metadata)
+          : new Response("oops"),
+    ),
+  ).rejects.toThrow("checksum mismatch");
+  expect(runner.calls).toHaveLength(0);
+  expect(readdirSync(formatAppUpdateVersionsDir(dataDir))).toEqual([
+    "0.52.0-fork.20261215.1",
+  ]);
+  expect(existsSync(join(old, "package.json"))).toBe(true);
 });

@@ -51,10 +51,13 @@ const OPTIONAL_SERVER_FIELD_GROUP_LIMIT = 47;
 const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   {
     reason:
-      "Older parent notices have no per-child outcomes. New notices omit interruption details for completed, failed, or unclassified turns; a recorded host-connection-loss cause is optional even when the interruption reason is known.",
+      "Older parent notices have no per-child outcomes and no direct-user-input marker. New notices omit interruption details for completed, failed, or unclassified turns; a recorded host-connection-loss cause is optional even when the interruption reason is known.",
     fields: [
       "threadTimelineResponseSchema.rows.systemMessageSubject.outcomes",
+      "threadTimelineResponseSchema.rows.systemMessageSubject.outcomes.directUserInput",
+      "threadTimelineResponseSchema.pendingSteers.systemMessageSubject.outcomes.directUserInput",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.systemMessageSubject.outcomes",
+      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.systemMessageSubject.outcomes.directUserInput",
       "threadTimelineResponseSchema.rows.systemMessageSubject.outcomes.interruption",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.systemMessageSubject.outcomes.interruption",
       "threadTimelineResponseSchema.rows.systemMessageSubject.outcomes.interruption.cause",
@@ -63,6 +66,7 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
       "threadTimelineResponseSchema.pendingSteers.systemMessageSubject.outcomes.interruption",
       "threadTimelineResponseSchema.pendingSteers.systemMessageSubject.outcomes.interruption.cause",
       "sendQueuedMessageResponseSchema.queuedMessage.systemNotice.subject.outcomes",
+      "sendQueuedMessageResponseSchema.queuedMessage.systemNotice.subject.outcomes.directUserInput",
       "sendQueuedMessageResponseSchema.queuedMessage.systemNotice.subject.outcomes.interruption",
       "sendQueuedMessageResponseSchema.queuedMessage.systemNotice.subject.outcomes.interruption.cause",
     ],
@@ -303,8 +307,11 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "Timeline snapshot fields are absent on older servers; content metadata and detail continuation inputs only apply to paginated content; older row updates only appear when a latest page omits rows that changed inside its window; a detail item scope is absent when the whole turn is requested, and content stays inline unless deferral is requested.",
+      "Timeline snapshot fields are absent on older servers; content metadata and detail continuation inputs only apply to paginated content; older row updates only appear when a latest page omits rows that changed inside its window; a detail item scope is absent when the whole turn is requested, and content stays inline unless deferral is requested. Only snapshots of ACP input steered, interrupted or queued during an active turn include delivery. Older events omit it.",
     fields: [
+      "threadTimelineResponseSchema.rows.turnRequest.delivery",
+      "threadTimelineResponseSchema.pendingSteers.turnRequest.delivery",
+      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.turnRequest.delivery",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates",
       "timelineTurnSummaryDetailsQuerySchema.beforeCursor",
       "timelineTurnSummaryDetailsQuerySchema.deferContent",
@@ -368,11 +375,13 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      'pluginMetadata is accepted only when origin is "plugin"; plugin submission data is present only for experimental composer submissions and queued payloads that preserve them.',
+      'pluginMetadata is accepted only when origin is "plugin"; plugin submission data is present only for experimental composer submissions and queued payloads that preserve them; creation context omitted by callers without a client snapshot, server preparation still runs independently of origin.',
     fields: [
+      "createThreadRequestSchema.experimental_pluginContext",
       "createThreadRequestSchema.pluginMetadata",
-      "forkThreadRequestSchema.pluginMetadata",
       "createThreadRequestSchema.pluginSubmission",
+      "forkThreadRequestSchema.experimental_pluginContext",
+      "forkThreadRequestSchema.pluginMetadata",
       "sendMessageRequestSchema.pluginSubmission",
     ],
   },

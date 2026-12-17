@@ -8,6 +8,7 @@ import {
   jsonValueSchema,
   pluginIdSchema,
   pluginMetadataSchema,
+  experimental_pluginContextSchema,
   pendingInteractionResolutionSchema,
   pendingInteractionSchema,
   threadTimelineSubscriptionTargetSchema,
@@ -138,6 +139,7 @@ export const createThreadRequestSchema = z
     origin: threadCreateOriginSchema,
     originPluginId: z.string().min(1).optional(),
     pluginMetadata: pluginMetadataSchema.optional(),
+    experimental_pluginContext: experimental_pluginContextSchema.optional(),
     lifecycleOwnerThreadId: z.string().min(1).optional(),
     visibility: threadVisibilitySchema.optional(),
     title: z.string().min(1).optional(),
@@ -249,6 +251,7 @@ export const forkThreadRequestSchema = z
     origin: threadCreateOriginSchema.default("sdk"),
     originPluginId: z.string().min(1).optional(),
     pluginMetadata: pluginMetadataSchema.optional(),
+    experimental_pluginContext: experimental_pluginContextSchema.optional(),
     lifecycleOwnerThreadId: z.string().min(1).optional(),
   })
   .strict()
@@ -614,6 +617,34 @@ export const threadSearchMatchSchema = z
   })
   .strict();
 export type ThreadSearchMatch = z.infer<typeof threadSearchMatchSchema>;
+
+export const threadMessageSearchResponseSchema = z.object({
+  total: z.number().int().nonnegative(),
+  matches: z.array(
+    threadSearchMatchSchema.extend({
+      sourceKind: z.enum(["user_message", "assistant_message"]),
+      sourceSeq: z.number().int().nonnegative(),
+      timestamp: z.number().int().nonnegative().nullable(),
+    }),
+  ),
+});
+export type ThreadMessageSearchResponse = z.infer<
+  typeof threadMessageSearchResponseSchema
+>;
+
+export const threadMessageSearchQuerySchema = z.object({
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .refine((value) => /[^\p{Mark}\s]/u.test(value)),
+  limit: z.string().regex(/^\d+$/).optional(),
+  offset: z.string().regex(/^\d+$/).optional(),
+});
+export type ThreadMessageSearchQuery = z.infer<
+  typeof threadMessageSearchQuerySchema
+>;
 
 export const threadSearchResultSchema = z
   .object({
@@ -1519,3 +1550,5 @@ export const threadStoragePathListResponseSchema =
 export type ThreadStoragePathListResponse = z.infer<
   typeof threadStoragePathListResponseSchema
 >;
+
+export * from "./thread-activity.js";

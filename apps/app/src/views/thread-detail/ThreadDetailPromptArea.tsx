@@ -1,4 +1,5 @@
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
+import { withThreadCreationContext } from "@/lib/thread-creation-context";
 import { visibleQueuedMessages } from "@/lib/queued-system-notice";
 import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-messages-expanded";
 import type { MachineRemovalStatus } from "@/lib/machine-removal-display";
@@ -130,6 +131,7 @@ import { useThreadPromptHistory } from "@/hooks/queries/thread-detail-queries";
 import { useThreadDefaultExecutionOptions } from "@/hooks/queries/thread-default-execution-options-query";
 import {
   getMutationErrorMessage,
+  showMutationErrorToast,
   reportMutationError,
 } from "@/lib/mutation-errors";
 import { promptHistoryEntriesToDrafts } from "@/lib/prompt-history";
@@ -228,6 +230,7 @@ interface ThreadDetailPromptAreaProps {
   sentMessageEdit?: ThreadDetailSentMessageEdit;
   steerActiveThreadOnEnter: boolean;
   composerFocusRequestKey: string | number;
+  isForkAvailable?: boolean;
   thread: ThreadWithRuntime;
 }
 
@@ -517,6 +520,7 @@ export function ThreadDetailPromptArea({
   sentMessageEdit,
   steerActiveThreadOnEnter,
   composerFocusRequestKey,
+  isForkAvailable = false,
   thread,
 }: ThreadDetailPromptAreaProps) {
   const navigate = useImmediateRouteNavigate();
@@ -1072,6 +1076,7 @@ export function ThreadDetailPromptArea({
       selectedProviderId === thread.providerId ? providerCommands : null,
     builtinCommands: handoffCommands,
     resolveMentionLink,
+    sideChatCommand: { enabled: isForkAvailable },
   });
   const {
     typeaheadConfig: inlineTypeaheadConfig,
@@ -1352,10 +1357,21 @@ export function ThreadDetailPromptArea({
         isCreatingHandoffThreadRef,
         async () => {
           setBottomAttachmentError(null);
+          let prepared: typeof request;
+          try {
+            prepared = withThreadCreationContext(request);
+          } catch (error) {
+            showMutationErrorToast({
+              error,
+              fallbackMessage: "Failed to create thread.",
+              lifecycleOperation: "create_thread",
+            });
+            throw error;
+          }
           const created = await sendPromptDraft(
             promptDraft,
             submittedDraft,
-            () => createThread.mutateAsync(request),
+            () => createThread.mutateAsync(prepared),
           );
           openThread({
             navigate,

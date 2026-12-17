@@ -62,7 +62,6 @@ import {
 import { cn } from "@bb/shared-ui/lib/utils";
 import { SecondaryPanelSelectionActions } from "./SecondaryPanelSelectionActions.js";
 import {
-  FILE_PREVIEW_WRAPPER_STYLE,
   FilePreviewHeaderFrame,
   FilePreviewPath,
 } from "./FilePreviewChrome.js";
@@ -579,7 +578,6 @@ export function FilePreview({
       data-file-preview-scroll-container={
         usesMarkdownPreviewLayout ? "" : undefined
       }
-      style={FILE_PREVIEW_WRAPPER_STYLE}
     >
       {headerMode === "file" ? (
         <FilePreviewHeader

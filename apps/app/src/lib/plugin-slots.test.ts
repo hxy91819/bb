@@ -113,6 +113,7 @@ describe("plugin slot store", () => {
 
     const snapshot = getPluginSlotSnapshot();
     expect(snapshot.threadPanelActions.map((action) => action.id)).toEqual([
+      "find",
       "thread",
     ]);
     expect(snapshot.newThreadPanelActions.map((action) => action.id)).toEqual([
@@ -281,4 +282,66 @@ describe("plugin slot batches", () => {
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
   });
+});
+
+it("provides the saved conversation search bindings and panel without external plugins", () => {
+  const { commandPaletteActions, threadPanelActions } = getPluginSlotSnapshot();
+  expect(
+    commandPaletteActions
+      .filter((c) => c.pluginId === "thread-search")
+      .map((c) => [c.id, c.defaultShortcut]),
+  ).toEqual([
+    ["find", expect.objectContaining({ mod: true, shift: true, key: "f" })],
+    ["next", expect.objectContaining({ mod: true, shift: false, key: "g" })],
+    ["previous", expect.objectContaining({ mod: true, shift: true, key: "g" })],
+  ]);
+  expect(
+    threadPanelActions
+      .filter((c) => c.pluginId === "thread-search")
+      .map((c) => c.id),
+  ).toEqual(["find"]);
+});
+
+it("keeps one search panel when upgrading with the old frontend still registered", () => {
+  setPluginSlotRegistrations(
+    "thread-search",
+    registrationSet({
+      threadPanelActions: [
+        { id: "find", title: "Old search", component: () => null },
+      ],
+      commandPaletteActions: ["find", "next", "previous"].map((id) => ({
+        target: "app",
+        id,
+        title: "Legacy",
+        defaultShortcut: null,
+        run: () => {},
+      })),
+      threadHeaderActions: [
+        { id: "find", title: "Old search", component: () => null },
+        { id: "other", title: "Other", component: () => null },
+      ],
+    }),
+  );
+  expect(
+    getPluginSlotSnapshot()
+      .threadPanelActions.filter(
+        (action) => action.pluginId === "thread-search",
+      )
+      .map((action) => action.title),
+  ).toEqual(["Find in conversation"]);
+  const { tabs, threadHeaderActions, commandPaletteActions } =
+    getPluginSlotSnapshot();
+  expect(
+    tabs.filter((t) => t.pluginId === "thread-search").map((t) => t.id),
+  ).toEqual(["find"]);
+  expect(
+    threadHeaderActions
+      .filter((t) => t.pluginId === "thread-search")
+      .map((t) => t.id),
+  ).toEqual(["other"]);
+  expect(
+    commandPaletteActions
+      .filter((t) => t.pluginId === "thread-search")
+      .map((t) => t.id),
+  ).toEqual(["find", "next", "previous"]);
 });

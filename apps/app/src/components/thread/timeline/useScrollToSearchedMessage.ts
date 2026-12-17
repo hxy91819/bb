@@ -180,10 +180,12 @@ function getRowsSeqWindowKey(rows: readonly SeqAnchoredRow[]): string {
 
 function collectSearchedMessageAncestorRowIdsInRows({
   ancestorIds,
+  match,
   rows,
   seq,
 }: {
   ancestorIds: Set<string>;
+  match: SearchMessageTarget["match"];
   rows: readonly SeqAnchoredRow[];
   seq: number;
 }): boolean {
@@ -192,20 +194,25 @@ function collectSearchedMessageAncestorRowIdsInRows({
       continue;
     }
     const nestedRows = getNestedRows(row);
-    if (nestedRows === null || nestedRows.length === 0) {
+    if (
+      nestedRows === null ||
+      (match === "sequence" && nestedRows.length === 0)
+    ) {
       ancestorIds.add(row.id);
       return true;
     }
     if (
       collectSearchedMessageAncestorRowIdsInRows({
         ancestorIds,
+        match,
         rows: nestedRows,
         seq,
       })
     ) {
       ancestorIds.add(row.id);
+      return true;
     }
-    return true;
+    if (match === "sequence") return true;
   }
   return false;
 }
@@ -219,11 +226,13 @@ export function collectSearchedMessageAncestorRowIds(
   if (messagePath !== null) {
     return new Set(messagePath.map((row) => row.id));
   }
-  if (match === "message") {
-    return new Set();
-  }
   const ancestorIds = new Set<string>();
-  collectSearchedMessageAncestorRowIdsInRows({ ancestorIds, rows, seq });
+  collectSearchedMessageAncestorRowIdsInRows({
+    ancestorIds,
+    match,
+    rows,
+    seq,
+  });
   return ancestorIds;
 }
 
@@ -383,8 +392,16 @@ export function useScrollToSearchedMessage(
     !canLoadOlderTarget &&
     !isLoadingOlderRows &&
     !isCatchingUpRows;
+  const appliesToThread =
+    target !== null && searchTargetAppliesToThread(target, threadId);
+  const hasDeferredMessage =
+    targetLeafRow === null &&
+    targetMatch === "message" &&
+    targetSeq !== null &&
+    appliesToThread &&
+    collectSearchedMessageAncestorRowIds(rows, targetSeq, targetMatch).size > 0;
   if (
-    targetIsNotFound &&
+    (targetIsNotFound || hasDeferredMessage) &&
     targetLocationKey !== null &&
     settledLocationKey !== targetLocationKey
   ) {
@@ -405,12 +422,9 @@ export function useScrollToSearchedMessage(
     ) {
       return;
     }
-    if (threadId !== undefined && targetThreadId !== null) {
-      if (threadId !== targetThreadId) {
-        return;
-      }
-    }
+    if (!appliesToThread) return;
     if (targetLeafRow === null) {
+      if (hasDeferredMessage) return;
       const olderLoadAttemptKey =
         loadedRange === null
           ? null
@@ -498,8 +512,10 @@ export function useScrollToSearchedMessage(
       cancelAnimationFrame(scheduled.frame);
     };
   }, [
+    appliesToThread,
     bottomAnchor,
     canLoadOlderTarget,
+    hasDeferredMessage,
     isLoadingOlderRows,
     loadedRange,
     onLoadOlderRows,
@@ -512,7 +528,6 @@ export function useScrollToSearchedMessage(
     targetThreadId,
     targetIsNotFound,
     targetLeafRow,
-    threadId,
   ]);
   return isInitialRevealPending;
 }

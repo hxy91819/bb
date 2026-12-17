@@ -22,6 +22,7 @@ import {
   showPairingScreen,
   watchSessionOnSocketLoss,
 } from "./lib/access-state";
+import { reportPageStart } from "./lib/page-start";
 import { sdk } from "./lib/sdk";
 import { startInitialThreadReads } from "./lib/initial-thread-reads";
 import { wsManager } from "./lib/ws";
@@ -32,11 +33,13 @@ import { applyCachedAppThemeCss } from "./lib/themes";
 import { installStaleChunkRecovery } from "./lib/stale-chunk-recovery";
 import { moveStylesheetPropertiesToRegistry } from "./lib/stylesheet-property-registry";
 import { installTouchSelectionPassthrough } from "./lib/touch-selection-passthrough";
+import { installWebKit16UnsharedAdoptedStyleSheets } from "./lib/webkit16-adopted-stylesheets";
 import "./app.css";
 
 installStaleChunkRecovery();
 installForeignDomMutationGuard();
 installTouchSelectionPassthrough(document);
+installWebKit16UnsharedAdoptedStyleSheets();
 
 Error.stackTraceLimit = 50;
 
@@ -57,6 +60,10 @@ startInitialThreadReads(appQueryClient, {
   pathname: window.location.pathname,
   signedIn: getAccessState().signedIn,
 });
+void reportPageStart(
+  getAccessState().signedIn,
+  sdk.system.experimental_recordPageStart,
+);
 watchSessionOnSocketLoss({
   onSocketLost: (listener) => wsManager.onSocketLost(listener),
   readSession: () => sdk.experimental_access.session(),

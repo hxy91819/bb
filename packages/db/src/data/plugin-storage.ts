@@ -1,5 +1,5 @@
-import { and, asc, eq, sql } from "drizzle-orm";
-import type { DbConnection } from "../connection.js";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import type { DbConnection, DbQueryConnection } from "../connection.js";
 import { pluginKv, pluginSettings } from "../schema.js";
 import { likePrefixPattern } from "./sql-like.js";
 
@@ -19,7 +19,7 @@ export interface PluginSettingRow {
 
 
 export function getPluginKvValue(
-  db: DbConnection,
+  db: DbQueryConnection,
   pluginId: string,
   key: string,
 ): string | undefined {
@@ -31,7 +31,7 @@ export function getPluginKvValue(
 }
 
 export function setPluginKvValue(
-  db: DbConnection,
+  db: DbQueryConnection,
   pluginId: string,
   key: string,
   value: string,
@@ -88,19 +88,24 @@ export function listPluginKvKeys(
 
 
 export function getPluginSettingsValues(
-  db: DbConnection,
+  db: DbQueryConnection,
   pluginId: string,
+  keys?: readonly string[],
 ): Record<string, string> {
+  if (keys?.length === 0) return {};
   const rows = db
     .select({ key: pluginSettings.key, value: pluginSettings.value })
     .from(pluginSettings)
-    .where(eq(pluginSettings.pluginId, pluginId))
+    .where(and(
+      eq(pluginSettings.pluginId, pluginId),
+      keys && inArray(pluginSettings.key, [...keys]),
+    ))
     .all();
   return Object.fromEntries(rows.map((row) => [row.key, row.value]));
 }
 
 export function setPluginSettingsValues(
-  db: DbConnection,
+  db: DbQueryConnection,
   pluginId: string,
   values: Record<string, string | null>,
 ): void {

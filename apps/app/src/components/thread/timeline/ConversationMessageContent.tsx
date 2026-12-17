@@ -1,3 +1,4 @@
+import { useMessageHighlights } from "./search-highlights";
 import {
   useLayoutEffect,
   useMemo,
@@ -191,6 +192,9 @@ function CollapsibleMessageText({
 
   const [isExpanded, setIsExpanded] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const prefixRef = useRef<HTMLSpanElement>(null);
+  useMessageHighlights(prefixRef, showMutedPrefix);
+  useMessageHighlights(bodyRef, true);
   const exceedsCollapsedRenderCap = bodyText.length > USER_MESSAGE_CHAR_CAP;
   const collapsedPreview =
     !isExpanded && exceedsCollapsedRenderCap
@@ -232,6 +236,7 @@ function CollapsibleMessageText({
     <>
       {prefixText !== null ? (
         <span
+          ref={prefixRef}
           className="line-clamp-1 text-muted-foreground"
           title={prefixText.trimEnd()}
         >
@@ -524,7 +529,7 @@ function AssistantConversationMessage({
       )}
       data-message-column="assistant"
     >
-      <SelectableMessageProse onSelect={onSelectProse}>
+      <SelectableMessageProse onSelect={onSelectProse} searchable={!streaming}>
         <MessageCodeFences message={slotMessage} streaming={streaming}>
           {markdown}
         </MessageCodeFences>

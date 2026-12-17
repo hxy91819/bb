@@ -1,7 +1,8 @@
 import type { ThreadEvent } from "@bb/domain";
 import {
   THREAD_DELTA_NOTIFICATION_METHOD,
-  threadDeltaNotificationParamsSchema,
+  steeringThreadDeltaNotificationParamsSchema,
+  type SteeringThreadDelta,
 } from "../thread-delta.js";
 import {
   createDeltaAssembler,
@@ -21,7 +22,7 @@ export interface BridgeDeltaEventCollector {
 export function createBridgeDeltaEventCollector(
   providerId = "pi",
 ): BridgeDeltaEventCollector {
-  const assembler = createDeltaAssembler({
+  const assembler = createDeltaAssembler<SteeringThreadDelta>({
     providerId,
     textDeltaFlushMs: 0,
     now: () => 0,
@@ -32,7 +33,7 @@ export function createBridgeDeltaEventCollector(
       if (message.method !== THREAD_DELTA_NOTIFICATION_METHOD) {
         return [];
       }
-      const parsed = threadDeltaNotificationParamsSchema.safeParse(
+      const parsed = steeringThreadDeltaNotificationParamsSchema.safeParse(
         message.params,
       );
       if (!parsed.success) {

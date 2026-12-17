@@ -1,3 +1,5 @@
+import { createPluginPanelController } from "@/lib/plugin-panel-controller";
+import { SearchButton, searchId } from "./thread-search";
 import { AppPanelTabsPublisher } from "@/lib/app-panel-tabs";
 import {
   useAppPanelController,
@@ -405,6 +407,7 @@ function ThreadDetailViewInternal(
     openPluginPanel,
     orderedSecondaryFileTabs,
     renamePluginDetailTab,
+    pinnedPluginPanelTabIds,
     reopenClosedTab,
     reorderTab,
     selectFileSearchResult,
@@ -922,10 +925,9 @@ function ThreadDetailViewInternal(
     ) {
       if (activeFixedSecondaryTab.kind === "terminal") {
         terminals.close(activeFixedSecondaryTab.terminalId);
-      } else {
-        closeTab(activeFixedSecondaryTab.id);
+        return true;
       }
-      return true;
+      if (closeTab(activeFixedSecondaryTab.id)) return true;
     }
     return panel.close();
   }, [
@@ -1440,10 +1442,16 @@ function ThreadDetailViewInternal(
         onClosePane={onRequestClose ?? undefined}
         onToggleSecondaryPanel={toggleSecondaryPanel}
         pluginActions={
-          <PluginThreadHeaderActions
-            threadId={thread.id}
-            projectId={thread.projectId}
-          />
+          <>
+            <SearchButton
+              threadId={thread.id}
+              panel={createPluginPanelController(searchId, () => panel)}
+            />
+            <PluginThreadHeaderActions
+              threadId={thread.id}
+              projectId={thread.projectId}
+            />
+          </>
         }
         thread={thread}
         threadTitle={threadTitle}
@@ -1467,6 +1475,10 @@ function ThreadDetailViewInternal(
         onCreateNewThreadInEnvironment,
         onOpenThreadInfo: openThreadInfo,
         permissionPolicy: "editable",
+        sideChatAvailable:
+          thread.environmentId !== null &&
+          thread.archivedAt === null &&
+          threadProviderInfo?.capabilities.supportsFork === true,
       }}
       environment={environment ?? null}
       presentation={THREAD_DETAIL_SCREEN_PRESENTATION}
@@ -1665,6 +1677,17 @@ function ThreadDetailViewInternal(
   const panelTabs: readonly SecondaryPanelRenderableTab[] =
     syncedOrderedSecondaryFileTabs.map((tab): SecondaryPanelRenderableTab => ({
       ...presentPanelTab(tab),
+      ...(tab.kind === "plugin-panel" && pinnedPluginPanelTabIds.has(tab.id)
+        ? {
+            isPinned: true,
+            label:
+              registeredThreadActions.find(
+                (action) =>
+                  action.pluginId === tab.pluginId &&
+                  action.id === tab.actionId,
+              )?.title ?? tab.title,
+          }
+        : {}),
       tab,
       renderContent: () => renderSecondaryTabContent(tab),
       onSelect:

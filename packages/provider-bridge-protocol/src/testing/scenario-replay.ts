@@ -108,6 +108,7 @@ function probingProfile(
       : {
           rewriteRuntimeLine: (line, rewriteArgs) =>
             base.rewriteRuntimeLine!(line, {
+              ...rewriteArgs,
               replayCommand: probed(rewriteArgs.replayCommand),
             }),
         }),

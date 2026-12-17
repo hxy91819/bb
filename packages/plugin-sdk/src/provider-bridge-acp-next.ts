@@ -1,7 +1,7 @@
 /**
  * `@get-bb/plugin-sdk/provider-bridge/acp-next` — the preview name of the ACP
- * bridge kit, kept so plugins that imported it keep building. It is
- * `@get-bb/plugin-sdk/provider-bridge/acp` under another name. Import every
+ * bridge kit, kept so plugins that imported it keep building. The steering
+ * extension is available only on `@get-bb/plugin-sdk/provider-bridge/acp`. Import every
  * member from one subpath: each is bundled with its own dialect registry, so a
  * dialect registered through one is not seen by the bridge from the other.
  *
@@ -25,4 +25,19 @@ export const experimental_acpProviderBridge = acpProviderBridge;
 export const experimental_probeAcpAgent = probeAcpAgent;
 /** @deprecated Import from `@get-bb/plugin-sdk/provider-bridge/acp`. */
 export const experimental_registerAcpDialect = registerAcpDialect;
-export type * from "./provider-bridge-acp.js";
+export type {
+  AcpAgentModelCatalog,
+  AcpAgentProbe,
+  AcpAgentProbeRequest,
+  AcpAgentProfile,
+  AcpClassifiedToolCall,
+  AcpClientRequestOutcome,
+  AcpDelegationReport,
+  AcpDialect,
+  AcpLaunchSpec,
+  AcpToolCallContent,
+  AcpToolCallStatus,
+  AcpToolCallUpdateEvent,
+  AcpToolIdentity,
+  AcpToolKind,
+} from "./provider-bridge-acp.js";

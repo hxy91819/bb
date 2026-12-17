@@ -19,6 +19,21 @@ function boundedCorrelatedEvents(
 }
 
 export const QUERY_PLAN_ALLOWLIST: readonly QueryPlanAllowlistEntry[] = [
+  ...[
+    "activityCounts",
+    "activitySummaryPage",
+    "countActivityEvidence",
+    "listActivityEvidence",
+  ].map((caller) =>
+    boundedCorrelatedEvents(
+      `packages/db/src/data/activity-evidence.ts#${caller}`,
+      "Only fork rows probe their local boundary. MIN(sequence) reads the first matching entry of the covering (thread_id, type, sequence) index.",
+    ),
+  ),
+  boundedCorrelatedEvents(
+    "packages/db/src/data/activity-evidence.ts#activityForkBoundaryGaps",
+    "For each matching fork, MIN seeks the first identity via the covering type index and COUNT walks only that fork's indexed sequence prefix to detect gaps.",
+  ),
   acceptedEventsIndex(
     `${EVENTS}#isStoredTurnMainRunIdle`,
     "turn/mainRun/updated is rare per thread; measured 0.013 ms vs 0.012 ms",
@@ -28,7 +43,7 @@ export const QUERY_PLAN_ALLOWLIST: readonly QueryPlanAllowlistEntry[] = [
     "turn/input/accepted is one per turn; measured 0.04 ms vs 0.01 ms",
   ),
   acceptedEventsIndex(
-    `${EVENTS}#getLatestStoredTurnSystemOperationData`,
+    `${EVENTS}#getLatestStoredTurnSystemOperation`,
     "system/operation events are rare per thread",
   ),
   acceptedEventsIndex(

@@ -64,3 +64,34 @@ export function resolveConfiguredAcpAgents(
     warnings,
   };
 }
+
+export function resolveOverlappingAcpAgents(
+  setting: string,
+  reservedProviderIds: ReadonlySet<string>,
+): string | undefined {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(setting);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(entries)) return undefined;
+  const { acceptedIndices } = parseCustomAcpAgents({
+    entries,
+    reservedProviderIds,
+  });
+  const active = entries.filter((entry: unknown, index) => {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !("id" in entry) ||
+      typeof entry.id !== "string"
+    )
+      return true;
+    const selected = acceptedIndices.get(entry.id);
+    return selected === undefined || selected === index;
+  });
+  return active.length === entries.length
+    ? undefined
+    : JSON.stringify(active, null, 2);
+}

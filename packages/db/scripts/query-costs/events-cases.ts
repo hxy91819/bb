@@ -49,6 +49,7 @@ import {
   findStoredItemTurnIdInRange,
   getStoredItemTreeSequenceRange,
   getStoredProviderSession,
+  listStoredTurnRequestEventsForTurn,
   getStoredTurnRequestEventForTurn,
   hasTimelineGroupingContextChangesInRange,
   getTurnFinalAgentMessageEventRow,
@@ -97,6 +98,7 @@ import {
   listStoredTurnCompletedKeys,
   listStoredTurnCompletedRowsByTurnIds,
   listStoredTurnInputAcceptedRowsByClientRequestIds,
+  listStoredTurnInputDeliveryRowsByClientRequestIds,
   listStoredTurnRejectedRowsByClientRequestIds,
   listStoredTurnStartedKeys,
   listStoredTurnStartedRowsByTurnIdsUpToSequence,
@@ -119,9 +121,10 @@ import {
   getLatestStoredThreadInterruptedDataBetweenSequences,
   getLatestStoredThreadProvisioningStatus,
   getLatestStoredTurnCompletedSequence,
-  getLatestStoredTurnSystemOperationData,
+  getLatestStoredTurnSystemOperation,
   getStoredTurnStartedSequence,
   hasStoredManualStopInterruptionAfterSequence,
+  hasStoredNonSystemTurnRequestAfterSequence,
   hasStoredThreadCommandFailureSystemErrorForTurn,
 } from "../../src/data/events.js";
 import { noopNotifier } from "../../src/notifier.js";
@@ -557,6 +560,15 @@ const LIVE_TURN_COST_CASES: readonly QueryCostCase[] = [
     variant: LIVE_TURN,
     run: (db, fixture) =>
       isStoredTurnContextCompactionOnly(db, {
+        threadId: fixture.liveTurn.threadId,
+        turnId: fixture.liveTurn.turnId,
+      }),
+  },
+  {
+    name: `${EVENTS}#listStoredTurnRequestEventsForTurn`,
+    variant: LIVE_TURN,
+    run: (db, fixture) =>
+      listStoredTurnRequestEventsForTurn(db, {
         threadId: fixture.liveTurn.threadId,
         turnId: fixture.liveTurn.turnId,
       }),
@@ -1035,6 +1047,15 @@ export const EVENTS_COST_CASES: readonly QueryCostCase[] = [
         threadId: fixture.threadId,
       });
     },
+  },
+  {
+    name: `${EVENTS}#listStoredTurnInputDeliveryRowsByClientRequestIds`,
+    run: (db, fixture) =>
+      listStoredTurnInputDeliveryRowsByClientRequestIds(db, {
+        afterSequence: -1,
+        clientRequestIds: [fixture.pendingRequestId],
+        threadId: fixture.threadId,
+      }),
   },
   {
     name: `${EVENTS}#listStoredTurnRejectedRowsByClientRequestIds`,
@@ -1826,9 +1847,17 @@ export const EVENTS_COST_CASES: readonly QueryCostCase[] = [
       }),
   },
   {
-    name: `${EVENTS}#getLatestStoredTurnSystemOperationData`,
+    name: `${EVENTS}#hasStoredNonSystemTurnRequestAfterSequence`,
     run: (db, fixture) =>
-      getLatestStoredTurnSystemOperationData(db, {
+      hasStoredNonSystemTurnRequestAfterSequence(db, {
+        afterSequence: lastTurn(fixture).requestSequence,
+        threadId: fixture.threadId,
+      }),
+  },
+  {
+    name: `${EVENTS}#getLatestStoredTurnSystemOperation`,
+    run: (db, fixture) =>
+      getLatestStoredTurnSystemOperation(db, {
         operation: "environment_directory_update",
         threadId: fixture.threadId,
         turnId: lastTurn(fixture).turnId,

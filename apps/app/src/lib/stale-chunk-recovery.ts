@@ -1,3 +1,4 @@
+import { navigatePage } from "@/lib/page-start";
 import { flushPendingPromptDraftPersists } from "../hooks/usePromptDraftStorage";
 
 const RELOAD_GUARD_KEY = "bb.stale-chunk-reload";
@@ -49,7 +50,7 @@ export function installStaleChunkRecovery(): () => void {
       if (!flushPendingPromptDraftPersists()) return;
       storage.setItem(RELOAD_GUARD_KEY, deployedEntry);
       reloading = true;
-      window.location.reload();
+      navigatePage("stale-chunk");
     } catch {
       return;
     } finally {

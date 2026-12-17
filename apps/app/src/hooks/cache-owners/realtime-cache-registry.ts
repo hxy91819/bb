@@ -23,6 +23,7 @@ import {
   updateCachedThreadListStatusState,
   updateCachedThreadStatusState,
 } from "./query-cache";
+import { scheduleSidebarRefresh } from "./sidebar-refresh";
 import { markPluginShellSummaryChanged } from "./plugin-shell-summary-order";
 import { invalidateSystemExecutionOptions } from "./system-cache-effects";
 import { markThreadTimelineUnseenEvents } from "./thread-timeline-unseen-events";
@@ -41,6 +42,7 @@ import {
   allPluginSourceQueryKeyPrefix,
   pluginMarketplacesQueryKey,
   pluginSafeModeQueryKey,
+  projectsQueryKey,
   allProjectCommandsQueryKeyPrefix,
   allThreadStorageFilePreviewQueryKeyPrefix,
   allThreadStorageFilesQueryKeyPrefix,
@@ -173,16 +175,61 @@ function refetchActiveQueriesWithoutCanceling({
   exact,
   queryClient,
   queryKey,
-}: ScheduleTrailingActiveRefetchArgs): void {
-  const hadActiveFetch = hasActiveFetchingQueries(queryClient, queryKey, exact);
+  replacedTimer,
+}: ScheduleTrailingActiveRefetchArgs & { replacedTimer: boolean }): void {
+  const active = queryClient
+    .getQueryCache()
+    .findAll({ exact, queryKey, type: "active" });
+  const busy = new Set(
+    active.filter((query) => query.state.fetchStatus !== "idle"),
+  );
   void queryClient
     .refetchQueries(
       { exact, queryKey, type: "active" },
       { cancelRefetch: false },
     )
     .catch(() => {});
-  if (hadActiveFetch) {
-    scheduleTrailingActiveRefetch({ exact, queryClient, queryKey });
+  if (queryKey[0] !== sidebarNavigationQueryKey()[0]) {
+    if (busy.size > 0)
+      scheduleTrailingActiveRefetch({ exact, queryClient, queryKey });
+    return;
+  }
+  for (const query of active) {
+    const key = query.queryKey;
+    if (busy.has(query)) {
+      scheduleTrailingActiveRefetch({
+        exact: true,
+        queryClient,
+        queryKey: key,
+      });
+      continue;
+    }
+    const replacedTrailing = cancelTrailingActiveRefetch({
+      queryClient,
+      queryKey: key,
+    });
+    if (!replacedTrailing && !replacedTimer) continue;
+    const replacement = query.promise;
+    const scheduleKey = timelineInvalidationKey(queryKey);
+    const currentRun = throttledActiveRefetchEntries
+      .get(queryClient)
+      ?.get(scheduleKey);
+    void replacement?.catch(() => {
+      if (
+        query.state.fetchStatus !== "idle" ||
+        query.state.status !== "error" ||
+        throttledActiveRefetchEntries.get(queryClient)?.get(scheduleKey) !==
+          currentRun ||
+        trailingActiveRefetchUnsubscribers
+          .get(queryClient)
+          ?.has(timelineInvalidationKey(key))
+      )
+        return;
+      void queryClient.refetchQueries(
+        { exact: true, queryKey: key, type: "active" },
+        { cancelRefetch: false },
+      );
+    });
   }
 }
 
@@ -202,11 +249,17 @@ function invalidateQueryKeyWithThrottledActiveRefetch({
   }
   const entry = entries.get(scheduleKey);
   if (entry?.timer) {
-    return;
+    if (minIntervalMs > 0) return;
+    clearTimeout(entry.timer);
   }
   const run = () => {
     entries.set(scheduleKey, { lastRunAt: Date.now(), timer: null });
-    refetchActiveQueriesWithoutCanceling({ exact, queryClient, queryKey });
+    refetchActiveQueriesWithoutCanceling({
+      exact,
+      queryClient,
+      queryKey,
+      replacedTimer: Boolean(entry?.timer),
+    });
   };
   const lastRunAt = entry?.lastRunAt ?? Number.NEGATIVE_INFINITY;
   const delayMs = Math.max(0, lastRunAt + minIntervalMs - Date.now());
@@ -261,17 +314,18 @@ function scheduleTrailingActiveRefetch({
 function cancelTrailingActiveRefetch({
   queryClient,
   queryKey,
-}: CancelTrailingActiveRefetchArgs): void {
+}: CancelTrailingActiveRefetchArgs): boolean {
   const unsubscribers = trailingActiveRefetchUnsubscribers.get(queryClient);
   if (!unsubscribers) {
-    return;
+    return false;
   }
   const scheduleKey = timelineInvalidationKey(queryKey);
   unsubscribers.get(scheduleKey)?.();
-  unsubscribers.delete(scheduleKey);
+  const cancelled = unsubscribers.delete(scheduleKey);
   if (unsubscribers.size === 0) {
     trailingActiveRefetchUnsubscribers.delete(queryClient);
   }
+  return cancelled;
 }
 
 function invalidateQueryKeyWithoutCancelingActiveFetch({
@@ -508,7 +562,10 @@ export const REALTIME_PROJECT_CHANGE_REGISTRY = {
   },
   "threads-changed": {
     dirty: [
-      getProjectListInvalidationQueryKeys,
+      ({ queryClient }: ProjectRealtimeDirtyContext) => {
+        scheduleSidebarRefresh(queryClient);
+        return [projectsQueryKey(), threadSearchQueryKeyPrefix()];
+      },
       dirtyProjectPromptHistoryQueries,
     ],
   },
@@ -747,7 +804,7 @@ function dirtyActiveThreadListQueries(
 }
 
 function invalidateThreadListQueries(
-  { projectId, queryClient }: ThreadRealtimeDirtyContext,
+  { projectId, queryClient, flushOnce }: ThreadRealtimeDirtyContext,
   includeArchived: boolean,
 ): void {
   const listQueryKeys = projectId
@@ -775,17 +832,31 @@ function invalidateThreadListQueries(
       queryKey,
     });
   }
-  for (const queryKey of [
-    sidebarNavigationQueryKey(),
-    threadSearchQueryKeyPrefix(),
-  ]) {
-    invalidateQueryKeyWithThrottledActiveRefetch({
-      exact: false,
-      minIntervalMs: THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
-      queryClient,
-      queryKey,
-    });
-  }
+  refreshSidebarOnce(
+    queryClient,
+    flushOnce,
+    THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
+  );
+  invalidateQueryKeyWithThrottledActiveRefetch({
+    exact: false,
+    minIntervalMs: THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
+    queryClient,
+    queryKey: threadSearchQueryKeyPrefix(),
+  });
+}
+
+export function refreshSidebarOnce(
+  queryClient: QueryClient,
+  flushOnce: ThreadRealtimeDirtyContext["flushOnce"],
+  minIntervalMs: number,
+): void {
+  if (!flushOnce("sidebar")) return;
+  invalidateQueryKeyWithThrottledActiveRefetch({
+    exact: false,
+    minIntervalMs,
+    queryClient,
+    queryKey: sidebarNavigationQueryKey(),
+  });
 }
 
 function dirtyThreadListQueriesForBackgroundActivity(
@@ -860,18 +931,21 @@ function dirtyThreadSearchQueriesForCompletedTurn({
   });
 }
 
-function dirtyThreadTimelineQueries({
-  eventTypes,
-  timelineSequence,
-  queryClient,
+function getOutlineQueryKeysOnce({
+  flushOnce,
   threadId,
-}: ThreadRealtimeDirtyContext): void {
+}: ThreadRealtimeDirtyContext) {
+  return flushOnce(`outline:${threadId}`)
+    ? getThreadConversationOutlineInvalidationQueryKeys({ threadId })
+    : [];
+}
+
+function dirtyThreadTimelineQueries(context: ThreadRealtimeDirtyContext): void {
+  const { eventTypes, timelineSequence, queryClient, threadId } = context;
   const timelineQueryKeys = getThreadTimelineWindowInvalidationQueryKeys({
     threadId,
   });
-  const outlineQueryKeys = getThreadConversationOutlineInvalidationQueryKeys({
-    threadId,
-  });
+  const outlineQueryKeys = getOutlineQueryKeysOnce(context);
   const outlineMayHaveChanged =
     eventTypes === undefined || eventTypes.includes("turn/completed");
   if (threadId !== undefined && timelineSequence !== undefined) {
@@ -919,9 +993,7 @@ function dirtyThreadTimelineQueriesForAppendedEvents(
   if (timelineSequence !== undefined) {
     markThreadTimelineUnseenEvents(queryClient, threadId, timelineSequence);
   }
-  const outlineQueryKeys = getThreadConversationOutlineInvalidationQueryKeys({
-    threadId,
-  });
+  const outlineQueryKeys = getOutlineQueryKeysOnce(context);
   if (eventTypes === undefined) {
     invalidateQueryKeysWithoutCancelingActiveFetches({
       queryClient,

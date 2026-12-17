@@ -1,4 +1,12 @@
 import type { DbConnection } from "../../src/connection.js";
+import {
+  activityCounts,
+  activityForkBoundaryGaps,
+  activitySummaryPage,
+  activityThroughSequence,
+  countActivityEvidence,
+  listActivityEvidence,
+} from "../../src/data/activity-evidence.js";
 import { bumpThreadEventRewriteGeneration } from "../../src/data/event-rewrite-generation.js";
 import {
   createPromptHistoryEntry,
@@ -85,6 +93,7 @@ import {
   markThreadStorageDeleted,
   pinThread,
   reorderPinnedThread,
+  searchThreadMessages,
   searchThreadsWithPendingInteractionState,
   setThreadExecutionOverride,
   setThreadStartupContext,
@@ -140,6 +149,7 @@ import {
 
 import { getOwnerUserId } from "../../src/data/users.js";
 const THREADS = "packages/db/src/data/threads.ts";
+const ACTIVITY = "packages/db/src/data/activity-evidence.ts";
 const SECTIONS = "packages/db/src/data/thread-sections.ts";
 const RUN_STATE = "packages/db/src/data/thread-run-state.ts";
 const TABS = "packages/db/src/data/thread-tabs.ts";
@@ -493,6 +503,70 @@ const THREAD_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
 ];
 
+const activityFilter = {
+  metadata: { pluginId: GITHUB_PLUGIN_ID, key: "checks", equals: "passing" },
+  from: 0,
+  to: Number.MAX_SAFE_INTEGER,
+};
+
+const ACTIVITY_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
+  {
+    name: `${ACTIVITY}#activityForkBoundaryGaps`,
+    run: (db) => activityForkBoundaryGaps(db, activityFilter, Date.now()),
+  },
+  {
+    name: `${ACTIVITY}#activityThroughSequence`,
+    growsWith: {
+      history:
+        "The maximum sequence spans all threads with matching plugin metadata, whose number grows with the seed.",
+    },
+    run: (db) => activityThroughSequence(db, activityFilter, Date.now()),
+  },
+  {
+    name: `${ACTIVITY}#countActivityEvidence`,
+    growsWith: {
+      history:
+        "An exact total counts evidence across all matching threads in the requested date range.",
+    },
+    run: (db) => countActivityEvidence(db, activityFilter, Date.now()),
+  },
+  {
+    name: `${ACTIVITY}#listActivityEvidence`,
+    growsWith: {
+      history:
+        "Ordering the latest events across threads requires finding candidates in every matching thread.",
+    },
+    run: (db) =>
+      listActivityEvidence(db, {
+        filter: activityFilter,
+        asOf: Date.now(),
+        limit: 20,
+        order: "recent",
+      }),
+  },
+  {
+    name: `${ACTIVITY}#activityCounts`,
+    growsWith: {
+      history:
+        "Grouping by kind and status requires all matching events across the growing set of threads.",
+    },
+    run: (db) => activityCounts(db, activityFilter, Date.now()),
+  },
+  {
+    name: `${ACTIVITY}#activitySummaryPage`,
+    growsWith: {
+      history:
+        "The summary counts all distinct matching threads before returning one page.",
+    },
+    run: (db) =>
+      activitySummaryPage(db, {
+        filter: activityFilter,
+        asOf: Date.now(),
+        limit: 20,
+      }),
+  },
+];
+
 const THREAD_LISTING_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   {
     name: `${THREADS}#upsertThreadSearchSegments`,
@@ -508,6 +582,20 @@ const THREAD_LISTING_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
             text: "Then rerun the targeted tests and update the docs.",
           },
         ],
+      }),
+  },
+  {
+    name: `${THREADS}#searchThreadMessages`,
+    growsWith: {
+      history:
+        "The exact total requires checking each user and assistant message in the selected thread.",
+    },
+    run: (db, fixture) =>
+      searchThreadMessages(db, {
+        threadId: fixture.threadId,
+        query: "tests",
+        limit: 20,
+        offset: 20,
       }),
   },
   {
@@ -1063,6 +1151,7 @@ export const THREADS_COST_GROUP = registerCostGroup<ThreadsSeed>({
     ...SECTION_CASES,
     ...TAB_CASES,
     ...PLUGIN_METADATA_CASES,
+    ...ACTIVITY_CASES,
     ...OUTLINE_CASES,
     ...PRUNING_CASES,
     ...PURGE_CASES,

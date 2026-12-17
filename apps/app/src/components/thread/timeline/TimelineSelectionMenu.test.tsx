@@ -9,6 +9,8 @@ import {
 } from "@testing-library/react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { COMPACT_VIEWPORT_QUERY } from "@bb/shared-ui/hooks/use-compact-viewport";
+import { POINTER_COARSE_QUERY } from "@bb/shared-ui/hooks/use-pointer-coarse";
 import { TimelineSelectionMenu } from "./TimelineSelectionMenu";
 import type { MessageProseSelection } from "./SelectableMessageProse";
 
@@ -26,6 +28,32 @@ function makeSelection(
     sourceSeqEnd: 12,
     ...overrides,
   };
+}
+
+function mockCompactViewport() {
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    matches: query === COMPACT_VIEWPORT_QUERY,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
+}
+
+function mockPointerCoarse() {
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    matches: query === POINTER_COARSE_QUERY,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
 }
 
 function mockLiveSelection(rect: DOMRect | null) {
@@ -98,6 +126,46 @@ describe("TimelineSelectionMenu", () => {
     fireEvent.scroll(screen.getByTestId("scroller"));
 
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("places the bookmarks action at the right end of the selection menu", () => {
+    const action = (pluginId: string, label: string) => ({
+      key: `${pluginId}/${label}`,
+      pluginId,
+      icon: "Zap",
+      label,
+      placement: "selection" as const,
+      disabled: false,
+      run: vi.fn(async () => {}),
+    });
+    render(
+      <TimelineSelectionMenu
+        selection={makeSelection()}
+        actions={[
+          action("core", "Add to chat"),
+          action("bookmarks", "Add bookmark"),
+          action("side-chat", "Reply in side chat"),
+        ]}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Add to chat", "Reply in side chat", "Add bookmark"]);
+  });
+
+  it("renders from a pointer release point without a physical anchor node", () => {
+    const { container } = render(
+      <TimelineSelectionMenu
+        selection={makeSelection({ anchorPoint: { x: 42, y: 84 } })}
+        onAddToChat={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Add to chat" })).toBeTruthy();
+    expect(container.querySelector('[aria-hidden="true"]')).toBeNull();
   });
 
   it.each([
@@ -191,6 +259,52 @@ describe("TimelineSelectionMenu", () => {
     await waitFor(() => expect(menuTop()).toBe(firstTop + 60));
   });
 
+  it("uses the selected anchor side when positioning from a pointer release", () => {
+    render(
+      <TimelineSelectionMenu
+        selection={makeSelection({
+          anchorPoint: { x: 42, y: 84 },
+          anchorSide: "bottom",
+        })}
+        onAddToChat={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(document.body.querySelector('[data-side="bottom"]')).toBeTruthy();
+  });
+
+  it("stays anchored instead of rendering as a compact viewport drawer", () => {
+    mockCompactViewport();
+    render(
+      <TimelineSelectionMenu
+        selection={makeSelection({ anchorSide: "top" })}
+        onAddToChat={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Add to chat" })).toBeTruthy();
+    expect(document.body.querySelector('[data-side="top"]')).toBeTruthy();
+  });
+
+  it("opens a compact menu below touch selections, away from the native selection toolbar", () => {
+    mockPointerCoarse();
+    render(
+      <TimelineSelectionMenu
+        selection={makeSelection({
+          anchorPoint: { x: 60, y: 54 },
+          anchorSide: "bottom",
+        })}
+        onAddToChat={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Add to chat" })).toBeTruthy();
+    expect(document.body.querySelector('[data-side="bottom"]')).toBeTruthy();
+  });
+
   it("activates a touch action on pointer-up without waiting for click", () => {
     const onAddToChat = vi.fn();
     const onDismiss = vi.fn();
@@ -205,11 +319,52 @@ describe("TimelineSelectionMenu", () => {
     const button = screen.getByRole("button", { name: "Add to chat" });
     fireEvent.pointerDown(button, { pointerType: "touch" });
     fireEvent.pointerUp(button, { pointerType: "touch" });
+    expect(onAddToChat).not.toHaveBeenCalled();
+    expect(onDismiss).not.toHaveBeenCalled();
     fireEvent.click(button);
 
     expect(onAddToChat).toHaveBeenCalledTimes(1);
     expect(onAddToChat).toHaveBeenCalledWith("selected text");
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the reply caret placed synchronously by a touch selection action", () => {
+    const composer = document.createElement("div");
+    composer.contentEditable = "true";
+    composer.tabIndex = 0;
+    composer.textContent = "quoted text\n\nreply here";
+    document.body.append(composer);
+    try {
+      render(
+        <TimelineSelectionMenu
+          selection={makeSelection()}
+          onAddToChat={() => {
+            composer.focus();
+            const range = document.createRange();
+            range.selectNodeContents(composer);
+            range.collapse(false);
+            const selection = window.getSelection();
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+          }}
+          onDismiss={vi.fn()}
+        />,
+      );
+      const action = screen.getByRole("button", { name: "Add to chat" });
+      fireEvent.pointerDown(action, { pointerType: "touch" });
+      fireEvent.pointerUp(action, { pointerType: "touch" });
+      fireEvent.click(action);
+
+      const selection = window.getSelection();
+      expect(document.activeElement).toBe(composer);
+      expect(selection?.rangeCount).toBe(1);
+      expect(selection?.isCollapsed).toBe(true);
+      expect(selection?.anchorNode).toBe(composer);
+      expect(selection?.anchorOffset).toBe(composer.childNodes.length);
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      composer.remove();
+    }
   });
 
   it("focuses the composer before a touch add-to-chat action returns", () => {
@@ -243,10 +398,11 @@ describe("TimelineSelectionMenu", () => {
     const recordFocus = () => {
       focusedWhenGestureEnded = document.activeElement;
     };
-    document.addEventListener("pointerup", recordFocus);
+    document.addEventListener("click", recordFocus);
     fireEvent.pointerDown(action, { pointerType: "touch" });
     fireEvent.pointerUp(action, { pointerType: "touch" });
-    document.removeEventListener("pointerup", recordFocus);
+    fireEvent.click(action);
+    document.removeEventListener("click", recordFocus);
 
     expect(focusedWhenGestureEnded).toBe(
       screen.getByRole("textbox", { name: "Chat composer" }),

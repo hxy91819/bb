@@ -28,7 +28,7 @@ import {
 import type {
   BridgeExecutionOptions,
   InitializeResult,
-  ThreadDelta,
+  SteeringThreadDelta,
 } from "@bb/provider-bridge-protocol";
 import {
   BridgeRecoveryError,
@@ -116,6 +116,7 @@ import {
   type AcpModelListParams,
   type AcpSessionParams,
   type AcpSkillRoot,
+  type AcpSteeringMode,
 } from "../session-params.js";
 import {
   getAcpProviderHealth,
@@ -216,6 +217,8 @@ interface PendingAcpPermission {
   withdrawal: AbortController;
 }
 
+type AcpInputDelivery = "steer" | "interrupted" | "queued";
+
 interface AcpPendingTurnInput {
   clientRequestId: string;
   accepted: boolean;
@@ -224,6 +227,18 @@ interface AcpPendingTurnInput {
   options: BridgeExecutionOptions;
   source: "turn" | "steer";
   interrupt: boolean;
+  steeringDeltas: boolean;
+  delivery: AcpInputDelivery | undefined;
+}
+
+interface AcpTurnContext {
+  inFlight: number;
+  primarySubmitted: boolean;
+  nativeSteerInFlight: AcpPendingTurnInput | undefined;
+  everCancelled: boolean;
+  failedMessage: string | undefined;
+  finished: boolean;
+  drainWaiters: (() => void)[];
 }
 
 interface AcpNativeConfigState {
@@ -250,6 +265,8 @@ interface AcpThreadSession {
   capabilities: AcpAgentCapabilities | undefined;
   supportsImageInput: boolean;
   supportsLoadSession: boolean;
+  supportsResume: boolean;
+  supportsCheckpointFork: boolean;
   policy: AcpSessionPolicy;
   pendingInstructions: string | undefined;
   activePromptKind: "turn" | "compaction" | "agent" | null;
@@ -261,9 +278,11 @@ interface AcpThreadSession {
   awaitingLateCompactionReport: boolean;
   queuedInputs: AcpPendingTurnInput[];
   steering: AcpSessionSteering | undefined;
-  steersInFlight: Set<Promise<void>>;
-  promptOptions: BridgeExecutionOptions | undefined;
-  promptRequestPending: boolean;
+  turn: AcpTurnContext | undefined;
+  steeringNative: boolean;
+  steeringTextOnly: boolean;
+  steeringInterrupt: boolean;
+  nativeSteerRejected: boolean;
   cancelRequested: boolean;
   steerCancelHeld: boolean;
   turnStartedAtMs: number | undefined;
@@ -282,6 +301,10 @@ interface AcpThreadSession {
   deferStartEmit: AcpDeferredStartEmitter | undefined;
   awaitingFirstPrompt: boolean;
   turnOutputCount: number;
+}
+
+function acpSessionRestorable(session: AcpThreadSession): boolean {
+  return session.supportsLoadSession || session.supportsResume;
 }
 
 type AcpDeferredStartEmitter = (
@@ -413,7 +436,7 @@ let configuredSkillRoots: AcpSkillRoot[] | null = null;
 
 function sendThreadDeltas(
   threadId: string,
-  deltas: readonly ThreadDelta[],
+  deltas: readonly SteeringThreadDelta[],
 ): void {
   if (deltas.length === 0) {
     return;
@@ -493,8 +516,8 @@ function emitForSession(
 }
 
 function releaseHeldSteerCancel(session: AcpThreadSession): void {
-  if (session.steerCancelHeld) {
-    requestSteerCancel(session);
+  if (session.steerCancelHeld && session.turn) {
+    requestSteerCancel(session, session.turn);
   }
 }
 
@@ -1778,6 +1801,23 @@ async function resolveAgentLaunchArgs(
   };
 }
 
+function emitSessionWarning(
+  session: AcpThreadSession,
+  summary: string,
+  details?: string,
+): void {
+  const params = {
+    threadId: session.bbThreadId,
+    summary,
+    ...(details ? { details } : {}),
+  };
+  if (session.deferStartEmit) {
+    session.deferStartEmit(ACP_WARNING_METHOD, params);
+    return;
+  }
+  emitForSession(session, ACP_WARNING_METHOD, params);
+}
+
 async function selectAcpNativeModel(args: {
   session: AcpThreadSession;
   sessionId: string;
@@ -1795,58 +1835,70 @@ async function selectAcpNativeModel(args: {
   const sessionModelsIncludeSelection = availableSessionModels.some(
     (model) => model.modelId === selection.modelId,
   );
-  const shouldSetModel =
-    (modelOption && modelOption.currentValue !== selection.modelId) ||
-    (!modelOption &&
-      sessionModelsIncludeSelection &&
-      models?.currentModelId !== selection.modelId);
-  if (shouldSetModel) {
-    let configState: AcpConfigStateResult | null = null;
-    let setModel = !modelOption;
-    if (modelOption) {
-      try {
-        configState = await session.connection.request({
-          method: "session/set_config_option",
-          params: {
-            sessionId: args.sessionId,
-            configId: modelOption.id,
-            value: selection.modelId,
-          },
-          resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
-          timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
-        });
-      } catch (error) {
-        if (!sessionModelsIncludeSelection) {
-          throw error;
-        }
-        setModel = true;
-      }
-    }
-    if (setModel) {
+  if (!modelOption && !sessionModelsIncludeSelection) {
+    throw new Error(
+      availableSessionModels.length > 0
+        ? `ACP agent did not advertise requested model "${selection.modelId}"; refusing to run with an implicit default model.`
+        : `ACP agent did not expose a model selection option for requested model "${selection.modelId}"; refusing to run with an implicit default model.`,
+    );
+  }
+  let configState: AcpConfigStateResult | null = null;
+  let setModel = !modelOption;
+  if (modelOption) {
+    try {
       configState = await session.connection.request({
-        method: "session/set_model",
-        params: { sessionId: args.sessionId, modelId: selection.modelId },
+        method: "session/set_config_option",
+        params: {
+          sessionId: args.sessionId,
+          configId: modelOption.id,
+          value: selection.modelId,
+        },
         resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
         timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
       });
+      setModel = false;
+    } catch (error) {
+      if (!(error instanceof AcpAgentResponseError) || error.code !== -32601) {
+        throw error;
+      }
+      setModel = true;
     }
-    const current = session.nativeConfig;
-    session.nativeConfig = {
-      configOptions:
-        configState?.configOptions ??
-        withAcpConfigValue(
-          current.configOptions,
-          modelOption?.id,
-          selection.modelId,
-        ),
-      models:
-        configState?.models ??
-        (current.models && {
-          ...current.models,
-          currentModelId: selection.modelId,
-        }),
-    };
   }
+  if (setModel) {
+    configState = await session.connection.request({
+      method: "session/set_model",
+      params: { sessionId: args.sessionId, modelId: selection.modelId },
+      resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
+      timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
+    });
+  }
+  const confirmedModelId =
+    findAcpModelConfigOption(configState?.configOptions)?.currentValue ??
+    configState?.models?.currentModelId;
+  if (
+    confirmedModelId !== undefined &&
+    confirmedModelId !== selection.modelId
+  ) {
+    throw new Error(
+      `ACP agent kept model "${confirmedModelId}" after requesting "${selection.modelId}"; refusing to run with a mismatched model.`,
+    );
+  }
+  const current = session.nativeConfig;
+  session.nativeConfig = {
+    configOptions:
+      configState?.configOptions ??
+      withAcpConfigValue(
+        current.configOptions,
+        modelOption?.id,
+        selection.modelId,
+      ),
+    models:
+      configState?.models ??
+      (current.models && {
+        ...current.models,
+        currentModelId: selection.modelId,
+      }),
+  };
   await selectAcpNativeReasoning({
     session,
     sessionId: args.sessionId,
@@ -1894,9 +1946,10 @@ function acpNativeModelDrifted(
   const currentModelId =
     findAcpModelConfigOption(nativeConfig.configOptions)?.currentValue ??
     nativeConfig.models?.currentModelId;
-  return (
-    currentModelId !== undefined && currentModelId !== modelSelection.modelId
-  );
+  if (currentModelId === undefined) {
+    return false;
+  }
+  return currentModelId !== modelSelection.modelId;
 }
 
 async function selectAcpNativeReasoning(args: {
@@ -1937,7 +1990,12 @@ async function selectAcpNativeReasoning(args: {
       resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
       timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
     });
-  } catch {
+  } catch (error) {
+    emitSessionWarning(
+      args.session,
+      `The agent did not apply reasoning level "${reasoningLevel}"`,
+      error instanceof Error ? error.message : String(error),
+    );
     return;
   }
   recordAcpConfigValue(args.session, configState, thoughtLevelOption.id, value);
@@ -2610,6 +2668,7 @@ type AcpSessionStartRequest =
       kind: "fork";
       params: AcpSessionParams;
       sourceProviderThreadId: string;
+      sourceProviderCheckpointId?: string;
     };
 
 function fileCreatedSince(
@@ -2784,6 +2843,8 @@ async function startAgentSession(
     capabilities: undefined,
     supportsImageInput: false,
     supportsLoadSession: false,
+    supportsResume: false,
+    supportsCheckpointFork: false,
     policy: {
       permissionMode: params.permissionMode,
       workspaceWriteRoots: params.workspaceWriteRoots,
@@ -2798,9 +2859,11 @@ async function startAgentSession(
     awaitingLateCompactionReport: false,
     queuedInputs: [],
     steering: undefined,
-    steersInFlight: new Set(),
-    promptOptions: undefined,
-    promptRequestPending: false,
+    turn: undefined,
+    steeringNative: false,
+    steeringTextOnly: false,
+    steeringInterrupt: false,
+    nativeSteerRejected: false,
     cancelRequested: false,
     steerCancelHeld: false,
     turnStartedAtMs: undefined,
@@ -2830,6 +2893,16 @@ async function startAgentSession(
     session.steering = capabilities.steering
       ? SESSION_STEERING
       : dialect.steering?.(capabilities);
+    const steering = resolveAcpSteering({
+      configured: params.steeringMode,
+      declared: capabilities.initializeMeta["midTurnSteering"],
+      dialect,
+    });
+    if (params.steeringMode && params.steeringMode !== "auto")
+      session.steering = undefined;
+    session.steeringNative = steering.native || session.steering !== undefined;
+    session.steeringTextOnly = steering.textOnly;
+    session.steeringInterrupt = params.steeringMode === "interrupt";
     await authenticateAcpAgent({
       connection,
       env: childEnv,
@@ -2837,14 +2910,25 @@ async function startAgentSession(
     });
     session.supportsImageInput = capabilities.prompt.image;
     const supportsLoadSession = capabilities.session.load;
+    const supportsResume = capabilities.session.resume;
     const supportsFork = capabilities.session.fork;
+    session.supportsCheckpointFork = capabilities.session.checkpointFork;
     if (request.kind === "fork" && !supportsFork) {
       throw new Error(
         `ACP agent "${agentLabel}" does not advertise session/fork support.`,
       );
     }
-    session.supportsLoadSession =
-      supportsLoadSession || capabilities.session.resume;
+    session.supportsLoadSession = supportsLoadSession;
+    session.supportsResume = supportsResume;
+    if (
+      request.kind === "fork" &&
+      request.sourceProviderCheckpointId !== undefined &&
+      !session.supportsCheckpointFork
+    ) {
+      throw new Error(
+        `ACP agent "${agentLabel}" cannot fork at a checkpoint: checkpoint support was not advertised`,
+      );
+    }
     const mcpServers = await buildSessionMcpServers({
       params,
       env: childEnv,
@@ -2882,6 +2966,13 @@ async function startAgentSession(
           sessionId: request.sourceProviderThreadId,
           cwd: params.cwd,
           mcpServers: handoffSource === undefined ? mcpServers : [],
+          ...(request.sourceProviderCheckpointId !== undefined
+            ? {
+                _meta: {
+                  "cursor-acp/checkpoint": request.sourceProviderCheckpointId,
+                },
+              }
+            : {}),
           ...additionalSessionDirectories(params, capabilities),
         },
         resultSchema: acpSessionForkResultSchema,
@@ -2918,41 +3009,43 @@ async function startAgentSession(
       resumeProviderThreadId !== undefined &&
       (capabilities.session.resume || supportsLoadSession)
     ) {
-      const restoreMethod = capabilities.session.resume
-        ? "session/resume"
-        : "session/load";
       session.loading = true;
       session.loadingSessionId = resumeProviderThreadId;
       session.pendingLoadUsageUpdate = undefined;
       session.model.beginReplay();
       try {
-        const configState = await connection.request({
-          method: restoreMethod,
-          params: {
-            sessionId: resumeProviderThreadId,
-            cwd: params.cwd,
-            mcpServers,
-            ...additionalSessionDirectories(params, capabilities),
-          },
-          resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
-          timeoutMs: ACP_SESSION_SETUP_TIMEOUT_MS,
-        });
-        if (configState?.configOptions !== undefined) {
-          loadedConfigOptions = configState.configOptions;
+        const restoreMethods = [
+          ...(supportsResume ? ["session/resume"] : []),
+          ...(supportsLoadSession ? ["session/load"] : []),
+        ];
+        for (const method of restoreMethods) {
+          try {
+            const configState = await connection.request({
+              method,
+              params: {
+                sessionId: resumeProviderThreadId,
+                cwd: params.cwd,
+                mcpServers,
+                ...additionalSessionDirectories(params, capabilities),
+              },
+              resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
+              timeoutMs: ACP_SESSION_SETUP_TIMEOUT_MS,
+            });
+            loadedConfigOptions =
+              configState?.configOptions ?? loadedConfigOptions;
+            loadedModels = configState?.models ?? loadedModels;
+            rememberGrokContextWindow(session, configState?.models);
+            sessionId = resumeProviderThreadId;
+            break;
+          } catch (error) {
+            if (
+              isAcpAuthRequiredResponse(error) ||
+              (request.kind === "fork" && method === restoreMethods.at(-1))
+            )
+              throw error;
+            session.pendingLoadUsageUpdate = undefined;
+          }
         }
-        if (configState?.models !== undefined) {
-          loadedModels = configState.models;
-        }
-        rememberGrokContextWindow(session, configState?.models);
-        sessionId = resumeProviderThreadId;
-      } catch (error) {
-        if (isAcpAuthRequiredResponse(error) || request.kind === "fork") {
-          throw error;
-        }
-        sessionId = undefined;
-        session.loading = false;
-        session.loadingSessionId = undefined;
-        session.pendingLoadUsageUpdate = undefined;
       } finally {
         session.model.endReplay();
       }
@@ -3058,7 +3151,7 @@ async function startAgentSession(
     sendNotification(BRIDGE_NOTIFICATION_METHODS.threadIdentity, {
       threadId: bbThreadId,
       providerThreadId: sessionId,
-      sessionRestorable: session.supportsLoadSession,
+      sessionRestorable: acpSessionRestorable(session),
     });
     if (request.kind !== "resume" || !request.continuesTurn) {
       sendThreadDeltas(bbThreadId, [{ kind: "session.reset" }]);
@@ -3109,7 +3202,7 @@ async function stopSession(
     return;
   }
   session.stopping = true;
-  dropQueuedTurnInputs(
+  rejectUnsettledSteers(
     session,
     "ACP session stopped before the steer was sent",
   );
@@ -3137,7 +3230,9 @@ async function stopSession(
 function settleInterruptedPrompt(session: AcpThreadSession): void {
   switch (session.activePromptKind) {
     case "turn":
-      finishTurn(session, "cancelled");
+      if (session.turn !== undefined) {
+        finishTurn(session, session.turn, "cancelled");
+      }
       return;
     case "agent":
       finishAgentTurn(session, "cancelled");
@@ -3426,50 +3521,13 @@ async function releaseSession(session: AcpThreadSession): Promise<void> {
   }
   session.stopping = true;
   clearAgentTurnQuietTimer(session);
-  dropQueuedTurnInputs(
+  rejectUnsettledSteers(
     session,
     "ACP session released before the steer was sent",
   );
   cancelPendingPermissions(session);
   await session.connection.kill();
   removeSession(session);
-}
-
-function deliverSteer(
-  session: AcpThreadSession,
-  pending: AcpPendingTurnInput,
-): void {
-  const steering = session.steering;
-  const prompt = buildInputContentBlocks(session, pending.input);
-  if (
-    steering === undefined ||
-    !canSteerRunningPrompt(session, pending) ||
-    !steering.takes(prompt)
-  ) {
-    session.queuedInputs.push(pending);
-    if (pending.interrupt) {
-      requestSteerCancel(session);
-    }
-    return;
-  }
-  const delivery = pushSteer(session, steering, pending, prompt).finally(() => {
-    session.steersInFlight.delete(delivery);
-  });
-  session.steersInFlight.add(delivery);
-}
-
-function canSteerRunningPrompt(
-  session: AcpThreadSession,
-  pending: AcpPendingTurnInput,
-): boolean {
-  return (
-    session.promptRequestPending &&
-    !session.stopping &&
-    !session.cancelRequested &&
-    !session.connection.exited &&
-    session.queuedInputs.length === 0 &&
-    isDeepStrictEqual(pending.options, session.promptOptions)
-  );
 }
 
 function steerAgent(session: AcpThreadSession): AcpSteerAgent {
@@ -3480,56 +3538,31 @@ function steerAgent(session: AcpThreadSession): AcpSteerAgent {
   };
 }
 
-async function pushSteer(
+function requestSteerCancel(
   session: AcpThreadSession,
-  steering: AcpSessionSteering,
-  pending: AcpPendingTurnInput,
-  prompt: AcpContentBlock[],
-): Promise<void> {
-  let outcome: AcpSteerOutcome;
-  try {
-    outcome = await steering.send(steerAgent(session), {
-      prompt,
-      accept: () => acceptTurnInput(session, pending),
-    });
-  } catch {
-    outcome = "refused";
-  }
-  if (outcome === "injected") {
-    acceptTurnInput(session, pending);
-    return;
-  }
-  if (session.stopping || session.activePromptKind !== "turn") {
-    dropTurnInput(pending, "ACP turn ended before the steer was sent");
-    return;
-  }
-  session.queuedInputs.push(pending);
-  if (outcome === "refused" && pending.interrupt) {
-    requestSteerCancel(session);
-  }
-}
-
-async function settleSteersInFlight(session: AcpThreadSession): Promise<void> {
-  while (session.steersInFlight.size > 0) {
-    await Promise.all(session.steersInFlight);
-  }
-}
-
-function requestSteerCancel(session: AcpThreadSession): void {
+  ctx: AcpTurnContext,
+): void {
   if (
     session.stopping ||
+    session.turn !== ctx ||
+    ctx.finished ||
     session.cancelRequested ||
-    !session.promptRequestPending ||
+    ctx.inFlight === 0 ||
     session.connection.exited
   ) {
     session.steerCancelHeld = false;
     return;
   }
-  if (toolCallRunning(session)) {
+  if (
+    !session.steeringInterrupt &&
+    !ctx.failedMessage &&
+    toolCallRunning(session)
+  ) {
     session.steerCancelHeld = true;
     return;
   }
   session.steerCancelHeld = false;
+  ctx.everCancelled = true;
   session.cancelRequested = true;
   cancelPendingPermissions(session);
   session.connection.notify("session/cancel", {
@@ -3543,6 +3576,315 @@ function toolCallRunning(session: AcpThreadSession): boolean {
     session.pendingElicitations.size === 0 &&
     session.translator.hasOpenToolCalls({ threadId: session.bbThreadId })
   );
+}
+
+function resolveAcpSteering(args: {
+  configured: AcpSteeringMode | undefined;
+  declared: unknown;
+  dialect: AcpDialect;
+}): { native: boolean; textOnly: boolean } {
+  const configured = args.configured ?? "auto";
+  if (configured === "interrupt") {
+    return { native: false, textOnly: false };
+  }
+  if (configured === "prompt" && args.declared === false) {
+    throw new Error(
+      'ACP steering mode "prompt" conflicts with the agent declaration midTurnSteering=false.',
+    );
+  }
+  if (configured === "prompt") {
+    return { native: true, textOnly: false };
+  }
+  if (args.declared === true) {
+    return { native: true, textOnly: false };
+  }
+  if (args.declared === false) {
+    return { native: false, textOnly: false };
+  }
+  const steering = args.dialect.concurrentPrompts;
+  if (steering?.midTurnPrompts === true) {
+    return { native: true, textOnly: steering.textOnly === true };
+  }
+  return { native: false, textOnly: false };
+}
+
+function isCommandCarryingSteerInput(input: readonly PromptInput[]): boolean {
+  return input.some(
+    (item) =>
+      item.type === "text" &&
+      item.mentions.some((mention) => mention.resource.kind === "command"),
+  );
+}
+
+function steerInputEligibleForInjection(
+  session: AcpThreadSession,
+  pending: AcpPendingTurnInput,
+): boolean {
+  if (isCommandCarryingSteerInput(pending.input)) {
+    return false;
+  }
+  if (
+    session.steeringTextOnly &&
+    pending.input.some((item) => item.type !== "text")
+  ) {
+    return false;
+  }
+  if (pending.options.permissionMode === "auto") {
+    return false;
+  }
+  const construction = executionSettingsForTurn(session, pending.options);
+  return (
+    isDeepStrictEqual(construction, session.construction) &&
+    !acpNativeModelDrifted(session.nativeConfig, construction.modelSelection)
+  );
+}
+
+function canInjectSteer(
+  session: AcpThreadSession,
+  ctx: AcpTurnContext,
+  pending: AcpPendingTurnInput,
+): boolean {
+  return (
+    session.turn === ctx &&
+    !ctx.finished &&
+    ctx.failedMessage === undefined &&
+    !session.cancelRequested &&
+    ctx.primarySubmitted &&
+    ctx.nativeSteerInFlight === undefined &&
+    ctx.inFlight > 0 &&
+    session.steeringNative &&
+    !session.nativeSteerRejected &&
+    !session.stopping &&
+    !session.connection.exited &&
+    (session.steering === undefined ||
+      session.steering.takes(
+        buildInputContentBlocks(session, pending.input),
+      )) &&
+    steerInputEligibleForInjection(session, pending)
+  );
+}
+
+function emitInputDelivery(
+  session: AcpThreadSession,
+  pending: AcpPendingTurnInput,
+  delivery: AcpInputDelivery,
+): void {
+  if (pending.source !== "steer" || pending.delivery === delivery) {
+    return;
+  }
+  pending.delivery = delivery;
+  if (!pending.steeringDeltas) return;
+  sendThreadDeltas(session.bbThreadId, [
+    {
+      kind: "input.delivery",
+      clientRequestId: pending.clientRequestId,
+      delivery,
+    },
+  ]);
+}
+
+function noteInFlightSettled(ctx: AcpTurnContext): void {
+  ctx.inFlight -= 1;
+  if (ctx.inFlight === 0) {
+    const waiters = ctx.drainWaiters.splice(0);
+    for (const waiter of waiters) {
+      waiter();
+    }
+  }
+}
+
+function whenTurnGroupDrained(ctx: AcpTurnContext): Promise<void> {
+  if (ctx.inFlight === 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    ctx.drainWaiters.push(resolve);
+  });
+}
+
+function submitTurnPrompt(
+  session: AcpThreadSession,
+  ctx: AcpTurnContext,
+  pending: AcpPendingTurnInput,
+  delivery: AcpInputDelivery | undefined,
+): Promise<z.infer<typeof acpPromptResultSchema>> {
+  const prompt = buildPromptContentBlocks(session, pending.input);
+  const nativeSteer = delivery === "steer";
+  ctx.inFlight += 1;
+  let request: Promise<z.infer<typeof acpPromptResultSchema>>;
+  try {
+    session.turnStartedAtMs ??= Date.now();
+    request = (async () => {
+      let busyRetries = 0;
+      for (;;) {
+        try {
+          return await session.connection.request({
+            method: "session/prompt",
+            params: {
+              sessionId: session.providerThreadId,
+              prompt,
+            },
+            resultSchema: acpPromptResultSchema,
+            onSubmitted: () => {
+              if (nativeSteer) return;
+              acceptTurnInput(session, pending);
+              if (delivery !== undefined) {
+                emitInputDelivery(session, pending, delivery);
+              }
+              ctx.primarySubmitted = true;
+              drainQueuedInputs(session, ctx);
+            },
+          });
+        } catch (error) {
+          if (
+            nativeSteer ||
+            !isSessionBusyError(error) ||
+            busyRetries >= SESSION_BUSY_MAX_RETRIES ||
+            session.stopping ||
+            session.cancelRequested
+          )
+            throw error;
+          ctx.primarySubmitted = false;
+          busyRetries += 1;
+          if (!(await waitForAgentQuiet(session))) throw error;
+        }
+      }
+    })();
+  } catch (error) {
+    noteInFlightSettled(ctx);
+    throw error;
+  }
+  void request.then(noteTurnPromptSettled, noteTurnPromptSettled);
+  return request;
+
+  function noteTurnPromptSettled(): void {
+    if (!nativeSteer) {
+      ctx.primarySubmitted = false;
+    }
+    noteInFlightSettled(ctx);
+  }
+}
+
+function dispatchNativeSteer(
+  session: AcpThreadSession,
+  ctx: AcpTurnContext,
+  pending: AcpPendingTurnInput,
+): void {
+  if (session.steering) {
+    ctx.nativeSteerInFlight = pending;
+    ctx.inFlight += 1;
+    const settle = (outcome: AcpSteerOutcome) => {
+      noteInFlightSettled(ctx);
+      if (session.turn !== ctx || ctx.nativeSteerInFlight !== pending) return;
+      ctx.nativeSteerInFlight = undefined;
+      if (outcome === "injected" || pending.accepted) {
+        acceptTurnInput(session, pending);
+        emitInputDelivery(session, pending, "steer");
+      } else {
+        session.queuedInputs.unshift(pending);
+        session.nativeSteerRejected = true;
+        if (outcome === "promptRequired") pending.interrupt = false;
+        if (outcome === "refused" && pending.interrupt)
+          requestSteerCancel(session, ctx);
+      }
+      drainQueuedInputs(session, ctx);
+    };
+    void session.steering
+      .send(steerAgent(session), {
+        prompt: buildInputContentBlocks(session, pending.input),
+        accept: () => acceptTurnInput(session, pending),
+      })
+      .then(settle, () => settle("refused"));
+    return;
+  }
+  let request: ReturnType<typeof submitTurnPrompt>;
+  try {
+    request = submitTurnPrompt(session, ctx, pending, "steer");
+  } catch (error) {
+    dropTurnInput(
+      session,
+      pending,
+      error instanceof Error ? error.message : String(error),
+    );
+    return;
+  }
+  ctx.nativeSteerInFlight = pending;
+  void request.then(
+    ({ stopReason }) => {
+      if (session.turn !== ctx || ctx.nativeSteerInFlight !== pending) return;
+      ctx.nativeSteerInFlight = undefined;
+      if (stopReason === "cancelled") {
+        onInjectedPromptFailed(
+          session,
+          pending,
+          "The agent cancelled the steer",
+        );
+      } else {
+        acceptTurnInput(session, pending);
+        emitInputDelivery(session, pending, "steer");
+      }
+      drainQueuedInputs(session, ctx);
+    },
+    (error) => {
+      if (session.turn !== ctx || ctx.nativeSteerInFlight !== pending) return;
+      ctx.nativeSteerInFlight = undefined;
+      onInjectedPromptFailed(session, pending, error);
+      drainQueuedInputs(session, ctx);
+    },
+  );
+}
+
+function isConcurrentPromptRejection(error: unknown): boolean {
+  return (
+    error instanceof AcpAgentResponseError &&
+    error.code === BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS &&
+    /already in flight/i.test(error.message)
+  );
+}
+
+function onInjectedPromptFailed(
+  session: AcpThreadSession,
+  pending: AcpPendingTurnInput,
+  error: unknown,
+): void {
+  if (!isConcurrentPromptRejection(error) && !isSessionBusyError(error)) {
+    const message =
+      (error instanceof Error ? error.message : String(error)) ||
+      "The agent did not confirm steer delivery";
+    rejectSteerInput(session, pending, "steer_unconfirmed", message);
+    sendThreadDeltas(session.bbThreadId, [
+      {
+        kind: "provider.warning",
+        summary: "ACP agent did not confirm the steer",
+        details: message,
+        vouchedTurn: true,
+      },
+    ]);
+    return;
+  }
+  session.nativeSteerRejected = true;
+  session.queuedInputs.unshift(pending);
+}
+
+function drainQueuedInputs(
+  session: AcpThreadSession,
+  ctx: AcpTurnContext,
+): void {
+  for (;;) {
+    const head = session.queuedInputs[0];
+    if (head === undefined || !canInjectSteer(session, ctx, head)) break;
+    session.queuedInputs.shift();
+    dispatchNativeSteer(session, ctx, head);
+  }
+  if (
+    ctx.primarySubmitted &&
+    (session.steeringInterrupt ||
+      session.pendingPermissions.size > 0 ||
+      toolCallRunning(session)) &&
+    session.queuedInputs.some((queued) => queued.interrupt)
+  ) {
+    requestSteerCancel(session, ctx);
+  }
 }
 
 function acceptTurnInput(
@@ -3562,10 +3904,34 @@ function acceptTurnInput(
   }
 }
 
-function dropTurnInput(pending: AcpPendingTurnInput, reason: string): void {
+function rejectSteerInput(
+  session: AcpThreadSession,
+  pending: AcpPendingTurnInput,
+  reason: "steer_not_sent" | "steer_unconfirmed",
+  message: string,
+): void {
+  if (!pending.steeringDeltas) return;
+  sendThreadDeltas(session.bbThreadId, [
+    {
+      kind: "input.rejected",
+      clientRequestId: pending.clientRequestId,
+      reason,
+      message,
+    },
+  ]);
+}
+
+function dropTurnInput(
+  session: AcpThreadSession,
+  pending: AcpPendingTurnInput,
+  reason: string,
+): void {
   const requestId = takeTurnInputRequestId(pending);
   if (requestId !== null) {
     sendError(requestId, -32000, reason);
+  }
+  if (pending.source === "steer" && !pending.accepted) {
+    rejectSteerInput(session, pending, "steer_not_sent", reason);
   }
 }
 
@@ -3577,29 +3943,46 @@ function takeTurnInputRequestId(
   return requestId;
 }
 
-function dropQueuedTurnInputs(session: AcpThreadSession, reason: string): void {
+function rejectUnsettledSteers(
+  session: AcpThreadSession,
+  reason: string,
+): void {
   for (const pending of session.queuedInputs.splice(0)) {
-    dropTurnInput(pending, reason);
+    dropTurnInput(session, pending, reason);
+  }
+  const ctx = session.turn;
+  if (ctx?.nativeSteerInFlight !== undefined) {
+    rejectSteerInput(
+      session,
+      ctx.nativeSteerInFlight,
+      "steer_unconfirmed",
+      "ACP session ended before the agent confirmed the steer",
+    );
+    ctx.nativeSteerInFlight = undefined;
   }
 }
 
 function finishTurn(
   session: AcpThreadSession,
+  ctx: AcpTurnContext,
   stopReason: z.infer<typeof acpStopReasonSchema>,
+  providerCheckpointId?: string,
 ): void {
-  if (session.activePromptKind !== "turn") {
+  if (session.turn !== ctx || ctx.finished) {
     return;
   }
   session.turnStartedAtMs = undefined;
   for (const controller of session.pendingToolCalls) controller.abort();
+  ctx.finished = true;
+  rejectUnsettledSteers(session, "ACP turn ended before the steer was sent");
+  session.turn = undefined;
   setActivePromptKind(session, null);
-  dropQueuedTurnInputs(session, "ACP turn ended before the steer was sent");
-  session.promptRequestPending = false;
   session.cancelRequested = false;
-  session.promptOptions = undefined;
+  session.steerCancelHeld = false;
   emitForSession(session, ACP_TURN_COMPLETED_METHOD, {
     threadId: session.bbThreadId,
     stopReason,
+    ...(providerCheckpointId ? { providerCheckpointId } : {}),
   });
 }
 
@@ -3666,11 +4049,44 @@ function isTurnOutputUpdate(update: unknown): boolean {
   return typeof kind === "string" && TURN_OUTPUT_UPDATE_KINDS.has(kind);
 }
 
+function failTurn(session: AcpThreadSession, ctx: AcpTurnContext): void {
+  if (session.turn !== ctx || ctx.finished) {
+    return;
+  }
+  ctx.finished = true;
+  rejectUnsettledSteers(session, "ACP turn failed before the steer was sent");
+  session.turn = undefined;
+  session.cancelRequested = false;
+  if (!session.stopping) {
+    const message = ctx.failedMessage ?? "ACP turn failed";
+    if (!session.connection.exited) {
+      emitSessionError(session, message);
+    } else if (session.activePromptKind === "turn") {
+      emitForSession(session, "error", {
+        threadId: session.bbThreadId,
+        message,
+      });
+    }
+  }
+  setActivePromptKind(session, null);
+}
+
 function runTurn(
   session: AcpThreadSession,
   firstInput: AcpPendingTurnInput,
   turnAlreadyOpen = false,
 ): void {
+  const ctx: AcpTurnContext = {
+    inFlight: 0,
+    primarySubmitted: false,
+    nativeSteerInFlight: undefined,
+    everCancelled: false,
+    failedMessage: undefined,
+    finished: false,
+    drainWaiters: [],
+  };
+  session.turn = ctx;
+  if (session.steering) session.nativeSteerRejected = false;
   setActivePromptKind(session, "turn");
   session.awaitingLateCompactionReport = false;
   if (!turnAlreadyOpen) {
@@ -3685,13 +4101,14 @@ function runTurn(
     let pending = firstInput;
     for (;;) {
       if (session.stopping) {
-        dropTurnInput(pending, "ACP session is stopping");
-        finishTurn(session, "cancelled");
+        dropTurnInput(session, pending, "ACP session is stopping");
+        finishTurn(session, ctx, "cancelled");
         return;
       }
 
-      let stopReason: z.infer<typeof acpStopReasonSchema>;
+      let providerCheckpointId: string | undefined;
       session.cancelRequested = false;
+      let promptResult: Promise<z.infer<typeof acpPromptResultSchema>>;
       try {
         const previousSession = session;
         const reconciled = reconcileExecutionSettings(
@@ -3701,87 +4118,68 @@ function runTurn(
         );
         session = reconciled instanceof Promise ? await reconciled : reconciled;
         if (session.stopping) {
-          dropTurnInput(pending, "ACP session is stopping");
-          finishTurn(session, "cancelled");
+          dropTurnInput(session, pending, "ACP session is stopping");
+          finishTurn(session, ctx, "cancelled");
           return;
         }
         setActivePromptKind(session, "turn");
         session.turnSettled = previousSession.turnSettled;
+        session.turn = ctx;
+        ctx.finished = false;
         session.awaitingFirstPrompt = false;
-        const prompt = buildPromptContentBlocks(session, pending.input);
-        let inputAccepted = false;
-        let busyRetries = 0;
-        session.turnStartedAtMs ??= Date.now();
-        for (;;) {
-          session.promptRequestPending = true;
-          session.steerCancelHeld = false;
-          session.promptOptions = pending.options;
-          const promptResult = session.connection.request({
-            method: "session/prompt",
-            params: { sessionId: session.providerThreadId, prompt },
-            resultSchema: acpPromptResultSchema,
-          });
-          if (!inputAccepted) {
-            inputAccepted = true;
-            acceptTurnInput(session, pending);
-          }
-          if (session.queuedInputs.some((queued) => queued.interrupt)) {
-            requestSteerCancel(session);
-          }
-          try {
-            const result = await promptResult;
-            stopReason = result.stopReason;
-            emitPromptTokenUsage(session, result);
-            const grokUsage = grokContextUsageFromPromptResult(result);
-            if (grokUsage !== undefined) {
-              emitGrokContextWindow(session, grokUsage.used);
-            }
-            break;
-          } catch (error) {
-            if (
-              !isSessionBusyError(error) ||
-              busyRetries >= SESSION_BUSY_MAX_RETRIES ||
-              session.stopping ||
-              session.cancelRequested
-            ) {
-              throw error;
-            }
-            busyRetries += 1;
-            session.promptRequestPending = false;
-            if (!(await waitForAgentQuiet(session))) {
-              throw error;
-            }
-          }
-        }
+        const replayDelivery: AcpInputDelivery | undefined =
+          pending.source === "steer"
+            ? ctx.everCancelled
+              ? "interrupted"
+              : "queued"
+            : undefined;
+        promptResult = submitTurnPrompt(session, ctx, pending, replayDelivery);
       } catch (error) {
         session.rebuildBeforeNextPrompt = session.cancelRequested
           ? "cancel-error"
           : null;
         scheduleRebuildIfSessionLost(session, error);
-        session.promptRequestPending = false;
-        dropTurnInput(pending, "ACP turn failed before the prompt was sent");
-        dropQueuedTurnInputs(
+        ctx.failedMessage ??=
+          error instanceof Error ? error.message : String(error);
+        dropTurnInput(
           session,
-          "ACP turn failed before the steer was sent",
+          pending,
+          "ACP turn failed before the prompt was sent",
         );
-        session.cancelRequested = false;
-        if (!session.stopping) {
-          const message =
-            error instanceof Error ? error.message : String(error);
-          if (!session.connection.exited) {
-            emitSessionError(session, message);
-          } else if (session.activePromptKind === "turn") {
-            emitForSession(session, "error", {
-              threadId: session.bbThreadId,
-              message,
-            });
-          }
-        }
-        setActivePromptKind(session, null);
+        requestSteerCancel(session, ctx);
+        await whenTurnGroupDrained(ctx);
+        failTurn(session, ctx);
         return;
       }
-      session.promptRequestPending = false;
-      await settleSteersInFlight(session);
+
+      let stopReason: z.infer<typeof acpStopReasonSchema> | undefined;
+      try {
+        const result = await promptResult;
+        stopReason = result.stopReason;
+        emitPromptTokenUsage(session, result);
+        if (session.supportsCheckpointFork && stopReason === "end_turn")
+          providerCheckpointId = result._meta?.["cursor-acp/checkpoint"];
+        const grokUsage = grokContextUsageFromPromptResult(result);
+        if (grokUsage !== undefined) {
+          emitGrokContextWindow(session, grokUsage.used);
+        }
+      } catch (error) {
+        if (session.cancelRequested || ctx.everCancelled) {
+          session.rebuildBeforeNextPrompt = "cancel-error";
+        }
+        scheduleRebuildIfSessionLost(session, error);
+        ctx.failedMessage ??=
+          error instanceof Error ? error.message : String(error);
+        requestSteerCancel(session, ctx);
+      }
+
+      await whenTurnGroupDrained(ctx);
+
+      if (ctx.failedMessage !== undefined) {
+        dropTurnInput(session, pending, "ACP turn failed");
+        failTurn(session, ctx);
+        return;
+      }
 
       if (!session.stopping) {
         const next = session.queuedInputs.shift();
@@ -3808,17 +4206,16 @@ function runTurn(
             "The agent reported no error and sent nothing back. If this keeps happening, check that the agent runs and is signed in on the machine that hosts the thread.",
         });
       }
-      finishTurn(session, stopReason);
+      finishTurn(session, ctx, stopReason ?? "end_turn", providerCheckpointId);
       return;
     }
   })();
 }
 
-function reconcileExecutionSettings(
+function executionSettingsForTurn(
   session: AcpThreadSession,
   options: BridgeExecutionOptions,
-  source: AcpPendingTurnInput["source"],
-): AcpThreadSession | Promise<AcpThreadSession> {
+): AcpSessionParams {
   if (options.permissionMode === "auto") {
     throw new Error('ACP does not support permission mode "auto".');
   }
@@ -3845,7 +4242,7 @@ function reconcileExecutionSettings(
     launchSpec === null
       ? session.construction
       : buildAcpModelSelectionParams(launchSpec, options);
-  const construction: AcpSessionParams = {
+  return {
     ...session.construction,
     modelSelection: modelParams.modelSelection,
     launchReasoningLevel: modelParams.launchReasoningLevel,
@@ -3854,11 +4251,19 @@ function reconcileExecutionSettings(
     workspaceWriteRoots,
     additionalDirectories,
   };
+}
+
+function reconcileExecutionSettings(
+  session: AcpThreadSession,
+  options: BridgeExecutionOptions,
+  source: AcpPendingTurnInput["source"],
+): AcpThreadSession | Promise<AcpThreadSession> {
+  const construction = executionSettingsForTurn(session, options);
   const launchModelChanged = !isDeepStrictEqual(
     launchModelSelection(session.construction),
     launchModelSelection(construction),
   );
-  if (launchModelChanged && !session.supportsLoadSession) {
+  if (launchModelChanged && !acpSessionRestorable(session)) {
     throw new Error(
       "This ACP agent cannot restore its session. Start a new thread to change the launch-time model or reasoning level.",
     );
@@ -3881,13 +4286,13 @@ function reconcileExecutionSettings(
     launchModelChanged;
   const additionalDirectoriesChanged =
     session.capabilities !== undefined &&
-    session.supportsLoadSession &&
+    acpSessionRestorable(session) &&
     !isDeepStrictEqual(
       additionalSessionDirectories(session.construction, session.capabilities),
       additionalSessionDirectories(construction, session.capabilities),
     );
   const envChanged = !isDeepStrictEqual(
-    envVars ?? {},
+    construction.envVars ?? {},
     session.construction.envVars ?? {},
   );
   const restart =
@@ -3898,8 +4303,8 @@ function reconcileExecutionSettings(
     (envChanged && source === "turn");
   withdrawPendingQuestions(session, "a new prompt started before you answered");
   session.policy = {
-    permissionMode: options.permissionMode,
-    workspaceWriteRoots,
+    permissionMode: construction.permissionMode,
+    workspaceWriteRoots: construction.workspaceWriteRoots,
   };
   if (restart) {
     return rebuildAgentSession(session, construction);
@@ -3968,12 +4373,9 @@ async function rebuildAgentSession(
   const queuedInputs = session.queuedInputs.splice(0);
   const continuingTurn = session.activePromptKind === "turn";
   if (continuingTurn) {
-    emitForSession(session, ACP_PROMPT_INTERRUPTED_METHOD, {
-      threadId: session.bbThreadId,
-    });
     for (const controller of session.pendingToolCalls) controller.abort();
+    session.turn = undefined;
     setActivePromptKind(session, null);
-    session.promptRequestPending = false;
     session.cancelRequested = false;
   }
   const instructionsPending = session.pendingInstructions !== undefined;
@@ -3987,6 +4389,13 @@ async function rebuildAgentSession(
       instructionsPending,
     });
   } catch (error) {
+    for (const pending of queuedInputs) {
+      dropTurnInput(
+        session,
+        pending,
+        "ACP session could not be rebuilt before the steer was sent",
+      );
+    }
     unrestoredThreads.set(session.bbThreadId, {
       construction,
       providerThreadId: previousProviderThreadId,
@@ -4066,8 +4475,10 @@ function startCompaction(
       prompt: [{ type: "text", text: "/compact" }],
     },
     resultSchema: acpPromptResultSchema,
+    onSubmitted: () => {
+      acceptTurnInput(session, pending);
+    },
   });
-  acceptTurnInput(session, pending);
 
   session.turnSettled = promptResult
     .then((result) => {
@@ -4243,10 +4654,37 @@ function handleSessionUpdateNotification(
       parsed.data.update,
     );
     if (configState.success && configState.data.configOptions) {
+      const previousModelId =
+        findAcpModelConfigOption(session.nativeConfig.configOptions)
+          ?.currentValue ?? session.nativeConfig.models?.currentModelId;
       session.nativeConfig = {
         ...session.nativeConfig,
         configOptions: configState.data.configOptions,
       };
+      const nextModelId = findAcpModelConfigOption(
+        configState.data.configOptions,
+      )?.currentValue;
+      const requestedModelId =
+        session.construction.modelSelection &&
+        "modelId" in session.construction.modelSelection
+          ? session.construction.modelSelection.modelId
+          : undefined;
+      if (
+        requestedModelId !== undefined &&
+        nextModelId !== undefined &&
+        nextModelId !== requestedModelId &&
+        nextModelId !== previousModelId
+      ) {
+        sendThreadDeltas(session.bbThreadId, [
+          {
+            kind: "provider.modelFallback",
+            originalModel: requestedModelId,
+            fallbackModel: nextModelId,
+            reason: "provider",
+            message: `ACP agent switched from ${requestedModelId} to ${nextModelId}.`,
+          },
+        ]);
+      }
     }
   }
   const metaCompaction = readAcpMetaCompaction(parsed.data.update);
@@ -4494,6 +4932,7 @@ const acpProviderOptionsSchema = z
     additionalWorkspaceWriteRoots: z.array(z.string()).optional(),
     additionalDirectories: z.array(z.string()).optional(),
     acpDialect: z.string().min(1).optional(),
+    acpSteeringMode: z.enum(["auto", "interrupt", "prompt"]).optional(),
   })
   .passthrough();
 
@@ -4521,6 +4960,12 @@ function decodeDialectId(
   return acpProviderOptionsSchema.parse(providerOptions ?? {}).acpDialect;
 }
 
+function decodeSteeringMode(
+  providerOptions: Record<string, unknown> | undefined,
+): AcpSteeringMode | undefined {
+  return acpProviderOptionsSchema.parse(providerOptions ?? {}).acpSteeringMode;
+}
+
 function maintenanceTarget(
   providerOptions: Record<string, unknown> | undefined,
   envVars: Readonly<Record<string, string>> | undefined,
@@ -4545,6 +4990,7 @@ function maintenanceTarget(
 
 async function handleRequest(
   request: AcpBridgeCommand & { id: string | number },
+  steeringDeltas: boolean,
 ): Promise<void> {
   switch (request.method) {
     case "initialize":
@@ -4556,7 +5002,7 @@ async function handleRequest(
           threadArchive: false,
           threadRename: false,
           threadGoalClear: false,
-          fork: "tip",
+          fork: "checkpoint",
           approvalEnforcedBy: "runtime",
           grammarVersions: [THREAD_DELTA_GRAMMAR_V3, THREAD_DELTA_GRAMMAR_V3],
           steerMode: "queue",
@@ -4636,17 +5082,6 @@ async function handleRequest(
     case "thread/start":
     case "thread/resume":
     case "thread/fork": {
-      if (
-        request.method === "thread/fork" &&
-        request.params.sourceProviderCheckpointId !== undefined
-      ) {
-        sendError(
-          request.id,
-          BRIDGE_JSON_RPC_ERRORS.FORK_CHECKPOINT_UNSUPPORTED,
-          "ACP session/fork cannot fork at a checkpoint; only tip forks are supported",
-        );
-        return;
-      }
       const params = request.params;
       const launchSpec = decodeLaunchSpec(params.options.providerOptions);
       if (launchSpec === null) {
@@ -4665,6 +5100,7 @@ async function handleRequest(
           params.options.providerOptions,
         ),
         dialectId: decodeDialectId(params.options.providerOptions),
+        steeringMode: decodeSteeringMode(params.options.providerOptions),
         cwd: params.cwd,
         dynamicTools: params.dynamicTools,
         mcpServers: params.mcpServers,
@@ -4691,12 +5127,14 @@ async function handleRequest(
                 kind: "fork",
                 params: sessionParams,
                 sourceProviderThreadId: request.params.sourceProviderThreadId,
+                sourceProviderCheckpointId:
+                  request.params.sourceProviderCheckpointId,
               }
             : { kind: "start", params: sessionParams },
       );
       sendResult(request.id, {
         providerThreadId: session.providerThreadId,
-        sessionRestorable: session.supportsLoadSession,
+        sessionRestorable: acpSessionRestorable(session),
       });
       return;
     }
@@ -4745,6 +5183,8 @@ async function handleRequest(
         options: params.options,
         source: "turn",
         interrupt: true,
+        steeringDeltas,
+        delivery: undefined,
       };
       if (isStandaloneBuiltinCompactCommand(params.input)) {
         startCompaction(session, pending);
@@ -4761,31 +5201,7 @@ async function handleRequest(
         sendError(request.id, -32000, "No active ACP session");
         return;
       }
-      if (session.activePromptKind === "agent") {
-        sendResult(request.id, { threadId: params.threadId });
-        runTurn(
-          session,
-          {
-            clientRequestId: params.clientRequestId,
-            accepted: false,
-            input: params.input,
-            requestId: null,
-            options: params.options,
-            source: "steer",
-            interrupt: params.interrupt ?? true,
-          },
-          true,
-        );
-        return;
-      }
-      if (session.activePromptKind !== "turn") {
-        const message = "No active turn to steer";
-        sendError(request.id, BRIDGE_JSON_RPC_ERRORS.NO_ACTIVE_TURN, message, {
-          recovery: { kind: "staleTurn", message, retryable: false },
-        });
-        return;
-      }
-      deliverSteer(session, {
+      const pending: AcpPendingTurnInput = {
         clientRequestId: params.clientRequestId,
         accepted: false,
         input: params.input,
@@ -4793,7 +5209,24 @@ async function handleRequest(
         options: params.options,
         source: "steer",
         interrupt: params.interrupt ?? true,
-      });
+        steeringDeltas,
+        delivery: undefined,
+      };
+      if (session.activePromptKind === "agent") {
+        sendResult(request.id, { threadId: params.threadId });
+        runTurn(session, pending, true);
+        return;
+      }
+      const ctx = session.turn;
+      if (session.activePromptKind !== "turn" || ctx === undefined) {
+        const message = "No active turn to steer";
+        sendError(request.id, BRIDGE_JSON_RPC_ERRORS.NO_ACTIVE_TURN, message, {
+          recovery: { kind: "staleTurn", message, retryable: false },
+        });
+        return;
+      }
+      session.queuedInputs.push(pending);
+      drainQueuedInputs(session, ctx);
       sendResult(request.id, { threadId: params.threadId });
       return;
     }
@@ -4830,7 +5263,7 @@ async function handleRequest(
   }
 }
 
-function handleParsedMessage(parsed: unknown): void {
+function handleParsedMessage(parsed: unknown, steeringDeltas: boolean): void {
   const response = decodeBridgeJsonRpcResponse(parsed);
   if (response && typeof response.id === "number") {
     const pending = pendingRuntimeRequests.get(response.id);
@@ -4864,14 +5297,21 @@ function handleParsedMessage(parsed: unknown): void {
   runBridgeRequest({
     request: decoded.request,
     handleRequest: (request) =>
-      handleRequest(request).catch((error: unknown) => {
+      handleRequest(request, steeringDeltas).catch((error: unknown) => {
         throw withAcpAuthRequiredRecovery(error);
       }),
     sendError,
   });
 }
 
-export const handleLine = createBridgeLineHandler({ handleParsedMessage });
+function createAcpLineHandler(steeringDeltas: boolean) {
+  return createBridgeLineHandler({
+    handleParsedMessage: (message) =>
+      handleParsedMessage(message, steeringDeltas),
+  });
+}
+
+export const handleLine = createAcpLineHandler(true);
 
 async function stopAllSessions(): Promise<void> {
   const sessions = Array.from(sessionsByBbThreadId.values());
@@ -4931,8 +5371,13 @@ if (process.argv.includes("--mcp-stdio")) {
 }
 
 export const experimental_providerBridge = experimental_defineProviderBridge({
-  handleLine,
+  handleLine: createAcpLineHandler(false),
   onClose: shutdownBridge,
   onSigterm: shutdownBridge,
   onSigint: shutdownBridge,
+});
+
+export const steeringAcpProviderBridge = experimental_defineProviderBridge({
+  ...experimental_providerBridge,
+  handleLine,
 });

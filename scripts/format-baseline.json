@@ -1,5 +1,4 @@
 [
-  ".github/PULL_REQUEST_TEMPLATE.md",
   "apps/app/scripts/check-bundle-budget.mjs",
   "apps/app/src/bundle-budget.test.ts",
   "apps/app/src/components/commands/AppCommandProvider.availability.test.tsx",
@@ -137,6 +136,5 @@
   "plugins/thread-list/app/list/ProjectActionsMenu.tsx",
   "plugins/thread-list/app/model/stored-order.ts",
   "qa/provider-permission-mode-runbook.md",
-  "scripts/provider-recordings/package-cells.mjs",
-  "scripts/provider-recordings/redact.mjs"
+  "scripts/provider-recordings/package-cells.mjs"
 ]

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { listSystemProviderInfos } from "../../../src/services/system/execution-options.js";
 import {
-  withTestHarness,
+  withSdkTestServer,
   type TestAppHarness,
 } from "../../helpers/test-app.js";
 
@@ -44,6 +44,32 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
     supportsUsage: false,
     visibility: "always",
     hasLogo: true,
+  },
+  {
+    builtinName: "provider-acp",
+    pluginId: "provider-acp",
+    providerId: "acp-cursor",
+    displayName: "Cursor",
+    supportsThreadArchive: false,
+    supportsThreadRename: false,
+    fork: "none",
+    supportsManualCompaction: false,
+    supportsUsage: true,
+    visibility: "always",
+    hasLogo: true,
+  },
+  {
+    builtinName: "provider-acp",
+    pluginId: "provider-acp",
+    providerId: "acp-dsh",
+    displayName: "DeepSeek Harness",
+    supportsThreadArchive: false,
+    supportsThreadRename: false,
+    fork: "none",
+    supportsManualCompaction: false,
+    supportsUsage: false,
+    visibility: "installed",
+    hasLogo: false,
   },
   {
     builtinName: "provider-acp",
@@ -161,7 +187,7 @@ async function installFirstPartyProviderPlugins(
 
 describe("first-party provider plugins", () => {
   it("registers the built-in providers with their client fields and restores their position after re-enabling", async () => {
-    await withTestHarness(
+    await withSdkTestServer(
       { seedFirstPartyProviders: false },
       async (harness) => {
         const registry = harness.deps.providerRegistry;
@@ -371,6 +397,8 @@ describe("first-party provider plugins", () => {
         expect(registry.list().map((entry) => entry.info.id)).toEqual([
           "codex",
           "claude-code",
+          "acp-cursor",
+          "acp-dsh",
           "acp-opencode",
           "acp-omp",
           "acp-grok",

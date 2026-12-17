@@ -1,4 +1,4 @@
-import type { ChangedMessage } from "@bb/domain";
+import type { ChangedMessage, ThreadEventType } from "@bb/domain";
 
 export type BbRealtimeUnsubscribe = () => void;
 
@@ -11,7 +11,15 @@ export type BbRealtimeEventName =
   | "system:config-changed"
   | "realtime:connection";
 
-export type ThreadRealtimeEvent = Extract<ChangedMessage, { entity: "thread" }>;
+type ThreadChange = Extract<ChangedMessage, { entity: "thread" }>;
+type ThreadMetadata = NonNullable<ThreadChange["metadata"]>;
+type StableEventType = Exclude<ThreadEventType, "turn/input/delivery">;
+type StableMetadata = Omit<ThreadMetadata, "eventTypes"> & {
+  eventTypes?: readonly StableEventType[] | undefined;
+};
+export type ThreadRealtimeEvent = Omit<ThreadChange, "metadata"> & {
+  metadata?: StableMetadata | undefined;
+};
 export type ProjectRealtimeEvent = Extract<
   ChangedMessage,
   { entity: "project" }

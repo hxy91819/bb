@@ -319,6 +319,7 @@ function normalizeClaudeOverageStatus(
 
 function normalizeClaudeRateLimits(
   message: ClaudeRateLimitEvent,
+  providerId: string,
 ): ProviderRateLimitState {
   const info = message.rate_limit_info;
   const windowStatus = normalizeClaudeRateLimitStatus(info.status);
@@ -332,7 +333,7 @@ function normalizeClaudeRateLimits(
   const providerKey = info.rateLimitType ?? null;
 
   return {
-    providerId: "claude-code",
+    providerId,
     status,
     kind:
       providerKey === "overage"
@@ -459,6 +460,7 @@ function createThreadState(): ClaudeThreadDialectState {
 }
 
 export interface ClaudeDeltaTranslatorOptions {
+  providerId?: string;
   cwd?: string | undefined;
   sandboxEnabled: boolean;
   commandDescriptionsEnabled: boolean;
@@ -1322,7 +1324,10 @@ export function createClaudeDeltaTranslator(
       return unexpectedSdkEventDeltas(event, context);
     }
     const message = parsedMessage.data;
-    const rateLimits = normalizeClaudeRateLimits(message);
+    const rateLimits = normalizeClaudeRateLimits(
+      message,
+      options.providerId ?? "claude-code",
+    );
     if (!isHardClaudeRateLimitRejection(message)) {
       if (
         rateLimits.status === "allowed" &&

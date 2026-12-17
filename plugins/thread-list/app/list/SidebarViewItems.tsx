@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { experimental_useThreadListContributions } from "@get-bb/plugin-sdk/app";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { Icon } from "@/components/ui/icon";
 import {
@@ -18,6 +19,8 @@ import {
   sidebarThreadLifecyclesAtom,
   sidebarOrganizationModeAtom,
   sidebarChronologicalSortAtom,
+  sidebarDateGroupingAtom,
+  sidebarSeparateAutomationThreadsAtom,
   sidebarSortDirectionAtom,
   sidebarGroupThreadsByEnvironmentAtom,
   sidebarEnvironmentGroupingAtom,
@@ -138,6 +141,12 @@ export function SidebarHeaderMenuContents({
 function SidebarViewItems({ page }: { page: SidebarViewPage }) {
   const [lifecycles, setLifecycles] = useAtom(sidebarThreadLifecyclesAtom);
   const [organization, setOrganization] = useAtom(sidebarOrganizationModeAtom);
+  const { groupings } = experimental_useThreadListContributions({
+    rootThreadIds: [],
+    groupingKey: null,
+  });
+  const [dates, setDates] = useAtom(sidebarDateGroupingAtom);
+  const [separate, setSeparate] = useAtom(sidebarSeparateAutomationThreadsAtom);
   const [sort, setSort] = useAtom(sidebarChronologicalSortAtom);
   const [savedDirection, setDirection] = useAtom(sidebarSortDirectionAtom);
   const setEnvironmentGrouping = useSetAtom(sidebarEnvironmentGroupingAtom);
@@ -207,7 +216,13 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
       <>
         <DropdownMenuGroup aria-label="Sections">
           <DropdownMenuLabel>Sections</DropdownMenuLabel>
-          {SIDEBAR_ORGANIZE_OPTIONS.map((option) => (
+          {[
+            ...SIDEBAR_ORGANIZE_OPTIONS,
+            ...groupings.map((grouping) => ({
+              label: grouping.title,
+              mode: grouping.key,
+            })),
+          ].map((option) => (
             <DropdownMenuItem
               key={option.mode}
               role="menuitemradio"
@@ -254,6 +269,34 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
             By read status
             <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
               {groupByReadStatus && <Icon name="Check" className="size-4" />}
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            role="menuitemcheckbox"
+            aria-checked={dates && !groupByReadStatus}
+            onSelect={(event) => {
+              event.preventDefault();
+              setDates(!(dates && !groupByReadStatus));
+            }}
+          >
+            By date
+            <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
+              {dates && !groupByReadStatus && (
+                <Icon name="Check" className="size-4" />
+              )}
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            role="menuitemcheckbox"
+            aria-checked={separate}
+            onSelect={(event) => {
+              event.preventDefault();
+              setSeparate(!separate);
+            }}
+          >
+            Separate automation threads
+            <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
+              {separate && <Icon name="Check" className="size-4" />}
             </span>
           </DropdownMenuItem>
         </DropdownMenuGroup>

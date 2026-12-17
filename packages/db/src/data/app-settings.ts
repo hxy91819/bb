@@ -22,6 +22,7 @@ import {
   prepareCachedQuery,
   type DbConnection,
   type DbQueryConnection,
+  type DbTransaction,
 } from "../connection.js";
 import { appSettingsValues } from "../schema.js";
 import {
@@ -463,4 +464,16 @@ export function setServerAccessOrigins(
   origins: readonly ServerAccessOrigin[],
 ): void {
   writeValue(db, SERVER_ACCESS_ORIGINS_KEY, origins, Date.now());
+}
+
+export function claimPluginSuccession(
+  db: DbTransaction,
+  predecessor: string,
+): boolean {
+  return (
+    db.insert(appSettingsValues)
+      .values({ key: `pluginSuccession:${predecessor}`, value: "true", updatedAt: Date.now() })
+      .onConflictDoNothing()
+      .run().changes === 1
+  );
 }

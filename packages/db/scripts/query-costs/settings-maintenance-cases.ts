@@ -1,6 +1,7 @@
 import { defaultAppSettings, type ThreadEventType } from "@bb/domain";
 import { performance } from "node:perf_hooks";
 import {
+  claimPluginSuccession,
   deletePluginRecommendationId,
   forgetPluginProviders,
   getAiServiceSelections,
@@ -329,6 +330,11 @@ function positionImageMigrationBefore(db: DbConnection, eventId: string): void {
 let storedCatalog: StoredProviderModelCatalog | null = null;
 
 const SETTINGS_CASES: readonly Case[] = [
+  {
+    name: `${APP_SETTINGS}#claimPluginSuccession`,
+    run: (db) =>
+      db.transaction((tx) => claimPluginSuccession(tx, "thread-list-extras")),
+  },
   {
     name: `${APP_SETTINGS}#getAppSettings`,
     run: (db) => getAppSettings(db),

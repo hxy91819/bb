@@ -1,9 +1,15 @@
+import {
+  searchTab,
+  searchCommands,
+  searchId,
+} from "@/views/thread-detail/thread-search";
 import coreThreadInfo from "@/core-contributions/thread-info";
 import coreMessageTime from "@/core-contributions/message-time";
 import { collectCoreContributionSlots } from "@/lib/core-contributions";
 import { setAppIcons } from "@bb/shared-ui/icon-registry";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
+import { threadCreationContextRegistry } from "./thread-creation-context";
 import type {
   ExperimentalTabRegistration,
   ComposerCustomization,
@@ -34,6 +40,8 @@ import type {
   ExperimentalThreadRailOutlineRegistration,
   ExperimentalThreadContextCardRowRegistration,
   PluginThreadActionRegistration,
+  experimental_ThreadListGroupingRegistration,
+  experimental_ThreadRowDecorationRegistration,
   ExperimentalPluginBrowserToolbarActionRegistration,
   PluginThreadListRegistration,
   PluginTimelineRendererRegistration,
@@ -101,6 +109,8 @@ export interface PluginRegistrationSet {
   threadContextCardRows?: readonly ExperimentalThreadContextCardRowRegistration[];
   threadContextCardSections?: readonly CollectedThreadContextCardSectionRegistration[];
   threadActions?: readonly PluginThreadActionRegistration<unknown>[];
+  threadListGroupings?: readonly experimental_ThreadListGroupingRegistration<unknown>[];
+  threadRowDecorations?: readonly experimental_ThreadRowDecorationRegistration<unknown>[];
   browserToolbarActions?: readonly ExperimentalPluginBrowserToolbarActionRegistration[];
   fileOpeners: readonly CollectedFileOpenerRegistration[];
   sourceCodeRenderers?: readonly PluginSourceCodeRendererRegistration[];
@@ -187,6 +197,14 @@ export interface PluginThreadRailOutlineSlot
   extends ExperimentalThreadRailOutlineRegistration, PluginSlotBase {}
 export interface PluginThreadActionSlot
   extends PluginThreadActionRegistration<unknown>, PluginSlotBase {}
+export interface PluginThreadListGroupingSlot
+  extends
+    experimental_ThreadListGroupingRegistration<unknown>,
+    PluginSlotBase {}
+export interface PluginThreadRowDecorationSlot
+  extends
+    experimental_ThreadRowDecorationRegistration<unknown>,
+    PluginSlotBase {}
 export interface PluginBrowserToolbarActionSlot
   extends ExperimentalPluginBrowserToolbarActionRegistration, PluginSlotBase {}
 export interface PluginFileOpenerSlot
@@ -241,6 +259,8 @@ export interface PluginSlotSnapshot {
   threadRails: readonly PluginThreadRailSlot[];
   threadRailOutlines: readonly PluginThreadRailOutlineSlot[];
   threadActions: readonly PluginThreadActionSlot[];
+  threadListGroupings: readonly PluginThreadListGroupingSlot[];
+  threadRowDecorations: readonly PluginThreadRowDecorationSlot[];
   browserToolbarActions: readonly PluginBrowserToolbarActionSlot[];
   fileOpeners: readonly PluginFileOpenerSlot[];
   sourceCodeRenderers: readonly PluginSourceCodeRendererSlot[];
@@ -264,8 +284,8 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   appOverlays: [],
   setupGuideSections: [],
   navPanels: [],
-  tabs: coreTabs,
-  threadPanelActions: [],
+  tabs: [...coreTabs, searchTab],
+  threadPanelActions: [searchTab],
   newThreadPanelActions: [],
   composerCustomizations: [],
   pendingInteractions: [],
@@ -282,6 +302,8 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   threadRails: [],
   threadRailOutlines: [],
   threadActions: [],
+  threadListGroupings: [],
+  threadRowDecorations: [],
   browserToolbarActions: [],
   fileOpeners: [],
   sourceCodeRenderers: [],
@@ -291,7 +313,7 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   codeFenceRenderers: [],
   messageActions: [],
   messageMetadata: coreMessageMetadata,
-  commandPaletteActions: [],
+  commandPaletteActions: searchCommands,
   providerIcons: [],
   icons: [],
   timelineRenderers: [],
@@ -331,6 +353,8 @@ const SLOT_KINDS: readonly SlotKind[] = [
   "threadRails",
   "threadRailOutlines",
   "threadActions",
+  "threadListGroupings",
+  "threadRowDecorations",
   "browserToolbarActions",
   "fileOpeners",
   "sourceCodeRenderers",
@@ -468,6 +492,8 @@ function flattenRegistrations(
     threadRails: stamp(set.threadRails),
     threadRailOutlines: stamp(set.threadRailOutlines),
     threadActions: stamp(set.threadActions),
+    threadListGroupings: stamp(set.threadListGroupings),
+    threadRowDecorations: stamp(set.threadRowDecorations),
     browserToolbarActions: stamp(set.browserToolbarActions),
     fileOpeners: stamp(set.fileOpeners),
     sourceCodeRenderers: stamp(set.sourceCodeRenderers),
@@ -501,23 +527,26 @@ function collectKind<K extends SlotKind>(
   kind: K,
   pluginIds: readonly string[],
 ): PluginSlotSnapshot[K][number][] {
-  const collected: PluginSlotSnapshot[K][number][] = [];
-  if (kind === "tabs") {
-    for (const slot of coreTabs) collected.push(slot);
-  }
-  if (kind === "messageMetadata") {
-    for (const slot of coreMessageMetadata) collected.push(slot);
-  }
-  if (kind === "threadInfoRows") {
-    for (const slot of coreThreadInfoRows) collected.push(slot);
-  }
-  if (kind === "threadInfoSections") {
-    for (const slot of coreThreadInfoSections) collected.push(slot);
-  }
+  const collected: PluginSlotSnapshot[K][number][] = [
+    ...EMPTY_PLUGIN_SLOT_SNAPSHOT[kind],
+  ];
   for (const pluginId of pluginIds) {
     const flattened = flattenedByPluginId.get(pluginId);
     if (flattened === undefined) continue;
-    for (const slot of flattened[kind]) collected.push(slot);
+    for (const slot of flattened[kind]) {
+      if (
+        pluginId === searchId &&
+        "id" in slot &&
+        (((kind === "tabs" ||
+          kind === "threadPanelActions" ||
+          kind === "threadHeaderActions") &&
+          slot.id === searchTab.id) ||
+          (kind === "commandPaletteActions" &&
+            searchCommands.some((command) => command.id === slot.id)))
+      )
+        continue;
+      collected.push(slot);
+    }
   }
   return collected;
 }
@@ -687,6 +716,7 @@ export function setPluginSlotRegistrations(
   registrations: PluginRegistrationSet,
 ): void {
   registrationsByPluginId.set(pluginId, registrations);
+  threadCreationContextRegistry.set(pluginId, registrations);
   const generation = (generationByPluginId.get(pluginId) ?? 0) + 1;
   generationByPluginId.set(pluginId, generation);
   flattenedByPluginId.set(
@@ -698,6 +728,7 @@ export function setPluginSlotRegistrations(
 
 export function removePluginSlotRegistrations(pluginId: string): void {
   if (!registrationsByPluginId.delete(pluginId)) return;
+  threadCreationContextRegistry.remove(pluginId);
   flattenedByPluginId.delete(pluginId);
   emitChange();
 }
@@ -830,6 +861,7 @@ export function useBuiltinPluginIds(): ReadonlySet<string> {
 
 export function resetPluginSlotStoreForTest(): void {
   setBuiltinPluginIds([]);
+  threadCreationContextRegistry.clear();
   setOfficialMarketplacePluginIds([]);
   registrationsByPluginId.clear();
   generationByPluginId.clear();

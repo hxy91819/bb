@@ -12,9 +12,10 @@ compatibility, integrate changes on one mainline and select upstream updates.
 
 ## What bb Is
 
-bb is a programmable workspace for coding agents. It should be a system that
-users, teams, and agents can shape around their own tools, infrastructure, and
-workflows.
+bb is a programmable workspace for coding agents. Each developer can shape
+their own workspace around their tools and workflows, locally or remotely.
+[Remote access](adr/0005-personal-workspace.md) assumes one developer per
+workspace. Hosting the UI does not isolate developers on a shared instance.
 
 ## Principles
 

@@ -44,6 +44,7 @@ import {
   publicApiRoutes,
   typedRoutes,
   type PublicApiSchema,
+  type RecordedPageStart,
   type SystemEnvironmentProvider,
 } from "@bb/server-contract";
 import type { Hono } from "hono";
@@ -335,6 +336,7 @@ export function registerSystemRoutes(
           : settings.idleProviderSessionTimeoutMinutes,
       allowFastServiceTier:
         settings.allowFastServiceTier ?? current.allowFastServiceTier,
+      hiddenProviders: settings.hiddenProviders ?? current.hiddenProviders,
       telemetryEnabled: settings.telemetryEnabled ?? current.telemetryEnabled,
       terminalCopyOnSelect:
         settings.terminalCopyOnSelect ?? current.terminalCopyOnSelect,
@@ -372,6 +374,19 @@ export function registerSystemRoutes(
   });
 
   get(routes.setupGuide, (context) => context.json({ variant: "new" }));
+
+  const pageStarts: RecordedPageStart[] = [];
+  post(routes.recordPageStart, (context, start) => {
+    const record = { ...start, appVersion: deps.config.appVersion };
+    pageStarts.unshift(record);
+    if (pageStarts.length > 100) pageStarts.pop();
+    deps.logger.info(record, "BB page start");
+    return context.json(operationComplete());
+  });
+  get(routes.pageStarts, (context) => {
+    context.header("cache-control", "no-store");
+    return context.json(pageStarts);
+  });
 
   post(routes.recordTelemetryEvent, async (context, payload) => {
     if (

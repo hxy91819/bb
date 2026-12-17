@@ -1,0 +1,84 @@
+import { useMemo, useState } from "react";
+import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
+import {
+  buildSectionThreadList,
+  type ThreadComparator,
+} from "../model/project-thread-groups.js";
+import { ThreadTreeNodeRow } from "./ProjectRow.js";
+import { TopLevelSidebarSection } from "./TopLevelSidebarSection.js";
+
+export function AutomationThreadsSection({
+  threads,
+  compareThreads,
+  selectedThreadId,
+  collapsedThreadIds,
+  collapsedEnvironmentIds,
+  onProjectSelect,
+  onToggleThreadCollapsed,
+  onToggleEnvironmentCollapsed,
+}: {
+  threads: readonly PluginSidebarThread[];
+  compareThreads: ThreadComparator;
+  selectedThreadId?: string;
+  collapsedThreadIds: Set<string>;
+  collapsedEnvironmentIds: Set<string>;
+  onProjectSelect?: () => void;
+  onToggleThreadCollapsed: (threadId: string) => void;
+  onToggleEnvironmentCollapsed: (environmentId: string) => void;
+}) {
+  const containsSelected =
+    selectedThreadId !== undefined &&
+    threads.some((thread) => thread.id === selectedThreadId);
+  const selected = containsSelected ? selectedThreadId : null;
+  const [disclosure, setDisclosure] = useState({
+    selected,
+    collapsed: !containsSelected,
+  });
+  if (disclosure.selected !== selected) {
+    setDisclosure({
+      selected,
+      collapsed: containsSelected ? false : disclosure.collapsed,
+    });
+  }
+  const collapsed = disclosure.collapsed;
+  const items = useMemo(
+    () =>
+      buildSectionThreadList(
+        threads.map((thread) => ({ ...thread, sectionId: null })),
+        compareThreads,
+      ),
+    [threads, compareThreads],
+  );
+  if (threads.length === 0) return null;
+
+  return (
+    <TopLevelSidebarSection
+      label="Automations"
+      stickyHeader={false}
+      collapsedThreads={threads}
+      collapseControl={{
+        isCollapsed: collapsed,
+        onToggleCollapsed: () =>
+          setDisclosure({ selected, collapsed: !collapsed }),
+      }}
+    >
+      {items.map((item) =>
+        item.kind === "thread" ? (
+          <ThreadTreeNodeRow
+            key={item.node.thread.id}
+            projectId={item.node.thread.projectId}
+            node={item.node}
+            depthOffset={0}
+            isEnvGrouped={false}
+            selectedThreadId={selectedThreadId}
+            collapsedThreadIds={collapsedThreadIds}
+            collapsedEnvironmentIds={collapsedEnvironmentIds}
+            onProjectSelect={onProjectSelect}
+            onToggleThreadCollapsed={onToggleThreadCollapsed}
+            onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
+          />
+        ) : null,
+      )}
+    </TopLevelSidebarSection>
+  );
+}

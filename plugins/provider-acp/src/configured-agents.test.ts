@@ -58,7 +58,7 @@ describe("resolveConfiguredAcpAgents", () => {
       settingValue: JSON.stringify([
         { id: "grok", displayName: "Mine", command: "mine" },
       ]),
-      reservedProviderIds: reserved,
+      reservedProviderIds: new Set(["acp-grok"]),
       shippedAgents: KNOWN_ACP_AGENTS,
     });
 

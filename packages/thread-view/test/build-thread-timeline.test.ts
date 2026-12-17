@@ -749,12 +749,12 @@ function buildContextWindowUsage(
   }).contextWindowUsage;
 }
 
-function buildTimelineRows(
+function buildTimeline(
   events: ThreadEventWithMeta[],
   threadStatus: BuildTimelineRowsThreadStatus = "idle",
   workspaceRoot: string | null = null,
   acceptedClientRequestContext: AcceptedClientRequestContext = EMPTY_ACCEPTED_CLIENT_REQUEST_CONTEXT,
-): TimelineRow[] {
+) {
   return buildThreadTimelineFromEvents({
     acceptedClientRequestContext,
     contextWindowEvents: [],
@@ -770,7 +770,13 @@ function buildTimelineRows(
       threadName: "",
       workspaceRoot,
     },
-  }).rows;
+  });
+}
+
+function buildTimelineRows(
+  ...args: Parameters<typeof buildTimeline>
+): TimelineRow[] {
+  return buildTimeline(...args).rows;
 }
 
 function collectFileChangeRows(
@@ -1895,6 +1901,7 @@ describe("buildThreadTimelineFromEvents", () => {
       null,
       {
         acceptedClientRequestEvents: acceptedContext,
+        deliveryClientRequestEvents: [],
         rejectedClientRequestEvents: [],
       },
     );
@@ -1941,6 +1948,36 @@ describe("buildThreadTimelineFromEvents", () => {
     });
   });
 
+  it("shows queued delivery on the pending steer", () => {
+    const event = createTimelineEventFactory({ threadId: "thread-1" });
+    const started = event.turnStarted({ turnId: "turn-1" });
+    const request = event.clientTurnRequested({
+      target: { kind: "steer", expectedTurnId: "turn-1" },
+      text: "Check the queue",
+    });
+    const { pendingSteers } = buildTimeline(
+      [
+        ...fromRows([started, request]),
+        {
+          event: {
+            type: "turn/input/delivery",
+            threadId: "thread-1",
+            providerThreadId: "provider-thread-1",
+            scope: turnScope("turn-1"),
+            clientRequestId: request.data.requestId,
+            delivery: "queued",
+          },
+          meta: { id: "delivery", seq: 3, createdAt: 3 },
+        },
+      ],
+      "active",
+    );
+    expect(pendingSteers[0]).toMatchObject({
+      text: "Check the queue",
+      turnRequest: { kind: "steer", delivery: "queued" },
+    });
+  });
+
   it("uses rejected context to render a failed steer across a page boundary", () => {
     const event = createTimelineEventFactory({ threadId: "thread-1" });
     const steerRequest = event.clientTurnRequested({
@@ -1957,6 +1994,7 @@ describe("buildThreadTimelineFromEvents", () => {
       null,
       {
         acceptedClientRequestEvents: [],
+        deliveryClientRequestEvents: [],
         rejectedClientRequestEvents: rejectedContext,
       },
     );
@@ -1990,6 +2028,7 @@ describe("buildThreadTimelineFromEvents", () => {
       null,
       {
         acceptedClientRequestEvents: acceptedContext,
+        deliveryClientRequestEvents: [],
         rejectedClientRequestEvents: [],
       },
     );
