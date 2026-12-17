@@ -31,6 +31,7 @@ import type {
   ExperimentalThreadActivityResult,
   EnvironmentCreateArgs,
   EnvironmentCreateResult,
+  PluginSystemArea,
   PluginThreadEventReads,
   PluginThreadMetadataListArgs,
   PluginThreadMetadataListResult,
@@ -2509,7 +2510,8 @@ export type ExperimentalPluginThreadActivityArgs =
  * leaves the namespace unchanged. `environments.experimental_create` with
  * `hold: "plugin"` always holds the environment for the calling plugin.
  */
-export type PluginBbSdk = Omit<BbSdk, "threads" | "environments"> & {
+export type PluginBbSdk = Omit<BbSdk, "threads" | "environments" | "system"> & {
+  system: PluginSystemArea;
   environments: Omit<BbSdk["environments"], "experimental_create"> & {
     experimental_create(
       args:

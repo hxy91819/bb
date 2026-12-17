@@ -271,6 +271,22 @@ export interface SdkCall {
   method: string;
   args: unknown[];
 }
+type System = PluginBrowserBbSdk["system"];
+type Config = Awaited<ReturnType<System["config"]>>;
+type FakeSettings = Omit<Config["generalSettings"], "hiddenProviders"> & {
+  hiddenProviders?: string[];
+};
+type FakeSystem = Omit<System, "config" | "updateGeneralSettings"> & {
+  config(
+    ...args: Parameters<System["config"]>
+  ): Promise<
+    Omit<Config, "generalSettings"> & { generalSettings: FakeSettings }
+  >;
+  updateGeneralSettings(
+    ...args: Parameters<System["updateGeneralSettings"]>
+  ): Promise<FakeSettings>;
+};
+
 type PluginSdkFakeTree<T> = {
   [Key in keyof T]?: T[Key] extends (...args: never[]) => unknown
     ? T[Key]
@@ -283,7 +299,9 @@ type PluginSdkFakeTree<T> = {
  * methods the slot calls; a call to anything else throws with the missing
  * dot-path so the test fails loudly instead of returning undefined.
  */
-export type PluginSdkTestFakes = PluginSdkFakeTree<PluginBrowserBbSdk>;
+export type PluginSdkTestFakes = PluginSdkFakeTree<
+  Omit<PluginBrowserBbSdk, "system"> & { system: FakeSystem }
+>;
 export type NavigateCall =
   | {
       method: "toThread";
@@ -580,6 +598,16 @@ function testComposerMentionText(mention: ComposerMention): string {
   }
 }
 
+function withProviderDefaults(settings: unknown) {
+  if (
+    typeof settings !== "object" ||
+    settings === null ||
+    ("hiddenProviders" in settings && settings.hiddenProviders !== undefined)
+  )
+    return settings;
+  return { ...settings, hiddenProviders: [] };
+}
+
 function createSdkFakeNode(
   provided: unknown,
   path: string,
@@ -605,7 +633,25 @@ function createSdkFakeNode(
           `no sdk fake for "${path}" — add it to renderSlot options.sdk`,
         );
       }
-      return (provided as (...input: unknown[]) => unknown)(...args);
+      const result = (provided as (...input: unknown[]) => unknown)(...args);
+      if (path === "system.updateGeneralSettings") {
+        return Promise.resolve(result).then(withProviderDefaults);
+      }
+      if (path === "system.config") {
+        return Promise.resolve(result).then((config) => {
+          if (
+            typeof config !== "object" ||
+            config === null ||
+            !("generalSettings" in config)
+          )
+            return config;
+          const generalSettings = withProviderDefaults(config.generalSettings);
+          return generalSettings === config.generalSettings
+            ? config
+            : { ...config, generalSettings };
+        });
+      }
+      return result;
     },
     get(_target, key) {
       if (typeof key !== "string" || key === "then") return undefined;
@@ -2581,8 +2627,8 @@ export interface CapturedPluginApp {
   threadContextCardRows: ExperimentalThreadContextCardRowRegistration[];
   threadContextCardSections: import("../internal/plugin-app-registration-collector.js").CollectedThreadContextCardSectionRegistration[];
   threadActions: PluginThreadActionRegistration<unknown>[];
-  threadListGroupings: experimental_ThreadListGroupingRegistration<unknown>[];
-  threadRowDecorations: experimental_ThreadRowDecorationRegistration<unknown>[];
+  threadListGroupings?: experimental_ThreadListGroupingRegistration<unknown>[];
+  threadRowDecorations?: experimental_ThreadRowDecorationRegistration<unknown>[];
   browserToolbarActions: ExperimentalPluginBrowserToolbarActionRegistration[];
   fileOpeners: import("../internal/plugin-app-registration-collector.js").CollectedFileOpenerRegistration[];
   sourceCodeRenderers: PluginSourceCodeRendererRegistration[];
@@ -4101,18 +4147,22 @@ export function renderSlot<
     ) {
       contributionPlugins = plugins.map((plugin) => ({ ...plugin }));
       contributionGroupings = plugins.flatMap((plugin) =>
-        plugin.registrations.threadListGroupings.map((registration) => ({
-          ...registration,
-          pluginId: plugin.pluginId,
-          generation: plugin.generation ?? 1,
-        })),
+        (plugin.registrations.threadListGroupings ?? []).map(
+          (registration) => ({
+            ...registration,
+            pluginId: plugin.pluginId,
+            generation: plugin.generation ?? 1,
+          }),
+        ),
       );
       contributionDecorations = plugins.flatMap((plugin) =>
-        plugin.registrations.threadRowDecorations.map((registration) => ({
-          ...registration,
-          pluginId: plugin.pluginId,
-          generation: plugin.generation ?? 1,
-        })),
+        (plugin.registrations.threadRowDecorations ?? []).map(
+          (registration) => ({
+            ...registration,
+            pluginId: plugin.pluginId,
+            generation: plugin.generation ?? 1,
+          }),
+        ),
       );
     }
     return (

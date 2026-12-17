@@ -44,6 +44,7 @@ import type {
 } from "@bb/server-contract";
 import type {
   BbSdkAreas,
+  PluginSystemArea,
   PluginThreadEventReads,
   PluginThreadMetadataListArgs,
   PluginThreadMetadataListResult,
@@ -1819,7 +1820,8 @@ export type PluginBoundThreadsArea = Omit<
  * the app origin, so every call runs with the user's own authority; there
  * is no narrower plugin scope.
  */
-export type PluginBrowserBbSdk = Omit<BbSdkAreas, "threads"> & {
+export type PluginBrowserBbSdk = Omit<BbSdkAreas, "threads" | "system"> & {
+  system: PluginSystemArea;
   threads: PluginBoundThreadsArea;
 };
 
