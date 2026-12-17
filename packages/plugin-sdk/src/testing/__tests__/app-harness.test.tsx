@@ -2077,24 +2077,19 @@ it("defaults missing distribution fields in baseline slot fixtures", async () =>
   function Probe() {
     const sdk = useSdk();
     const [providers, setProviders] = useState<string>();
-    return (
-      <button
-        onClick={async () => {
-          const { hasAttention } = await sdk.system.attention();
-          const { generalSettings } = await sdk.system.config();
-          const result = await sdk.system.updateGeneralSettings(settings);
-          setProviders(
-            JSON.stringify([
-              hasAttention,
-              generalSettings.hiddenProviders,
-              result.hiddenProviders,
-            ]),
-          );
-        }}
-      >
-        {providers ?? "Save"}
-      </button>
-    );
+    async function save() {
+      const { hasAttention } = await sdk.system.attention();
+      const { generalSettings } = await sdk.system.config();
+      const result = await sdk.system.updateGeneralSettings(settings);
+      setProviders(
+        JSON.stringify([
+          hasAttention,
+          generalSettings.hiddenProviders,
+          result.hiddenProviders,
+        ]),
+      );
+    }
+    return <button onClick={() => void save()}>{providers ?? "Save"}</button>;
   }
   const slot = renderSlot(
     { component: Probe },
