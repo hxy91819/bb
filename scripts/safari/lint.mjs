@@ -111,10 +111,19 @@ const files = [...sources];
 console.log("Checking", files.length, "browser sources");
 if (!files.length) throw Error("No browser sources found");
 const dir = import.meta.dirname;
+const oxlintBin = join(dir, "../../node_modules/.bin/oxlint");
+if (!existsSync(oxlintBin)) {
+  console.error(
+    "Missing oxlint for Safari compatibility scan. Run: pnpm --filter . install --frozen-lockfile --ignore-scripts",
+  );
+  process.exit(1);
+}
 const result = spawnSync(
-  join(dir, "../../node_modules/.bin/oxlint"),
+  oxlintBin,
   ["-c", join(dir, "oxlint.json"), ...files],
-  { stdio: "inherit" },
+  {
+    stdio: "inherit",
+  },
 );
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
