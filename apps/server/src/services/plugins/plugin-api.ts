@@ -1,4 +1,4 @@
-import { pluginThreadEventReads } from "@bb/sdk/core";
+import { pluginSystemArea, pluginThreadEventReads } from "@bb/sdk/core";
 import { requestCaller } from "../../request-access.js";
 import {
   rpcInvalidationTags,
@@ -388,6 +388,7 @@ function wrapSdkForPlugin(
 ): PluginBbSdk {
   return {
     ...sdk,
+    system: pluginSystemArea(sdk.system),
     environments: {
       ...sdk.environments,
       ...createRetiredEnvironmentMembers(sdk.plugins.callRpc),

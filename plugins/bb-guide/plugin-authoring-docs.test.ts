@@ -52,7 +52,29 @@ function readReference(name: string): string {
 }
 
 function loadSdkTypes() {
-  const program = ts.createProgram([SDK_DECLARATIONS], COMPILER_OPTIONS);
+  const source = readReference("backend-machines.md").match(
+    /```ts\n([\s\S]*?)```/u,
+  )?.[1];
+  if (!source) throw new Error("Missing machine provider guide example");
+  const filename = fileURLToPath(
+    new URL("./machine-guide-example.ts", import.meta.url),
+  );
+  const host = ts.createCompilerHost(COMPILER_OPTIONS);
+  const readSource = host.getSourceFile.bind(host);
+  host.getSourceFile = (
+    file,
+    languageVersion,
+    onError,
+    shouldCreateNewSourceFile,
+  ) =>
+    resolve(file) === filename
+      ? ts.createSourceFile(file, source, languageVersion)
+      : readSource(file, languageVersion, onError, shouldCreateNewSourceFile);
+  const program = ts.createProgram(
+    [SDK_DECLARATIONS, filename],
+    COMPILER_OPTIONS,
+    host,
+  );
   const checker = program.getTypeChecker();
   const sourceFile = program.getSourceFile(SDK_DECLARATIONS);
   const moduleSymbol =
@@ -115,6 +137,7 @@ function loadSdkTypes() {
 
   return {
     exported,
+    program,
     members,
     fields,
     receivedFields,
@@ -128,28 +151,9 @@ describe("bb-plugin-authoring skill", () => {
   const sdk = loadSdkTypes();
 
   it("typechecks the machine provider guide example against the public SDK", () => {
-    const source = readReference("backend-machines.md").match(
-      /```ts\n([\s\S]*?)```/u,
-    )?.[1];
-    expect(source).toBeDefined();
-    const filename = fileURLToPath(
-      new URL("./machine-guide-example.ts", import.meta.url),
-    );
-    const host = ts.createCompilerHost(COMPILER_OPTIONS);
-    const readSource = host.getSourceFile.bind(host);
-    host.getSourceFile = (
-      file,
-      languageVersion,
-      onError,
-      shouldCreateNewSourceFile,
-    ) =>
-      resolve(file) === filename
-        ? ts.createSourceFile(file, source!, languageVersion)
-        : readSource(file, languageVersion, onError, shouldCreateNewSourceFile);
-    const program = ts.createProgram([filename], COMPILER_OPTIONS, host);
     expect(
       ts
-        .getPreEmitDiagnostics(program)
+        .getPreEmitDiagnostics(sdk.program)
         .map((diagnostic) =>
           ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
         ),

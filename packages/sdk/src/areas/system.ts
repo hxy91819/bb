@@ -244,6 +244,84 @@ export interface SystemArea {
   experimental_removeCliCommand(): Promise<SystemCliCommandStatusResult>;
 }
 
+type PluginSystemVersion = Omit<
+  SystemVersionResult,
+  "installKind" | "source"
+> & {
+  installKind: "desktop" | "npm" | "source" | null;
+  source: "npm";
+  distribution?: Pick<SystemVersionResult, "installKind" | "source">;
+};
+
+type PluginAppUpdateStatus = Omit<SystemAppUpdateStatusResult, "support"> & {
+  support:
+    | Extract<SystemAppUpdateStatusResult["support"], { kind: "unsupported" }>
+    | {
+        kind: "supported";
+        mode: "npm" | "source";
+        distribution?: { mode: "fork" };
+      };
+};
+
+function pluginUpdateStatus(
+  status: SystemAppUpdateStatusResult,
+): PluginAppUpdateStatus {
+  const { support } = status;
+  if (support.kind === "unsupported") return { ...status, support };
+  return {
+    ...status,
+    support:
+      support.mode === "fork"
+        ? { kind: "supported", mode: "npm", distribution: { mode: "fork" } }
+        : { kind: "supported", mode: support.mode },
+  };
+}
+
+export interface PluginSystemArea extends SystemArea {
+  version(args?: SystemVersionArgs): Promise<PluginSystemVersion>;
+  appUpdate(args?: SystemAppUpdateArgs): Promise<PluginAppUpdateStatus>;
+  applyAppUpdate(
+    args: SystemApplyAppUpdateArgs,
+  ): Promise<PluginAppUpdateStatus>;
+  acknowledgeAppUpdate(
+    args: SystemAcknowledgeAppUpdateArgs,
+  ): Promise<PluginAppUpdateStatus>;
+  experimental_scheduleAppUpdate(): Promise<PluginAppUpdateStatus>;
+  experimental_cancelScheduledAppUpdate(): Promise<PluginAppUpdateStatus>;
+  experimental_setAppUpdateAuto(args: {
+    enabled: boolean;
+  }): Promise<PluginAppUpdateStatus>;
+}
+
+export function pluginSystemArea(system: SystemArea): PluginSystemArea {
+  return {
+    ...system,
+    appUpdate: (args) => system.appUpdate(args).then(pluginUpdateStatus),
+    applyAppUpdate: (args) =>
+      system.applyAppUpdate(args).then(pluginUpdateStatus),
+    acknowledgeAppUpdate: (args) =>
+      system.acknowledgeAppUpdate(args).then(pluginUpdateStatus),
+    experimental_scheduleAppUpdate: () =>
+      system.experimental_scheduleAppUpdate().then(pluginUpdateStatus),
+    experimental_cancelScheduledAppUpdate: () =>
+      system.experimental_cancelScheduledAppUpdate().then(pluginUpdateStatus),
+    experimental_setAppUpdateAuto: (args) =>
+      system.experimental_setAppUpdateAuto(args).then(pluginUpdateStatus),
+    async version(args) {
+      const result = await system.version(args);
+      const { installKind, source } = result;
+      return {
+        ...result,
+        installKind: installKind === "fork" ? "npm" : installKind,
+        source: "npm",
+        ...(installKind === "fork" || source === "github"
+          ? { distribution: { installKind, source } }
+          : {}),
+      };
+    },
+  };
+}
+
 function versionQuery(args: SystemVersionArgs | undefined): SystemVersionQuery {
   return args?.force === undefined
     ? {}

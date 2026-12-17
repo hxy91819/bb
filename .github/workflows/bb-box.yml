@@ -28,7 +28,33 @@ defaults:
     working-directory: bb-box
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      unchanged: ${{ steps.diff.outputs.unchanged }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ -n "$PR_HEAD" && "$(git rev-parse --verify HEAD^2)" == "$PR_HEAD" ]] &&
+             git diff --quiet HEAD^1 HEAD -- bb-box .github/workflows/bb-box.yml; then
+            echo 'unchanged=true' >> "$GITHUB_OUTPUT"
+            echo 'No bb box inputs changed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   check:
+    needs: scope
+    if: ${{ !cancelled() }}
     name: bb box (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -52,23 +78,32 @@ jobs:
             run: node package/check.ts
 
     steps:
+      - name: Confirm scope check completed
+        if: ${{ !cancelled() && needs.scope.result != 'success' }}
+        working-directory: .
+        run: exit 1
       - name: Checkout repository
+        if: needs.scope.outputs.unchanged != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
+        if: needs.scope.outputs.unchanged != 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24.x
           package-manager-cache: false
 
       - name: Set up pnpm
+        if: needs.scope.outputs.unchanged != 'true'
         run: npm install --global "$(node --print 'require("./package.json").packageManager')" --ignore-scripts
 
       - name: Locate pnpm store
+        if: needs.scope.outputs.unchanged != 'true'
         id: store
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
       - name: Restore pnpm store
+        if: needs.scope.outputs.unchanged != 'true'
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -79,11 +114,12 @@ jobs:
             bb-box-pnpm12-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install dependencies
+        if: needs.scope.outputs.unchanged != 'true'
         timeout-minutes: 5
         run: pnpm install --frozen-lockfile
 
       - name: Restore Chromium
-        if: ${{ matrix.browser }}
+        if: ${{ matrix.browser && needs.scope.outputs.unchanged != 'true' }}
         timeout-minutes: 1
         continue-on-error: true
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -94,21 +130,23 @@ jobs:
       # Without --with-deps: the runner image has Chromium's libraries, and apt took longer
       # than the download.
       - name: Install Chromium
-        if: ${{ matrix.browser }}
+        if: ${{ matrix.browser && needs.scope.outputs.unchanged != 'true' }}
         timeout-minutes: 5
         run: pnpm --dir platform exec playwright-core install chromium
 
       - name: Build
-        if: ${{ matrix.build }}
+        if: ${{ matrix.build && needs.scope.outputs.unchanged != 'true' }}
         run: pnpm build
 
       - name: Name who commits in the tests' repositories
+        if: needs.scope.outputs.unchanged != 'true'
         run: |
           git config --global user.name "bb box CI"
           git config --global user.email "ci@bb-box.invalid"
           git config --global init.defaultBranch main
 
       - name: ${{ matrix.name }}
+        if: needs.scope.outputs.unchanged != 'true'
         run: ${{ matrix.run }}
 
   # main's package, for whoever runs a server from it: once every check above has passed for a

@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
 
+import {
+  defaultAppSettings,
+  defaultAppTheme,
+  defaultExperiments,
+} from "@bb/domain";
 import { makeThreadResponse } from "../index.js";
 import { useEffect, useState } from "react";
 import { cleanup, fireEvent, within } from "@testing-library/react";
@@ -534,6 +539,8 @@ describe("loadPluginApp", () => {
       "first",
       "second",
     ]);
+    delete captured.threadListGroupings;
+    delete captured.threadRowDecorations;
     const mounted = await mountPluginContentScripts(captured, {
       pluginId: "demo",
       generation: 7,
@@ -2016,6 +2023,90 @@ describe("sidebar navigation test runtime", () => {
       ),
     ).rejects.toThrow('slots.experimental_sidebarHeader: duplicate id "icons"');
   });
+});
+
+it("defaults missing distribution fields in baseline slot fixtures", async () => {
+  const { hiddenProviders, ...settings } = defaultAppSettings;
+  const config = {
+    serverId: "",
+    routes: [],
+    serverAccess: {
+      providers: [],
+      effectiveUrl: null,
+      urlSource: null,
+      localNetwork: {
+        bindHost: "127.0.0.1" as const,
+        addresses: [],
+        listenerError: null,
+      },
+    },
+    generalSettings: settings,
+    keybindings: [],
+    defaultKeybindings: [],
+    keybindingOverrides: [],
+    performanceDiagnosticsAvailable: false,
+    experiments: defaultExperiments,
+    requireSignIn: false,
+    appearance: defaultAppTheme,
+    customThemes: [],
+    pluginThemes: [],
+    featureFlags: {
+      placeholder: false,
+      initiatorTelemetry: true,
+      timelineWindowEventBudget: 1_500,
+    },
+    hostDaemonPort: null,
+    localHelperPorts: [],
+    serverUrl: "",
+    primaryHostId: null,
+    primaryHostPlatform: null,
+    voiceTranscriptionEnabled: false,
+    dataDir: "",
+  };
+  class SystemFake {
+    async attention() {
+      return { hasAttention: true };
+    }
+    async config() {
+      return config;
+    }
+    async updateGeneralSettings() {
+      return { ...settings, hiddenProviders: undefined };
+    }
+  }
+  function Probe() {
+    const sdk = useSdk();
+    const [providers, setProviders] = useState<string>();
+    async function save() {
+      const { hasAttention } = await sdk.system.attention();
+      const { generalSettings } = await sdk.system.config();
+      const result = await sdk.system.updateGeneralSettings(settings);
+      setProviders(
+        JSON.stringify([
+          hasAttention,
+          generalSettings.hiddenProviders,
+          result.hiddenProviders,
+        ]),
+      );
+    }
+    return <button onClick={() => void save()}>{providers ?? "Save"}</button>;
+  }
+  const slot = renderSlot(
+    { component: Probe },
+    {},
+    {
+      experimental_threadListPlugins: [
+        { pluginId: "baseline", registrations: {} },
+      ],
+      sdk: { system: new SystemFake() },
+    },
+  );
+  fireEvent.click(slot.getByText("Save"));
+  expect(
+    await slot.findByText(
+      JSON.stringify([true, hiddenProviders, hiddenProviders]),
+    ),
+  ).toBeDefined();
 });
 
 describe("thread creation context clients", () => {

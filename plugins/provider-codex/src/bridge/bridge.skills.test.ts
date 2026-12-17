@@ -116,7 +116,7 @@ it("resolves selected skills for both turn start and steering through the app-se
       activeTurnId: null,
     });
     await harness.waitForResponse(4).catch(() => undefined);
-    experimental_killAllChildrenForTests();
+    await experimental_killAllChildrenForTests();
     harness.restore();
     vi.unstubAllEnvs();
     rmSync(cwd, { recursive: true, force: true });
@@ -182,7 +182,7 @@ it("applies a repeated skills/configure to an open session's app-server without 
       activeTurnId: null,
     });
     await harness.waitForResponse(5).catch(() => undefined);
-    experimental_killAllChildrenForTests();
+    await experimental_killAllChildrenForTests();
     harness.restore();
     vi.unstubAllEnvs();
     rmSync(cwd, { recursive: true, force: true });

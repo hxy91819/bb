@@ -60,6 +60,12 @@ function fixture() {
     ["packages/config", "@bb/config", {}],
     ["packages/text-utils", "@bb/text-utils", {}],
     ["apps/mobile", "@bb/mobile", {}],
+    ["packages/plugin-sdk", "@get-bb/plugin-sdk", {}],
+    [
+      "plugins/sdk-client",
+      "bb-plugin-sdk-client",
+      { "@get-bb/plugin-sdk": "workspace:*" },
+    ],
     [
       "plugins/mcp-gateway",
       "bb-plugin-bb--mcp-gateway",
@@ -258,6 +264,37 @@ it("falls back to full coverage for unknown paths", () => {
   expect(
     plan["windows-tests"].include.some((entry) => entry.shard === "server-3"),
   ).toBe(true);
+}, 30_000);
+
+it("keeps daily-security changes out of unrelated application and platform jobs", () => {
+  const f = fixture();
+  f.put("scripts/daily-security", "#!/usr/bin/env node\n");
+  const plan = f.plan("scripts/daily-security.test.mjs");
+  expect(plan.tests.include).toHaveLength(0);
+  expect(plan["windows-tests"].include).toHaveLength(0);
+  expect(plan.packaging).toBe(false);
+  expect(plan.lightweight).toBe(true);
+}, 30_000);
+
+it("checks desktop packaging even alongside routine prose", () => {
+  const f = fixture();
+  f.put("docs/ROADMAP.md", "# Direction");
+  const plan = f.plan("apps/desktop/src/index.ts");
+  expect(plan.packaging).toBe(true);
+  expect(plan.lightweight).not.toBe(true);
+}, 30_000);
+
+it("retains SDK consumers and packaging when a public contract changes", () => {
+  const f = fixture();
+  const plan = f.plan("packages/plugin-sdk/src/index.ts");
+  expect(
+    plan.tests.include.some((job) =>
+      job.filter.includes("--filter=bb-plugin-sdk-client"),
+    ),
+  ).toBe(true);
+  expect(plan.packaging).toBe(true);
+  expect(plan.sdkBuild).toBe(true);
+  expect(plan.forks).toBe(true);
 }, 30_000);
 
 it("skips the matrix for CI documentation", () => {
