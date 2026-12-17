@@ -297,6 +297,7 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 - `bb plugin`
 - `bb plugin search`
 - `bb plugin list`
+- `bb plugin show`
 - `bb plugin source`
 - `bb plugin install`
 - `bb plugin install-jobs`
