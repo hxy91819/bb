@@ -1046,3 +1046,58 @@ body.sidebar-resizing [data-sidebar="panel"] {
 [data-panel-group]:has([data-resize-handle-active]) [data-panel] {
   transition-property: opacity;
 }
+
+/*
+ * Theme-aware icon tints without CSS light-dark() (unsupported before
+ * Safari/WebKit 17.5, e.g. iPadOS 16). Follows the active .dark/.light
+ * classes and resets provider tints to monochrome when requested.
+ */
+.bb-tint,
+.bb-provider-tint {
+  color: var(--bb-tint-light);
+}
+
+.dark .bb-tint,
+.dark.bb-tint,
+.dark .bb-provider-tint,
+.dark.bb-provider-tint {
+  color: var(--bb-tint-dark);
+}
+
+.dark .light .bb-tint,
+.dark .light.bb-tint,
+.dark .light .bb-provider-tint,
+.dark .light.bb-provider-tint {
+  color: var(--bb-tint-light);
+}
+
+.bb-tint-fill {
+  fill: var(--bb-tint-light);
+}
+
+.dark .bb-tint-fill,
+.dark.bb-tint-fill {
+  fill: var(--bb-tint-dark);
+}
+
+.dark .light .bb-tint-fill,
+.dark .light.bb-tint-fill {
+  fill: var(--bb-tint-light);
+}
+
+[data-provider-icon-color="monochrome"] .bb-provider-tint,
+[data-provider-icon-color="monochrome"].bb-provider-tint {
+  color: inherit;
+}
+
+.bb-provider-monochrome-art {
+  display: none;
+}
+
+[data-provider-icon-color="monochrome"] .bb-provider-multicolor-art {
+  display: none;
+}
+
+[data-provider-icon-color="monochrome"] .bb-provider-monochrome-art {
+  display: inline;
+}

@@ -96,6 +96,15 @@
         // which reads as a white flash on every cold load. useTheme.ts owns
         // the class afterwards and reconciles it with the same preference.
         if (darkTheme) document.documentElement.classList.add("dark");
+        try {
+          var iconColor = localStorage.getItem("bb.providerIconColor");
+          if (iconColor === "color" || iconColor === "monochrome") {
+            document.documentElement.setAttribute(
+              "data-provider-icon-color",
+              iconColor,
+            );
+          }
+        } catch {}
       })();
     </script>
   </head>

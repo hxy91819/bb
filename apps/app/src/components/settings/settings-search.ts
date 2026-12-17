@@ -155,6 +155,17 @@ export const SETTINGS_SEARCH_INDEX: Record<
         keywords: ["colors", "theme", "syntax highlighting", "custom"],
       },
       { title: "Favicon color", keywords: ["icon", "tab"] },
+      {
+        title: "Provider icons",
+        keywords: [
+          "logo",
+          "monochrome",
+          "grayscale",
+          "color",
+          "agents",
+          "providers",
+        ],
+      },
       { title: "Fade inactive splits", keywords: ["dim", "panes", "focus"] },
       {
         title: "Navigation",

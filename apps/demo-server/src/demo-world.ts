@@ -228,6 +228,9 @@ function createUiPreferences(): UiPreferenceEntries {
     "threadContextCard.collapsedSections": uiPreferenceEntry(
       "threadContextCard.collapsedSections",
     ),
+    "appearance.providerIconColor": uiPreferenceEntry(
+      "appearance.providerIconColor",
+    ),
   };
 }
 
