@@ -249,6 +249,48 @@ describe("plugin bb.sdk bind gate", () => {
     }
   });
 
+  it("keeps fork mode opt-in across plugin update reads and actions", async () => {
+    const rootDir = await writePlugin(workDir, {
+      name: "bb-plugin-updates",
+      serverSource: "export default function plugin() {}",
+    });
+    await service.installPath(rootDir);
+    service.bindSdk({ baseUrl: "https://bb.example.test" });
+    const { system } = requireApi(service, "updates").sdk;
+    const request = vi.spyOn(globalThis, "fetch");
+    for (const operation of [
+      () => system.appUpdate(),
+      () => system.applyAppUpdate({ confirmInterruptingThreads: false }),
+      () => system.acknowledgeAppUpdate({ id: "update" }),
+      () => system.experimental_scheduleAppUpdate(),
+      () => system.experimental_cancelScheduledAppUpdate(),
+      () => system.experimental_setAppUpdateAuto({ enabled: true }),
+    ]) {
+      request.mockResolvedValueOnce(
+        Response.json({
+          support: { kind: "supported", mode: "fork" },
+          autoUpdate: true,
+        }),
+      );
+      expect(await operation()).toEqual({
+        support: {
+          kind: "supported",
+          mode: "npm",
+          distribution: { mode: "fork" },
+        },
+        autoUpdate: true,
+      });
+    }
+    for (const support of [
+      { kind: "supported", mode: "source" },
+      { kind: "supported", mode: "npm" },
+      { kind: "unsupported", reason: "desktop" },
+    ]) {
+      request.mockResolvedValueOnce(Response.json({ support }));
+      expect(await system.appUpdate()).toEqual({ support });
+    }
+  });
+
   it("throws a descriptive error before bindSdk and resolves after", async () => {
     const rootDir = await writePlugin(workDir, {
       name: "bb-plugin-gate",
