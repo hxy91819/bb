@@ -438,6 +438,7 @@ export const projectAutomationInputSchema = z
 export const listAutomationsInputSchema = z.union([
   z.object({ projectId: z.string().min(1) }).strict(),
   z.object({ targetThreadId: z.string().min(1) }).strict(),
+  z.object({ allProjects: z.literal(true) }).strict(),
 ]);
 export type ListAutomationsInput = z.infer<typeof listAutomationsInputSchema>;
 

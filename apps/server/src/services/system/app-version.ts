@@ -24,7 +24,14 @@ const npmLatestResponseSchema = z
   })
   .passthrough();
 
+export interface RunningAppVersionInfo {
+  currentVersion: string;
+  currentCommit: string | null;
+  installKind: SystemVersionResponse["installKind"];
+}
+
 export interface AppVersionService {
+  getRunningVersion?(): RunningAppVersionInfo;
   getSystemVersion(
     args?: AppVersionGetSystemVersionArgs,
   ): Promise<SystemVersionResponse>;
@@ -207,15 +214,25 @@ export function createAppVersionService(
     }
   }
 
+  function getRunningVersion(): RunningAppVersionInfo {
+    return {
+      currentCommit:
+        fork?.source ?? (installKind === "source" ? sourceCommit : null),
+      installKind: fork ? "fork" : installKind,
+      currentVersion: fork?.updateVersion ?? config.appVersion,
+    };
+  }
+
   return {
+    getRunningVersion,
     async getSystemVersion(
       args: AppVersionGetSystemVersionArgs = {},
     ): Promise<SystemVersionResponse> {
+      const running = getRunningVersion();
       const baseResponse: SystemVersionResponse = {
-        currentCommit:
-          fork?.source ?? (installKind === "source" ? sourceCommit : null),
-        installKind: fork ? "fork" : installKind,
-        currentVersion: fork?.updateVersion ?? config.appVersion,
+        currentCommit: running.currentCommit,
+        installKind: running.installKind,
+        currentVersion: running.currentVersion,
         latestVersion: null,
         source: fork ? "github" : "npm",
         updateAvailable: false,

@@ -1079,11 +1079,26 @@ function printAutomationProblem(automation: AutomationReadProblem): string {
   );
 }
 
-function printAutomationTable(automations: AutomationReadResult[]): string {
+function printAutomationTable(
+  automations: AutomationReadResult[],
+  options?: { includeProject?: boolean },
+): string {
+  const includeProject = options?.includeProject === true;
   return table(
-    ["ID", "Name", "Status", "On", "Schedule", "Next run", "Runs", "Origin"],
-    automations.map((automation) =>
-      "problem" in automation
+    [
+      ...(includeProject ? ["Project"] : []),
+      "ID",
+      "Name",
+      "Status",
+      "On",
+      "Schedule",
+      "Next run",
+      "Runs",
+      "Origin",
+    ],
+    automations.map((automation) => [
+      ...(includeProject ? [automation.projectId] : []),
+      ...("problem" in automation
         ? automation.problem === "missing-agent-prompt"
           ? [
               automation.id,
@@ -1114,8 +1129,8 @@ function printAutomationTable(automations: AutomationReadResult[]): string {
             formatTimestamp(automation.nextRunAt),
             String(automation.runCount),
             automation.origin,
-          ],
-    ),
+          ]),
+    ]),
   );
 }
 
@@ -1148,13 +1163,14 @@ export function registerAutomationCli(args: {
       }),
       commands: {
         list: cliCommand({
-          summary: "List automations for a project or a target thread",
+          summary:
+            "List automations for a project, a target thread, or all projects",
           options: {
             project: {
               type: "string",
               placeholder: "id",
               description:
-                "Project whose automations to list; required unless --target-thread is given",
+                "Project whose automations to list; required unless --target-thread or --all-projects is given",
             },
             "target-thread": {
               type: "string",
@@ -1162,24 +1178,34 @@ export function registerAutomationCli(args: {
               description:
                 "List automations in any project that re-prompt this thread",
             },
+            "all-projects": {
+              type: "boolean",
+              description: "List automations across every project",
+            },
             json: JSON_OPTION,
           },
           constraints: [
-            { kind: "at-most-one", options: ["project", "target-thread"] },
+            {
+              kind: "at-most-one",
+              options: ["project", "target-thread", "all-projects"],
+            },
           ],
           run: async (input, ctx) => {
             const targetThreadId = input.options["target-thread"];
+            const allProjects = input.options["all-projects"] === true;
             const result = service.list(
-              targetThreadId === undefined
-                ? {
-                    projectId: requireProjectId(input.options.project, ctx),
-                  }
-                : {
-                    targetThreadId: requireOptionValue(
-                      "target-thread",
-                      targetThreadId,
-                    ),
-                  },
+              allProjects
+                ? { allProjects: true }
+                : targetThreadId === undefined
+                  ? {
+                      projectId: requireProjectId(input.options.project, ctx),
+                    }
+                  : {
+                      targetThreadId: requireOptionValue(
+                        "target-thread",
+                        targetThreadId,
+                      ),
+                    },
             );
             return {
               exitCode: 0,
@@ -1187,7 +1213,9 @@ export function registerAutomationCli(args: {
                 ? jsonOutput(result)
                 : result.length === 0
                   ? "No automations found\n"
-                  : printAutomationTable(result),
+                  : printAutomationTable(result, {
+                      includeProject: allProjects,
+                    }),
             };
           },
         }),
@@ -1265,7 +1293,7 @@ export function registerAutomationCli(args: {
         update: cliCommand({
           summary: "Update automation configuration",
           description:
-            "Patch an existing agent or script with any subset of its flags; omitted settings keep their values. --prompt --provider --model together replace the execution with a new agent, and script flags on an agent automation replace it with a script (--script/--script-file required).",
+            "Patch an existing agent or script with any subset of its flags; omitted settings keep their values. --prompt --provider --model together replace the execution with a new agent, and script flags on an agent automation replace it with a script (--script/--script-file required). Use `pause` or `resume` to disable or re-enable an automation.",
           positionals: [AUTOMATION_ID_POSITIONAL],
           options: {
             project: PROJECT_OPTION,

@@ -641,9 +641,11 @@ export function createAutomationService(args: {
 
     list(input) {
       const rows =
-        "projectId" in input
-          ? listAutomationsForProject(db, input.projectId)
-          : listAutomationsTargetingThread(db, input.targetThreadId);
+        "allProjects" in input
+          ? listAllAutomations(db)
+          : "projectId" in input
+            ? listAutomationsForProject(db, input.projectId)
+            : listAutomationsTargetingThread(db, input.targetThreadId);
       return rows.map((row) =>
         toStoredAutomationReadResult(bb, pluginDataDir, row),
       );
