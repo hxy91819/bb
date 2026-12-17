@@ -135,7 +135,10 @@ Inspecting:
     --format <format>                      Output format: json, minimal, verbose
     --limit <count>                        Max entries: events for json (oldest first, default 100);
                                            user-message turns for minimal/verbose (newest first, default 20, max 100)
+    --tail <count>                         Return the newest <count> events in chronological order (json only)
     --after-seq <seq>                      Paginate after sequence number (json only)
+    --before-seq <seq>                     Paginate before sequence number (json only)
+    --type <types>                         Comma-separated event types to include (json only)
     --all                                  Print the whole thread, paging through every entry
     --message <seq>                        Print one message
     --context <count>                      With --message, also print this many messages around it (max 20)

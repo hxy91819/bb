@@ -607,6 +607,12 @@ export const systemConfigResponseSchema = z.object({
   primaryHostPlatform: hostPlatformSchema.nullable(),
   voiceTranscriptionEnabled: z.boolean(),
   dataDir: z.string(),
+  appVersion: z.string().optional(),
+  appCommit: z.string().nullable().optional(),
+  installKind: z
+    .enum(["desktop", "npm", "source", "fork"])
+    .nullable()
+    .optional(),
 });
 export type SystemConfigResponse = z.infer<typeof systemConfigResponseSchema>;
 

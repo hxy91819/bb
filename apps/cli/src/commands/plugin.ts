@@ -850,6 +850,9 @@ function printPlugin(plugin: PluginEntry): void {
   const detail = plugin.statusDetail ? `  (${plugin.statusDetail})` : "";
   console.log(`${plugin.id}@${plugin.version}  ${state}${detail}`);
   console.log(`  source: ${plugin.source}`);
+  if (plugin.providerIds.length > 0) {
+    console.log(`  providers: ${plugin.providerIds.join(", ")}`);
+  }
   if (plugin.offeredBy !== null) {
     console.log(
       `  offered by: ${plugin.offeredBy.sourceName} (${plugin.offeredBy.installedBy === "source" ? "installed automatically" : "installed by you"})`,
@@ -1157,21 +1160,64 @@ export function registerPluginCommands(
   plugin
     .command("list")
     .description("List installed plugins and their status")
+    .option("--id <id>", "Filter to a single plugin id")
+    .option(
+      "--provider <providerId>",
+      "Filter to plugins registering this provider id",
+    )
     .option("--json", "Output JSON")
     .action(
-      action(async (opts: JsonOutputOptions) => {
+      action(
+        async (
+          opts: JsonOutputOptions & { id?: string; provider?: string },
+        ) => {
+          const result = await createCliBbSdk(getUrl()).plugins.list();
+          const filtered = result.plugins.filter((entry) => {
+            if (opts.id !== undefined && entry.id !== opts.id) return false;
+            if (
+              opts.provider !== undefined &&
+              !entry.providerIds.includes(opts.provider)
+            ) {
+              return false;
+            }
+            return true;
+          });
+          if (opts.json) {
+            outputJson(opts, { ...result, plugins: filtered });
+            return;
+          }
+          if (filtered.length === 0) {
+            console.log(
+              opts.id !== undefined || opts.provider !== undefined
+                ? "No matching plugins installed."
+                : "No plugins installed.",
+            );
+            return;
+          }
+          for (const entry of filtered) {
+            printPlugin(entry);
+          }
+        },
+      ),
+    );
+
+  plugin
+    .command("show <id>")
+    .description("Show one installed plugin and its status")
+    .option("--json", "Output JSON")
+    .action(
+      action(async (id: string, opts: JsonOutputOptions) => {
         const result = await createCliBbSdk(getUrl()).plugins.list();
+        const entry = result.plugins.find((candidate) => candidate.id === id);
+        if (!entry) {
+          throw new CliExitError(`Plugin "${id}" is not installed.`, 1);
+        }
         if (opts.json) {
-          outputJson(opts, result);
+          outputJson(opts, entry);
           return;
         }
-        if (result.plugins.length === 0) {
-          console.log("No plugins installed.");
-          return;
-        }
-        for (const entry of result.plugins) {
-          printPlugin(entry);
-        }
+        printPlugin(entry);
+        console.log(`  root: ${entry.rootDir}`);
       }),
     );
 
@@ -1984,9 +2030,6 @@ export function registerPluginCommands(
         }
         const loop = createPluginDevLoop({
           pluginId: entry.id,
-          // Re-read per cycle: a plugin can add or drop bb.app/bb.host while
-          // being watched, and a stale snapshot would demand a build that can
-          // never succeed again.
           targets: async () => {
             const current = await requirePluginManifest(rootDir);
             return {

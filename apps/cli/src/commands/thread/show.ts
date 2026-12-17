@@ -3,9 +3,11 @@ import {
   GIT_PLUGIN_ID,
   type WorkspaceDiffTarget,
   resolveEnvironmentMergeBaseBranch,
+  threadEventTypeSchema,
   type Environment,
   type ResolvedThreadExecutionOptions,
   type ThreadEventRow,
+  type ThreadEventType,
   type ThreadTimelinePendingTodos,
 } from "@bb/domain";
 import {
@@ -60,7 +62,10 @@ interface ThreadLogCommandOptions {
   json?: boolean;
   format?: string;
   limit?: string;
+  tail?: string;
   afterSeq?: string;
+  beforeSeq?: string;
+  type?: string;
   all?: boolean;
   message?: string;
   context?: string;
@@ -533,8 +538,20 @@ export function registerShowCommand(
       `Maximum entries to print: events for json (oldest first, default ${THREAD_LOG_DEFAULT_EVENT_LIMIT}); user-message turns for minimal/verbose (newest first, default 20, max ${THREAD_LOG_TIMELINE_SEGMENT_LIMIT_MAX})`,
     )
     .option(
+      "--tail <count>",
+      "Return the newest <count> events in chronological order; json format only (cannot be combined with --limit, --all, or --after-seq)",
+    )
+    .option(
       "--after-seq <seq>",
       "Return events after this sequence number; json format only",
+    )
+    .option(
+      "--before-seq <seq>",
+      "Return events before this sequence number; json format only",
+    )
+    .option(
+      "--type <types>",
+      "Filter to comma-separated event types (for example provider/warning,turn/completed); json format only",
     )
     .option(
       "--all",
@@ -565,13 +582,57 @@ export function registerShowCommand(
         if (opts.all && opts.limit !== undefined) {
           throw new Error("--all cannot be combined with --limit");
         }
+        if (
+          opts.tail !== undefined &&
+          (opts.all || opts.limit !== undefined || opts.afterSeq !== undefined)
+        ) {
+          throw new Error(
+            "--tail cannot be combined with --limit, --all, or --after-seq",
+          );
+        }
         if (format !== "json" && opts.afterSeq !== undefined) {
           throw new Error("--after-seq is only supported with --format json");
         }
+        if (format !== "json" && opts.beforeSeq !== undefined) {
+          throw new Error("--before-seq is only supported with --format json");
+        }
+        if (format !== "json" && opts.tail !== undefined) {
+          throw new Error("--tail is only supported with --format json");
+        }
+        if (format !== "json" && opts.type !== undefined) {
+          throw new Error("--type is only supported with --format json");
+        }
 
         if (format === "json") {
+          const eventTypes = parseThreadLogEventTypes(opts.type);
+          if (opts.tail !== undefined) {
+            const tailLimit = parseThreadLogCount(opts.tail, "--tail");
+            const events = await listThreadLogEventsTail(sdk, {
+              threadId,
+              limit: tailLimit,
+              beforeSeq: opts.beforeSeq,
+              types: eventTypes,
+            });
+            printJsonResult(events.rows);
+            if (events.hasMore) {
+              const firstSeq = events.rows[0]?.seq;
+              console.error(
+                `Showing the newest ${events.rows.length} events${
+                  opts.beforeSeq === undefined
+                    ? ""
+                    : ` before seq ${opts.beforeSeq}`
+                }; older events exist. Use --before-seq ${firstSeq} --tail ${tailLimit} for earlier events or --all for the whole thread.`,
+              );
+            }
+            return;
+          }
           const events = opts.all
-            ? await listAllThreadLogEvents(sdk, threadId, opts.afterSeq)
+            ? await listAllThreadLogEvents(sdk, {
+                threadId,
+                afterSeq: opts.afterSeq,
+                beforeSeq: opts.beforeSeq,
+                types: eventTypes,
+              })
             : await listThreadLogEventsPage(sdk, {
                 threadId,
                 limit: parseThreadLogLimit(
@@ -579,6 +640,8 @@ export function registerShowCommand(
                   THREAD_LOG_DEFAULT_EVENT_LIMIT,
                 ),
                 afterSeq: opts.afterSeq,
+                beforeSeq: opts.beforeSeq,
+                types: eventTypes,
               });
           printJsonResult(events.rows);
           if (events.hasMore) {
@@ -775,9 +838,16 @@ async function printThreadLogMessage(
   },
 ): Promise<void> {
   const { format, opts, threadId } = args;
-  if (opts.all || opts.limit !== undefined || opts.afterSeq !== undefined) {
+  if (
+    opts.all ||
+    opts.limit !== undefined ||
+    opts.tail !== undefined ||
+    opts.afterSeq !== undefined ||
+    opts.beforeSeq !== undefined ||
+    opts.type !== undefined
+  ) {
     throw new Error(
-      "--message cannot be combined with --limit, --all or --after-seq",
+      "--message cannot be combined with --limit, --tail, --all, --after-seq, --before-seq, or --type",
     );
   }
   if (opts.message === undefined || !/^(0|[1-9]\d*)$/u.test(opts.message)) {
@@ -822,15 +892,47 @@ async function printThreadLogMessage(
   console.log(sections.join("\n\n"));
 }
 
+type ThreadLogEventTypes = readonly [ThreadEventType, ...ThreadEventType[]];
+
+function parseThreadLogEventTypes(
+  value: string | undefined,
+): ThreadLogEventTypes | undefined {
+  if (value === undefined) return undefined;
+  const parts = value
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length === 0) {
+    throw new Error("--type must name at least one thread event type.");
+  }
+  const parsed: ThreadEventType[] = [];
+  for (const part of parts) {
+    const result = threadEventTypeSchema.safeParse(part);
+    if (!result.success) {
+      throw new Error(`Unknown thread event type: ${part}`);
+    }
+    parsed.push(result.data);
+  }
+  const [first, ...rest] = parsed;
+  if (first === undefined) {
+    throw new Error("--type must name at least one thread event type.");
+  }
+  return [first, ...rest];
+}
+
+function parseThreadLogCount(value: string, flagName: string): number {
+  if (!/^\d+$/u.test(value) || Number(value) < 1) {
+    throw new Error(`${flagName} must be a positive integer.`);
+  }
+  return Number(value);
+}
+
 function parseThreadLogLimit<TDefault extends number | null>(
   value: string | undefined,
   defaultLimit: TDefault,
 ): number | TDefault {
   if (value === undefined) return defaultLimit;
-  if (!/^\d+$/u.test(value) || Number(value) < 1) {
-    throw new Error("--limit must be a positive integer.");
-  }
-  return Number(value);
+  return parseThreadLogCount(value, "--limit");
 }
 
 interface ThreadLogEventsPage {
@@ -848,7 +950,10 @@ async function listThreadLogEventBatch(
   args: {
     threadId: string;
     limit: number;
-    afterSeq: string | undefined;
+    afterSeq?: string | undefined;
+    beforeSeq?: string | undefined;
+    order?: "asc" | "desc" | undefined;
+    types?: ThreadLogEventTypes | undefined;
   },
 ): Promise<ThreadLogEventBatch> {
   let pageSize = args.limit;
@@ -858,6 +963,9 @@ async function listThreadLogEventBatch(
         threadId: args.threadId,
         limit: String(pageSize),
         ...(args.afterSeq === undefined ? {} : { afterSeq: args.afterSeq }),
+        ...(args.beforeSeq === undefined ? {} : { beforeSeq: args.beforeSeq }),
+        ...(args.order === undefined ? {} : { order: args.order }),
+        ...(args.types === undefined ? {} : { types: args.types }),
       });
       return { pageSize, rows };
     } catch (error) {
@@ -880,7 +988,13 @@ function growThreadLogEventPageSize(pageSize: number): number {
 
 async function listThreadLogEventsPage(
   sdk: BbSdk,
-  args: { threadId: string; limit: number; afterSeq: string | undefined },
+  args: {
+    threadId: string;
+    limit: number;
+    afterSeq: string | undefined;
+    beforeSeq?: string | undefined;
+    types?: ThreadLogEventTypes | undefined;
+  },
 ): Promise<ThreadLogEventsPage> {
   const requestedRows = args.limit + 1;
   const rows: ThreadEventRow[] = [];
@@ -892,6 +1006,8 @@ async function listThreadLogEventsPage(
       threadId: args.threadId,
       limit: requestedPageSize,
       afterSeq: cursor,
+      beforeSeq: args.beforeSeq,
+      types: args.types,
     });
     rows.push(...page.rows);
     const last = page.rows.at(-1);
@@ -905,19 +1021,60 @@ async function listThreadLogEventsPage(
   return { rows: hasMore ? rows.slice(0, args.limit) : rows, hasMore };
 }
 
+async function listThreadLogEventsTail(
+  sdk: BbSdk,
+  args: {
+    threadId: string;
+    limit: number;
+    beforeSeq?: string | undefined;
+    types?: ThreadLogEventTypes | undefined;
+  },
+): Promise<ThreadLogEventsPage> {
+  const requestedRows = args.limit + 1;
+  const rows: ThreadEventRow[] = [];
+  let cursor = args.beforeSeq;
+  let pageSize = THREAD_EVENT_LIST_PAGE_SIZE;
+  while (rows.length < requestedRows) {
+    const requestedPageSize = Math.min(pageSize, requestedRows - rows.length);
+    const page = await listThreadLogEventBatch(sdk, {
+      threadId: args.threadId,
+      limit: requestedPageSize,
+      beforeSeq: cursor,
+      order: "desc",
+      types: args.types,
+    });
+    rows.push(...page.rows);
+    const last = page.rows.at(-1);
+    if (!last || page.rows.length < page.pageSize) {
+      break;
+    }
+    cursor = String(last.seq);
+    pageSize = growThreadLogEventPageSize(page.pageSize);
+  }
+  const hasMore = rows.length > args.limit;
+  const trimmed = hasMore ? rows.slice(0, args.limit) : rows;
+  return { rows: [...trimmed].reverse(), hasMore };
+}
+
 async function listAllThreadLogEvents(
   sdk: BbSdk,
-  threadId: string,
-  afterSeq: string | undefined,
+  args: {
+    threadId: string;
+    afterSeq: string | undefined;
+    beforeSeq?: string | undefined;
+    types?: ThreadLogEventTypes | undefined;
+  },
 ): Promise<ThreadLogEventsPage> {
   const rows: ThreadEventRow[] = [];
-  let cursor = afterSeq;
+  let cursor = args.afterSeq;
   let pageSize = THREAD_EVENT_LIST_PAGE_SIZE;
   for (;;) {
     const page = await listThreadLogEventBatch(sdk, {
-      threadId,
+      threadId: args.threadId,
       limit: pageSize,
       afterSeq: cursor,
+      beforeSeq: args.beforeSeq,
+      types: args.types,
     });
     rows.push(...page.rows);
     const last = page.rows.at(-1);

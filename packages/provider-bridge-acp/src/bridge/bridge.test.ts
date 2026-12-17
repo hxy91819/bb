@@ -7020,7 +7020,14 @@ describe("acp bridge", () => {
     }
     expect(result.providerThreadId).not.toBe(first.providerThreadId);
     expect(threadEventsOfType("thread/contextWindowUsage/updated")).toEqual([]);
-    expect(threadEventsOfType("provider/warning")).not.toHaveLength(0);
+    expect(threadEventsOfType("provider/warning")).toContainEqual(
+      expect.objectContaining({
+        summary: expect.stringContaining(
+          "could not restore the previous session",
+        ),
+        details: expect.stringContaining("session/load failed"),
+      }),
+    );
   });
 
   it("re-applies ACP-native reasoning after session/load resume", async () => {

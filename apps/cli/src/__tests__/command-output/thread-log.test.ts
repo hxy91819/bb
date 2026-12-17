@@ -584,4 +584,102 @@ describe("bb thread log command output", () => {
       "--all cannot be combined with --limit",
     );
   });
+
+  it("bb thread log --json --tail returns newest events in chronological order and forwards --type/--before-seq", async () => {
+    const descEvents = [
+      {
+        id: "evt-10",
+        scope: { kind: "thread" },
+        threadId: "thread-json-tail",
+        type: "provider/warning",
+        data: { summary: "newest" },
+        createdAt: 30,
+        seq: 10,
+      },
+      {
+        id: "evt-9",
+        scope: { kind: "thread" },
+        threadId: "thread-json-tail",
+        type: "provider/warning",
+        data: { summary: "middle" },
+        createdAt: 29,
+        seq: 9,
+      },
+      {
+        id: "evt-8",
+        scope: { kind: "thread" },
+        threadId: "thread-json-tail",
+        type: "provider/warning",
+        data: { summary: "older" },
+        createdAt: 28,
+        seq: 8,
+      },
+    ];
+    const getEvents = vi.fn(async () => descEvents);
+    stubServerApi({
+      "v1.threads.:id.events.$get": getEvents,
+    });
+
+    await runCommand(
+      [
+        "thread",
+        "log",
+        "thread-json-tail",
+        "--json",
+        "--tail",
+        "2",
+        "--before-seq",
+        "15",
+        "--type",
+        "provider/warning",
+      ],
+      register,
+    );
+
+    expect(getEvents).toHaveBeenCalledWith({
+      param: { id: "thread-json-tail" },
+      query: {
+        limit: "3",
+        beforeSeq: "15",
+        order: "desc",
+        types: "provider/warning",
+      },
+    });
+    expect(
+      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
+    ).toEqual([descEvents[1], descEvents[0]]);
+    const stderr = collectLogLines(vi.mocked(console.error)).join("\n");
+    expect(stderr).toContain("newest 2 events");
+    expect(stderr).toContain("--before-seq 9 --tail 2");
+  });
+
+  it.each([
+    [["--tail", "5"], "--tail is only supported with --format json"],
+    [
+      ["--json", "--tail", "5", "--limit", "5"],
+      "--tail cannot be combined with --limit, --all, or --after-seq",
+    ],
+    [
+      ["--before-seq", "10"],
+      "--before-seq is only supported with --format json",
+    ],
+    [
+      ["--type", "provider/warning"],
+      "--type is only supported with --format json",
+    ],
+  ])("bb thread log rejects %j", async (flags, error) => {
+    stubServerApi({
+      "v1.threads.:id.events.$get": vi.fn(async () => []),
+      "v1.threads.:id.timeline.$get": vi.fn(async () =>
+        fixtures.makeTimelineResponse([]),
+      ),
+    });
+
+    await expect(
+      runCommand(["thread", "log", "thread-log", ...flags], register),
+    ).rejects.toThrow("process.exit:1");
+    expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
+      error,
+    );
+  });
 });

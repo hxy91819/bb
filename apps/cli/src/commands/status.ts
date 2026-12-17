@@ -26,8 +26,20 @@ const statusServerSchema = z.object({
   routes: z.array(serverRouteSchema),
 });
 
+const statusVersionSchema = z.object({
+  appVersion: z.string().min(1).optional(),
+  appCommit: z.string().nullable().optional(),
+  installKind: z
+    .enum(["desktop", "npm", "source", "fork"])
+    .nullable()
+    .optional(),
+});
+
 interface StatusPayload {
   dataDir: string | null;
+  appVersion: string | null;
+  appCommit: string | null;
+  installKind: "desktop" | "npm" | "source" | "fork" | null;
   serverId: string | null;
   routes: ServerRoute[];
   project: { id: string; name: string } | null;
@@ -90,6 +102,9 @@ export function registerStatusCommand(
 
         const payload: StatusPayload = {
           dataDir: null,
+          appVersion: null,
+          appCommit: null,
+          installKind: null,
           serverId: null,
           routes: [],
           project: null,
@@ -127,6 +142,12 @@ export function registerStatusCommand(
             if (server.success) {
               payload.serverId = server.data.serverId;
               payload.routes = server.data.routes;
+            }
+            const version = statusVersionSchema.safeParse(config);
+            if (version.success) {
+              payload.appVersion = version.data.appVersion ?? null;
+              payload.appCommit = version.data.appCommit ?? null;
+              payload.installKind = version.data.installKind ?? null;
             }
             if (typeof config.dataDir === "string") {
               payload.dataDir = config.dataDir;
@@ -254,9 +275,20 @@ export function registerStatusCommand(
               console.log("Thread: (not set)");
             }
 
-            if (payload.dataDir) {
+            if (payload.appVersion || payload.dataDir) {
               console.log("");
-              console.log(`Data dir: ${payload.dataDir}`);
+              if (payload.appVersion) {
+                const details = [
+                  payload.appCommit ? payload.appCommit.slice(0, 10) : null,
+                  payload.installKind,
+                ].filter((part): part is string => part !== null);
+                const suffix =
+                  details.length > 0 ? ` (${details.join(", ")})` : "";
+                console.log(`Server: ${payload.appVersion}${suffix}`);
+              }
+              if (payload.dataDir) {
+                console.log(`Data dir: ${payload.dataDir}`);
+              }
             }
 
             if (payload.routes.length > 0) {
