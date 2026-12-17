@@ -288,6 +288,7 @@ export async function inspectAcpAgentAuth(
 interface ActiveAuthSession {
   id: string;
   launchKey: string;
+  dialectId: string | undefined;
   connection: ReturnType<typeof createAcpAgentConnection>;
   status: "pending" | "succeeded" | "failed";
   authUrl: string | null;
@@ -374,6 +375,7 @@ export async function startAcpAgentAuth(
       onNotification: (method, params) => {
         const session = activeAuthSessions.get(id);
         if (!session || session.status !== "pending") return;
+        if (session.dialectId !== "codebuddy") return;
         const url = extractAuthUrlFromNotification(method, params);
         if (url !== null) {
           session.authUrl = url;
@@ -405,6 +407,7 @@ export async function startAcpAgentAuth(
   const session: ActiveAuthSession = {
     id,
     launchKey,
+    dialectId: request.dialectId,
     connection,
     status: "pending",
     authUrl: null,

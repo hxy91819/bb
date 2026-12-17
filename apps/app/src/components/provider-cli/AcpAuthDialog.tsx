@@ -13,6 +13,7 @@ import {
 } from "@bb/shared-ui/dialog";
 import { Icon } from "@bb/shared-ui/icon";
 import { callPluginRpc } from "@/lib/plugin-sdk-hooks";
+import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import { recheckHostProviderStates } from "@/hooks/queries/host-provider-state-queries";
 import {
   invalidateSystemExecutionOptions,
@@ -63,10 +64,9 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function cancelSessionRpc(authSessionId: string, hostId: string): void {
+function cancelSessionRpc(authSessionId: string): void {
   void callPluginRpc(fetch, ACP_PLUGIN_ID, "cancelProviderAuth", {
     authSessionId,
-    hostId,
   }).catch(() => undefined);
 }
 
@@ -103,12 +103,13 @@ function navigateAuthPopup(popup: Window | null, url: string): boolean {
   }
 }
 
-function closeAuthPopup(popup: Window | null): void {
-  if (!popup || popup.closed) return;
+function closeAuthPopup(popup: Window | null): boolean {
+  if (!popup || popup.closed) return false;
   try {
     popup.close();
+    return true;
   } catch {
-    return;
+    return false;
   }
 }
 
@@ -147,9 +148,10 @@ function AcpAuthDialogBody({
   const openedAuthUrlRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
 
-  const closeManagedPopup = useCallback(() => {
-    closeAuthPopup(authPopupRef.current);
+  const closeManagedPopup = useCallback((): boolean => {
+    const closed = closeAuthPopup(authPopupRef.current);
     authPopupRef.current = null;
+    return closed;
   }, []);
 
   const cancelActiveSession = useCallback(() => {
@@ -158,16 +160,18 @@ function AcpAuthDialogBody({
     const sessionId = activeSessionRef.current;
     activeSessionRef.current = null;
     if (sessionId !== null) {
-      cancelSessionRpc(sessionId, hostId);
+      cancelSessionRpc(sessionId);
     }
-  }, [closeManagedPopup, hostId]);
+  }, [closeManagedPopup]);
 
   const completeSignIn = useCallback(
     async (accountLabel: string | null) => {
       activeSessionRef.current = null;
       openedAuthUrlRef.current = null;
-      closeManagedPopup();
-      focusCurrentWindow();
+      const closedPopup = closeManagedPopup();
+      if (closedPopup) {
+        focusCurrentWindow();
+      }
       setFinishing(true);
       await Promise.all([
         recheckHostProviderStates({
@@ -202,10 +206,10 @@ function AcpAuthDialogBody({
       const sessionId = activeSessionRef.current;
       activeSessionRef.current = null;
       if (sessionId !== null) {
-        cancelSessionRpc(sessionId, hostId);
+        cancelSessionRpc(sessionId);
       }
     };
-  }, [hostId]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -244,6 +248,14 @@ function AcpAuthDialogBody({
     };
   }, [completeSignIn, displayName, hostId, providerId]);
 
+  const presentAuthUrl = useCallback((url: string) => {
+    if (openedAuthUrlRef.current === url) return;
+    openedAuthUrlRef.current = url;
+    if (navigateAuthPopup(authPopupRef.current, url)) return;
+    authPopupRef.current = null;
+    openUrlInExternalBrowser(url);
+  }, []);
+
   const pendingSessionId =
     authStatus?.status === "pending" ? authStatus.authSessionId : null;
 
@@ -263,7 +275,6 @@ function AcpAuthDialogBody({
       inFlight = true;
       void callPluginRpc(fetch, ACP_PLUGIN_ID, "pollProviderAuth", {
         authSessionId: pendingSessionId,
-        hostId,
       })
         .then((raw) => {
           if (cancelled || activeSessionRef.current !== pendingSessionId) {
@@ -271,11 +282,8 @@ function AcpAuthDialogBody({
           }
           const next = authStatusSchema.parse(raw);
           setAuthStatus(next);
-          if (next.authUrl && next.authUrl !== openedAuthUrlRef.current) {
-            openedAuthUrlRef.current = next.authUrl;
-            if (!navigateAuthPopup(authPopupRef.current, next.authUrl)) {
-              authPopupRef.current = null;
-            }
+          if (next.authUrl) {
+            presentAuthUrl(next.authUrl);
           }
           if (next.status === "succeeded") {
             void completeSignIn(next.accountLabel);
@@ -319,8 +327,8 @@ function AcpAuthDialogBody({
     closeManagedPopup,
     completeSignIn,
     displayName,
-    hostId,
     pendingSessionId,
+    presentAuthUrl,
   ]);
 
   const handleStartMethod = useCallback(
@@ -361,10 +369,7 @@ function AcpAuthDialogBody({
           activeSessionRef.current = next.authSessionId;
           setAuthStatus(next);
           if (next.authUrl) {
-            openedAuthUrlRef.current = next.authUrl;
-            if (!navigateAuthPopup(authPopupRef.current, next.authUrl)) {
-              authPopupRef.current = null;
-            }
+            presentAuthUrl(next.authUrl);
           }
         })
         .catch((startError: unknown) => {
@@ -382,6 +387,7 @@ function AcpAuthDialogBody({
       completeSignIn,
       displayName,
       hostId,
+      presentAuthUrl,
       providerId,
     ],
   );
@@ -393,12 +399,8 @@ function AcpAuthDialogBody({
     if (navigateAuthPopup(authPopupRef.current, url)) {
       return;
     }
-    const popup = openAuthPopup(url);
-    if (popup !== null) {
-      authPopupRef.current = popup;
-      return;
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
+    authPopupRef.current = null;
+    openUrlInExternalBrowser(url);
   }, [authStatus?.authUrl]);
 
   const handleCheckStatusNow = useCallback(() => {
@@ -410,7 +412,6 @@ function AcpAuthDialogBody({
       sessionId !== null
         ? callPluginRpc(fetch, ACP_PLUGIN_ID, "pollProviderAuth", {
             authSessionId: sessionId,
-            hostId,
           })
             .then((raw) => authStatusSchema.parse(raw))
             .catch(() => null)
@@ -434,7 +435,7 @@ function AcpAuthDialogBody({
             const currentSession = activeSessionRef.current;
             activeSessionRef.current = null;
             if (currentSession !== null) {
-              cancelSessionRpc(currentSession, hostId);
+              cancelSessionRpc(currentSession);
             }
             void completeSignIn(inspected.accountLabel);
             return;
@@ -515,9 +516,8 @@ function AcpAuthDialogBody({
             </span>
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Complete authorization in the sign-in window. Once {displayName}{" "}
-            confirms your session, the pop-up will close and return you to bb
-            automatically.
+            Complete authorization in the sign-in window or browser tab. Once{" "}
+            {displayName} confirms your session, bb picks it up automatically.
           </p>
           {authStatus?.authUrl ? (
             <div className="flex flex-wrap items-center gap-2">

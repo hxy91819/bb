@@ -14,6 +14,7 @@ import { acpHostContract } from "./contract.js";
 
 const CLI_AUTH_POLL_INTERVAL_MS = 1_500;
 const CLI_AUTH_MAX_WAIT_MS = 5 * 60 * 1000;
+const OWNED_AUTH_SESSION_TTL_MS = 10 * 60 * 1000;
 
 export const acpAuthRpcContract = defineRpcContract({
   inspectProviderAuth: {
@@ -37,21 +38,11 @@ export const acpAuthRpcContract = defineRpcContract({
     output: experimental_acpAgentAuthStatusSchema,
   },
   pollProviderAuth: {
-    input: z
-      .object({
-        authSessionId: z.string().min(1),
-        hostId: z.string().min(1).optional(),
-      })
-      .strict(),
+    input: z.object({ authSessionId: z.string().min(1) }).strict(),
     output: experimental_acpAgentAuthStatusSchema,
   },
   cancelProviderAuth: {
-    input: z
-      .object({
-        authSessionId: z.string().min(1),
-        hostId: z.string().min(1).optional(),
-      })
-      .strict(),
+    input: z.object({ authSessionId: z.string().min(1) }).strict(),
     output: z.object({ ok: z.literal(true) }),
   },
 });
@@ -77,6 +68,27 @@ function delay(ms: number): Promise<void> {
 export function registerAcpAuthService(deps: AcpAuthServiceDeps) {
   const { bb, host, getAgent } = deps;
 
+  const ownedAuthSessions = new Map<
+    string,
+    { hostId: string; createdAt: number }
+  >();
+
+  function sweepOwnedAuthSessions(): void {
+    const cutoff = Date.now() - OWNED_AUTH_SESSION_TTL_MS;
+    for (const [id, owned] of ownedAuthSessions) {
+      if (owned.createdAt < cutoff) ownedAuthSessions.delete(id);
+    }
+  }
+
+  function requireOwnedAuthSession(authSessionId: string): { hostId: string } {
+    sweepOwnedAuthSessions();
+    const owned = ownedAuthSessions.get(authSessionId);
+    if (owned === undefined) {
+      throw new Error("Sign-in session was not found or expired.");
+    }
+    return owned;
+  }
+
   async function resolveHostId(requested?: string): Promise<string> {
     const hosts = await bb.sdk.hosts.list({ type: "persistent" });
     if (requested !== undefined) {
@@ -87,12 +99,19 @@ export function registerAcpAuthService(deps: AcpAuthServiceDeps) {
       if (matched !== undefined) return matched.id;
       return requested;
     }
-    const connected =
-      hosts.find((candidate) => candidate.status === "connected") ?? hosts[0];
-    if (connected === undefined) {
+    const connected = hosts.filter(
+      (candidate) => candidate.status === "connected",
+    );
+    if (connected.length === 1 && connected[0] !== undefined) {
+      return connected[0].id;
+    }
+    if (connected.length === 0) {
       throw new Error("No connected execution machine is available.");
     }
-    return connected.id;
+    const names = connected.map((candidate) => candidate.name).join(", ");
+    throw new Error(
+      `Several execution machines are connected (${names}). Choose one explicitly: pass the machine's hostId, or bb acp login --machine <id-or-name>.`,
+    );
   }
 
   async function requireAgent(providerId: string): Promise<AcpAgentDefinition> {
@@ -134,7 +153,7 @@ export function registerAcpAuthService(deps: AcpAuthServiceDeps) {
   }) {
     const agent = await requireAgent(input.providerId);
     const hostId = await resolveHostId(input.hostId);
-    return host.call(
+    const result = await host.call(
       "startAgentAuth",
       {
         command: agent.launch.command,
@@ -149,29 +168,32 @@ export function registerAcpAuthService(deps: AcpAuthServiceDeps) {
       },
       { hostId },
     );
+    sweepOwnedAuthSessions();
+    if (result.status === "pending") {
+      ownedAuthSessions.set(result.authSessionId, {
+        hostId,
+        createdAt: Date.now(),
+      });
+    }
+    return result;
   }
 
-  async function pollProviderAuth(input: {
-    authSessionId: string;
-    hostId?: string;
-  }) {
-    const hostId = await resolveHostId(input.hostId);
+  async function pollProviderAuth(input: { authSessionId: string }) {
+    const owned = requireOwnedAuthSession(input.authSessionId);
     return host.call(
       "pollAgentAuth",
       { authSessionId: input.authSessionId },
-      { hostId },
+      { hostId: owned.hostId },
     );
   }
 
-  async function cancelProviderAuth(input: {
-    authSessionId: string;
-    hostId?: string;
-  }) {
-    const hostId = await resolveHostId(input.hostId);
+  async function cancelProviderAuth(input: { authSessionId: string }) {
+    const owned = requireOwnedAuthSession(input.authSessionId);
+    ownedAuthSessions.delete(input.authSessionId);
     return host.call(
       "cancelAgentAuth",
       { authSessionId: input.authSessionId },
-      { hostId },
+      { hostId: owned.hostId },
     );
   }
 
@@ -249,13 +271,11 @@ export function registerAcpAuthService(deps: AcpAuthServiceDeps) {
         await delay(CLI_AUTH_POLL_INTERVAL_MS);
         current = await pollProviderAuth({
           authSessionId: current.authSessionId,
-          hostId,
         });
       }
       if (current.status === "pending") {
         await cancelProviderAuth({
           authSessionId: current.authSessionId,
-          hostId,
         });
         throw new PluginCliError("Sign-in timed out before completing.", {
           code: "acp_auth_timeout",
