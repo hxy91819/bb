@@ -6,7 +6,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@get-bb/plugin-sdk/provider-bridge/testing";
 import { z } from "zod";
@@ -44,7 +44,10 @@ function home(name: string, config?: string): string {
   return directory;
 }
 
-function options(codexHome: string, bbRoots: string[] = ["/bb/storage"]) {
+function options(
+  codexHome: string,
+  bbRoots: string[] = [resolve("/bb/storage")],
+) {
   return {
     permissionMode: "auto",
     permissionScope: "workspace",
@@ -110,7 +113,11 @@ it.each(["start", "resume", "fork"])(
       requests(`thread/${kind}`)[0]?.config?.[
         "sandbox_workspace_write.writable_roots"
       ],
-    ).toEqual(["/bb/storage", "/cache/build", "/cache/lint"]);
+    ).toEqual([
+      resolve("/bb/storage"),
+      resolve("/cache/build"),
+      resolve("/cache/lint"),
+    ]);
     expect(
       (
         await request("turn/start", {
@@ -124,7 +131,11 @@ it.each(["start", "resume", "fork"])(
     ).toBeUndefined();
     expect(requests("turn/start")[0]?.sandboxPolicy).toMatchObject({
       type: "workspaceWrite",
-      writableRoots: ["/bb/storage", "/cache/build", "/cache/lint"],
+      writableRoots: [
+        resolve("/bb/storage"),
+        resolve("/cache/build"),
+        resolve("/cache/lint"),
+      ],
     });
   },
   30_000,
@@ -151,7 +162,7 @@ it.each([
       requests("thread/start")[0]?.config?.[
         "sandbox_workspace_write.writable_roots"
       ],
-    ).toEqual(["/bb/storage"]);
+    ).toEqual([resolve("/bb/storage")]);
   },
   30_000,
 );
@@ -196,7 +207,7 @@ it("reads each session's home without sharing roots", async () => {
       (params) => params.config?.["sandbox_workspace_write.writable_roots"],
     ),
   ).toEqual([
-    ["/bb/storage", "/cache/personal"],
-    ["/bb/storage", "/cache/work"],
+    [resolve("/bb/storage"), resolve("/cache/personal")],
+    [resolve("/bb/storage"), resolve("/cache/work")],
   ]);
 }, 30_000);

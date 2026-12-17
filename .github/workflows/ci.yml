@@ -210,6 +210,8 @@ jobs:
       - name: Lint and test foundation packages
         shell: bash
         env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
           BB_TEST_DURATIONS_DIR: ${{ github.workspace }}/.test-durations
         run: pnpm exec turbo run lint test --filter=@bb/process-utils --filter=@bb/host-workspace --filter=@bb/host-watcher --filter=@bb/agent-runtime --filter=@bb/provider-bridge-protocol --filter=@bb/provider-bridge-acp --filter=@bb/host-daemon-contract --filter=@bb/config --filter=@bb/db --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --continue --concurrency=2 --output-logs=new-only --summarize
 
@@ -511,7 +513,7 @@ jobs:
       - name: Test on Windows
         shell: cmd
         env:
-          VITEST_MAX_WORKERS: ${{ startsWith(matrix.shard, 'app-') && '8' || '' }}
+          VITEST_MAX_WORKERS: ${{ startsWith(matrix.shard, 'app-') && '4' || startsWith(matrix.shard, 'server-') && '1' || startsWith(matrix.shard, 'plugins-') && '2' || '' }}
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
           BB_CI_TEST_SHARD: ${{ matrix.vitestShard }}

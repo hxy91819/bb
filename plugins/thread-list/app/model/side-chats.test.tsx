@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PluginBrowserBbSdk } from "@get-bb/plugin-sdk/app";
 import { getDefaultStore } from "jotai";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import {
@@ -45,6 +46,43 @@ function listedChat(overrides: Parameters<typeof makeThreadResponse>[0]) {
   };
 }
 
+function subscriptions() {
+  const dispose = vi.fn();
+  let notify!: (
+    id: string,
+    change?: "title-changed" | "read-state-changed",
+  ) => void;
+  let connected!: (reconnected: boolean) => void;
+  const subscribe = vi.fn(
+    (subscription: Parameters<PluginBrowserBbSdk["subscribe"]>[0]) => {
+      if (subscription.event === "thread:changed") {
+        notify = (id, change = "read-state-changed") =>
+          subscription.callback({
+            type: "changed",
+            entity: "thread",
+            id,
+            changes: [change],
+          });
+      }
+      if (subscription.event === "realtime:connection") {
+        connected = (reconnected) =>
+          subscription.callback({
+            state: "connected",
+            reconnected,
+            reconnectDelayMs: null,
+          });
+      }
+      return dispose;
+    },
+  );
+  return {
+    subscribe,
+    dispose,
+    notify: (...args: Parameters<typeof notify>) => notify(...args),
+    connected: (reconnected: boolean) => connected(reconnected),
+  };
+}
+
 afterEach(() => {
   cleanup();
   getDefaultStore().set(sideChatsAtom, []);
@@ -53,7 +91,7 @@ afterEach(() => {
 });
 
 describe("side-chat unread", () => {
-  it("shares a delayed paginated refresh and polls until the last consumer leaves", async () => {
+  it("shares one subscription, stays idle and coalesces changes until the last consumer leaves", async () => {
     vi.useFakeTimers();
     const rows = Array.from({ length: 101 }, (_, i) =>
       listedChat({
@@ -72,7 +110,8 @@ describe("side-chat unread", () => {
         lastReadAt: read ? 200 : 100,
       }));
     });
-    const sdk = { threads: { list } };
+    const { subscribe, notify, connected, dispose } = subscriptions();
+    const sdk = { subscribe, threads: { list } };
     function Sidebar() {
       const unread = useUnreadSideChats("owner", []);
       return (
@@ -92,7 +131,8 @@ describe("side-chat unread", () => {
       act(async () => {
         await vi.advanceTimersByTimeAsync(ms);
       });
-    await advance(100);
+    connected(false);
+    await advance(350);
     fireEvent.focus(window);
     await advance(100);
     expect(list.mock.calls.map(([options]) => options?.offset)).toEqual([
@@ -101,22 +141,70 @@ describe("side-chat unread", () => {
     expect(getDefaultStore().get(sideChatsAtom)).toHaveLength(101);
     expect(screen.getByText("Unread")).toBeDefined();
     expect(screen.getByRole("img")).toBeDefined();
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    notify("unrelated");
+    await advance(9000);
+    expect(list).toHaveBeenCalledTimes(2);
     read = true;
-    await advance(3000);
+    notify("100");
+    notify("100");
+    await advance(500);
     expect(list).toHaveBeenCalledTimes(4);
     expect(screen.getByText("Read")).toBeDefined();
     expect(screen.queryByRole("img")).toBeNull();
     read = false;
-    await advance(2900);
+    connected(true);
+    await advance(350);
     sidebar.lifecycle.unmount();
     await advance(100);
     expect(screen.getByRole("img")).toBeDefined();
-    await advance(3000);
-    expect(list).toHaveBeenCalledTimes(8);
+    expect(list).toHaveBeenCalledTimes(6);
     panel.lifecycle.unmount();
     await advance(6000);
     fireEvent.focus(window);
-    expect(list).toHaveBeenCalledTimes(8);
+    expect(list).toHaveBeenCalledTimes(6);
+    expect(dispose).toHaveBeenCalledTimes(2);
+  });
+
+  it("discovers a newly hidden chat and reconciles reads during pagination", async () => {
+    vi.useFakeTimers();
+    const { subscribe, notify } = subscriptions();
+    const rows = Array.from({ length: 100 }, (_, i) =>
+      listedChat({
+        id: String(i),
+        visibility: "visible",
+        sourceThreadId: "owner",
+        lastReadAt: 100,
+      }),
+    );
+    const list = vi.fn(async ({ offset = 0 }: { offset?: number } = {}) => {
+      if (offset) await new Promise((resolve) => setTimeout(resolve, 100));
+      return rows.slice(offset, offset + 100);
+    });
+    renderSlot(
+      { component: SideChatsSync },
+      {},
+      { sdk: { subscribe, threads: { list } } },
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    const store = getDefaultStore();
+    expect(store.get(sideChatsAtom)).toHaveLength(0);
+    rows[0] = listedChat({
+      id: "0",
+      visibility: "hidden",
+      sourceThreadId: "owner",
+      lastReadAt: 100,
+    });
+    notify("0", "title-changed");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(list).toHaveBeenCalledTimes(4);
+    rows[0] = { ...rows[0]!, lastReadAt: 200 };
+    notify("0");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.get(sideChatsAtom)).toMatchObject([
+      { id: "0", lastReadAt: 200 },
+    ]);
+    expect(list).toHaveBeenCalledTimes(6);
   });
 
   it.each(["focus", "visibilitychange"])(
@@ -133,7 +221,7 @@ describe("side-chat unread", () => {
       renderSlot(
         { component: SideChatsSync },
         {},
-        { sdk: { threads: { list } } },
+        { sdk: { subscribe: () => () => {}, threads: { list } } },
       );
       fireEvent.focus(window);
       await vi.advanceTimersByTimeAsync(6000);
@@ -149,14 +237,14 @@ describe("side-chat unread", () => {
       }
       expect(list).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(3000);
-      expect(list).toHaveBeenCalledTimes(2);
+      expect(list).toHaveBeenCalledTimes(1);
       fireEvent.blur(window);
       fireEvent.focus(window);
-      expect(list).toHaveBeenCalledTimes(3);
+      expect(list).toHaveBeenCalledTimes(2);
     },
   );
 
-  it("refreshes on each distinct return within one polling interval", async () => {
+  it("refreshes on each distinct return within the focus deduplication window", async () => {
     vi.useFakeTimers();
     const visibility = vi
       .spyOn(document, "visibilityState", "get")
@@ -165,7 +253,7 @@ describe("side-chat unread", () => {
     renderSlot(
       { component: SideChatsSync },
       {},
-      { sdk: { threads: { list } } },
+      { sdk: { subscribe: () => () => {}, threads: { list } } },
     );
     const changeVisibility = (state: DocumentVisibilityState) => {
       visibility.mockReturnValue(state);
@@ -197,16 +285,16 @@ describe("side-chat unread", () => {
     renderSlot(
       { component: SideChatsSync },
       {},
-      { sdk: { threads: { list } } },
+      { sdk: { subscribe: () => () => {}, threads: { list } } },
     );
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(4500);
     fireEvent.focus(window);
-    expect(list).toHaveBeenCalledTimes(3);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps polling without notifying rows until a displayed side chat changes", async () => {
+  it("refreshes without notifying rows until a displayed side chat changes", async () => {
     let chat = listedChat({
       id: "side",
       sourceThreadId: "owner",
@@ -218,7 +306,7 @@ describe("side-chat unread", () => {
     const slot = renderSlot(
       { component: SideChatsSync },
       {},
-      { sdk: { threads: { list } } },
+      { sdk: { subscribe: () => () => {}, threads: { list } } },
     );
     const store = getDefaultStore();
     await waitFor(() => expect(store.get(sideChatsAtom)).toHaveLength(1));
@@ -266,17 +354,25 @@ describe("side-chat unread", () => {
           finishOld = resolve;
         },
       );
+      const oldList = vi.fn(() => oldResponse);
       const old = renderSlot(
         { component: SideChatsSync },
         {},
-        { sdk: { threads: { list: () => oldResponse } } },
+        {
+          sdk: {
+            subscribe: () => () => {},
+            threads: { list: oldList },
+          },
+        },
       );
+      await waitFor(() => expect(oldList).toHaveBeenCalled());
       old.lifecycle.unmount();
       renderSlot(
         { component: SideChatsPanel },
         { threadId: "owner", environment: null, params: null },
         {
           sdk: {
+            subscribe: () => () => {},
             threads: {
               list: async () => {
                 if (failed) throw new Error("offline");
@@ -318,7 +414,7 @@ describe("side-chat unread", () => {
     const slot = renderSlot(
       { component: SideChatsSync },
       {},
-      { sdk: { threads: { list } } },
+      { sdk: { subscribe: () => () => {}, threads: { list } } },
     );
     await waitFor(() =>
       expect(
@@ -333,7 +429,9 @@ describe("side-chat unread", () => {
       expect(getDefaultStore().get(sideChatsAtom)[0]?.lastReadAt).toBe(200),
     );
     expect(
-      slot.inspection.sdkCalls.every((call) => call.method === "threads.list"),
+      slot.inspection.sdkCalls.every(
+        (call) => call.method === "threads.list" || call.method === "subscribe",
+      ),
     ).toBe(true);
     expect(list.mock.calls[0]?.[0]).toMatchObject({
       includeHidden: true,
@@ -362,7 +460,7 @@ describe("side-chat unread", () => {
     const slot = renderSlot(
       { component: SideChatsSync },
       {},
-      { sdk: { threads: { list } } },
+      { sdk: { subscribe: () => () => {}, threads: { list } } },
     );
     await waitFor(() => expect(console.warn).toHaveBeenCalled());
     expect(getDefaultStore().get(sideChatsAtom)).toEqual([chat]);
@@ -388,7 +486,12 @@ describe("side-chat unread", () => {
     const slot = renderSlot(
       { component: SideChatsPanel },
       { threadId: "child-owner", environment: null, params: null },
-      { sdk: { threads: { list: async () => [chat, other] } } },
+      {
+        sdk: {
+          subscribe: () => () => {},
+          threads: { list: async () => [chat, other] },
+        },
+      },
     );
     await screen.findByRole("button", { name: /Unread reply/ });
     expect(screen.queryByText("Other owner")).toBeNull();
@@ -405,7 +508,9 @@ describe("side-chat unread", () => {
     );
     expect(screen.queryByRole("img", { name: "Unread side chat" })).toBeNull();
     expect(
-      slot.inspection.sdkCalls.every((call) => call.method === "threads.list"),
+      slot.inspection.sdkCalls.every(
+        (call) => call.method === "threads.list" || call.method === "subscribe",
+      ),
     ).toBe(true);
   });
 });

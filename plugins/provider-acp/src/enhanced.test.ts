@@ -35,11 +35,15 @@ it("offers SDK login on missing credentials without invoking an overridden provi
   const bin = mkdtempSync(join(tmpdir(), "sdk login "));
   try {
     const adapter = join(bin, "bb-cursor");
-    writeFileSync(
-      adapter,
-      '#!/bin/sh\necho \'{"status":"unauthenticated"}\'\n',
-      { mode: 0o755 },
-    );
+    if (process.platform === "win32") {
+      writeFileSync(adapter + ".cmd", '@echo {"status":"unauthenticated"}\r\n');
+    } else {
+      writeFileSync(
+        adapter,
+        '#!/bin/sh\necho \'{"status":"unauthenticated"}\'\n',
+        { mode: 0o755 },
+      );
+    }
     const results: string[] = [];
     const bridge = withEnhancedMaintenance(
       {

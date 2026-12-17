@@ -41,7 +41,7 @@ function sameSideChats(
 }
 
 type Store = ReturnType<typeof useStore>;
-const polling = new WeakMap<Store, { consumers: number; stop: () => void }>();
+const sessions = new WeakMap<Store, { consumers: number; stop: () => void }>();
 
 export function isSideChatUnread(
   chat: Pick<SideChat, "lastReadAt" | "latestAttentionAt">,
@@ -53,26 +53,40 @@ export function useSideChatsSync(): void {
   const sdk = useSdk();
   const store = useStore();
   useEffect(() => {
-    let session = polling.get(store);
+    let session = sessions.get(store);
     if (!session) {
-      session = { consumers: 0, stop: startPolling(sdk, store) };
-      polling.set(store, session);
+      session = { consumers: 0, stop: startSync(sdk, store) };
+      sessions.set(store, session);
     }
     session.consumers++;
     return () => {
       if (--session.consumers === 0) {
-        polling.delete(store);
+        sessions.delete(store);
         session.stop();
       }
     };
   }, [sdk, store]);
 }
 
-function startPolling(sdk: PluginBrowserBbSdk, store: Store) {
+function startSync(sdk: PluginBrowserBbSdk, store: Store) {
   const controller = new AbortController();
+  let known = new Set(store.get(sideChatsAtom).map((chat) => chat.id));
+  const changedDuringLoad = new Set<string>();
   let loading = false;
+  let pending = false;
+  let timer: number | undefined;
+  const schedule = (delay: number) => {
+    if (timer !== undefined || controller.signal.aborted) return;
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      if (loading) pending = true;
+      else void refresh();
+    }, delay);
+  };
   const refresh = async () => {
     if (loading || document.visibilityState === "hidden") return;
+    window.clearTimeout(timer);
+    timer = undefined;
     loading = true;
     try {
       const chats: SideChat[] = [];
@@ -98,19 +112,48 @@ function startPolling(sdk: PluginBrowserBbSdk, store: Store) {
         );
         if (page.length < 100) break;
       }
+      known = new Set(chats.map((chat) => chat.id));
+      if (chats.some((chat) => changedDuringLoad.has(chat.id))) pending = true;
       store.set(sideChatsAtom, (previous) =>
         sameSideChats(previous, chats) ? previous : chats,
       );
     } catch (error) {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted) {
         console.warn("Loading side chats failed", error);
+        schedule(3000);
+      }
     } finally {
+      changedDuringLoad.clear();
       loading = false;
+      if (pending) {
+        pending = false;
+        schedule(0);
+      }
     }
   };
-  void refresh();
-  const pollInterval = 3000;
-  const timer = window.setInterval(() => void refresh(), pollInterval);
+  const unsubscribe = sdk.subscribe({
+    event: "thread:changed",
+    callback: ({ id, changes }) => {
+      if (
+        !id ||
+        changes.includes("thread-created") ||
+        changes.includes("archived-changed") ||
+        changes.includes("title-changed") ||
+        known.has(id)
+      ) {
+        schedule(250);
+      } else if (loading) {
+        changedDuringLoad.add(id);
+      }
+    },
+  });
+  const disconnect = sdk.subscribe({
+    event: "realtime:connection",
+    callback: ({ state }) => {
+      if (state === "connected") schedule(250);
+    },
+  });
+  schedule(250);
   let resumeEvent: { type: string; time: number } | null = null;
   const onBlur = () => {
     resumeEvent = null;
@@ -124,7 +167,7 @@ function startPolling(sdk: PluginBrowserBbSdk, store: Store) {
     if (
       resumeEvent &&
       resumeEvent.type !== event.type &&
-      time - resumeEvent.time < pollInterval
+      time - resumeEvent.time < 3000
     ) {
       resumeEvent = null;
       return;
@@ -137,7 +180,9 @@ function startPolling(sdk: PluginBrowserBbSdk, store: Store) {
   document.addEventListener("visibilitychange", onResume);
   return () => {
     controller.abort();
-    window.clearInterval(timer);
+    unsubscribe();
+    disconnect();
+    window.clearTimeout(timer);
     window.removeEventListener("blur", onBlur);
     window.removeEventListener("focus", onResume);
     document.removeEventListener("visibilitychange", onResume);

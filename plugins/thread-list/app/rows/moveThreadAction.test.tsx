@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 
+vi.mock(import("@get-bb/plugin-sdk/app"), async (original) => ({
+  ...(await original()),
+}));
+
 import { cleanup, waitFor } from "@testing-library/react";
 import { experimental_makeActionContext } from "@get-bb/plugin-sdk/testing";
 import { createStore, Provider } from "jotai";

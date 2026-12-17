@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { enhancedBin } from "./src/enhanced.js";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -809,7 +810,7 @@ it("switches a transferred AGY profile back to its custom command without changi
       (p) => p.id === "acp-agy",
     )?.experimental_bridgeOptions?.acpLaunchSpec;
   expect(launch()).toMatchObject({
-    command: "/bin/bb-agy",
+    command: join("/bin", "bb-agy"),
     env: { PROFILE: "work" },
   });
   await host.harness.setSettings({ preferBundledAgy: false });

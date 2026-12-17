@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import os, { homedir, tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   importClaudeCredentials,
@@ -15,6 +15,7 @@ function token(payload: object): string {
 const temporaryDirs: string[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(
     temporaryDirs
       .splice(0)
@@ -41,8 +42,8 @@ describe("Codex credential import", () => {
       accountId: "linked-account",
       refreshToken: "linked-refresh",
     });
-    const homeRelativeLink = `~/${path.relative(homedir(), link).split(path.sep).join("/")}`;
-    expect(await importCodexCredentials(homeRelativeLink)).toMatchObject({
+    vi.spyOn(os, "homedir").mockReturnValue(dir);
+    expect(await importCodexCredentials("~/auth.json")).toMatchObject({
       accountId: "linked-account",
       refreshToken: "linked-refresh",
     });

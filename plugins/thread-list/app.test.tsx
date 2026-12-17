@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 
+vi.mock(import("@get-bb/plugin-sdk/app"), async (original) => ({
+  ...(await original()),
+}));
+
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import * as pluginSdk from "@get-bb/plugin-sdk/app";
 import { useState } from "react";
@@ -130,6 +134,7 @@ function renderList(
   options: RenderSlotOptions = {},
 ) {
   return renderSlot(registration, props(), {
+    sdk: { subscribe: () => () => {}, threads: { list: async () => [] } },
     sidebarThreads: {
       projects: PROJECTS,
       sections: SECTIONS,
@@ -175,6 +180,7 @@ describe("thread-list plugin", () => {
         registration,
         { ...input, isCompactViewport: mobile },
         {
+          sdk: { subscribe: () => () => {}, threads: { list: async () => [] } },
           sidebarThreads: {
             projects: PROJECTS,
             sections: SECTIONS,
@@ -452,6 +458,7 @@ it("groups Custom by date and keeps project labels on narrow screens", async () 
     registration,
     { ...props(), isCompactViewport: true },
     {
+      sdk: { subscribe: () => () => {}, threads: { list: async () => [] } },
       sidebarThreads: {
         projects: PROJECTS,
         sections: [],
@@ -850,7 +857,9 @@ it("classifies a thread through missing archived ancestors without rendering the
         },
       },
       sdk: {
+        subscribe: () => () => {},
         threads: {
+          list: async () => [],
           get: async ({ threadId }) =>
             threadId === "thr_archived_middle"
               ? makeThreadResponse({
