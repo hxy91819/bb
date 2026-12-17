@@ -54,7 +54,7 @@ jobs:
 
   check:
     needs: scope
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.scope.outputs.unchanged != 'true' }}
     name: bb box (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -148,6 +148,37 @@ jobs:
       - name: ${{ matrix.name }}
         if: needs.scope.outputs.unchanged != 'true'
         run: ${{ matrix.run }}
+
+  required:
+    name: bb box
+    needs: [scope, check]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify bb box check gate
+        working-directory: .
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          UNCHANGED: ${{ needs.scope.outputs.unchanged }}
+          CHECK_RESULT: ${{ needs.check.result }}
+        run: |
+          if [[ "$SCOPE_RESULT" != "success" ]]; then
+            echo "bb box scope check failed ($SCOPE_RESULT)" >&2
+            exit 1
+          fi
+          if [[ "$UNCHANGED" == "true" ]]; then
+            if [[ "$CHECK_RESULT" != "skipped" ]]; then
+              echo "Unexpected check result for unchanged bb-box: $CHECK_RESULT" >&2
+              exit 1
+            fi
+            echo "bb box unchanged; skipping matrix checks."
+            exit 0
+          fi
+          if [[ "$CHECK_RESULT" != "success" ]]; then
+            echo "bb box matrix checks failed ($CHECK_RESULT)" >&2
+            exit 1
+          fi
 
   # main's package, for whoever runs a server from it: once every check above has passed for a
   # manual dispatch on main, the built package replaces the one on the moving pre-release `bb-box-main`.

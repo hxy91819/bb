@@ -28,6 +28,8 @@ const full = {
   queryFunctions: true,
   foundation: true,
   packaging: true,
+  windowsPackaging: true,
+  packagingMacos: true,
   providers: true,
   mcpGateway: true,
   forks: true,
@@ -82,6 +84,39 @@ function touchesRenderedClient(path) {
   return plugin !== null && pluginHasApp(plugin[1]);
 }
 
+function touchesWindows(path) {
+  return /^(?:apps\/desktop\/|packages\/bb-app\/(?:scripts\/smoke-boot\.mjs|bin\/)|scripts\/fork-release\/windows-)/u.test(
+    path,
+  );
+}
+
+function touchesMacos(path) {
+  return /^(?:apps\/desktop\/|scripts\/fork-release\/macos-|\.github\/workflows\/macos-desktop\.yml$)/u.test(
+    path,
+  );
+}
+
+function isStandaloneMaintenancePath(path) {
+  return (
+    [
+      "scripts/daily-security",
+      "scripts/daily-security.test.mjs",
+      "scripts/upstream-review.mjs",
+      "scripts/upstream-review.test.mjs",
+      "scripts/ci-status.mjs",
+      "scripts/ci-status.test.mjs",
+      "scripts/fork-cutover.mjs",
+      ".github/workflows/fork-release.yml",
+      ".github/workflows/fork-maintenance.yml",
+      ".github/workflows/safari-compat.yml",
+      ".github/workflows/ci-health.yml",
+      ".github/workflows/deploy-telemetry.yml",
+      ".github/workflows/deploy-telemetry-db.yml",
+    ].includes(path) ||
+    /^(?:scripts\/(?:safari|fork-release)\/|\.bb\/skills\/)/u.test(path)
+  );
+}
+
 function minimalPlan(reason) {
   return {
     ...full,
@@ -89,6 +124,8 @@ function minimalPlan(reason) {
     "windows-tests": { include: [] },
     foundation: false,
     packaging: false,
+    windowsPackaging: false,
+    packagingMacos: false,
     providers: false,
     mcpGateway: false,
     forks: false,
@@ -118,15 +155,9 @@ function select() {
   if (!values.full && changed.length > 0 && workspace.length === 0)
     return minimalPlan("bb box only: checked by its own workflow");
   const prose =
-    /^(?:README|CONTRIBUTING|GLOSSARY|docs\/(?:adr\/[^/]+|ROADMAP|VISION|DEVELOPMENT|ci-performance|windows-ci|debugging-and-qa|filing-issues|feature-index|fork-maintenance|cli-guide-and-skill))\.md$/u;
-  const standalone = new Set([
-    "scripts/daily-security",
-    "scripts/daily-security.test.mjs",
-    "scripts/upstream-review.mjs",
-    "scripts/upstream-review.test.mjs",
-  ]);
+    /^(?:README|CONTRIBUTING|GLOSSARY|AGENTS|CLAUDE|scripts\/safari\/README|docs\/(?:adr\/[^/]+|migration\/[^/]+|plugin-compatibility[^/]*|ROADMAP|VISION|DEVELOPMENT|ci-performance|windows-ci|debugging-and-qa|filing-issues|feature-index|fork-maintenance|cli-guide-and-skill))\.md$/u;
   const paths = workspace.filter(
-    (path) => !prose.test(path) && !standalone.has(path),
+    (path) => !prose.test(path) && !isStandaloneMaintenancePath(path),
   );
   if (!values.full && workspace.length > 0 && paths.length === 0)
     return {
@@ -171,8 +202,23 @@ function select() {
           path,
         ),
     );
-  if (values.full || paths.some((path) => !known.test(path)))
-    return { ...full, mcpGateway };
+  const windowsAffected = paths.some(touchesWindows);
+  const macosAffected = paths.some(touchesMacos);
+  if (values.full) return { ...full, mcpGateway };
+  const unmapped = paths.filter((path) => !known.test(path));
+  if (unmapped.length > 0) {
+    return {
+      ...full,
+      "windows-tests": windowsAffected
+        ? full["windows-tests"]
+        : { include: [] },
+      foundation: windowsAffected,
+      windowsPackaging: windowsAffected,
+      packagingMacos: macosAffected,
+      mcpGateway,
+      reason: `Full Linux coverage (unmapped paths: ${unmapped.slice(0, 5).join(", ")})`,
+    };
+  }
   if (paths.length > 0 && tasks.length === 0)
     throw new Error("Changed files without affected tasks");
   const packagesFor = (names) =>
@@ -224,13 +270,19 @@ function select() {
   });
   return {
     tests: matrix(shards.tests),
-    "windows-tests": uiOnly ? { include: [] } : matrix(shards["windows-tests"]),
+    "windows-tests":
+      !uiOnly && windowsAffected
+        ? matrix(shards["windows-tests"])
+        : { include: [] },
     foundation:
       !uiOnly &&
+      windowsAffected &&
       shards.foundation.some((name) =>
         tasks.some((task) => task.package === name),
       ),
     packaging,
+    windowsPackaging: packaging && windowsAffected,
+    packagingMacos: packaging && macosAffected,
     mcpGateway,
     providers: paths.some((path) =>
       /^(?:plugins\/provider-|packages\/(?:agent-runtime|provider-bridge-))/u.test(

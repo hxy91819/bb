@@ -11,8 +11,8 @@ const required = {
   plan: true,
   dependencies: outputs.dependencies === "true",
   "windows-foundation": plan.foundation,
-  "windows-app-smoke": plan.packaging,
-  "windows-desktop-smoke": plan.packaging,
+  "windows-app-smoke": plan.windowsPackaging,
+  "windows-desktop-smoke": plan.windowsPackaging,
   "windows-tests": plan["windows-tests"].include.length > 0,
   "static-checks": plan.staticNeeded,
   checks: plan.buildNeeded,
@@ -22,6 +22,7 @@ const required = {
   "plugin-forks": plan.forks,
   "mcp-gateway-conformance": plan.mcpGateway,
   "package-smoke": plan.packaging,
+  "package-smoke-macos": plan.packagingMacos,
 };
 for (const [job, selected] of Object.entries(required)) {
   const result = needs[job]?.result;
