@@ -13,6 +13,7 @@ These ideas are unscheduled and listed in no particular order.
 - Internationalization so developers can use bb in their preferred language.
 - Conversation migration so developers can resume work with their existing context.
 - Doubao support as another agent choice.
+- Amp support is on hold until bb can reliably tell whether Amp received the first message after a disconnect and recover without losing or duplicating it.
 
 ## Get involved
 
