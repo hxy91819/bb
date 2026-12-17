@@ -526,7 +526,7 @@ jobs:
       - name: Test on Windows
         shell: cmd
         env:
-          VITEST_MAX_WORKERS: ${{ startsWith(matrix.shard, 'app-') && '4' || startsWith(matrix.shard, 'server-') && '1' || startsWith(matrix.shard, 'plugins-') && '2' || '' }}
+          VITEST_MAX_WORKERS: ${{ startsWith(matrix.shard, 'app-') && '4' || (startsWith(matrix.shard, 'server-') || matrix.shard == 'packages-other') && '1' || startsWith(matrix.shard, 'plugins-') && '2' || '' }}
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
           BB_CI_TEST_SHARD: ${{ matrix.vitestShard }}
