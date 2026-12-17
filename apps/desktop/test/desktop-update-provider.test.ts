@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createDesktopReleaseInfo,
   createDesktopUpdateFeedUrl,
@@ -42,6 +42,27 @@ const alwaysReplaceable = () => true;
 const neverReplaceable = () => false;
 
 describe("desktop update support", () => {
+  it("keeps manual Mac builds off both feeds without changing Windows", () => {
+    vi.stubEnv("BB_DESKTOP_MANUAL_UPDATES", "1");
+    try {
+      const options = { canReplaceAppImage: neverReplaceable, env: {} };
+      expect(
+        resolveDesktopUpdateSupport({ ...options, platform: "macos" }),
+      ).toEqual({
+        autoUpdate: false,
+        versionCheck: false,
+      });
+      expect(
+        resolveDesktopUpdateSupport({ ...options, platform: "windows" }),
+      ).toEqual({
+        autoUpdate: true,
+        versionCheck: true,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("enables both update paths on macOS", () => {
     expect(
       resolveDesktopUpdateSupport({
