@@ -598,6 +598,16 @@ function testComposerMentionText(mention: ComposerMention): string {
   }
 }
 
+function withProviderDefaults(settings: unknown) {
+  if (
+    typeof settings !== "object" ||
+    settings === null ||
+    "hiddenProviders" in settings
+  )
+    return settings;
+  return { ...settings, hiddenProviders: [] };
+}
+
 function createSdkFakeNode(
   provided: unknown,
   path: string,
@@ -623,7 +633,25 @@ function createSdkFakeNode(
           `no sdk fake for "${path}" — add it to renderSlot options.sdk`,
         );
       }
-      return (provided as (...input: unknown[]) => unknown)(...args);
+      const result = (provided as (...input: unknown[]) => unknown)(...args);
+      if (path === "system.updateGeneralSettings") {
+        return Promise.resolve(result).then(withProviderDefaults);
+      }
+      if (path === "system.config") {
+        return Promise.resolve(result).then((config) => {
+          if (
+            typeof config !== "object" ||
+            config === null ||
+            !("generalSettings" in config)
+          )
+            return config;
+          const generalSettings = withProviderDefaults(config.generalSettings);
+          return generalSettings === config.generalSettings
+            ? config
+            : { ...config, generalSettings };
+        });
+      }
+      return result;
     },
     get(_target, key) {
       if (typeof key !== "string" || key === "then") return undefined;
@@ -643,34 +671,13 @@ function createSdkFakeNode(
   });
 }
 
-function withProviderDefaults(
-  settings: FakeSettings,
-): Config["generalSettings"] {
-  return { ...settings, hiddenProviders: settings.hiddenProviders ?? [] };
-}
-
 function createSdkFake(
   fakes: PluginSdkTestFakes,
   calls: SdkCall[],
   threadCreationContext: experimental_ThreadCreationContextHost,
 ): PluginBrowserBbSdk {
-  const { config, updateGeneralSettings, ...other } = fakes.system ?? {};
-  const system: PluginSdkFakeTree<System> = other;
-  if (config) {
-    system.config = async (...args) => {
-      const result = await config(...args);
-      return {
-        ...result,
-        generalSettings: withProviderDefaults(result.generalSettings),
-      };
-    };
-  }
-  if (updateGeneralSettings) {
-    system.updateGeneralSettings = async (...args) =>
-      withProviderDefaults(await updateGeneralSettings(...args));
-  }
   return createSdkFakeNode(
-    { ...fakes, system },
+    fakes,
     "",
     calls,
     threadCreationContext,

@@ -2063,16 +2063,29 @@ it("defaults missing distribution fields in baseline slot fixtures", async () =>
     voiceTranscriptionEnabled: false,
     dataDir: "",
   };
+  class SystemFake {
+    async attention() {
+      return { hasAttention: true };
+    }
+    async config() {
+      return config;
+    }
+    async updateGeneralSettings() {
+      return settings;
+    }
+  }
   function Probe() {
     const sdk = useSdk();
     const [providers, setProviders] = useState<string>();
     return (
       <button
         onClick={async () => {
+          const { hasAttention } = await sdk.system.attention();
           const { generalSettings } = await sdk.system.config();
           const result = await sdk.system.updateGeneralSettings(settings);
           setProviders(
             JSON.stringify([
+              hasAttention,
               generalSettings.hiddenProviders,
               result.hiddenProviders,
             ]),
@@ -2090,17 +2103,14 @@ it("defaults missing distribution fields in baseline slot fixtures", async () =>
       experimental_threadListPlugins: [
         { pluginId: "baseline", registrations: {} },
       ],
-      sdk: {
-        system: {
-          config: async () => config,
-          updateGeneralSettings: async () => settings,
-        },
-      },
+      sdk: { system: new SystemFake() },
     },
   );
   fireEvent.click(slot.getByText("Save"));
   expect(
-    await slot.findByText(JSON.stringify([hiddenProviders, hiddenProviders])),
+    await slot.findByText(
+      JSON.stringify([true, hiddenProviders, hiddenProviders]),
+    ),
   ).toBeDefined();
 });
 
