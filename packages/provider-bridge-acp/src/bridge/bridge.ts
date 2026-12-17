@@ -3612,7 +3612,11 @@ function isCommandCarryingSteerInput(input: readonly PromptInput[]): boolean {
   return input.some(
     (item) =>
       item.type === "text" &&
-      item.mentions.some((mention) => mention.resource.kind === "command"),
+      item.mentions.some(
+        (mention) =>
+          mention.resource.kind === "command" &&
+          mention.resource.source !== "skill",
+      ),
   );
 }
 
