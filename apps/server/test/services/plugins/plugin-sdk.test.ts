@@ -215,6 +215,40 @@ describe("plugin bb.sdk bind gate", () => {
     await rm(workDir, { recursive: true, force: true });
   });
 
+  it("exposes distribution version details only for a non-baseline channel", async () => {
+    const rootDir = await writePlugin(workDir, {
+      name: "bb-plugin-version",
+      serverSource: "export default function plugin() {}",
+    });
+    await service.installPath(rootDir);
+    service.bindSdk({ baseUrl: "https://bb.example.test" });
+    const { sdk } = requireApi(service, "version");
+    const stable = {
+      currentCommit: null,
+      currentVersion: "1.0.0",
+      latestVersion: null,
+      updateAvailable: false,
+      isDevelopment: false,
+      upgradeCommand: "bb updates app apply",
+      source: "npm",
+    };
+    const distribution = { installKind: "fork", source: "github" };
+    const request = vi.spyOn(globalThis, "fetch");
+    request.mockResolvedValueOnce(
+      Response.json({ ...stable, ...distribution }),
+    );
+    expect(await sdk.system.version()).toEqual({
+      ...stable,
+      installKind: "npm",
+      distribution,
+    });
+    for (const installKind of ["desktop", "npm", "source", null]) {
+      const response = { ...stable, installKind };
+      request.mockResolvedValueOnce(Response.json(response));
+      expect(await sdk.system.version()).toEqual(response);
+    }
+  });
+
   it("throws a descriptive error before bindSdk and resolves after", async () => {
     const rootDir = await writePlugin(workDir, {
       name: "bb-plugin-gate",

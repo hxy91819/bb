@@ -244,6 +244,37 @@ export interface SystemArea {
   experimental_removeCliCommand(): Promise<SystemCliCommandStatusResult>;
 }
 
+type PluginSystemVersion = Omit<
+  SystemVersionResult,
+  "installKind" | "source"
+> & {
+  installKind: "desktop" | "npm" | "source" | null;
+  source: "npm";
+  distribution?: Pick<SystemVersionResult, "installKind" | "source">;
+};
+
+export type PluginSystemArea = Omit<SystemArea, "version"> & {
+  version(args?: SystemVersionArgs): Promise<PluginSystemVersion>;
+};
+
+export function pluginSystemArea(system: SystemArea): PluginSystemArea {
+  return {
+    ...system,
+    async version(args) {
+      const result = await system.version(args);
+      const { installKind, source } = result;
+      return {
+        ...result,
+        installKind: installKind === "fork" ? "npm" : installKind,
+        source: "npm",
+        ...(installKind === "fork" || source === "github"
+          ? { distribution: { installKind, source } }
+          : {}),
+      };
+    },
+  };
+}
+
 function versionQuery(args: SystemVersionArgs | undefined): SystemVersionQuery {
   return args?.force === undefined
     ? {}
