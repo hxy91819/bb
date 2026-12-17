@@ -134,11 +134,16 @@ function startSync(sdk: PluginBrowserBbSdk, store: Store) {
   const unsubscribe = sdk.subscribe({
     event: "thread:changed",
     callback: ({ id, changes }) => {
+      const mayShiftPageBoundary =
+        loading &&
+        (changes.includes("pin-state-changed") ||
+          changes.includes("thread-deleted"));
       if (
         !id ||
         changes.includes("thread-created") ||
         changes.includes("archived-changed") ||
         changes.includes("title-changed") ||
+        mayShiftPageBoundary ||
         known.has(id)
       ) {
         schedule(250);
@@ -147,7 +152,7 @@ function startSync(sdk: PluginBrowserBbSdk, store: Store) {
       }
     },
   });
-  const disconnect = sdk.subscribe({
+  const unsubscribeConnection = sdk.subscribe({
     event: "realtime:connection",
     callback: ({ state }) => {
       if (state === "connected") schedule(250);
@@ -181,7 +186,7 @@ function startSync(sdk: PluginBrowserBbSdk, store: Store) {
   return () => {
     controller.abort();
     unsubscribe();
-    disconnect();
+    unsubscribeConnection();
     window.clearTimeout(timer);
     window.removeEventListener("blur", onBlur);
     window.removeEventListener("focus", onResume);

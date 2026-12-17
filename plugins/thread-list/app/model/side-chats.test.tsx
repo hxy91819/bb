@@ -50,7 +50,11 @@ function subscriptions() {
   const dispose = vi.fn();
   let notify!: (
     id: string,
-    change?: "title-changed" | "read-state-changed",
+    change?:
+      | "title-changed"
+      | "read-state-changed"
+      | "pin-state-changed"
+      | "thread-deleted",
   ) => void;
   let connected!: (reconnected: boolean) => void;
   const subscribe = vi.fn(
@@ -165,6 +169,44 @@ describe("side-chat unread", () => {
     expect(list).toHaveBeenCalledTimes(6);
     expect(dispose).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["pin-state-changed", "thread-deleted"] as const)(
+    "keeps the unread chat when %s shifts it across a page boundary",
+    async (change) => {
+      vi.useFakeTimers();
+      const { subscribe, notify } = subscriptions();
+      const rows = Array.from({ length: 101 }, (_, i) =>
+        listedChat({
+          id: String(i),
+          sourceThreadId: "owner",
+          visibility: i === 100 ? "hidden" : "visible",
+          latestAttentionAt: 200,
+          lastReadAt: 100,
+        }),
+      );
+      let shifted = false;
+      const list = async ({ offset = 0 }: { offset?: number } = {}) => {
+        if (offset === 100 && !shifted) {
+          shifted = true;
+          if (change === "pin-state-changed") rows.unshift(rows.pop()!);
+          else rows.shift();
+          notify(change === "pin-state-changed" ? "100" : "0", change);
+        }
+        return rows.slice(offset, offset + 100);
+      };
+      renderSlot(
+        { component: SideChatsPanel },
+        { threadId: "owner", environment: null, params: null },
+        { sdk: { subscribe, threads: { list } } },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(
+        screen.getByRole("img", { name: "Unread side chat" }),
+      ).toBeDefined();
+    },
+  );
 
   it("discovers a newly hidden chat and reconciles reads during pagination", async () => {
     vi.useFakeTimers();
