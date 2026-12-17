@@ -2071,7 +2071,7 @@ it("defaults missing distribution fields in baseline slot fixtures", async () =>
       return config;
     }
     async updateGeneralSettings() {
-      return settings;
+      return { ...settings, hiddenProviders: undefined };
     }
   }
   function Probe() {

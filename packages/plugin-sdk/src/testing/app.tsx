@@ -602,7 +602,7 @@ function withProviderDefaults(settings: unknown) {
   if (
     typeof settings !== "object" ||
     settings === null ||
-    "hiddenProviders" in settings
+    ("hiddenProviders" in settings && settings.hiddenProviders !== undefined)
   )
     return settings;
   return { ...settings, hiddenProviders: [] };
