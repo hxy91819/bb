@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,7 +8,7 @@ const git = (...args) =>
 const repo = join(import.meta.dirname, "../..");
 const root = mkdtempSync(join(tmpdir(), "bb-index-"));
 function check(script, args = [], env = process.env) {
-  const result = spawnSync(process.execPath, [join(repo, script), ...args], {
+  const result = spawnSync(process.execPath, [join(root, script), ...args], {
     cwd: root,
     stdio: "inherit",
     env,
@@ -19,6 +19,11 @@ function check(script, args = [], env = process.env) {
 
 try {
   git("checkout-index", "--all", `--prefix=${root}/`);
+  symlinkSync(
+    join(repo, "node_modules"),
+    join(root, "node_modules"),
+    "junction",
+  );
   const files = git(
     "diff",
     "--cached",
@@ -38,7 +43,7 @@ try {
     check("node_modules/oxfmt/bin/oxfmt", ["--check", ...args]);
     check("node_modules/oxlint/bin/oxlint", args);
   }
-  check("scripts/check-repo-rules.mjs", [], {
+  check("scripts/check-repo-rules.mjs", ["--base", "HEAD"], {
     ...process.env,
     BB_REPO_RULES_ROOT: root,
     GIT_WORK_TREE: root,
