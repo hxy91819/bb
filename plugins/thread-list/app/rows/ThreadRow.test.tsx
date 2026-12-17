@@ -787,9 +787,17 @@ describe("ThreadRow", () => {
     "combines parent unread with work %o",
     (flags) => {
       renderThreadRow({ thread: createThread({ activity: activity(flags) }) });
-      expect(
-        screen.getByRole("img", { name: "Thread working with unread replies" }),
-      ).toBeTruthy();
+      const glyph = screen.getByRole("img", {
+        name: "Thread working with unread replies",
+      });
+      const ringMotion = glyph.querySelector('[data-motion="spin"]');
+      const ringCircle = ringMotion?.querySelector("svg circle");
+      const envelopeSvg = glyph.querySelector("svg rect")?.closest("svg");
+      expect(ringMotion).toBeTruthy();
+      expect(ringCircle?.getAttribute("r")).toBe("8");
+      expect(ringCircle?.getAttribute("opacity")).toBe("0.65");
+      expect(envelopeSvg?.getAttribute("stroke-linecap")).toBe("round");
+      expect(envelopeSvg?.getAttribute("stroke-linejoin")).toBe("round");
     },
   );
   it.each([
