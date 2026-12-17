@@ -1,9 +1,14 @@
 # Vision
 
-## Goal
+## Our direction
 
-Describe the long-term direction for bb and the principles that should guide major
-product and architecture decisions.
+[invclaw/bb](https://github.com/invclaw/bb) is an independent fork of
+[get-bb/bb](https://github.com/get-bb/bb). We keep the name **bb** and set our
+own [roadmap](ROADMAP.md).
+
+People should be able to keep using their bb plugins as the core evolves.
+Our [development principles](DEVELOPMENT.md) explain how we protect plugin
+compatibility, integrate changes on one mainline and select upstream updates.
 
 ## What bb Is
 

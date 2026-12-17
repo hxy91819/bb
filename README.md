@@ -8,8 +8,11 @@
 
 # bb
 
-[![npm version](https://img.shields.io/npm/v/bb-app.svg)](https://www.npmjs.com/package/bb-app)
-[![Join Discord](https://img.shields.io/badge/Discord-Join%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/kvBU6tJhcJ)
+[Releases](https://github.com/invclaw/bb/releases) · [Vision](docs/VISION.md) · [路线图 / Roadmap](docs/ROADMAP.md) · [开发原则 / Development](docs/DEVELOPMENT.md) · [Issues](https://github.com/invclaw/bb/issues)
+
+**invclaw/bb** is an independently maintained fork of [get-bb/bb](https://github.com/get-bb/bb).
+We keep the **bb** name and aim to keep existing bb plugins working as we develop
+our own features. We evaluate upstream changes individually.
 
 bb is an agentic IDE that builds itself. It can control, customize, and automate
 itself, laying the groundwork for your own software factory.
@@ -24,7 +27,11 @@ or hand off to another agent.
 
 ## Use bb
 
-### Download the desktop app
+For **invclaw/bb**, follow the installation instructions in our
+[release notes](https://github.com/invclaw/bb/releases/latest).
+The desktop downloads and `bb-app` npm package below are published by upstream.
+
+### Download the upstream desktop app
 
 The recommended way to start using bb is the desktop app:
 
@@ -44,7 +51,7 @@ Early adopters can install
 alongside the stable desktop app. It has a separate application identity,
 yellow icon, and auto-update feed.
 
-### Or run it anywhere with npx
+### Run upstream bb with npx
 
 ```bash
 npx bb-app@latest
