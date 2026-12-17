@@ -270,19 +270,40 @@ function UnreadWorkingGlyph({ label }: { label: string }) {
     <span
       role="img"
       aria-label={label}
-      className="relative size-4 text-muted-foreground"
+      className="relative inline-flex size-4 items-center justify-center text-muted-foreground"
     >
       <ActivityMotion
         motion="spin"
-        className="absolute inset-0 rounded-full border border-current border-r-transparent"
+        className="absolute inset-0 inline-flex items-center justify-center"
         aria-hidden
-      />
+      >
+        <svg
+          viewBox="0 0 20 20"
+          className="size-full"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          <circle
+            cx="10"
+            cy="10"
+            r="8"
+            strokeDasharray="32 18"
+            opacity="0.65"
+          />
+        </svg>
+      </ActivityMotion>
       <svg
         viewBox="0 0 20 20"
-        className="size-4"
+        className="relative size-full"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
         aria-hidden
       >
         <rect x="5" y="6.5" width="10" height="7" rx="1" />
