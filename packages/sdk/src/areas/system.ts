@@ -277,7 +277,34 @@ function pluginUpdateStatus(
   };
 }
 
-export interface PluginSystemArea extends SystemArea {
+type PluginBaselineUiPreferenceKey = Exclude<
+  UiPreferenceKey,
+  "appearance.providerIconColor"
+>;
+
+type PluginUiPreferenceEntries = Omit<
+  SystemUiPreferencesResult["preferences"],
+  "appearance.providerIconColor"
+> & {
+  "appearance.providerIconColor"?: SystemUiPreferencesResult["preferences"]["appearance.providerIconColor"];
+};
+
+export interface PluginSystemUiPreferencesArea {
+  list(args?: SystemUiPreferencesArgs): Promise<
+    Omit<SystemUiPreferencesResult, "preferences"> & {
+      preferences: PluginUiPreferenceEntries;
+    }
+  >;
+  set<Key extends PluginBaselineUiPreferenceKey>(
+    args: SystemUpdateUiPreferenceArgs<Key>,
+  ): Promise<SystemUiPreferenceResult<Key>>;
+  reset<Key extends PluginBaselineUiPreferenceKey>(
+    args: SystemResetUiPreferenceArgs<Key>,
+  ): Promise<SystemUiPreferenceResult<Key>>;
+}
+
+export interface PluginSystemArea extends Omit<SystemArea, "uiPreferences"> {
+  uiPreferences: PluginSystemUiPreferencesArea;
   version(args?: SystemVersionArgs): Promise<PluginSystemVersion>;
   appUpdate(args?: SystemAppUpdateArgs): Promise<PluginAppUpdateStatus>;
   applyAppUpdate(
