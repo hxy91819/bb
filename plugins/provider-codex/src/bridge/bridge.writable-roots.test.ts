@@ -29,8 +29,8 @@ beforeEach(() => {
   requestId = 0;
 });
 
-afterEach(() => {
-  experimental_killAllChildrenForTests();
+afterEach(async () => {
+  await experimental_killAllChildrenForTests();
   harness.restore();
   vi.unstubAllEnvs();
   rmSync(workspace, { recursive: true, force: true });

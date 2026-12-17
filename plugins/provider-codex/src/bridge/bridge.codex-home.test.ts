@@ -29,7 +29,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  experimental_killAllChildrenForTests();
+  await experimental_killAllChildrenForTests();
   harness.restore();
   vi.unstubAllEnvs();
   await rm(workDir, { recursive: true, force: true });
