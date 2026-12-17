@@ -673,7 +673,7 @@ describe("thread files", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "fails an export whose attachment can't be read instead of dropping the attachment",
     async () => {
       await withTestHarness(async (harness) => {
