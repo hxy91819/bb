@@ -24,6 +24,7 @@ jobs:
       contents: read
     outputs:
       selection: ${{ steps.select.outputs.selection }}
+      provider-probe: ${{ steps.provider-probe.outputs.enabled }}
       query-functions: ${{ github.event_name == 'pull_request' && fromJSON(steps.select.outputs.selection).queryFunctions }}
       base: ${{ steps.comparison.outputs.base }}
       dependencies: ${{ steps.dependencies.outputs.required }}
@@ -58,6 +59,18 @@ jobs:
           echo "selection=$selection" >> "$GITHUB_OUTPUT"
           echo "$selection" >> "$GITHUB_STEP_SUMMARY"
           echo "Comparison base: $BASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Select live provider probe
+        id: provider-probe
+        if: ${{ github.event_name != 'pull_request' && fromJSON(steps.select.outputs.selection).providers }}
+        env:
+          HAS_CREDENTIAL: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          if [[ "$HAS_CREDENTIAL" == true ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping Provider Model Listing because CLAUDE_CODE_OAUTH_TOKEN is not configured."
+          fi
 
       - name: Check dependency inputs
         id: dependencies
@@ -513,7 +526,7 @@ jobs:
       - name: Test on Windows
         shell: cmd
         env:
-          VITEST_MAX_WORKERS: ${{ startsWith(matrix.shard, 'app-') && '4' || startsWith(matrix.shard, 'server-') && '1' || startsWith(matrix.shard, 'plugins-') && '2' || '' }}
+          VITEST_MAX_WORKERS: ${{ startsWith(matrix.shard, 'app-') && '4' || (startsWith(matrix.shard, 'server-') || matrix.shard == 'packages-other') && '1' || startsWith(matrix.shard, 'plugins-') && '2' || '' }}
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
           BB_CI_TEST_SHARD: ${{ matrix.vitestShard }}
@@ -1051,8 +1064,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
-    # Keep the secret-backed probe on pushes and manual runs for all authors.
-    if: ${{ fromJSON(needs.plan.outputs.selection).providers && github.event_name != 'pull_request' }}
+    if: ${{ needs.plan.outputs.provider-probe == 'true' }}
 
     steps:
       - name: Checkout repository
