@@ -59,12 +59,89 @@ for (const group of [data.api, data.javascript.builtins]) {
   }
 }
 
+const SINGLETONS = {
+  document: "Document",
+  navigator: "Navigator",
+  history: "History",
+  performance: "Performance",
+  screen: "Screen",
+  visualViewport: "VisualViewport",
+};
+
+const POPOVER_ATTR = /^popover(?:target(?:action)?)?$/i;
+const SCOPE_BOUNDARIES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+  "WhileStatement",
+  "DoWhileStatement",
+]);
+
+function propertyName(member) {
+  if (member.type !== "MemberExpression") return null;
+  return member.computed
+    ? typeof member.property.value === "string"
+      ? member.property.value
+      : null
+    : member.property.name;
+}
+
+function isNewStyleSheet(expr) {
+  return (
+    expr?.type === "NewExpression" &&
+    expr.callee?.type === "Identifier" &&
+    expr.callee.name === "CSSStyleSheet"
+  );
+}
+
+function isFreshStyleSheet(expr, node) {
+  if (!expr) return false;
+  if (isNewStyleSheet(expr)) return true;
+  if (expr.type !== "Identifier") return false;
+  for (let current = node.parent; current; current = current.parent) {
+    if (current.type === "Program") return false;
+    if (current.type === "BlockStatement") {
+      for (const statement of current.body) {
+        if (statement.type !== "VariableDeclaration") continue;
+        for (const decl of statement.declarations) {
+          if (decl.id?.type === "Identifier" && decl.id.name === expr.name)
+            return isNewStyleSheet(decl.init);
+        }
+      }
+    }
+    if (SCOPE_BOUNDARIES.has(current.type)) return false;
+  }
+  return false;
+}
+
 function create(context) {
   const source = context.sourceCode;
   const text = (node) => source.getText(node);
+  let sourceHash;
+  const fileHash = () =>
+    (sourceHash ??= createHash("sha256").update(source.text).digest("hex"));
   const remaining = baseline.filter(
     (item) => item.file === relative(".", context.filename),
   );
+  function waived(node) {
+    const index = remaining.findIndex(
+      (item) =>
+        item.call === text(node) &&
+        (!item.sha256 || item.sha256 === fileHash()),
+    );
+    if (index >= 0) {
+      remaining.splice(index, 1);
+      return true;
+    }
+    return false;
+  }
+  function report(node, message) {
+    if (waived(node)) return;
+    context.report({ node, message });
+  }
   function implies(test, target, truth) {
     if (test.type === "UnaryExpression" && test.operator === "!")
       return implies(test.argument, target, !truth);
@@ -130,6 +207,59 @@ function create(context) {
   function check(node) {
     const target = node.callee;
     if (
+      target.type === "Identifier" &&
+      target.name === "RegExp" &&
+      node.arguments[1]?.type === "Literal" &&
+      typeof node.arguments[1].value === "string" &&
+      node.arguments[1].value.includes("v")
+    ) {
+      report(
+        node,
+        "RegExp v flag is unavailable in Safari 16.4. Use the u flag instead.",
+      );
+      return;
+    }
+    if (
+      node.type === "CallExpression" &&
+      target.type === "MemberExpression" &&
+      propertyName(target) === "setAttribute" &&
+      node.arguments[0]?.type === "Literal" &&
+      typeof node.arguments[0].value === "string" &&
+      POPOVER_ATTR.test(node.arguments[0].value)
+    ) {
+      report(
+        node,
+        "HTML popover attribute is unavailable in Safari 16.4. Use a supported overlay or fallback.",
+      );
+      return;
+    }
+    if (
+      node.type === "CallExpression" &&
+      target.type === "MemberExpression" &&
+      propertyName(target.object) === "adoptedStyleSheets"
+    ) {
+      const mutator = propertyName(target);
+      const inserted =
+        mutator === "push" || mutator === "unshift"
+          ? node.arguments
+          : mutator === "splice"
+            ? node.arguments.slice(2)
+            : null;
+      if (
+        inserted &&
+        inserted.some(
+          (arg) =>
+            arg.type === "SpreadElement" || !isFreshStyleSheet(arg, node),
+        )
+      ) {
+        report(
+          node,
+          "Sharing a CSSStyleSheet across ShadowRoot.adoptedStyleSheets crashes WebKit 16.4. Construct a fresh CSSStyleSheet inside the owning scope.",
+        );
+        return;
+      }
+    }
+    if (
       node.optional &&
       node.parent?.parent?.type === "LogicalExpression" &&
       node.parent.parent.operator === "??" &&
@@ -140,37 +270,69 @@ function create(context) {
     if (target.type === "Identifier" && globals.has(target.name))
       api = target.name;
     if (target.type === "MemberExpression") {
-      const name = target.computed
-        ? target.property.value
-        : target.property.name;
+      const name = propertyName(target);
       const owner = text(target.object).replace(
         /^(window|globalThis|self)\./,
         "",
       );
-      const path = owner + "." + name;
+      const iface = SINGLETONS[owner] ?? owner;
+      const path = iface + "." + name;
       api = members.has(path) ? path : methods.get(name);
       if (["window", "globalThis", "self"].includes(owner) && globals.has(name))
         api = name;
     }
     if (!api || guarded(node, target)) return;
-    const index = remaining.findIndex(
-      (item) =>
-        item.call === text(node) &&
-        (!item.sha256 ||
-          item.sha256 ===
-            createHash("sha256").update(source.text).digest("hex")),
-    );
-    if (index >= 0) {
-      remaining.splice(index, 1);
-      return;
-    }
-    context.report({
+    report(
       node,
-      message:
-        api +
+      api +
         " is unavailable in Safari 16.4. Check support and provide a fallback.",
-    });
+    );
   }
-  return { CallExpression: check, NewExpression: check };
+  function checkAssignment(node) {
+    if (propertyName(node.left) !== "adoptedStyleSheets") return;
+    if (
+      node.right.type === "ArrayExpression" &&
+      node.right.elements.every(
+        (el) =>
+          el !== null &&
+          el.type !== "SpreadElement" &&
+          isFreshStyleSheet(el, node),
+      )
+    )
+      return;
+    report(
+      node,
+      "Sharing a CSSStyleSheet across ShadowRoot.adoptedStyleSheets crashes WebKit 16.4. Construct a fresh CSSStyleSheet inside the owning scope.",
+    );
+  }
+  function checkLiteral(node) {
+    if (node.regex?.flags?.includes("v")) {
+      report(
+        node,
+        "RegExp v flag is unavailable in Safari 16.4. Use the u flag instead.",
+      );
+    }
+  }
+  function checkJsxAttribute(node) {
+    if (
+      node.parent?.type === "JSXOpeningElement" &&
+      node.parent.name?.type === "JSXIdentifier" &&
+      /^[a-z]/.test(node.parent.name.name) &&
+      node.name?.type === "JSXIdentifier" &&
+      POPOVER_ATTR.test(node.name.name)
+    ) {
+      report(
+        node,
+        "HTML popover attribute is unavailable in Safari 16.4. Use a supported overlay or fallback.",
+      );
+    }
+  }
+  return {
+    CallExpression: check,
+    NewExpression: check,
+    AssignmentExpression: checkAssignment,
+    Literal: checkLiteral,
+    JSXAttribute: checkJsxAttribute,
+  };
 }
 export default { meta: { name: "safari" }, rules: { compat: { create } } };

@@ -14,6 +14,13 @@ import { pluginZodRuntime } from "./vite-plugin-zod-runtime.js";
 import { corePluginSdkApp } from "./vite-core-plugin-sdk-app.js";
 
 const appDir = dirname(fileURLToPath(import.meta.url));
+const SAFARI16_COMPAT_TARGET = [
+  "chrome111",
+  "edge111",
+  "firefox114",
+  "safari16.4",
+  "ios16.4",
+];
 
 export const sharedViteConfig = {
   plugins: [
@@ -34,6 +41,8 @@ export const sharedViteConfig = {
   ],
   cacheDir: "node_modules/.vite/app",
   build: {
+    target: SAFARI16_COMPAT_TARGET,
+    cssTarget: SAFARI16_COMPAT_TARGET,
     reportCompressedSize: false,
     assetsInlineLimit: (filePath) =>
       filePath.includes("/workspace-open-target-icons/") ? false : undefined,
