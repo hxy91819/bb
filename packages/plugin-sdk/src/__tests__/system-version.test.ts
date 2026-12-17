@@ -31,3 +31,28 @@ it("keeps SDK 0.6.255 update support modes across reads and actions", () => {
   type Status = Awaited<ReturnType<PluginBbSdk["system"][Actions]>>;
   expectTypeOf<Status>().toMatchTypeOf<Baseline>();
 });
+
+it("accepts SDK 0.6.255 captured apps and settings fakes", () => {
+  type Helpers = typeof import("../testing/app.js");
+  type Captured = Parameters<Helpers["mountPluginContentScripts"]>[0];
+  type BaselineApp = Omit<
+    Captured,
+    "threadListGroupings" | "threadRowDecorations"
+  >;
+  expectTypeOf<BaselineApp>().toMatchTypeOf<Captured>();
+
+  type Config = Awaited<ReturnType<PluginBrowserBbSdk["system"]["config"]>>;
+  type Settings = Omit<Config["generalSettings"], "hiddenProviders">;
+  type BaselineConfig = Omit<Config, "generalSettings"> & {
+    generalSettings: Settings;
+  };
+  type BaselineFakes = {
+    system: {
+      config: () => Promise<BaselineConfig>;
+      updateGeneralSettings: () => Promise<Settings>;
+    };
+  };
+  expectTypeOf<BaselineFakes>().toMatchTypeOf<
+    import("../testing/app.js").PluginSdkTestFakes
+  >();
+});

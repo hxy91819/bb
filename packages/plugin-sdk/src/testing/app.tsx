@@ -271,6 +271,22 @@ export interface SdkCall {
   method: string;
   args: unknown[];
 }
+type System = PluginBrowserBbSdk["system"];
+type Config = Awaited<ReturnType<System["config"]>>;
+type FakeSettings = Omit<Config["generalSettings"], "hiddenProviders"> & {
+  hiddenProviders?: string[];
+};
+type FakeSystem = Omit<System, "config" | "updateGeneralSettings"> & {
+  config(
+    ...args: Parameters<System["config"]>
+  ): Promise<
+    Omit<Config, "generalSettings"> & { generalSettings: FakeSettings }
+  >;
+  updateGeneralSettings(
+    ...args: Parameters<System["updateGeneralSettings"]>
+  ): Promise<FakeSettings>;
+};
+
 type PluginSdkFakeTree<T> = {
   [Key in keyof T]?: T[Key] extends (...args: never[]) => unknown
     ? T[Key]
@@ -283,7 +299,9 @@ type PluginSdkFakeTree<T> = {
  * methods the slot calls; a call to anything else throws with the missing
  * dot-path so the test fails loudly instead of returning undefined.
  */
-export type PluginSdkTestFakes = PluginSdkFakeTree<PluginBrowserBbSdk>;
+export type PluginSdkTestFakes = PluginSdkFakeTree<
+  Omit<PluginBrowserBbSdk, "system"> & { system: FakeSystem }
+>;
 export type NavigateCall =
   | {
       method: "toThread";
@@ -625,13 +643,34 @@ function createSdkFakeNode(
   });
 }
 
+function withProviderDefaults(
+  settings: FakeSettings,
+): Config["generalSettings"] {
+  return { ...settings, hiddenProviders: settings.hiddenProviders ?? [] };
+}
+
 function createSdkFake(
   fakes: PluginSdkTestFakes,
   calls: SdkCall[],
   threadCreationContext: experimental_ThreadCreationContextHost,
 ): PluginBrowserBbSdk {
+  const { config, updateGeneralSettings, ...other } = fakes.system ?? {};
+  const system: PluginSdkFakeTree<System> = other;
+  if (config) {
+    system.config = async (...args) => {
+      const result = await config(...args);
+      return {
+        ...result,
+        generalSettings: withProviderDefaults(result.generalSettings),
+      };
+    };
+  }
+  if (updateGeneralSettings) {
+    system.updateGeneralSettings = async (...args) =>
+      withProviderDefaults(await updateGeneralSettings(...args));
+  }
   return createSdkFakeNode(
-    fakes,
+    { ...fakes, system },
     "",
     calls,
     threadCreationContext,
@@ -2581,8 +2620,8 @@ export interface CapturedPluginApp {
   threadContextCardRows: ExperimentalThreadContextCardRowRegistration[];
   threadContextCardSections: import("../internal/plugin-app-registration-collector.js").CollectedThreadContextCardSectionRegistration[];
   threadActions: PluginThreadActionRegistration<unknown>[];
-  threadListGroupings: experimental_ThreadListGroupingRegistration<unknown>[];
-  threadRowDecorations: experimental_ThreadRowDecorationRegistration<unknown>[];
+  threadListGroupings?: experimental_ThreadListGroupingRegistration<unknown>[];
+  threadRowDecorations?: experimental_ThreadRowDecorationRegistration<unknown>[];
   browserToolbarActions: ExperimentalPluginBrowserToolbarActionRegistration[];
   fileOpeners: import("../internal/plugin-app-registration-collector.js").CollectedFileOpenerRegistration[];
   sourceCodeRenderers: PluginSourceCodeRendererRegistration[];
@@ -4101,18 +4140,22 @@ export function renderSlot<
     ) {
       contributionPlugins = plugins.map((plugin) => ({ ...plugin }));
       contributionGroupings = plugins.flatMap((plugin) =>
-        plugin.registrations.threadListGroupings.map((registration) => ({
-          ...registration,
-          pluginId: plugin.pluginId,
-          generation: plugin.generation ?? 1,
-        })),
+        (plugin.registrations.threadListGroupings ?? []).map(
+          (registration) => ({
+            ...registration,
+            pluginId: plugin.pluginId,
+            generation: plugin.generation ?? 1,
+          }),
+        ),
       );
       contributionDecorations = plugins.flatMap((plugin) =>
-        plugin.registrations.threadRowDecorations.map((registration) => ({
-          ...registration,
-          pluginId: plugin.pluginId,
-          generation: plugin.generation ?? 1,
-        })),
+        (plugin.registrations.threadRowDecorations ?? []).map(
+          (registration) => ({
+            ...registration,
+            pluginId: plugin.pluginId,
+            generation: plugin.generation ?? 1,
+          }),
+        ),
       );
     }
     return (
