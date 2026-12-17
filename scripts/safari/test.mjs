@@ -102,6 +102,47 @@ try {
   const staged = run("staged.mjs");
   assert.equal(staged.status, 1, staged.stdout + staged.stderr);
   assert.match(staged.stdout + staged.stderr, /URL\.canParse is unavailable/);
+
+  mkdirSync(join(root, "scripts"), { recursive: true });
+  write("scripts/repo-rules-baseline.json", "{}\n");
+  write(
+    ".oxlintrc.json",
+    JSON.stringify({ rules: { "no-debugger": "error" } }),
+  );
+  const git = (...args) => execFileSync("git", args, { cwd: root, env });
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=disabled",
+    "commit",
+    "-qm",
+    "base",
+  );
+  const path = "plugins/demo/partial file.ts";
+  const valid = "export const value = 1;\n";
+  for (const [source, expected] of [
+    ["export const value=1", /partial file\.ts/],
+    ["debugger;\n", /no-debugger/],
+    ['export const size = "text-[13px]";\n', /no-arbitrary-text-size/],
+  ]) {
+    write(path, source);
+    git("add", path);
+    write(path, valid);
+    const rejected = run("staged.mjs");
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stdout + rejected.stderr, expected);
+  }
+  git("add", path);
+  write(path, "debugger;");
+  const accepted = run("staged.mjs");
+  assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  assert.equal(readFileSync(join(root, path), "utf8"), "debugger;");
   write("plugins/demo/app.tsx", 'if (!("canParse" in URL)) URL.canParse(raw);');
   assert.equal(run().status, 1);
   write("plugins/demo/app.tsx", "fallback(raw) ?? URL.canParse?.(raw)");
