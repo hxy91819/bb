@@ -157,8 +157,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  macos:
+    if: github.repository == 'invclaw/bb' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/macos-desktop.yml
+    with:
+      tag: ${{ inputs.tag }}
+
   publish:
-    needs: [runtime, sdk, windows]
+    needs: [runtime, sdk, windows, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -186,6 +192,10 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: windows-desktop-x64
+          path: release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: macos-desktop-arm64
           path: release
       - name: Publish GitHub release
         env:
