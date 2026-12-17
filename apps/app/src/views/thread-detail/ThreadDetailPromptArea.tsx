@@ -4,6 +4,7 @@ import { visibleQueuedMessages } from "@/lib/queued-system-notice";
 import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-messages-expanded";
 import type { MachineRemovalStatus } from "@/lib/machine-removal-display";
 import { ThreadMachineStatus } from "@/components/promptbox/banner/ThreadMachineStatus";
+import { ProviderAuthBanner } from "@/components/promptbox/banner/ProviderAuthBanner";
 import {
   useCallback,
   useEffect,
@@ -2302,6 +2303,24 @@ export function ThreadDetailPromptArea({
         environmentGoneStatus === null ? (
           <ThreadMachineStatus hostId={environmentHostId} />
         ) : null}
+        {environmentHostId &&
+        thread.archivedAt === null &&
+        environmentGoneStatus === null ? (
+          <ProviderAuthBanner
+            providerId={selectedProviderId}
+            displayName={
+              providerOptions.find(
+                (option) => option.value === selectedProviderId,
+              )?.label ?? selectedProviderId
+            }
+            pluginId={
+              providerOptions.find(
+                (option) => option.value === selectedProviderId,
+              )?.pluginId
+            }
+            hostId={environmentHostId}
+          />
+        ) : null}
         <ThreadChildThreadsBanner
           key={childThreadsBannerKey}
           childThreads={
@@ -2393,6 +2412,8 @@ export function ThreadDetailPromptArea({
       contextBannerKey,
       isChildThreadsExpanded,
       environmentHostId,
+      selectedProviderId,
+      providerOptions,
       expandedBannerSegment,
       contextEnvironmentId,
       thread.projectId,

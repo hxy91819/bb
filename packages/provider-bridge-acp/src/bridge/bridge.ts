@@ -246,7 +246,7 @@ interface AcpNativeConfigState {
   models: AcpSessionModels | undefined;
 }
 
-type AcpSessionRebuildCause = "cancel-error" | "lost-session";
+type AcpSessionRebuildCause = "cancel-error" | "lost-session" | "auth-error";
 
 interface AcpThreadSession {
   bbThreadId: string;
@@ -1478,7 +1478,7 @@ async function loadSessionDiscoveredModels(
     );
     const models = buildModelCatalogFromConfigOptions(
       modelOption,
-      new Map([...declaredSupport, ...probedSupport]),
+      new Map([...probedSupport, ...declaredSupport]),
     ).map((model) =>
       model.description === ""
         ? { ...model, description: sessionDescriptions.get(model.id) ?? "" }
@@ -3986,6 +3986,13 @@ function finishTurn(
   });
 }
 
+const ACP_AUTH_REQUIRED_MESSAGE =
+  /\b(?:authentication required|not authenticated|please use \/login|sign in)\b/i;
+
+function isAuthRequiredMessage(message: string): boolean {
+  return ACP_AUTH_REQUIRED_MESSAGE.test(message);
+}
+
 function isLostSessionError(error: unknown): boolean {
   return (
     error instanceof AcpAgentResponseError &&
@@ -4156,6 +4163,13 @@ function runTurn(
       try {
         const result = await promptResult;
         stopReason = result.stopReason;
+        const promptError = session.dialect.promptResultError?.(result);
+        if (promptError !== undefined) {
+          ctx.failedMessage ??= promptError;
+          if (isAuthRequiredMessage(promptError)) {
+            session.rebuildBeforeNextPrompt ??= "auth-error";
+          }
+        }
         emitPromptTokenUsage(session, result);
         if (session.supportsCheckpointFork && stopReason === "end_turn")
           providerCheckpointId = result._meta?.["cursor-acp/checkpoint"];
@@ -4369,7 +4383,9 @@ async function rebuildAgentSession(
       ? "The ACP agent failed during cancellation; its session was rebuilt before continuing."
       : session.rebuildBeforeNextPrompt === "lost-session"
         ? "The ACP agent lost its session; the session was rebuilt before continuing."
-        : "Execution settings changed; the ACP session was rebuilt to apply them.";
+        : session.rebuildBeforeNextPrompt === "auth-error"
+          ? "The ACP agent required sign-in; its session was rebuilt before continuing."
+          : "Execution settings changed; the ACP session was rebuilt to apply them.";
   const queuedInputs = session.queuedInputs.splice(0);
   const continuingTurn = session.activePromptKind === "turn";
   if (continuingTurn) {
@@ -4972,6 +4988,8 @@ function maintenanceTarget(
 ): {
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
+  args: readonly string[];
+  cwd?: string;
   dialectId: string;
   env: NodeJS.ProcessEnv;
 } {
@@ -4983,6 +5001,8 @@ function maintenanceTarget(
   return {
     maintenance: dialect.maintenance,
     command: launchSpec?.command ?? null,
+    args: launchSpec?.args ?? [],
+    ...(launchSpec?.cwd === undefined ? {} : { cwd: launchSpec.cwd }),
     dialectId: dialect.id,
     env: buildProviderCliEnv({ ...launchSpec?.env, ...envVars }),
   };

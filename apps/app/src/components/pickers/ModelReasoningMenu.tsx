@@ -270,7 +270,7 @@ export function ModelReasoningMenu({
                   if (option) onReasoningSelect(option.value);
                 }}
                 disabled={selectionBlocked}
-                className="flex gap-1"
+                className="flex flex-wrap gap-1"
               >
                 {reasoningOptions.map((option) => (
                   <ToggleGroupItem
