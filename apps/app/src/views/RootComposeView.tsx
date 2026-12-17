@@ -74,6 +74,7 @@ import {
   preloadThreadSecondaryPanel,
 } from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import { Icon } from "@bb/shared-ui/icon";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { PageShell } from "@/components/ui/page-shell.js";
 import { Button } from "@bb/shared-ui/button";
@@ -252,12 +253,28 @@ interface RootComposeRightPanelToggleProps {
   onToggle: () => void;
 }
 
+const rootPanelToggleI18n = createSharedTranslator({
+  en: {
+    hideRightPanel: "Hide right panel",
+    showRightPanel: "Show right panel",
+  },
+  "zh-CN": {
+    hideRightPanel: "隐藏右侧面板",
+    showRightPanel: "显示右侧面板",
+  },
+  "zh-TW": {
+    hideRightPanel: "隱藏右側面板",
+    showRightPanel: "顯示右側面板",
+  },
+});
+
 export function RootComposeRightPanelToggle({
   isOpen,
   onToggle,
 }: RootComposeRightPanelToggleProps) {
+  const { t } = rootPanelToggleI18n.useTranslate();
   const shortcut = useAppCommandShortcut("panel.toggle");
-  const rightPanelLabel = isOpen ? "Hide right panel" : "Show right panel";
+  const rightPanelLabel = isOpen ? t("hideRightPanel") : t("showRightPanel");
   const rightPanelIconName = RIGHT_PANEL_TOGGLE_ICON_NAME;
 
   return (

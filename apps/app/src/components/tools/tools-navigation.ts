@@ -1,13 +1,47 @@
 import { matchPath } from "react-router-dom";
 import {
+  createSharedTranslator,
+  getDocumentLocale,
+  type SharedUiLocale,
+} from "@bb/shared-ui/lib/document-locale";
+import {
   getPluginsRoutePath,
   PLUGIN_DETAIL_ROUTE_PATH,
   SETTINGS_PLUGINS_ROUTE_PATH,
   isPluginsRoutePath,
 } from "@/lib/route-paths";
 
+const toolsNavI18n = createSharedTranslator({
+  en: {
+    plugins: "Plugins",
+    createAPlugin: "Create a plugin",
+    installed: "Installed",
+    browse: "Browse",
+    pluginFallback: "Plugin",
+    browsePlugins: "Browse plugins",
+    installedPlugins: "Installed plugins",
+  },
+  "zh-CN": {
+    plugins: "插件",
+    createAPlugin: "创建插件",
+    installed: "已安装",
+    browse: "浏览",
+    pluginFallback: "插件",
+    browsePlugins: "浏览插件",
+    installedPlugins: "已安装插件",
+  },
+  "zh-TW": {
+    plugins: "外掛",
+    createAPlugin: "建立外掛",
+    installed: "已安裝",
+    browse: "瀏覽",
+    pluginFallback: "外掛",
+    browsePlugins: "瀏覽外掛",
+    installedPlugins: "已安裝外掛",
+  },
+});
+
 const PLUGINS_SECTION = { label: "Plugins", to: getPluginsRoutePath() };
-const INSTALLED_LABEL = "Installed";
 const INSTALLED_VIEW = "installed";
 
 export function getInstalledPluginsCollectionRoutePath(): string {
@@ -22,6 +56,7 @@ interface ToolsBreadcrumbSegment {
 function resolvePluginCreateBreadcrumbs(
   pathname: string,
   search: string,
+  locale: SharedUiLocale = getDocumentLocale(),
 ): ToolsBreadcrumbSegment[] | null {
   if (
     pathname !== PLUGINS_SECTION.to ||
@@ -30,8 +65,11 @@ function resolvePluginCreateBreadcrumbs(
     return null;
   }
   return [
-    { label: "Plugins", to: getPluginsRoutePath() },
-    { label: "Create a plugin" },
+    {
+      label: toolsNavI18n.translate(locale, "plugins"),
+      to: getPluginsRoutePath(),
+    },
+    { label: toolsNavI18n.translate(locale, "createAPlugin") },
   ];
 }
 
@@ -45,28 +83,31 @@ function routeResourceLabel(value: string | undefined, fallback: string) {
   return segments.at(-1) ?? fallback;
 }
 
-const sectionCrumb: ToolsBreadcrumbSegment = {
-  label: PLUGINS_SECTION.label,
-  to: PLUGINS_SECTION.to,
-};
-
 export function resolveToolsBreadcrumbs(
   pathname: string,
   search = "",
   resourceLabel?: string | null,
 ): ToolsBreadcrumbSegment[] | null {
+  const locale = getDocumentLocale();
   const view = new URLSearchParams(search).get("view");
   const pluginCreateBreadcrumbs = resolvePluginCreateBreadcrumbs(
     pathname,
     search,
+    locale,
   );
   if (pluginCreateBreadcrumbs !== null) {
     return pluginCreateBreadcrumbs;
   }
+  const localizedSectionCrumb: ToolsBreadcrumbSegment = {
+    label: toolsNavI18n.translate(locale, "plugins"),
+    to: PLUGINS_SECTION.to,
+  };
+  const installedLabel = toolsNavI18n.translate(locale, "installed");
+  const browseLabel = toolsNavI18n.translate(locale, "browse");
   if (pathname === PLUGINS_SECTION.to) {
     return [
-      sectionCrumb,
-      { label: view === INSTALLED_VIEW ? INSTALLED_LABEL : "Browse" },
+      localizedSectionCrumb,
+      { label: view === INSTALLED_VIEW ? installedLabel : browseLabel },
     ];
   }
   const match = matchPath(PLUGIN_DETAIL_ROUTE_PATH, pathname);
@@ -74,16 +115,20 @@ export function resolveToolsBreadcrumbs(
   const collection =
     view === INSTALLED_VIEW
       ? {
-          label: INSTALLED_LABEL,
+          label: installedLabel,
           to: getInstalledPluginsCollectionRoutePath(),
         }
-      : { label: "Browse", to: getPluginsRoutePath() };
+      : { label: browseLabel, to: getPluginsRoutePath() };
   return [
-    sectionCrumb,
+    localizedSectionCrumb,
     collection,
     {
       label:
-        resourceLabel ?? routeResourceLabel(match.params.pluginId, "Plugin"),
+        resourceLabel ??
+        routeResourceLabel(
+          match.params.pluginId,
+          toolsNavI18n.translate(locale, "pluginFallback"),
+        ),
     },
   ];
 }
@@ -107,6 +152,23 @@ export const PLUGIN_PAGES: readonly ResourcePageDefinition[] = [
   },
 ];
 
+export function getPluginPages(
+  locale: SharedUiLocale = getDocumentLocale(),
+): readonly ResourcePageDefinition[] {
+  return [
+    {
+      id: "plugins-browse",
+      label: toolsNavI18n.translate(locale, "browsePlugins"),
+      to: PLUGINS_SECTION.to,
+    },
+    {
+      id: "plugins-installed",
+      label: toolsNavI18n.translate(locale, "installedPlugins"),
+      to: `${PLUGINS_SECTION.to}?view=${INSTALLED_VIEW}`,
+    },
+  ];
+}
+
 export function resolveToolsActivePage(
   _pathname: string,
   search = "",
@@ -125,12 +187,17 @@ export function resolvePluginsWorkspaceHeaderMeta(
   search = "",
 ): ResourceWorkspaceHeaderMeta | null {
   if (!isPluginsRoutePath(pathname)) return null;
+  const locale = getDocumentLocale();
   const pluginCreateBreadcrumbs = resolvePluginCreateBreadcrumbs(
     pathname,
     search,
+    locale,
   );
   if (pluginCreateBreadcrumbs !== null) {
     return { kind: "breadcrumbs", breadcrumbs: pluginCreateBreadcrumbs };
   }
-  return { kind: "section-title", title: "Plugins" };
+  return {
+    kind: "section-title",
+    title: toolsNavI18n.translate(locale, "plugins"),
+  };
 }

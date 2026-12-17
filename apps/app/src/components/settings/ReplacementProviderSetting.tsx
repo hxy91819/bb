@@ -7,6 +7,7 @@ import {
   type ExclusiveRule,
 } from "@/lib/plugin-replacement-preference";
 import { useBbPluginIds } from "@/lib/plugin-slots";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import {
   ChoiceDropdownSetting,
   type ChoiceDropdownOption,
@@ -24,7 +25,47 @@ export interface BuiltInChoice {
   description: string;
 }
 
+const replacementProviderI18n = createSharedTranslator({
+  en: {
+    notChosenTitle: "Not chosen",
+    notChosenDesc:
+      "Shows a plugin picker in the message, with the directive text, until you pick a plugin.",
+    automaticTitle: "Automatic",
+    choosesBuiltin: "Chooses {name}.",
+    choosesProvider: "Chooses {title} ({source}).",
+    fromBb: "from bb",
+    bundledTitle: "{title} (from bb)",
+    fromPlugin: "From the {pluginId} plugin.",
+    pluginWithDesc: "{pluginId} plugin. {description}",
+  },
+  "zh-CN": {
+    notChosenTitle: "未选择",
+    notChosenDesc:
+      "在消息中直接显示指令文本并提供插件选择器，直到你手动选定插件。",
+    automaticTitle: "自动",
+    choosesBuiltin: "自动选择 {name}。",
+    choosesProvider: "自动选择 {title}（{source}）。",
+    fromBb: "bb 官方内置",
+    bundledTitle: "{title}（bb 内置）",
+    fromPlugin: "来自 {pluginId} 插件。",
+    pluginWithDesc: "{pluginId} 插件。{description}",
+  },
+  "zh-TW": {
+    notChosenTitle: "未選擇",
+    notChosenDesc:
+      "在訊息中直接顯示指令文字並提供外掛選擇器，直到你手動選定外掛。",
+    automaticTitle: "自動",
+    choosesBuiltin: "自動選擇 {name}。",
+    choosesProvider: "自動選擇 {title}（{source}）。",
+    fromBb: "bb 官方內建",
+    bundledTitle: "{title}（bb 內建）",
+    fromPlugin: "來自 {pluginId} 外掛。",
+    pluginWithDesc: "{pluginId} 外掛。{description}",
+  },
+});
+
 export function ReplacementProviderSetting({
+  anchor,
   label,
   description,
   triggerAriaLabel,
@@ -34,6 +75,7 @@ export function ReplacementProviderSetting({
   value,
   onSelect,
 }: {
+  anchor?: string;
   label: string;
   description: string | null;
   triggerAriaLabel: string;
@@ -43,6 +85,7 @@ export function ReplacementProviderSetting({
   value: string;
   onSelect: (value: string) => void;
 }) {
+  const { t } = replacementProviderI18n.useTranslate();
   const bbPluginIds = useBbPluginIds();
   const isBundled = (slot: ReplacementProviderSlot) =>
     bbPluginIds.has(slot.pluginId);
@@ -55,21 +98,21 @@ export function ReplacementProviderSetting({
     rule.automatic === "none"
       ? {
           key: AUTOMATIC_REPLACEMENT_PROVIDER,
-          title: "Not chosen",
-          description:
-            "Shows a plugin picker in the message, with the directive text, until you pick a plugin.",
+          title: t("notChosenTitle"),
+          description: t("notChosenDesc"),
         }
       : {
           key: AUTOMATIC_REPLACEMENT_PROVIDER,
-          title: "Automatic",
+          title: t("automaticTitle"),
           description:
             automaticProvider === undefined
-              ? `Chooses ${builtIn?.title ?? "bb"}.`
-              : `Chooses ${automaticProvider.title} (${
-                  isBundled(automaticProvider)
-                    ? "from bb"
-                    : automaticProvider.pluginId
-                }).`,
+              ? t("choosesBuiltin", { name: builtIn?.title ?? "bb" })
+              : t("choosesProvider", {
+                  title: automaticProvider.title,
+                  source: isBundled(automaticProvider)
+                    ? t("fromBb")
+                    : automaticProvider.pluginId,
+                }),
         };
   const sharedTitles = new Set(
     slots
@@ -89,16 +132,20 @@ export function ReplacementProviderSetting({
     isBundled(slot)
       ? {
           key: replacementProviderKey(slot),
-          title: `${titleOf(slot)} (from bb)`,
-          description: slot.description ?? `From the ${slot.pluginId} plugin.`,
+          title: t("bundledTitle", { title: titleOf(slot) }),
+          description:
+            slot.description ?? t("fromPlugin", { pluginId: slot.pluginId }),
         }
       : {
           key: replacementProviderKey(slot),
           title: titleOf(slot),
           description:
             slot.description === undefined
-              ? `From the ${slot.pluginId} plugin.`
-              : `${slot.pluginId} plugin. ${slot.description}`,
+              ? t("fromPlugin", { pluginId: slot.pluginId })
+              : t("pluginWithDesc", {
+                  pluginId: slot.pluginId,
+                  description: slot.description,
+                }),
         };
   const options = [
     automaticOption,
@@ -114,6 +161,7 @@ export function ReplacementProviderSetting({
 
   return (
     <ChoiceDropdownSetting
+      anchor={anchor}
       label={label}
       description={description}
       triggerAriaLabel={triggerAriaLabel}

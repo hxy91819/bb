@@ -14,6 +14,12 @@ import {
   DropdownMenuTrigger,
 } from "./dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
+import {
+  createSharedTranslator,
+  getDocumentLocale,
+  useDocumentLocale,
+  type SharedUiLocale,
+} from "../../lib/document-locale";
 import { cn } from "../../lib/utils";
 import {
   ResourceControlButton,
@@ -32,17 +38,95 @@ import type {
   PluginBrowseSortDirection,
 } from "../../lib/plugin-browse";
 
+const pluginBrowseI18n = createSharedTranslator({
+  en: {
+    "sort.name": "Name",
+    "sort.recently-added": "Published",
+    "sort.most-installed": "Installs",
+    "dir.az": "A–Z",
+    "dir.za": "Z–A",
+    "dir.oldest": "Oldest first",
+    "dir.newest": "Newest first",
+    "dir.fewest": "Fewest first",
+    "dir.most": "Most first",
+    defaultSort: "Default",
+    source: "Source",
+    category: "Category",
+    sort: "Sort",
+    all: "All",
+    searchPlugins: "Search plugins",
+    searchPluginsEllipsis: "Search plugins...",
+    sortTooltip: "Sort: {summary}",
+    filterAndSort: "Filter & sort",
+    allCategories: "All categories",
+    filterByCategory: "Filter plugins by category",
+    filterByCategoryValue: "Filter plugins by category: {selection}",
+    categoryTooltip: "Category: {selection}",
+    pluginCategories: "Plugin categories",
+    noCategories: "No categories are available.",
+    clearFilter: "Clear filter",
+  },
+  "zh-CN": {
+    "sort.name": "名称",
+    "sort.recently-added": "发布时间",
+    "sort.most-installed": "安装量",
+    "dir.az": "A–Z",
+    "dir.za": "Z–A",
+    "dir.oldest": "最早优先",
+    "dir.newest": "最新优先",
+    "dir.fewest": "最少优先",
+    "dir.most": "最多优先",
+    defaultSort: "默认",
+    source: "来源",
+    category: "分类",
+    sort: "排序",
+    all: "全部",
+    searchPlugins: "搜索插件",
+    searchPluginsEllipsis: "搜索插件…",
+    sortTooltip: "排序：{summary}",
+    filterAndSort: "筛选与排序",
+    allCategories: "全部分类",
+    filterByCategory: "按分类筛选插件",
+    filterByCategoryValue: "按分类筛选插件：{selection}",
+    categoryTooltip: "分类：{selection}",
+    pluginCategories: "插件分类",
+    noCategories: "暂无可用分类。",
+    clearFilter: "清除筛选",
+  },
+  "zh-TW": {
+    "sort.name": "名稱",
+    "sort.recently-added": "發佈時間",
+    "sort.most-installed": "安裝次數",
+    "dir.az": "A–Z",
+    "dir.za": "Z–A",
+    "dir.oldest": "最早優先",
+    "dir.newest": "最新優先",
+    "dir.fewest": "最少優先",
+    "dir.most": "最多優先",
+    defaultSort: "預設",
+    source: "來源",
+    category: "分類",
+    sort: "排序",
+    all: "全部",
+    searchPlugins: "搜尋外掛",
+    searchPluginsEllipsis: "搜尋外掛…",
+    sortTooltip: "排序：{summary}",
+    filterAndSort: "篩選與排序",
+    allCategories: "全部分類",
+    filterByCategory: "依分類篩選外掛",
+    filterByCategoryValue: "依分類篩選外掛：{selection}",
+    categoryTooltip: "分類：{selection}",
+    pluginCategories: "外掛分類",
+    noCategories: "尚無可用分類。",
+    clearFilter: "清除篩選",
+  },
+});
+
 const PLUGIN_BROWSE_SORTS = [
   "name",
   "recently-added",
   "most-installed",
 ] as const satisfies readonly PluginBrowseSort[];
-
-const PLUGIN_BROWSE_SORT_LABELS: Record<PluginBrowseSort, string> = {
-  name: "Name",
-  "recently-added": "Published",
-  "most-installed": "Installs",
-};
 
 const PLUGIN_BROWSE_SORT_ICONS: Record<
   PluginBrowseSort,
@@ -53,26 +137,33 @@ const PLUGIN_BROWSE_SORT_ICONS: Record<
   "most-installed": { asc: "SortingOneNine", desc: "SortingNineOne" },
 };
 
-const PLUGIN_BROWSE_SORT_DIRECTIONS: Record<
-  PluginBrowseSort,
-  Record<PluginBrowseSortDirection, string>
-> = {
-  name: { asc: "A–Z", desc: "Z–A" },
-  "recently-added": { asc: "Oldest first", desc: "Newest first" },
-  "most-installed": { asc: "Fewest first", desc: "Most first" },
-};
+function getSortDirectionLabel(
+  t: ReturnType<typeof pluginBrowseI18n.useTranslate>["t"],
+  sort: PluginBrowseSort,
+  direction: PluginBrowseSortDirection,
+): string {
+  switch (sort) {
+    case "name":
+      return direction === "asc" ? t("dir.az") : t("dir.za");
+    case "recently-added":
+      return direction === "asc" ? t("dir.oldest") : t("dir.newest");
+    case "most-installed":
+      return direction === "asc" ? t("dir.fewest") : t("dir.most");
+  }
+}
 
 export function pluginBrowseSortOptions(
   hasInstallCounts: boolean,
   selected: PluginBrowseSort | null = null,
   direction: PluginBrowseSortDirection = "asc",
+  locale: SharedUiLocale = getDocumentLocale(),
 ) {
   return PLUGIN_BROWSE_SORTS.map((sort) => {
     const optionDirection =
       sort === selected ? direction : sort === "name" ? "asc" : "desc";
     return {
       id: sort,
-      label: PLUGIN_BROWSE_SORT_LABELS[sort],
+      label: pluginBrowseI18n.translate(locale, `sort.${sort}`),
       leading: (
         <Icon
           name={PLUGIN_BROWSE_SORT_ICONS[sort][optionDirection]}
@@ -113,6 +204,12 @@ export function PluginCollectionToolbar({
   installsKnown: boolean;
   changeSearchParams: (change: (next: URLSearchParams) => void) => void;
 }) {
+  const locale = useDocumentLocale();
+  const { t } = pluginBrowseI18n.useTranslate();
+  const resolvedSearchPlaceholder =
+    searchPlaceholder === "Search plugins"
+      ? t("searchPlugins")
+      : searchPlaceholder;
   const search = usePluginSearchDraft(query, changeSearchParams);
   const sortProps = {
     value: sort,
@@ -120,8 +217,13 @@ export function PluginCollectionToolbar({
     compact: true,
     clearInFooter: true,
     showHeading: false,
-    placeholderLabel: "Default",
-    options: pluginBrowseSortOptions(installsKnown, sort, sortDirection),
+    placeholderLabel: t("defaultSort"),
+    options: pluginBrowseSortOptions(
+      installsKnown,
+      sort,
+      sortDirection,
+      locale,
+    ),
     onChange: (value: string) =>
       changeSearchParams((next) => {
         if (value === sort) {
@@ -149,7 +251,7 @@ export function PluginCollectionToolbar({
   const sourceProps = sourceFilter
     ? {
         ...sourceFilter,
-        label: "Source",
+        label: t("source"),
         icon: "Download" as const,
         compact: true,
         clearInFooter: true,
@@ -162,21 +264,21 @@ export function PluginCollectionToolbar({
       : PLUGIN_BROWSE_SORT_ICONS[sort][sortDirection];
   const sortSummary =
     sort === null
-      ? "Default"
-      : `${PLUGIN_BROWSE_SORT_LABELS[sort]} · ${PLUGIN_BROWSE_SORT_DIRECTIONS[sort][sortDirection]}`;
+      ? t("defaultSort")
+      : `${t(`sort.${sort}`)} · ${getSortDirectionLabel(t, sort, sortDirection)}`;
   const controls = [
     ...(showCategoryFilter
       ? [
           {
             id: "category",
-            label: "Category",
+            label: t("category"),
             icon: "SlidersHorizontal",
             active: selectedCategories.length > 0,
             summary:
               categoryOptions
                 .filter((option) => selectedCategories.includes(option.id))
                 .map((option) => option.label)
-                .join(", ") || "All",
+                .join(", ") || t("all"),
             content: <PluginCategoryOptions {...categoryProps} />,
           } satisfies PluginControlPage,
         ]
@@ -185,7 +287,7 @@ export function PluginCollectionToolbar({
       ? [
           {
             id: "source",
-            label: "Source",
+            label: t("source"),
             icon: sourceProps.icon,
             active: sourceProps.selectedValues.length > 0,
             summary:
@@ -194,14 +296,14 @@ export function PluginCollectionToolbar({
                   sourceProps.selectedValues.includes(option.id),
                 )
                 .map((option) => option.label)
-                .join(", ") || "All",
+                .join(", ") || t("all"),
             content: <ResourceMultiSelectMenuItems {...sourceProps} />,
           } satisfies PluginControlPage,
         ]
       : []),
     {
       id: "sort",
-      label: "Sort",
+      label: t("sort"),
       icon: sortIcon,
       active: sort !== null,
       summary: sortSummary,
@@ -216,8 +318,12 @@ export function PluginCollectionToolbar({
         expandSearchOnFocus
         action={action}
         searchValue={search.value}
-        searchLabel={searchPlaceholder}
-        searchPlaceholder="Search plugins..."
+        searchLabel={resolvedSearchPlaceholder}
+        searchPlaceholder={
+          searchPlaceholder === "Search plugins"
+            ? t("searchPluginsEllipsis")
+            : resolvedSearchPlaceholder
+        }
         onSearchChange={search.change}
         controls={
           <>
@@ -231,7 +337,7 @@ export function PluginCollectionToolbar({
               {...sortProps}
               showLabel
               triggerIcon={sortIcon}
-              tooltip={`Sort: ${sortSummary}`}
+              tooltip={t("sortTooltip", { summary: sortSummary })}
             />
           </>
         }
@@ -314,6 +420,7 @@ function PluginControlsMenu({
 }: {
   pages: readonly PluginControlPage[];
 }) {
+  const { t } = pluginBrowseI18n.useTranslate();
   const [open, setOpen] = useState(false);
   const [pageId, setPageId] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -322,6 +429,7 @@ function PluginControlsMenu({
   const activeLabels = pages
     .filter((candidate) => candidate.active)
     .map((candidate) => `${candidate.label}: ${candidate.summary}`);
+  const filterAndSortLabel = t("filterAndSort");
 
   useEffect(() => {
     if (!open) return;
@@ -358,9 +466,9 @@ function PluginControlsMenu({
     >
       <DropdownMenuTrigger asChild>
         <ResourceControlButton
-          label="Filter & sort"
+          label={filterAndSortLabel}
           tooltip={
-            activeLabels.length ? activeLabels.join("; ") : "Filter & sort"
+            activeLabels.length ? activeLabels.join("; ") : filterAndSortLabel
           }
           icon="FilterHorizontal"
           active={activeLabels.length > 0}
@@ -370,7 +478,7 @@ function PluginControlsMenu({
       <DropdownMenuContent
         ref={contentRef}
         align="end"
-        mobileTitle={page?.label ?? "Filter & sort"}
+        mobileTitle={page?.label ?? filterAndSortLabel}
         className="w-72 md:p-0.5"
       >
         {page ? (
@@ -383,7 +491,7 @@ function PluginControlsMenu({
               }}
             >
               <Icon name="ChevronLeft" className="size-4" />
-              Filter & sort
+              {filterAndSortLabel}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             {page.content}
@@ -445,6 +553,7 @@ type PluginCategoryFilterProps = {
 };
 
 export function PluginBrowseCategoryFilter(props: PluginCategoryFilterProps) {
+  const { t } = pluginBrowseI18n.useTranslate();
   const { options, value } = props;
   const [open, setOpen] = useState(false);
   const selectedOptions = value.flatMap((selectedId) => {
@@ -453,15 +562,19 @@ export function PluginBrowseCategoryFilter(props: PluginCategoryFilterProps) {
   });
   const accessibleSelectionLabel =
     selectedOptions.length === 0
-      ? "All categories"
+      ? t("allCategories")
       : selectedOptions.map((option) => option.label).join(", ");
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <ResourceControlButton
-          label={`Filter plugins by category: ${accessibleSelectionLabel}`}
-          text="Category"
-          tooltip={`Category: ${accessibleSelectionLabel}`}
+          label={t("filterByCategoryValue", {
+            selection: accessibleSelectionLabel,
+          })}
+          text={t("category")}
+          tooltip={t("categoryTooltip", {
+            selection: accessibleSelectionLabel,
+          })}
           icon="SlidersHorizontal"
           count={value.length}
           trailingIcon="ChevronDown"
@@ -471,7 +584,7 @@ export function PluginBrowseCategoryFilter(props: PluginCategoryFilterProps) {
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        mobileTitle="Filter plugins by category"
+        mobileTitle={t("filterByCategory")}
         className="w-72 p-1.5 md:p-0.5"
       >
         {open ? <PluginCategoryOptions {...props} /> : null}
@@ -485,6 +598,7 @@ function PluginCategoryOptions({
   value,
   onChange,
 }: PluginCategoryFilterProps) {
+  const { t } = pluginBrowseI18n.useTranslate();
   const [scrollbarScrolling, setScrollbarScrolling] = useState(false);
   const selected = new Set(value);
   const [listElement, setListElement] = useState<HTMLDivElement | null>(null);
@@ -553,7 +667,7 @@ function PluginCategoryOptions({
           ref={attachList}
           data-scrollbar-scrolling={scrollbarScrolling ? "true" : undefined}
           role="listbox"
-          aria-label="Plugin categories"
+          aria-label={t("pluginCategories")}
           aria-multiselectable={true}
           className="transient-scrollbar max-h-64 overflow-y-auto"
           onScroll={revealScrollbarWhileScrolling}
@@ -564,7 +678,7 @@ function PluginCategoryOptions({
               className="px-2 py-6 text-center text-xs text-muted-foreground"
               role="status"
             >
-              No categories are available.
+              {t("noCategories")}
             </p>
           ) : (
             options.map((option) => {
@@ -612,7 +726,7 @@ function PluginCategoryOptions({
           onClick={clearSelection}
           className="flex w-full items-center rounded-sm px-2 py-1 text-left text-xs text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50"
         >
-          Clear filter
+          {t("clearFilter")}
         </button>
       </div>
     </>

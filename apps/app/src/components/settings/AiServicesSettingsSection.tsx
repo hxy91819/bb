@@ -8,6 +8,11 @@ import type {
   TestAiServiceResponse,
 } from "@bb/server-contract";
 import { Button } from "@bb/shared-ui/button";
+import {
+  createSharedTranslator,
+  getDocumentLocale,
+  type SharedUiLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import { SettingsSection } from "@bb/shared-ui/settings-section";
 import { appToast } from "@/components/ui/app-toast";
 import { useSystemAiServices } from "@/hooks/queries/system-settings-queries";
@@ -25,35 +30,132 @@ const OFF_KEY = "off";
 
 interface AiTaskRow {
   task: AiTask;
+  anchor: string;
   label: string;
   hint: string;
   offDescription: string;
   testTask: AiTextTask | null;
 }
 
-const AI_TASK_ROWS: readonly AiTaskRow[] = [
-  {
-    task: "thread-title",
-    label: "Thread titles",
-    hint: "Branch names follow the title.",
-    offDescription: "Titles use the start of the prompt.",
-    testTask: "thread-title",
+const aiServicesI18n = createSharedTranslator({
+  en: {
+    threadTitleLabel: "Thread titles",
+    threadTitleHint: "Branch names follow the title.",
+    threadTitleOff: "Titles use the start of the prompt.",
+    commitMessageLabel: "Commit messages",
+    commitMessageHint: "Written when you use the Commit action.",
+    commitMessageOff: "Commits say “bb: automated commit”.",
+    voiceLabel: "Voice input",
+    voiceHint: "Transcribes the microphone in the composer.",
+    voiceOff: "Hides the microphone.",
+    automatic: "Automatic",
+    nothingShippedReady: "Nothing bb ships is ready right now.",
+    currentlyUsing: "Currently using {name}.",
+    fromPlugin: "From the {pluginId} plugin.",
+    off: "Off",
+    nothingReadyFallback: " Nothing is ready, so bb falls back.",
+    usingService: " Using {name}.",
+    pluginNotLoaded: " The {pluginId} plugin is not loaded.",
+    testOk: " Test: “{text}” from {name} in {ms} ms.",
+    testFailed: " Test failed: {message}",
+    changeFailed: "Changing the AI service failed",
+    requestFailed: "The request failed",
+    loading: "Loading",
+    unavailablePlugin: "Unavailable plugin",
+    test: "Test",
+    testing: "Testing…",
+    testAria: "Test {label}",
   },
-  {
-    task: "commit-message",
-    label: "Commit messages",
-    hint: "Written when you use the Commit action.",
-    offDescription: "Commits say “bb: automated commit”.",
-    testTask: "commit-message",
+  "zh-CN": {
+    threadTitleLabel: "会话标题",
+    threadTitleHint: "自动生成的分支名也会参考该标题。",
+    threadTitleOff: "直接使用提示词开头作为标题。",
+    commitMessageLabel: "提交说明",
+    commitMessageHint: "点击“提交”操作时自动撰写 Git 提交说明。",
+    commitMessageOff: "提交说明将固定使用“bb: automated commit”。",
+    voiceLabel: "语音输入",
+    voiceHint: "将输入框中的麦克风录音转写为文字。",
+    voiceOff: "隐藏麦克风按钮。",
+    automatic: "自动",
+    nothingShippedReady: "当前暂无就绪的内置服务。",
+    currentlyUsing: "当前使用 {name}。",
+    fromPlugin: "来自 {pluginId} 插件。",
+    off: "关闭",
+    nothingReadyFallback: " 暂无就绪服务，已回退默认处理。",
+    usingService: " 当前使用 {name}。",
+    pluginNotLoaded: " {pluginId} 插件尚未加载。",
+    testOk: " 测试成功：由 {name} 在 {ms} ms 内返回“{text}”。",
+    testFailed: " 测试失败：{message}",
+    changeFailed: "切换 AI 服务失败",
+    requestFailed: "请求失败",
+    loading: "加载中",
+    unavailablePlugin: "不可用插件",
+    test: "测试",
+    testing: "测试中…",
+    testAria: "测试 {label}",
   },
-  {
-    task: "voice",
-    label: "Voice input",
-    hint: "Transcribes the microphone in the composer.",
-    offDescription: "Hides the microphone.",
-    testTask: null,
+  "zh-TW": {
+    threadTitleLabel: "對話標題",
+    threadTitleHint: "自動產生的分支名稱也會參考此標題。",
+    threadTitleOff: "直接使用提示詞開頭作為標題。",
+    commitMessageLabel: "提交訊息",
+    commitMessageHint: "使用「提交」操作時自動撰寫 Git 提交訊息。",
+    commitMessageOff: "提交訊息將固定使用「bb: automated commit」。",
+    voiceLabel: "語音輸入",
+    voiceHint: "將輸入框中的麥克風錄音轉寫為文字。",
+    voiceOff: "隱藏麥克風按鈕。",
+    automatic: "自動",
+    nothingShippedReady: "目前尚無就緒的內建服務。",
+    currentlyUsing: "目前使用 {name}。",
+    fromPlugin: "來自 {pluginId} 外掛。",
+    off: "關閉",
+    nothingReadyFallback: " 尚無就緒服務，已退回預設處理。",
+    usingService: " 目前使用 {name}。",
+    pluginNotLoaded: " {pluginId} 外掛尚未載入。",
+    testOk: " 測試成功：由 {name} 於 {ms} ms 內回傳「{text}」。",
+    testFailed: " 測試失敗：{message}",
+    changeFailed: "切換 AI 服務失敗",
+    requestFailed: "請求失敗",
+    loading: "載入中",
+    unavailablePlugin: "無法使用的外掛",
+    test: "測試",
+    testing: "測試中…",
+    testAria: "測試 {label}",
   },
-];
+});
+
+function buildAiTaskRows(locale: SharedUiLocale): readonly AiTaskRow[] {
+  const t = (
+    key: keyof typeof aiServicesI18n.catalog.en,
+    params?: Readonly<Record<string, string | number>>,
+  ) => aiServicesI18n.translate(locale, key, params);
+  return [
+    {
+      task: "thread-title",
+      anchor: "Thread titles",
+      label: t("threadTitleLabel"),
+      hint: t("threadTitleHint"),
+      offDescription: t("threadTitleOff"),
+      testTask: "thread-title",
+    },
+    {
+      task: "commit-message",
+      anchor: "Commit messages",
+      label: t("commitMessageLabel"),
+      hint: t("commitMessageHint"),
+      offDescription: t("commitMessageOff"),
+      testTask: "commit-message",
+    },
+    {
+      task: "voice",
+      anchor: "Voice input",
+      label: t("voiceLabel"),
+      hint: t("voiceHint"),
+      offDescription: t("voiceOff"),
+      testTask: null,
+    },
+  ];
+}
 
 function serviceKey(service: Pick<SystemAiService, "id" | "pluginId">): string {
   return `service:${service.pluginId}:${service.id}`;
@@ -82,34 +184,46 @@ export function automaticServiceFor(
   );
 }
 
-function serviceDescription(service: SystemAiService): string {
+function serviceDescription(
+  service: SystemAiService,
+  locale: SharedUiLocale,
+): string {
   return service.status.ready
-    ? `From the ${service.pluginId} plugin.`
+    ? aiServicesI18n.translate(locale, "fromPlugin", {
+        pluginId: service.pluginId,
+      })
     : service.status.message;
 }
 
 export function aiTaskOptions(
   view: SystemAiServicesResponse,
-  row: AiTaskRow,
+  row: Pick<AiTaskRow, "task" | "offDescription">,
+  locale: SharedUiLocale = getDocumentLocale(),
 ): ChoiceDropdownOption[] {
   const automatic = automaticServiceFor(view, row.task);
   return [
     {
       key: AUTOMATIC_KEY,
-      title: "Automatic",
+      title: aiServicesI18n.translate(locale, "automatic"),
       description:
         automatic === null
-          ? "Nothing bb ships is ready right now."
-          : `Currently using ${automatic.displayName}.`,
+          ? aiServicesI18n.translate(locale, "nothingShippedReady")
+          : aiServicesI18n.translate(locale, "currentlyUsing", {
+              name: automatic.displayName,
+            }),
     },
     ...view.services
       .filter((service) => service.tasks.includes(row.task))
       .map((service) => ({
         key: serviceKey(service),
         title: service.displayName,
-        description: serviceDescription(service),
+        description: serviceDescription(service, locale),
       })),
-    { key: OFF_KEY, title: "Off", description: row.offDescription },
+    {
+      key: OFF_KEY,
+      title: aiServicesI18n.translate(locale, "off"),
+      description: row.offDescription,
+    },
   ];
 }
 
@@ -131,6 +245,7 @@ function rowDescription(
   view: SystemAiServicesResponse,
   row: AiTaskRow,
   testResult: AiTaskTestResult | undefined,
+  locale: SharedUiLocale,
 ): string {
   const selection = view.selections[row.task];
   let current = "";
@@ -138,8 +253,10 @@ function rowDescription(
     const automatic = automaticServiceFor(view, row.task);
     current =
       automatic === null
-        ? " Nothing is ready, so bb falls back."
-        : ` Using ${automatic.displayName}.`;
+        ? aiServicesI18n.translate(locale, "nothingReadyFallback")
+        : aiServicesI18n.translate(locale, "usingService", {
+            name: automatic.displayName,
+          });
   } else if (selection.mode === "service") {
     const service = view.services.find(
       (candidate) =>
@@ -148,7 +265,9 @@ function rowDescription(
     );
     current =
       service === undefined
-        ? ` The ${selection.pluginId} plugin is not loaded.`
+        ? aiServicesI18n.translate(locale, "pluginNotLoaded", {
+            pluginId: selection.pluginId,
+          })
         : service.status.ready
           ? ""
           : ` ${service.status.message}`;
@@ -157,12 +276,20 @@ function rowDescription(
     testResult === undefined
       ? ""
       : testResult.ok
-        ? ` Test: “${testResult.text}” from ${testResult.displayName} in ${testResult.durationMs} ms.`
-        : ` Test failed: ${testResult.message}`;
+        ? aiServicesI18n.translate(locale, "testOk", {
+            text: testResult.text,
+            name: testResult.displayName,
+            ms: testResult.durationMs,
+          })
+        : aiServicesI18n.translate(locale, "testFailed", {
+            message: testResult.message,
+          });
   return `${row.hint}${current}${test}`;
 }
 
 export function AiServicesSettingsSection() {
+  const { locale, t } = aiServicesI18n.useTranslate();
+  const rows = buildAiTaskRows(locale);
   const queryClient = useQueryClient();
   const aiServicesQuery = useSystemAiServices();
   const [testResults, setTestResults] = useState<
@@ -176,7 +303,7 @@ export function AiServicesSettingsSection() {
       writeCachedAiServices(queryClient, view);
     },
     onError: (error) => {
-      appToast.error("Changing the AI service failed", {
+      appToast.error(t("changeFailed"), {
         description: error instanceof Error ? error.message : undefined,
       });
     },
@@ -191,7 +318,7 @@ export function AiServicesSettingsSection() {
       const message =
         error instanceof Error && error.message.trim().length > 0
           ? error.message
-          : "The request failed";
+          : t("requestFailed");
       setTestResults((current) => ({
         ...current,
         [task]: { ok: false, message },
@@ -203,36 +330,39 @@ export function AiServicesSettingsSection() {
   return (
     <SettingsSection>
       <div className="space-y-5">
-        {AI_TASK_ROWS.map((row) => {
+        {rows.map((row) => {
           if (view === undefined) {
             return (
               <ChoiceDropdownSetting
                 key={row.task}
+                anchor={row.anchor}
                 label={row.label}
                 description={row.hint}
                 triggerAriaLabel={row.label}
                 options={[]}
-                selected={{ key: AUTOMATIC_KEY, title: "Loading" }}
+                selected={{ key: AUTOMATIC_KEY, title: t("loading") }}
                 onSelect={() => undefined}
                 disabled
               />
             );
           }
-          const options = aiTaskOptions(view, row);
+          const options = aiTaskOptions(view, row, locale);
           const key = selectionKey(view.selections[row.task]);
           const selected = options.find((option) => option.key === key) ?? {
             key,
-            title: "Unavailable plugin",
+            title: t("unavailablePlugin"),
           };
           const testTask = row.testTask;
           return (
             <ChoiceDropdownSetting
               key={row.task}
+              anchor={row.anchor}
               label={row.label}
               description={rowDescription(
                 view,
                 row,
                 testTask === null ? undefined : testResults[testTask],
+                locale,
               )}
               triggerAriaLabel={row.label}
               options={options}
@@ -254,13 +384,16 @@ export function AiServicesSettingsSection() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-label={`Test ${row.label.toLowerCase()}`}
+                  aria-label={t("testAria", {
+                    label:
+                      locale === "en" ? row.label.toLowerCase() : row.label,
+                  })}
                   disabled={test.isPending}
                   onClick={() => test.mutate(testTask)}
                 >
                   {test.isPending && test.variables === testTask
-                    ? "Testing…"
-                    : "Test"}
+                    ? t("testing")
+                    : t("test")}
                 </Button>
               )}
             </ChoiceDropdownSetting>

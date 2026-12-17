@@ -1,4 +1,5 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { useDocumentLocale } from "../../lib/document-locale";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
 import { ActivityMotion } from "./activity-motion";
@@ -280,12 +281,21 @@ export function PasteCodeForm({
   onChange: (value: string) => void;
   onSubmit: () => void;
 }) {
+  const locale = useDocumentLocale();
   return (
     <CodeEntryForm
       label={label}
       value={value}
-      placeholder="Paste the code here"
-      submitLabel="Complete"
+      placeholder={
+        locale === "zh-TW"
+          ? "在此貼上授權碼"
+          : locale === "zh-CN"
+            ? "在此粘贴授权码"
+            : "Paste the code here"
+      }
+      submitLabel={
+        locale === "zh-TW" || locale === "zh-CN" ? "完成" : "Complete"
+      }
       canSubmit={value.trim().length > 0}
       pending={false}
       invalid={false}
@@ -322,6 +332,7 @@ export function SignInPanel({
   toggles?: ReactNode;
   expanded?: ReactNode;
 }) {
+  const locale = useDocumentLocale();
   return (
     <InlinePanel
       hasBody={status !== undefined || variant.kind !== "waiting"}
@@ -333,7 +344,13 @@ export function SignInPanel({
         <CodeDisplay
           code={variant.code}
           label={variant.label}
-          copyLabel="Copy code"
+          copyLabel={
+            locale === "zh-TW"
+              ? "複製驗證碼"
+              : locale === "zh-CN"
+                ? "复制验证码"
+                : "Copy code"
+          }
           onCopy={variant.onCopyCode}
         />
       ) : variant.kind === "paste" ? (

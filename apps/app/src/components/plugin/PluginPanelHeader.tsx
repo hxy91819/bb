@@ -1,5 +1,7 @@
 import { usePageTitleValue } from "@/components/layout/page-title";
 import { PageTitleHeader } from "@/components/layout/PageTitleHeader";
+import { sidebarNavigationHostI18n } from "@/components/sidebar/sidebarNavigationItems";
+import { AUTOMATIONS_PLUGIN_ID, SKILLS_PLUGIN_ID } from "@/lib/route-paths";
 import { Component, type ReactNode } from "react";
 import type { PluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
@@ -73,7 +75,15 @@ function DefaultPluginPanelHeaderCenter({
 }: {
   chrome: Pick<PluginNavPanelChrome, "pluginId" | "icon" | "title">;
 }) {
+  const { t } = sidebarNavigationHostI18n.useTranslate();
   const pageTitle = usePageTitleValue();
+  const localizedTitle =
+    chrome.pluginId === SKILLS_PLUGIN_ID && chrome.title === "Skills"
+      ? t("skills")
+      : chrome.pluginId === AUTOMATIONS_PLUGIN_ID &&
+          chrome.title === "Automations"
+        ? t("automations")
+        : chrome.title;
   return (
     <PageTitleHeader
       icon={
@@ -83,7 +93,7 @@ function DefaultPluginPanelHeaderCenter({
           className="text-muted-foreground"
         />
       }
-      title={chrome.title}
+      title={localizedTitle}
       value={pageTitle}
     />
   );

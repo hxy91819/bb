@@ -2,6 +2,7 @@ import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogContent,
 } from "@bb/shared-ui/confirm-delete-dialog";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 
 export interface ProjectDeleteDialogTarget {
   id: string;
@@ -14,6 +15,25 @@ export interface ProjectDeleteDialogProps {
   onOpenChange: (open: boolean) => void;
   onDelete: (projectId: string) => void;
 }
+
+const projectDeleteI18n = createSharedTranslator({
+  en: {
+    title: "Remove project?",
+    description:
+      'Remove "{name}" and all of its threads? This cannot be undone.',
+    confirm: "Remove project",
+  },
+  "zh-CN": {
+    title: "移除项目？",
+    description: "确定移除“{name}”及其所有会话？此操作不可撤销。",
+    confirm: "移除项目",
+  },
+  "zh-TW": {
+    title: "移除專案？",
+    description: "確定移除「{name}」及其所有對話？此操作無法復原。",
+    confirm: "移除專案",
+  },
+});
 
 export function ProjectDeleteDialog({
   target,
@@ -45,11 +65,12 @@ export function ProjectDeleteDialogContent({
   pending,
   onDelete,
 }: ProjectDeleteDialogContentProps) {
+  const { t } = projectDeleteI18n.useTranslate();
   return (
     <ConfirmDeleteDialogContent
-      title="Remove project?"
-      description={`Remove "${target.name}" and all of its threads? This cannot be undone.`}
-      confirmLabel="Remove project"
+      title={t("title")}
+      description={t("description", { name: target.name })}
+      confirmLabel={t("confirm")}
       pending={pending}
       onConfirm={() => onDelete(target.id)}
     />

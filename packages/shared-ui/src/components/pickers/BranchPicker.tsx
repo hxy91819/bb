@@ -24,11 +24,49 @@ import {
   OPTION_TRIGGER_CONTENT_CLASS_NAME,
 } from "../ui/option-display";
 import { cn } from "../../lib/utils";
+import { createSharedTranslator } from "../../lib/document-locale";
 import { searchPickerOptions } from "@bb/fuzzy-match";
 import { useResetPickerScroll } from "../ui/use-reset-picker-scroll";
 
+const branchPickerI18n = createSharedTranslator({
+  en: {
+    branchFromPrefix: "Branch from:",
+    loadingBranchesTrigger: "Loading branches...",
+    selectBranch: "Select branch",
+    branch: "Branch",
+    branches: "Branches",
+    loadingBranchesList: "Loading branches…",
+    noBranchesFound: "No branches found.",
+    currentEmptyRepo: "Current (empty repo)",
+  },
+  "zh-CN": {
+    branchFromPrefix: "基线分支：",
+    loadingBranchesTrigger: "正在加载分支...",
+    selectBranch: "选择分支",
+    branch: "分支",
+    branches: "分支列表",
+    loadingBranchesList: "正在加载分支…",
+    noBranchesFound: "未找到分支。",
+    currentEmptyRepo: "当前分支（空仓库）",
+  },
+  "zh-TW": {
+    branchFromPrefix: "基準分支：",
+    loadingBranchesTrigger: "正在載入分支...",
+    selectBranch: "選擇分支",
+    branch: "分支",
+    branches: "分支清單",
+    loadingBranchesList: "正在載入分支…",
+    noBranchesFound: "找不到分支。",
+    currentEmptyRepo: "目前分支（空儲存庫）",
+  },
+});
+
 const EMPTY_BRANCH_OPTIONS: readonly string[] = [];
-const BRANCH_LABEL_PREFIXES = ["Branch from:"] as const;
+const BRANCH_LABEL_PREFIXES = [
+  "Branch from:",
+  "基线分支：",
+  "基準分支：",
+] as const;
 
 interface BranchPlainLabelParts {
   kind: "plain";
@@ -202,6 +240,7 @@ export function BranchPicker({
   modal = false,
   popoverAlign = "start",
 }: BranchPickerProps) {
+  const { locale, t } = branchPickerI18n.useTranslate();
   const [open, setOpen] = useState(defaultOpen);
   const [query, setQuery] = useState("");
   const optionsScrollRef = useResetPickerScroll<HTMLDivElement>(query);
@@ -244,9 +283,18 @@ export function BranchPicker({
       firstFilteredOption)
     : firstFilteredOption;
   const unresolvedTriggerLabel = loading
-    ? "Loading branches..."
-    : (placeholder ?? "Select branch");
-  const triggerLabel = triggerLabelOverride ?? value ?? unresolvedTriggerLabel;
+    ? t("loadingBranchesTrigger")
+    : (placeholder ?? t("selectBranch"));
+  const rawTriggerLabel =
+    triggerLabelOverride ?? value ?? unresolvedTriggerLabel;
+  const triggerLabel =
+    locale === "en"
+      ? rawTriggerLabel
+      : rawTriggerLabel === "Current (empty repo)"
+        ? t("currentEmptyRepo")
+        : rawTriggerLabel.startsWith("Branch from: ")
+          ? `${t("branchFromPrefix")} ${rawTriggerLabel.slice("Branch from: ".length)}`
+          : rawTriggerLabel;
   const triggerHasPlainBranchValue =
     emphasizeTriggerValue &&
     triggerLabelOverride === undefined &&
@@ -284,7 +332,7 @@ export function BranchPicker({
           variant={variant === "default" ? "outline" : "ghost"}
           size="sm"
           disabled={disabled}
-          aria-label="Branch"
+          aria-label={t("branch")}
           className={cn(
             LIST_HOVER_TRANSITION,
             variant === "default" &&
@@ -347,7 +395,7 @@ export function BranchPicker({
         align={popoverAlign}
         sideOffset={6}
         collisionPadding={16}
-        mobileTitle={menuLabel || "Branch"}
+        mobileTitle={menuLabel || t("branch")}
         autoFocusRef={inputRef}
         className={cn(
           BRANCH_PICKER_CONTENT_CLASS_NAME,
@@ -370,7 +418,7 @@ export function BranchPicker({
               event.stopPropagation();
             }}
           >
-            <BranchPickerSectionHeader label={menuLabel || "Branches"} />
+            <BranchPickerSectionHeader label={menuLabel || t("branches")} />
             {filteredBranchOptions.map((branch) => (
               <BranchPickerRow
                 key={branch}
@@ -385,10 +433,10 @@ export function BranchPicker({
             ))}
             {filteredBranchOptions.length === 0 ? (
               loading ? (
-                <ListLoadingPlaceholder label="Loading branches…" />
+                <ListLoadingPlaceholder label={t("loadingBranchesList")} />
               ) : (
                 <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                  No branches found.
+                  {t("noBranchesFound")}
                 </p>
               )
             ) : null}

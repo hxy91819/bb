@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { pickLocaleValue, useDocumentLocale } from "../../lib/document-locale";
 import { Button, type ButtonProps } from "./button";
 import {
   Dialog,
@@ -30,6 +31,7 @@ export function ConfirmDeleteDialogContent({
   onConfirm,
   onCancel,
 }: ConfirmDeleteDialogContentProps) {
+  const locale = useDocumentLocale();
   return (
     <>
       <DialogHeader>
@@ -45,7 +47,11 @@ export function ConfirmDeleteDialogContent({
             disabled={pending}
             onClick={onCancel}
           >
-            Cancel
+            {pickLocaleValue(locale, {
+              en: "Cancel",
+              "zh-CN": "取消",
+              "zh-TW": "取消",
+            })}
           </Button>
         ) : null}
         <Button

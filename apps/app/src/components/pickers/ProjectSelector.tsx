@@ -10,6 +10,7 @@ import {
   CommandSeparator,
 } from "@bb/shared-ui/command";
 import { Icon } from "@bb/shared-ui/icon";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   OPTION_BASE_CLASS_NAME,
@@ -21,6 +22,54 @@ import { Popover, PopoverContent, PopoverTrigger } from "@bb/shared-ui/popover";
 import { useScrollOverflowState } from "@bb/shared-ui/use-scroll-overflow-state";
 import { searchPickerOptions } from "@bb/fuzzy-match";
 import { useResetPickerScroll } from "@bb/shared-ui/hooks/use-reset-picker-scroll";
+
+const projectSelectorI18n = createSharedTranslator({
+  en: {
+    loadingProjects: "Loading projects…",
+    loadingCompact: "Loading…",
+    allProjects: "All projects",
+    noProject: "No project",
+    workInAProject: "Work in a project",
+    creating: "Creating...",
+    newProject: "New project",
+    projectAria: "Project: {label}",
+    project: "Project",
+    searchProjects: "Search projects",
+    noProjectsFound: "No projects found",
+    dontWorkInProject: "Don't work in a project",
+    agentChooses: "Agent chooses",
+  },
+  "zh-CN": {
+    loadingProjects: "正在加载项目…",
+    loadingCompact: "加载中…",
+    allProjects: "全部项目",
+    noProject: "无项目",
+    workInAProject: "在项目中工作",
+    creating: "正在创建...",
+    newProject: "新建项目",
+    projectAria: "项目：{label}",
+    project: "项目",
+    searchProjects: "搜索项目",
+    noProjectsFound: "未找到项目",
+    dontWorkInProject: "不在项目中工作",
+    agentChooses: "由智能体选择",
+  },
+  "zh-TW": {
+    loadingProjects: "正在載入專案…",
+    loadingCompact: "載入中…",
+    allProjects: "所有專案",
+    noProject: "無專案",
+    workInAProject: "在專案中工作",
+    creating: "正在建立...",
+    newProject: "新增專案",
+    projectAria: "專案：{label}",
+    project: "專案",
+    searchProjects: "搜尋專案",
+    noProjectsFound: "找不到專案",
+    dontWorkInProject: "不在專案中工作",
+    agentChooses: "由代理選擇",
+  },
+});
 
 const PROJECT_SEARCH_MIN_OPTIONS = 5;
 const NO_HIGHLIGHT_VALUE = "__project-picker-idle__";
@@ -73,6 +122,11 @@ export function ProjectSelector({
   defaultOpen,
   modal = false,
 }: ProjectSelectorProps) {
+  const { locale, t } = projectSelectorI18n.useTranslate();
+  const localizedNoProjectLabel =
+    locale !== "en" && noProjectLabel === "Agent chooses"
+      ? t("agentChooses")
+      : noProjectLabel;
   const [open, setOpen] = useState(defaultOpen ?? false);
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedValue, setHighlightedValue] = useState(NO_HIGHLIGHT_VALUE);
@@ -115,22 +169,22 @@ export function ProjectSelector({
     !allowNoProject && !allProjectsSelected && !selected ? projects[0] : null;
   const noProjectSelected = allowNoProject && value === null;
   const triggerLabel = isLoading
-    ? "Loading projects…"
+    ? t("loadingProjects")
     : (selected?.name ??
       fallback?.name ??
-      (allProjectsSelected ? "All projects" : undefined) ??
+      (allProjectsSelected ? t("allProjects") : undefined) ??
       (noProjectSelected
-        ? (noProjectLabel ?? "No project")
-        : "Work in a project"));
+        ? (localizedNoProjectLabel ?? t("noProject"))
+        : t("workInAProject")));
   const compactTriggerLabel = isLoading
-    ? "Loading…"
+    ? t("loadingCompact")
     : (selected?.name ??
       fallback?.name ??
       (allProjectsSelected
-        ? "All projects"
-        : noProjectSelected && noProjectLabel !== undefined
-          ? noProjectLabel
-          : "No project"));
+        ? t("allProjects")
+        : noProjectSelected && localizedNoProjectLabel !== undefined
+          ? localizedNoProjectLabel
+          : t("noProject")));
   const triggerIcon =
     isLoading || selected || fallback || allProjectsSelected
       ? "Folder"
@@ -139,8 +193,8 @@ export function ProjectSelector({
         : "FolderPlus";
   const createProjectAction = createProject;
   const createProjectLabel = createProjectAction?.isCreating
-    ? "Creating..."
-    : "New project";
+    ? t("creating")
+    : t("newProject");
   const showActionSeparator =
     projects.length > 0 &&
     (Boolean(createProjectAction) ||
@@ -165,7 +219,7 @@ export function ProjectSelector({
           type="button"
           variant={variant}
           size="sm"
-          aria-label={`Project: ${triggerLabel}`}
+          aria-label={t("projectAria", { label: triggerLabel })}
           aria-busy={isLoading || undefined}
           disabled={disabled}
           data-promptbox-project-control=""
@@ -201,8 +255,8 @@ export function ProjectSelector({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        aria-label="Project"
-        mobileTitle="Project"
+        aria-label={t("project")}
+        mobileTitle={t("project")}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           if (showSearch) {
@@ -215,7 +269,7 @@ export function ProjectSelector({
       >
         <Command
           ref={commandRef}
-          label="Search projects"
+          label={t("searchProjects")}
           shouldFilter={false}
           value={highlightedValue}
           onValueChange={setHighlightedValue}
@@ -230,8 +284,8 @@ export function ProjectSelector({
           {showSearch ? (
             <CommandInput
               ref={searchInputRef}
-              aria-label="Search projects"
-              placeholder="Search projects"
+              aria-label={t("searchProjects")}
+              placeholder={t("searchProjects")}
               value={searchQuery}
               onValueChange={setSearchQuery}
               className="h-8 text-xs"
@@ -240,7 +294,7 @@ export function ProjectSelector({
           <CommandList className="flex min-h-0 flex-1 flex-col overflow-hidden [&>[cmdk-list-sizer]]:flex [&>[cmdk-list-sizer]]:min-h-0 [&>[cmdk-list-sizer]]:flex-col">
             {projects.length > 0 ? (
               <CommandGroup
-                heading="Project"
+                heading={t("project")}
                 className="flex min-h-0 flex-col pb-0 [&>[cmdk-group-heading]]:shrink-0 [&>[cmdk-group-items]]:flex [&>[cmdk-group-items]]:min-h-0 [&>[cmdk-group-items]]:flex-col"
               >
                 <div
@@ -280,7 +334,7 @@ export function ProjectSelector({
                   ))}
                   {showSearch && filteredProjects.length === 0 ? (
                     <div className="px-2 py-1.5 text-xs text-muted-foreground max-md:pointer-coarse:py-2">
-                      No projects found
+                      {t("noProjectsFound")}
                     </div>
                   ) : null}
                 </div>
@@ -292,7 +346,7 @@ export function ProjectSelector({
               <div className="shrink-0">
                 {showActionSeparator ? <CommandSeparator /> : null}
                 <CommandGroup
-                  heading={projects.length === 0 ? "Project" : undefined}
+                  heading={projects.length === 0 ? t("project") : undefined}
                 >
                   {allProjectsValue !== undefined ? (
                     <CommandItem
@@ -306,7 +360,7 @@ export function ProjectSelector({
                         className="text-muted-foreground"
                         aria-hidden
                       />
-                      <span className="min-w-0 flex-1">All projects</span>
+                      <span className="min-w-0 flex-1">{t("allProjects")}</span>
                       {allProjectsSelected ? (
                         <Icon name="Check" aria-hidden />
                       ) : null}
@@ -342,7 +396,7 @@ export function ProjectSelector({
                         className="size-4 text-muted-foreground"
                         aria-hidden
                       />
-                      {noProjectLabel ?? "Don't work in a project"}
+                      {localizedNoProjectLabel ?? t("dontWorkInProject")}
                       <Icon
                         name="Check"
                         className={cn(

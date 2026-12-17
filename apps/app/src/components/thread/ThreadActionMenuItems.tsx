@@ -19,6 +19,10 @@ import {
 } from "@bb/shared-ui/dropdown-menu";
 import { Icon } from "@bb/shared-ui/icon";
 import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
+import {
   ActionMenuItem,
   ActionMenuSeparator,
 } from "@bb/shared-ui/action-menu-items";
@@ -245,6 +249,7 @@ function ThreadActionDrawerStep({
   entry: ThreadActionMenuEntry;
   onBack: () => void;
 }) {
+  const locale = useDocumentLocale();
   return (
     <>
       <DropdownMenuItem
@@ -254,7 +259,11 @@ function ThreadActionDrawerStep({
         }}
       >
         <Icon name="ChevronLeft" aria-hidden="true" />
-        Back
+        {pickLocaleValue(locale, {
+          en: "Back",
+          "zh-CN": "返回",
+          "zh-TW": "返回",
+        })}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuLabel>

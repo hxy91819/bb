@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { cn } from "../../lib/utils";
+import { pickLocaleValue, useDocumentLocale } from "../../lib/document-locale";
 import {
   COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
   COARSE_POINTER_ICON_SIZE_SHRINK_CLASS,
@@ -258,8 +259,16 @@ export function BranchPickerSearch({
   query,
   onQueryChange,
   ariaLabel,
-  placeholder = "Search branches",
+  placeholder,
 }: BranchPickerSearchProps) {
+  const locale = useDocumentLocale();
+  const resolvedPlaceholder =
+    placeholder ??
+    pickLocaleValue(locale, {
+      en: "Search branches",
+      "zh-CN": "搜索分支",
+      "zh-TW": "搜尋分支",
+    });
   return (
     <div className="shrink-0 border-b border-border p-1.5">
       <div className="relative">
@@ -272,7 +281,7 @@ export function BranchPickerSearch({
           aria-label={ariaLabel}
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
-          placeholder={placeholder}
+          placeholder={resolvedPlaceholder}
           className="h-8 border-0 bg-transparent pl-8 pr-2 text-xs shadow-none focus-visible:ring-0"
         />
       </div>

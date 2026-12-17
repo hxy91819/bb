@@ -3,6 +3,7 @@ import {
   type PluginEnvironmentProvider,
 } from "@get-bb/plugin-sdk/app";
 import type { IconName } from "@/components/ui/icon";
+import { experimental_getLocale } from "@get-bb/plugin-sdk/app";
 
 export type EnvironmentWorkspaceDisplayProviderLookup =
   | { status: "loading" }
@@ -54,8 +55,20 @@ function workspaceFolderName(workspacePath: string | null): string | null {
 function environmentProviderLabel(
   environmentProviderId: string,
   lookup: EnvironmentWorkspaceDisplayProviderLookup,
+  locale = experimental_getLocale(),
 ): string | null {
   if (lookup.status === "loading") return null;
+  if (locale !== "en") {
+    if (environmentProviderId === "project-checkout") {
+      return locale === "zh-CN" ? "项目检出目录" : "專案檢出目錄";
+    }
+    if (environmentProviderId === "git-worktree") {
+      return locale === "zh-CN" ? "工作树" : "工作樹";
+    }
+    if (environmentProviderId === "personal-workspace") {
+      return locale === "zh-CN" ? "个人文件夹" : "個人資料夾";
+    }
+  }
   return lookup.provider === null
     ? environmentProviderId
     : lookup.provider.displayName;
@@ -64,13 +77,14 @@ function environmentProviderLabel(
 export function resolveEnvironmentDisplayName(
   source: EnvironmentDisplayNameSource,
   lookup: EnvironmentWorkspaceDisplayProviderLookup,
+  locale = experimental_getLocale(),
 ): string | null {
   return (
     source.name ??
     source.branchName ??
     (source.environmentProviderId === null
       ? workspaceFolderName(source.path)
-      : environmentProviderLabel(source.environmentProviderId, lookup))
+      : environmentProviderLabel(source.environmentProviderId, lookup, locale))
   );
 }
 

@@ -4,6 +4,34 @@ import {
   type OrderedMentionSuggestions,
   type PromptMentionSuggestion,
 } from "@bb/client-core";
+import {
+  createSharedTranslator,
+  getDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
+
+const mentionCandidatesI18n = createSharedTranslator({
+  en: {
+    threads: "Threads",
+    projects: "Projects",
+    sections: "Sections",
+    threadStorage: "Thread storage",
+    folder: "Folder",
+  },
+  "zh-CN": {
+    threads: "会话",
+    projects: "项目",
+    sections: "分组",
+    threadStorage: "会话存储",
+    folder: "文件夹",
+  },
+  "zh-TW": {
+    threads: "對話",
+    projects: "專案",
+    sections: "分組",
+    threadStorage: "對話儲存空間",
+    folder: "資料夾",
+  },
+});
 
 type ThreadMentionSuggestion = Extract<
   PromptMentionSuggestion,
@@ -47,7 +75,7 @@ function threadMentionCandidate(
     supportingTerms:
       suggestion.projectName === undefined ? [] : [suggestion.projectName],
     groupKey: "threads",
-    groupLabel: "Threads",
+    groupLabel: mentionCandidatesI18n.translate(getDocumentLocale(), "threads"),
   };
 }
 
@@ -60,7 +88,10 @@ function projectMentionCandidate(
     identityTerms: [suggestion.projectId],
     supportingTerms: [],
     groupKey: "projects",
-    groupLabel: "Projects",
+    groupLabel: mentionCandidatesI18n.translate(
+      getDocumentLocale(),
+      "projects",
+    ),
   };
 }
 
@@ -73,7 +104,10 @@ function sectionMentionCandidate(
     identityTerms: [suggestion.sectionId],
     supportingTerms: [],
     groupKey: "sections",
-    groupLabel: "Sections",
+    groupLabel: mentionCandidatesI18n.translate(
+      getDocumentLocale(),
+      "sections",
+    ),
   };
 }
 
@@ -81,13 +115,16 @@ function pathMentionCandidate(
   suggestion: PathMentionSuggestion,
 ): MentionCandidate {
   const isThreadStorage = suggestion.source === "thread-storage";
+  const locale = getDocumentLocale();
   return {
     suggestion,
     visibleTitle: suggestion.name,
     identityTerms: [suggestion.path, suggestion.replacement],
     supportingTerms: [],
     groupKey: `path:${suggestion.source}`,
-    groupLabel: isThreadStorage ? "Thread storage" : "Folder",
+    groupLabel: isThreadStorage
+      ? mentionCandidatesI18n.translate(locale, "threadStorage")
+      : mentionCandidatesI18n.translate(locale, "folder"),
   };
 }
 

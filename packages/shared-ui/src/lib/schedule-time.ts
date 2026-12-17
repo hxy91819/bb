@@ -1,6 +1,77 @@
+import {
+  createSharedTranslator,
+  getDocumentLocale,
+} from "./document-locale.js";
+
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
+
+const scheduleTimeI18n = createSharedTranslator({
+  en: {
+    in5m: "In 5 minutes",
+    in10m: "In 10 minutes",
+    in30m: "In 30 minutes",
+    in1h: "In 1 hour",
+    in2h: "In 2 hours",
+    thisEvening: "This evening",
+    tomorrowMorning: "Tomorrow morning",
+    optionPassed: "That option has passed. Choose another time.",
+    chooseDate: "Choose a date.",
+    chooseTime: "Choose a time.",
+    chooseRealDateTime: "Choose a real date and time.",
+    chooseFutureTime: "Choose a future time.",
+    withinNextYear: "Pick a time within the next year.",
+    todayAt: "today at {time}",
+    tomorrowAt: "tomorrow at {time}",
+    yesterdayAt: "yesterday at {time}",
+    dateAt: "{date} at {time}",
+    localTime: "Local time · {timeZone}",
+    localTimeWithShort: "Local time · {timeZone} ({timeZoneName})",
+  },
+  "zh-CN": {
+    in5m: "5 分钟后",
+    in10m: "10 分钟后",
+    in30m: "30 分钟后",
+    in1h: "1 小时后",
+    in2h: "2 小时后",
+    thisEvening: "今晚",
+    tomorrowMorning: "明天上午",
+    optionPassed: "该时间已过，请选择其他时间。",
+    chooseDate: "请选择日期。",
+    chooseTime: "请选择时间。",
+    chooseRealDateTime: "请选择有效的日期和时间。",
+    chooseFutureTime: "请选择未来的时间。",
+    withinNextYear: "请选择未来一年内的时间。",
+    todayAt: "今天 {time}",
+    tomorrowAt: "明天 {time}",
+    yesterdayAt: "昨天 {time}",
+    dateAt: "{date} {time}",
+    localTime: "本地时间 · {timeZone}",
+    localTimeWithShort: "本地时间 · {timeZone} ({timeZoneName})",
+  },
+  "zh-TW": {
+    in5m: "5 分鐘後",
+    in10m: "10 分鐘後",
+    in30m: "30 分鐘後",
+    in1h: "1 小時後",
+    in2h: "2 小時後",
+    thisEvening: "今晚",
+    tomorrowMorning: "明天上午",
+    optionPassed: "該時間已過，請選擇其他時間。",
+    chooseDate: "請選擇日期。",
+    chooseTime: "請選擇時間。",
+    chooseRealDateTime: "請選擇有效的日期與時間。",
+    chooseFutureTime: "請選擇未來的時間。",
+    withinNextYear: "請選擇未來一年內的時間。",
+    todayAt: "今天 {time}",
+    tomorrowAt: "明天 {time}",
+    yesterdayAt: "昨天 {time}",
+    dateAt: "{date} {time}",
+    localTime: "本地時間 · {timeZone}",
+    localTimeWithShort: "本地時間 · {timeZone} ({timeZoneName})",
+  },
+});
 
 const EVENING_HOUR = 18;
 const MORNING_HOUR = 9;
@@ -40,24 +111,41 @@ export function isSchedulePresetId(value: string): value is SchedulePresetId {
 }
 
 export function listSchedulePresets(now: number): SchedulePreset[] {
+  const locale = getDocumentLocale();
   const candidates: SchedulePreset[] = [
-    { id: "in-5-minutes", label: "In 5 minutes", at: now + 5 * MINUTE_MS },
-    { id: "in-10-minutes", label: "In 10 minutes", at: now + 10 * MINUTE_MS },
+    {
+      id: "in-5-minutes",
+      label: scheduleTimeI18n.translate(locale, "in5m"),
+      at: now + 5 * MINUTE_MS,
+    },
+    {
+      id: "in-10-minutes",
+      label: scheduleTimeI18n.translate(locale, "in10m"),
+      at: now + 10 * MINUTE_MS,
+    },
     {
       id: "in-30-minutes",
-      label: "In 30 minutes",
+      label: scheduleTimeI18n.translate(locale, "in30m"),
       at: now + 30 * MINUTE_MS,
     },
-    { id: "in-1-hour", label: "In 1 hour", at: now + HOUR_MS },
-    { id: "in-2-hours", label: "In 2 hours", at: now + 2 * HOUR_MS },
+    {
+      id: "in-1-hour",
+      label: scheduleTimeI18n.translate(locale, "in1h"),
+      at: now + HOUR_MS,
+    },
+    {
+      id: "in-2-hours",
+      label: scheduleTimeI18n.translate(locale, "in2h"),
+      at: now + 2 * HOUR_MS,
+    },
     {
       id: "this-evening",
-      label: "This evening",
+      label: scheduleTimeI18n.translate(locale, "thisEvening"),
       at: atLocalTime(now, 0, EVENING_HOUR, 0),
     },
     {
       id: "tomorrow-morning",
-      label: "Tomorrow morning",
+      label: scheduleTimeI18n.translate(locale, "tomorrowMorning"),
       at: atLocalTime(now, 1, MORNING_HOUR, 0),
     },
   ];
@@ -124,7 +212,13 @@ export function resolveScheduleOption(
     (candidate) => candidate.id === optionId,
   );
   return preset === undefined
-    ? { ok: false, message: "That option has passed. Choose another time." }
+    ? {
+        ok: false,
+        message: scheduleTimeI18n.translate(
+          getDocumentLocale(),
+          "optionPassed",
+        ),
+      }
     : { ok: true, at: preset.at };
 }
 
@@ -144,11 +238,20 @@ export function parseCustomScheduleTime(
   fields: CustomScheduleFields,
   now: number,
 ): ScheduleTimeParse {
+  const locale = getDocumentLocale();
   const dateMatch = DATE_INPUT_PATTERN.exec(fields.date);
-  if (dateMatch === null) return { ok: false, message: "Choose a date." };
+  if (dateMatch === null)
+    return {
+      ok: false,
+      message: scheduleTimeI18n.translate(locale, "chooseDate"),
+    };
 
   const timeMatch = TIME_INPUT_PATTERN.exec(fields.time);
-  if (timeMatch === null) return { ok: false, message: "Choose a time." };
+  if (timeMatch === null)
+    return {
+      ok: false,
+      message: scheduleTimeI18n.translate(locale, "chooseTime"),
+    };
 
   const year = Number.parseInt(dateMatch[1], 10);
   const month = Number.parseInt(dateMatch[2], 10);
@@ -164,27 +267,42 @@ export function parseCustomScheduleTime(
     scheduled.getHours() !== hour ||
     scheduled.getMinutes() !== minute
   ) {
-    return { ok: false, message: "Choose a real date and time." };
+    return {
+      ok: false,
+      message: scheduleTimeI18n.translate(locale, "chooseRealDateTime"),
+    };
   }
 
   const at = scheduled.getTime();
-  if (at <= now) return { ok: false, message: "Choose a future time." };
+  if (at <= now)
+    return {
+      ok: false,
+      message: scheduleTimeI18n.translate(locale, "chooseFutureTime"),
+    };
   if (at > now + MAX_SCHEDULE_AHEAD_MS) {
-    return { ok: false, message: "Pick a time within the next year." };
+    return {
+      ok: false,
+      message: scheduleTimeI18n.translate(locale, "withinNextYear"),
+    };
   }
   return { ok: true, at };
 }
 
 export function formatScheduleTime(at: number, now: number): string {
-  const time = new Date(at).toLocaleTimeString([], {
+  const locale = getDocumentLocale();
+  const dateLocale = locale === "en" ? [] : locale;
+  const time = new Date(at).toLocaleTimeString(dateLocale, {
     hour: "numeric",
     minute: "2-digit",
   });
   const days = calendarDaysBetween(now, at);
-  if (days === 0) return `today at ${time}`;
-  if (days === 1) return `tomorrow at ${time}`;
-  if (days === -1) return `yesterday at ${time}`;
-  const date = new Date(at).toLocaleDateString([], {
+  if (days === 0)
+    return scheduleTimeI18n.translate(locale, "todayAt", { time });
+  if (days === 1)
+    return scheduleTimeI18n.translate(locale, "tomorrowAt", { time });
+  if (days === -1)
+    return scheduleTimeI18n.translate(locale, "yesterdayAt", { time });
+  const date = new Date(at).toLocaleDateString(dateLocale, {
     month: "short",
     day: "numeric",
     year:
@@ -192,19 +310,26 @@ export function formatScheduleTime(at: number, now: number): string {
         ? undefined
         : "numeric",
   });
-  return `${date} at ${time}`;
+  return scheduleTimeI18n.translate(locale, "dateAt", { date, time });
 }
 
 export function formatScheduleTimeZone(at: number): string {
+  const locale = getDocumentLocale();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const timeZoneName = new Intl.DateTimeFormat(undefined, {
-    timeZoneName: "short",
-  })
+  const timeZoneName = new Intl.DateTimeFormat(
+    locale === "en" ? undefined : locale,
+    {
+      timeZoneName: "short",
+    },
+  )
     .formatToParts(new Date(at))
     .find((part) => part.type === "timeZoneName")?.value;
   return timeZoneName === undefined || timeZoneName === timeZone
-    ? `Local time · ${timeZone}`
-    : `Local time · ${timeZone} (${timeZoneName})`;
+    ? scheduleTimeI18n.translate(locale, "localTime", { timeZone })
+    : scheduleTimeI18n.translate(locale, "localTimeWithShort", {
+        timeZone,
+        timeZoneName,
+      });
 }
 
 function calendarDaysBetween(now: number, at: number): number {

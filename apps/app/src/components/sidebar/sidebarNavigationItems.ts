@@ -1,3 +1,5 @@
+import { DEFAULT_LOCALE, type SupportedLocale } from "@bb/domain";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import type {
   ExperimentalBadge,
   ExperimentalSidebarNavigationAction,
@@ -64,23 +66,73 @@ function hostRow(
   };
 }
 
-const HOST_ROWS: readonly SidebarNavigationRow[] = [
-  hostRow(NEW_THREAD_NAVIGATION_ITEM_ID, "New thread", "new-thread", {
-    kind: "new-thread",
-  }),
-  hostRow(SEARCH_THREADS_NAVIGATION_ITEM_ID, "Search threads", "search", {
-    kind: "search-threads",
-  }),
-  hostRow(PLUGINS_NAVIGATION_ITEM_ID, "Plugins", "extensions", {
-    kind: "open-extensions",
-  }),
-];
+export const sidebarNavigationHostI18n = createSharedTranslator({
+  en: {
+    newThread: "New thread",
+    searchThreads: "Search threads",
+    plugins: "Plugins",
+    skills: "Skills",
+    automations: "Automations",
+    pluginDisabled: "{label} disabled",
+    pluginDisableFailed: "Failed to disable {label}",
+  },
+  "zh-CN": {
+    newThread: "新建会话",
+    searchThreads: "搜索会话",
+    plugins: "插件",
+    skills: "技能",
+    automations: "自动化",
+    pluginDisabled: "已禁用 {label}",
+    pluginDisableFailed: "禁用 {label} 失败",
+  },
+  "zh-TW": {
+    newThread: "新增對話",
+    searchThreads: "搜尋對話",
+    plugins: "外掛",
+    skills: "技能",
+    automations: "自動化",
+    pluginDisabled: "已停用 {label}",
+    pluginDisableFailed: "停用 {label} 失敗",
+  },
+});
+
+function buildHostRows(
+  locale: SupportedLocale,
+): readonly SidebarNavigationRow[] {
+  return [
+    hostRow(
+      NEW_THREAD_NAVIGATION_ITEM_ID,
+      sidebarNavigationHostI18n.translate(locale, "newThread"),
+      "new-thread",
+      {
+        kind: "new-thread",
+      },
+    ),
+    hostRow(
+      SEARCH_THREADS_NAVIGATION_ITEM_ID,
+      sidebarNavigationHostI18n.translate(locale, "searchThreads"),
+      "search",
+      {
+        kind: "search-threads",
+      },
+    ),
+    hostRow(
+      PLUGINS_NAVIGATION_ITEM_ID,
+      sidebarNavigationHostI18n.translate(locale, "plugins"),
+      "extensions",
+      {
+        kind: "open-extensions",
+      },
+    ),
+  ];
+}
 
 export function createSidebarNavigationRows(
   panelEntries: readonly PluginNavPanelChromeEntry[],
+  locale: SupportedLocale = DEFAULT_LOCALE,
 ): SidebarNavigationRow[] {
   return [
-    ...HOST_ROWS,
+    ...buildHostRows(locale),
     ...panelEntries
       .filter((entry) => !entry.chrome.hideFromNavigation)
       .map((entry): SidebarNavigationRow => {
@@ -88,10 +140,18 @@ export function createSidebarNavigationRows(
         const isSkills =
           chrome.pluginId === SKILLS_PLUGIN_ID && chrome.path === "library";
         const isAutomations = chrome.pluginId === AUTOMATIONS_PLUGIN_ID;
+        const label =
+          locale === DEFAULT_LOCALE
+            ? chrome.title
+            : isSkills
+              ? sidebarNavigationHostI18n.translate(locale, "skills")
+              : isAutomations
+                ? sidebarNavigationHostI18n.translate(locale, "automations")
+                : chrome.title;
         return {
           pluginId: isSkills || isAutomations ? "__bb__" : chrome.pluginId,
           id: isSkills ? "skills" : isAutomations ? "automations" : chrome.id,
-          label: chrome.title,
+          label,
           icon: {
             kind: "plugin",
             pluginId: chrome.pluginId,

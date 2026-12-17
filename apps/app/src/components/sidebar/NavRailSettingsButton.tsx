@@ -1,6 +1,10 @@
 import { useNavigate } from "react-router-dom";
 import { Button } from "@bb/shared-ui/button";
 import { Icon } from "@bb/shared-ui/icon";
+import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@bb/shared-ui/tooltip";
 import { SIDEBAR_RAIL_BUTTON_CLASS } from "@bb/shared-ui/sidebar-row-classes";
@@ -13,11 +17,17 @@ export function NavRailSettingsButton({
   isSettingsActive: boolean;
   settingsRoutePath: string;
 }) {
+  const locale = useDocumentLocale();
   const navigate = useNavigate();
   const settingsShortcut = useAppCommandShortcut("settings.open");
+  const settingsLabel = pickLocaleValue(locale, {
+    en: "Settings",
+    "zh-CN": "设置",
+    "zh-TW": "設定",
+  });
   const label = settingsShortcut
-    ? `Settings (${settingsShortcut.label})`
-    : "Settings";
+    ? `${settingsLabel} (${settingsShortcut.label})`
+    : settingsLabel;
   return (
     <Tooltip>
       <TooltipTrigger asChild>

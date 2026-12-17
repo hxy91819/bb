@@ -14,6 +14,142 @@ import {
   useSidebarSplitLayout,
 } from "@get-bb/plugin-sdk/app";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
+import {
+  createSharedTranslator,
+  getDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
+
+const threadActionsI18n = createSharedTranslator({
+  en: {
+    oneThread: "1 thread",
+    manyThreads: "{count} threads",
+    auto: "Auto",
+    whenStuck: "When stuck",
+    off: "Off",
+    notifyParent: "Notify parent",
+    mixed: "Mixed",
+    appliesToWithParent: "Applies to {threads} with a parent",
+    failedParentSingle: "Failed to change parent notifications.",
+    failedParentMany: "Failed to change parent notifications for some threads.",
+    openInSplit: "Open in split",
+    focusSplit: "Focus split",
+    newThreadInEnvironment: "New thread in environment",
+    copyLink: "Copy link",
+    threadLinkCopied: "Thread link copied",
+    failedCopyLink: "Failed to copy thread link",
+    markReadUnread: "Mark read / unread",
+    markRead: "Mark read",
+    markUnread: "Mark unread",
+    failedMarkRead: "Failed to mark thread read",
+    failedMarkUnread: "Failed to mark thread unread",
+    failedMarkThreadsRead: "Failed to mark threads read",
+    failedMarkThreadsUnread: "Failed to mark threads unread",
+    pin: "Pin",
+    unpin: "Unpin",
+    failedPin: "Failed to pin thread.",
+    failedUnpin: "Failed to unpin thread.",
+    failedPinMany: "Failed to pin threads.",
+    failedUnpinMany: "Failed to unpin threads.",
+    rename: "Rename",
+    regenerateTitle: "Regenerate title",
+    regeneratingTitle: "Regenerating title",
+    failedRegenerateTitle: "Failed to regenerate title.",
+    archive: "Archive",
+    unarchive: "Unarchive",
+    archiveMany: "Archive {threads}",
+    unarchiveMany: "Unarchive {threads}",
+    failedUnarchive: "Failed to unarchive thread.",
+    failedUnarchiveMany: "Failed to unarchive threads.",
+    delete: "Delete",
+    deleteMany: "Delete {threads}",
+  },
+  "zh-CN": {
+    oneThread: "1 个会话",
+    manyThreads: "{count} 个会话",
+    auto: "自动",
+    whenStuck: "卡住时",
+    off: "关闭",
+    notifyParent: "通知父会话",
+    mixed: "混合",
+    appliesToWithParent: "适用于 {threads}（含父会话）",
+    failedParentSingle: "修改父会话通知设置失败。",
+    failedParentMany: "部分会话修改父会话通知设置失败。",
+    openInSplit: "分屏打开",
+    focusSplit: "定位到分屏",
+    newThreadInEnvironment: "在此环境中新建会话",
+    copyLink: "复制链接",
+    threadLinkCopied: "已复制会话链接",
+    failedCopyLink: "复制会话链接失败",
+    markReadUnread: "标记已读 / 未读",
+    markRead: "标为已读",
+    markUnread: "标为未读",
+    failedMarkRead: "标记会话为已读失败",
+    failedMarkUnread: "标记会话为未读失败",
+    failedMarkThreadsRead: "批量标记已读失败",
+    failedMarkThreadsUnread: "批量标记未读失败",
+    pin: "置顶",
+    unpin: "取消置顶",
+    failedPin: "置顶会话失败。",
+    failedUnpin: "取消置顶会话失败。",
+    failedPinMany: "批量置顶会话失败。",
+    failedUnpinMany: "批量取消置顶会话失败。",
+    rename: "重命名",
+    regenerateTitle: "重新生成标题",
+    regeneratingTitle: "正在重新生成标题",
+    failedRegenerateTitle: "重新生成标题失败。",
+    archive: "归档",
+    unarchive: "取消归档",
+    archiveMany: "归档 {threads}",
+    unarchiveMany: "取消归档 {threads}",
+    failedUnarchive: "取消归档会话失败。",
+    failedUnarchiveMany: "批量取消归档会话失败。",
+    delete: "删除",
+    deleteMany: "删除 {threads}",
+  },
+  "zh-TW": {
+    oneThread: "1 個對話",
+    manyThreads: "{count} 個對話",
+    auto: "自動",
+    whenStuck: "卡住時",
+    off: "關閉",
+    notifyParent: "通知父對話",
+    mixed: "混合",
+    appliesToWithParent: "適用於 {threads}（含父對話）",
+    failedParentSingle: "變更父對話通知設定失敗。",
+    failedParentMany: "部分對話變更父對話通知設定失敗。",
+    openInSplit: "分割畫面開啟",
+    focusSplit: "聚焦至分割畫面",
+    newThreadInEnvironment: "在此環境中新增對話",
+    copyLink: "複製連結",
+    threadLinkCopied: "已複製對話連結",
+    failedCopyLink: "複製對話連結失敗",
+    markReadUnread: "標記已讀 / 未讀",
+    markRead: "標為已讀",
+    markUnread: "標為未讀",
+    failedMarkRead: "標記對話為已讀失敗",
+    failedMarkUnread: "標記對話為未讀失敗",
+    failedMarkThreadsRead: "批次標記已讀失敗",
+    failedMarkThreadsUnread: "批次標記未讀失敗",
+    pin: "釘選",
+    unpin: "取消釘選",
+    failedPin: "釘選對話失敗。",
+    failedUnpin: "取消釘選對話失敗。",
+    failedPinMany: "批次釘選對話失敗。",
+    failedUnpinMany: "批次取消釘選對話失敗。",
+    rename: "重新命名",
+    regenerateTitle: "重新產生標題",
+    regeneratingTitle: "正在重新產生標題",
+    failedRegenerateTitle: "重新產生標題失敗。",
+    archive: "封存",
+    unarchive: "取消封存",
+    archiveMany: "封存 {threads}",
+    unarchiveMany: "取消封存 {threads}",
+    failedUnarchive: "取消封存對話失敗。",
+    failedUnarchiveMany: "批次取消封存對話失敗。",
+    delete: "刪除",
+    deleteMany: "刪除 {threads}",
+  },
+});
 
 interface SplitAvailability {
   available: boolean;
@@ -61,8 +197,15 @@ function afterMenuCloses(run: () => void): void {
   window.setTimeout(run, 0);
 }
 
+function tAction(
+  key: keyof typeof threadActionsI18n.catalog.en,
+  params?: Readonly<Record<string, string | number>>,
+): string {
+  return threadActionsI18n.translate(getDocumentLocale(), key, params);
+}
+
 function describeThreadCount(count: number): string {
-  return count === 1 ? "1 thread" : `${count} threads`;
+  return count === 1 ? tAction("oneThread") : tAction("manyThreads", { count });
 }
 
 async function runForEach(
@@ -109,19 +252,26 @@ function parentNotificationsAction(
   )
     ? first.parentNotifications
     : null;
+  const parentLabels: Record<ParentNotifications, string> = {
+    auto: tAction("auto"),
+    stuck: tAction("whenStuck"),
+    off: tAction("off"),
+  };
   return {
-    label: "Notify parent",
-    detail: shared === null ? "Mixed" : PARENT_NOTIFICATIONS_LABELS[shared],
+    label: tAction("notifyParent"),
+    detail: shared === null ? tAction("mixed") : parentLabels[shared],
     icon: "Megaphone02",
     choices: {
       ...(children.length < threads.length
         ? {
-            hint: `Applies to ${describeThreadCount(children.length)} with a parent`,
+            hint: tAction("appliesToWithParent", {
+              threads: describeThreadCount(children.length),
+            }),
           }
         : {}),
       items: PARENT_NOTIFICATIONS_VALUES.map((parentNotifications) => ({
         id: parentNotifications,
-        label: PARENT_NOTIFICATIONS_LABELS[parentNotifications],
+        label: parentLabels[parentNotifications],
         selected: parentNotifications === shared,
       })),
     },
@@ -138,8 +288,8 @@ function parentNotificationsAction(
             parentNotifications,
           }),
         children.length === 1
-          ? "Failed to change parent notifications."
-          : "Failed to change parent notifications for some threads.",
+          ? tAction("failedParentSingle")
+          : tAction("failedParentMany"),
       );
     },
   };
@@ -164,8 +314,8 @@ export default definePluginApp((app) => {
         ? null
         : {
             label: data.otherPaneThreadIds.has(thread.id)
-              ? "Focus split"
-              : "Open in split",
+              ? tAction("focusSplit")
+              : tAction("openInSplit"),
             icon: "Columns2",
             run: () => navigate.toThread(thread.id, { split: true }),
           },
@@ -181,7 +331,7 @@ export default definePluginApp((app) => {
       const environment = thread.environment;
       if (!isCompact || !acceptsNewThreads(environment)) return null;
       return {
-        label: "New thread in environment",
+        label: tAction("newThreadInEnvironment"),
         icon: "MessageSquarePlus",
         run: () =>
           navigate.toCompose({
@@ -203,7 +353,7 @@ export default definePluginApp((app) => {
     title: "Copy link",
     icon: "Copy",
     item: ({ thread, navigate }) => ({
-      label: "Copy link",
+      label: tAction("copyLink"),
       icon: "Copy",
       run: async () => {
         const url = new URL(
@@ -211,9 +361,9 @@ export default definePluginApp((app) => {
           window.location.origin,
         ).toString();
         if (await experimental_copyToClipboard({ text: url })) {
-          toast.success("Thread link copied");
+          toast.success(tAction("threadLinkCopied"));
         } else {
-          toast.error("Failed to copy thread link");
+          toast.error(tAction("failedCopyLink"));
         }
       },
     }),
@@ -225,7 +375,7 @@ export default definePluginApp((app) => {
     title: "Mark read / unread",
     icon: "MailOpen",
     item: ({ thread, sdk }) => ({
-      label: thread.isUnread ? "Mark read" : "Mark unread",
+      label: thread.isUnread ? tAction("markRead") : tAction("markUnread"),
       icon: thread.isUnread ? "MailOpen" : "Mail",
       run: async () => {
         try {
@@ -238,8 +388,8 @@ export default definePluginApp((app) => {
           experimental_showErrorToast({
             error,
             fallbackMessage: thread.isUnread
-              ? "Failed to mark thread read"
-              : "Failed to mark thread unread",
+              ? tAction("failedMarkRead")
+              : tAction("failedMarkUnread"),
           });
         }
       },
@@ -247,7 +397,7 @@ export default definePluginApp((app) => {
     experimental_bulkItem: ({ threads, sdk }) => {
       const anyUnread = threads.some((thread) => thread.isUnread);
       return {
-        label: anyUnread ? "Mark read" : "Mark unread",
+        label: anyUnread ? tAction("markRead") : tAction("markUnread"),
         icon: anyUnread ? "MailOpen" : "Mail",
         run: () =>
           runForEach(
@@ -257,8 +407,8 @@ export default definePluginApp((app) => {
                 ? sdk.threads.markRead({ threadId: thread.id })
                 : sdk.threads.markUnread({ threadId: thread.id }),
             anyUnread
-              ? "Failed to mark threads read"
-              : "Failed to mark threads unread",
+              ? tAction("failedMarkThreadsRead")
+              : tAction("failedMarkThreadsUnread"),
           ),
       };
     },
@@ -273,7 +423,7 @@ export default definePluginApp((app) => {
       const isPinned = thread.pinnedAt !== null;
       if (thread.isHidden && !isPinned) return null;
       return {
-        label: isPinned ? "Unpin" : "Pin",
+        label: isPinned ? tAction("unpin") : tAction("pin"),
         icon: isPinned ? "PinOff" : "Pin",
         run: async () => {
           try {
@@ -286,8 +436,8 @@ export default definePluginApp((app) => {
             experimental_showErrorToast({
               error,
               fallbackMessage: isPinned
-                ? "Failed to unpin thread."
-                : "Failed to pin thread.",
+                ? tAction("failedUnpin")
+                : tAction("failedPin"),
             });
           }
         },
@@ -296,14 +446,14 @@ export default definePluginApp((app) => {
     experimental_bulkItem: ({ threads, sdk }) => {
       const allPinned = threads.every((thread) => thread.pinnedAt !== null);
       return {
-        label: allPinned ? "Unpin" : "Pin",
+        label: allPinned ? tAction("unpin") : tAction("pin"),
         icon: allPinned ? "PinOff" : "Pin",
         run: async () => {
           if (allPinned) {
             await runForEach(
               threads,
               (thread) => sdk.threads.unpin({ threadId: thread.id }),
-              "Failed to unpin threads.",
+              tAction("failedUnpinMany"),
             );
             return;
           }
@@ -316,7 +466,7 @@ export default definePluginApp((app) => {
           } catch (error) {
             experimental_showErrorToast({
               error,
-              fallbackMessage: "Failed to pin threads.",
+              fallbackMessage: tAction("failedPinMany"),
             });
           }
         },
@@ -341,7 +491,7 @@ export default definePluginApp((app) => {
     title: "Rename",
     icon: "Edit",
     item: ({ thread }) => ({
-      label: "Rename",
+      label: tAction("rename"),
       icon: "Edit",
       run: ({ requestRename }) => requestRename(thread.id),
     }),
@@ -353,10 +503,10 @@ export default definePluginApp((app) => {
     title: "Regenerate title",
     icon: "RotateCcw",
     item: ({ thread, sdk }) => ({
-      label: "Regenerate title",
+      label: tAction("regenerateTitle"),
       icon: "RotateCcw",
       run: async () => {
-        const toastId = toast.loading("Regenerating title");
+        const toastId = toast.loading(tAction("regeneratingTitle"));
         try {
           await sdk.threads.experimental_regenerateTitle({
             threadId: thread.id,
@@ -366,7 +516,7 @@ export default definePluginApp((app) => {
           toast.dismiss(toastId);
           experimental_showErrorToast({
             error,
-            fallbackMessage: "Failed to regenerate title.",
+            fallbackMessage: tAction("failedRegenerateTitle"),
           });
         }
       },
@@ -380,7 +530,7 @@ export default definePluginApp((app) => {
     item: ({ thread, sdk, threadRequests }) => {
       const isArchived = thread.archivedAt !== null;
       return {
-        label: isArchived ? "Unarchive" : "Archive",
+        label: isArchived ? tAction("unarchive") : tAction("archive"),
         icon: isArchived ? "ArchiveRestore" : "Archive",
         run: async () => {
           if (!isArchived) {
@@ -394,7 +544,7 @@ export default definePluginApp((app) => {
           } catch (error) {
             experimental_showErrorToast({
               error,
-              fallbackMessage: "Failed to unarchive thread.",
+              fallbackMessage: tAction("failedUnarchive"),
             });
           }
         },
@@ -404,7 +554,9 @@ export default definePluginApp((app) => {
       const active = threads.filter((thread) => thread.archivedAt === null);
       if (active.length > 0) {
         return {
-          label: `Archive ${describeThreadCount(active.length)}`,
+          label: tAction("archiveMany", {
+            threads: describeThreadCount(active.length),
+          }),
           icon: "Archive",
           run: () =>
             afterMenuCloses(
@@ -416,7 +568,9 @@ export default definePluginApp((app) => {
         };
       }
       return {
-        label: `Unarchive ${describeThreadCount(threads.length)}`,
+        label: tAction("unarchiveMany", {
+          threads: describeThreadCount(threads.length),
+        }),
         icon: "ArchiveRestore",
         run: async () => {
           try {
@@ -426,7 +580,7 @@ export default definePluginApp((app) => {
           } catch (error) {
             experimental_showErrorToast({
               error,
-              fallbackMessage: "Failed to unarchive threads.",
+              fallbackMessage: tAction("failedUnarchiveMany"),
             });
           }
         },
@@ -439,14 +593,16 @@ export default definePluginApp((app) => {
     title: "Delete",
     icon: "Trash2",
     item: ({ thread, threadRequests }) => ({
-      label: "Delete",
+      label: tAction("delete"),
       icon: "Trash2",
       variant: "destructive",
       run: () =>
         afterMenuCloses(() => void threadRequests.requestDelete([thread.id])),
     }),
     experimental_bulkItem: ({ threads, threadRequests }) => ({
-      label: `Delete ${describeThreadCount(threads.length)}`,
+      label: tAction("deleteMany", {
+        threads: describeThreadCount(threads.length),
+      }),
       icon: "Trash2",
       variant: "destructive",
       run: () =>

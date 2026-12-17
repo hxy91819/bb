@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { useDocumentLocale } from "@bb/shared-ui/lib/document-locale";
 import type {
   ExperimentalMessageAction,
   ExperimentalMessageActionInvocation,
@@ -56,6 +57,7 @@ interface BuildMessageActionsArgs extends MessageActionSource {
 export function useMessageActions(
   actions: MessageActions,
 ): readonly ThreadTimelineMessageAction[] {
+  useDocumentLocale();
   const data = useContext(MessageActionDataContext);
   return "target" in actions
     ? buildMessageActions({ ...actions, data })

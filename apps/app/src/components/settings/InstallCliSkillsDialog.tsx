@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@bb/shared-ui/dialog";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import { MachineStatusDot } from "@/components/machines/MachineStatusDot";
 
 interface InstallCliSkillsDialogContentProps {
@@ -21,12 +22,53 @@ interface InstallCliSkillsDialogContentProps {
   statusByHostId: ReadonlyMap<string, CliSkillMachineStatus>;
 }
 
-const MACHINE_STATUS_LABELS: Record<CliSkillMachineStatus, string | null> = {
-  installed: "Installed",
-  outdated: "Out of date",
-  missing: "Not installed",
-  unknown: null,
-};
+const installCliSkillsI18n = createSharedTranslator({
+  en: {
+    installed: "Installed",
+    outdated: "Out of date",
+    missing: "Not installed",
+    disconnected: "Disconnected",
+    title: "Install bb CLI skills",
+    multiDesc:
+      "Choose the machines to install them onto. Each one gets the skills in ~/.agents/skills and ~/.claude/skills, replacing any copy already there.",
+    singleDesc:
+      "The skills go in ~/.agents/skills and ~/.claude/skills on {host}, replacing any copy already there.",
+    selectedMachineFallback: "the selected machine",
+    cancel: "Cancel",
+    installing: "Installing…",
+    install: "Install",
+  },
+  "zh-CN": {
+    installed: "已安装",
+    outdated: "需更新",
+    missing: "未安装",
+    disconnected: "未连接",
+    title: "安装 bb CLI 技能",
+    multiDesc:
+      "选择要安装技能的设备。所选设备会将技能写入 ~/.agents/skills 与 ~/.claude/skills，并覆盖已有同名副本。",
+    singleDesc:
+      "技能将安装到 {host} 的 ~/.agents/skills 与 ~/.claude/skills 目录中，并覆盖已有同名副本。",
+    selectedMachineFallback: "所选设备",
+    cancel: "取消",
+    installing: "正在安装…",
+    install: "安装",
+  },
+  "zh-TW": {
+    installed: "已安裝",
+    outdated: "需更新",
+    missing: "未安裝",
+    disconnected: "未連線",
+    title: "安裝 bb CLI 技能",
+    multiDesc:
+      "選擇要安裝技能的裝置。所選裝置會將技能寫入 ~/.agents/skills 與 ~/.claude/skills，並覆蓋既有同名副本。",
+    singleDesc:
+      "技能將安裝至 {host} 的 ~/.agents/skills 與 ~/.claude/skills 目錄中，並覆蓋既有同名副本。",
+    selectedMachineFallback: "所選裝置",
+    cancel: "取消",
+    installing: "正在安裝…",
+    install: "安裝",
+  },
+});
 
 function isConnected(host: Host): boolean {
   return host.status === "connected";
@@ -35,9 +77,11 @@ function isConnected(host: Host): boolean {
 function machineStatusLabel(args: {
   connected: boolean;
   status: CliSkillMachineStatus | undefined;
+  t: ReturnType<typeof installCliSkillsI18n.useTranslate>["t"];
 }): string | null {
-  if (!args.connected) return "Disconnected";
-  return args.status === undefined ? null : MACHINE_STATUS_LABELS[args.status];
+  if (!args.connected) return args.t("disconnected");
+  if (args.status === undefined || args.status === "unknown") return null;
+  return args.t(args.status);
 }
 
 function InstallCliSkillsDialogContent({
@@ -47,6 +91,7 @@ function InstallCliSkillsDialogContent({
   pending,
   statusByHostId,
 }: InstallCliSkillsDialogContentProps) {
+  const { t } = installCliSkillsI18n.useTranslate();
   const connectedHostIds = useMemo(
     () => hosts.filter(isConnected).map((host) => host.id),
     [hosts],
@@ -61,11 +106,13 @@ function InstallCliSkillsDialogContent({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Install bb CLI skills</DialogTitle>
+        <DialogTitle>{t("title")}</DialogTitle>
         <DialogDescription>
           {choosable
-            ? "Choose the machines to install them onto. Each one gets the skills in ~/.agents/skills and ~/.claude/skills, replacing any copy already there."
-            : `The skills go in ~/.agents/skills and ~/.claude/skills on ${hosts[0]?.name ?? "the selected machine"}, replacing any copy already there.`}
+            ? t("multiDesc")
+            : t("singleDesc", {
+                host: hosts[0]?.name ?? t("selectedMachineFallback"),
+              })}
         </DialogDescription>
       </DialogHeader>
 
@@ -76,6 +123,7 @@ function InstallCliSkillsDialogContent({
             const statusLabel = machineStatusLabel({
               connected,
               status: statusByHostId.get(host.id),
+              t,
             });
             return (
               <label
@@ -114,14 +162,14 @@ function InstallCliSkillsDialogContent({
           disabled={pending}
           onClick={onCancel}
         >
-          Cancel
+          {t("cancel")}
         </Button>
         <Button
           type="button"
           disabled={pending || selected.length === 0}
           onClick={() => onInstall([...selected])}
         >
-          {pending ? "Installing…" : "Install"}
+          {pending ? t("installing") : t("install")}
         </Button>
       </DialogFooter>
     </>

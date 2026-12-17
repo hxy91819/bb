@@ -36,6 +36,7 @@ import {
 } from "@/lib/bb-desktop";
 import { useIsSidebarFramed } from "@/components/ui/sidebar.js";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import {
   useAppCommandHandler,
   useAppCommandShortcut,
@@ -130,6 +131,27 @@ interface ThreadDetailHeaderProps {
   workspaceOpenButton?: ReactNode;
 }
 
+const threadDetailHeaderI18n = createSharedTranslator({
+  en: {
+    threadName: "Thread name",
+    hideRightPanel: "Hide right panel",
+    showRightPanel: "Show right panel",
+    closePane: "Close pane",
+  },
+  "zh-CN": {
+    threadName: "会话名称",
+    hideRightPanel: "隐藏右侧面板",
+    showRightPanel: "显示右侧面板",
+    closePane: "关闭分屏",
+  },
+  "zh-TW": {
+    threadName: "對話名稱",
+    hideRightPanel: "隱藏右側面板",
+    showRightPanel: "顯示右側面板",
+    closePane: "關閉分割窗格",
+  },
+});
+
 export function ThreadDetailHeader({
   actionsMenu,
   environmentId,
@@ -142,6 +164,7 @@ export function ThreadDetailHeader({
   workspaceOpenButton,
   contextCardButton,
 }: ThreadDetailHeaderProps) {
+  const { t } = threadDetailHeaderI18n.useTranslate();
   const isCompactViewport = useIsCompactViewport();
   const threadId = thread.id;
   const headerActions = useThreadHeaderActionEntries(thread);
@@ -165,7 +188,7 @@ export function ThreadDetailHeader({
     kind: "thread",
     id: threadId,
     name: threadTitle,
-    label: "Thread name",
+    label: t("threadName"),
     onSave: handleRename,
   });
   const [desktopInfo] = useState(getBbDesktopInfo);
@@ -232,8 +255,8 @@ export function ThreadDetailHeader({
     mountRightPanelToggle && (!isSecondaryPanelOpen || isCompactViewport);
   const rightPanelLabel =
     isSecondaryPanelOpen && showRightPanelToggle
-      ? "Hide right panel"
-      : "Show right panel";
+      ? t("hideRightPanel")
+      : t("showRightPanel");
 
   const center = (
     <>
@@ -374,7 +397,7 @@ export function ThreadDetailHeader({
               HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
               CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
             )}
-            aria-label="Close pane"
+            aria-label={t("closePane")}
             onClick={onClosePane}
           >
             <Icon name="CloseThreadPane" />

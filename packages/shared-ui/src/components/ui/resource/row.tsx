@@ -1,4 +1,8 @@
 import type { ReactNode } from "react";
+import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "../../../lib/document-locale";
 import { Button } from "../button";
 import { EmptyStatePanel } from "../empty-state";
 import {
@@ -372,6 +376,7 @@ export function ResourceListState({
   layout?: "list" | "detail";
   maxWidthClassName?: string;
 }) {
+  const locale = useDocumentLocale();
   const frame = (children: ReactNode) =>
     layout === "detail" ? (
       <div
@@ -417,7 +422,11 @@ export function ResourceListState({
         <span>{message}</span>
         {state === "error" && onRetry ? (
           <Button variant="outline" size="sm" onClick={onRetry}>
-            Retry
+            {pickLocaleValue(locale, {
+              en: "Retry",
+              "zh-CN": "重试",
+              "zh-TW": "重試",
+            })}
           </Button>
         ) : null}
       </div>

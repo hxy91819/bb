@@ -1,5 +1,9 @@
 import type { RefObject } from "react";
 import type { ExperimentalSidebarNavigationPlacement } from "@get-bb/plugin-sdk";
+import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import { PopoverContent } from "@bb/shared-ui/popover";
 import { defineSplit } from "@/lib/define-split";
 
@@ -30,7 +34,12 @@ export function SidebarNavigationCustomizePopoverContent({
   focusReturnRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
-  const title = "Customize navigation";
+  const locale = useDocumentLocale();
+  const title = pickLocaleValue(locale, {
+    en: "Customize navigation",
+    "zh-CN": "自定义导航",
+    "zh-TW": "自訂導覽",
+  });
   return (
     <PopoverContent
       side="right"

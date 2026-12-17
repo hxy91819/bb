@@ -1,5 +1,9 @@
 import { useCallback } from "react";
 import type { AppCommandId } from "@bb/domain";
+import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { Button } from "@bb/shared-ui/button";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
@@ -76,6 +80,7 @@ export function SidebarHistoryNavigationControls({
   onNavigate,
   className,
 }: SidebarHistoryNavigationControlsProps) {
+  const locale = useDocumentLocale();
   const { canGoBack, canGoForward, goBack, goForward } =
     useRouteStateHistoryNavigation();
 
@@ -104,14 +109,22 @@ export function SidebarHistoryNavigationControls({
         <SidebarHistoryNavButton
           command="history.back"
           icon="ChevronLeft"
-          label="Go back"
+          label={pickLocaleValue(locale, {
+            en: "Go back",
+            "zh-CN": "后退",
+            "zh-TW": "返回上一頁",
+          })}
           disabled={!canGoBack}
           onClick={handleBack}
         />
         <SidebarHistoryNavButton
           command="history.forward"
           icon="ChevronRight"
-          label="Go forward"
+          label={pickLocaleValue(locale, {
+            en: "Go forward",
+            "zh-CN": "前进",
+            "zh-TW": "前往下一頁",
+          })}
           disabled={!canGoForward}
           onClick={handleForward}
         />

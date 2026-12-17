@@ -3,6 +3,10 @@ import { Link } from "react-router-dom";
 import { Button } from "@bb/shared-ui/button";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
+import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   SidebarContent,
@@ -126,6 +130,7 @@ export function SectionSidebar({
   testIdPrefix: string;
   title: string;
 }) {
+  const locale = useDocumentLocale();
   const isFramed = useIsSidebarFramed();
   const closeOnMobile = useCloseMobileSidebar();
   return (
@@ -149,7 +154,15 @@ export function SectionSidebar({
       />
       {backTo === null ? null : (
         <div className="shrink-0 px-2 py-2">
-          <SectionSidebarRow active={false} label="Back to app" to={backTo}>
+          <SectionSidebarRow
+            active={false}
+            label={pickLocaleValue(locale, {
+              en: "Back to app",
+              "zh-CN": "返回应用",
+              "zh-TW": "返回應用程式",
+            })}
+            to={backTo}
+          >
             <SectionSidebarIcon name="ChevronLeft" />
           </SectionSidebarRow>
         </div>

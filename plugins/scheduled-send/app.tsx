@@ -16,6 +16,10 @@ import {
   type PluginComposerApi,
 } from "@get-bb/plugin-sdk/app";
 import {
+  experimental_createPluginI18n,
+  experimental_getLocale,
+} from "@get-bb/plugin-sdk/app";
+import {
   DEFAULT_SCHEDULE_PRESET_ID,
   defaultCustomSchedule,
   formatScheduleTime,
@@ -112,7 +116,48 @@ function rememberScheduleSelection(
   } catch {}
 }
 
+const sendLaterI18n = experimental_createPluginI18n({
+  en: {
+    timeJustPassed: "That time has just passed. Pick another.",
+    sendingWhen: "Sending {when}",
+    sendLaterTitle: "Send later",
+    newThreadDesc:
+      "Choose when this thread should start. It will use the model and environment selected in the composer.",
+    messageDesc: "Choose when this message should send.",
+    cancel: "Cancel",
+    scheduling: "Scheduling…",
+    scheduleSend: "Schedule send",
+    nothingToSchedule: "Nothing to schedule",
+    nothingToScheduleDesc: "Type a message first, then choose Send later.",
+  },
+  "zh-CN": {
+    timeJustPassed: "该时间刚刚过去，请重新选择。",
+    sendingWhen: "将于 {when} 发送",
+    sendLaterTitle: "定时发送",
+    newThreadDesc: "选择此会话开始的时间。将使用输入框中已选的模型和环境。",
+    messageDesc: "选择此消息发送的时间。",
+    cancel: "取消",
+    scheduling: "定时中…",
+    scheduleSend: "确认定时发送",
+    nothingToSchedule: "没有可定时发送的内容",
+    nothingToScheduleDesc: "请先输入消息，再选择定时发送。",
+  },
+  "zh-TW": {
+    timeJustPassed: "該時間剛剛過去，請重新選擇。",
+    sendingWhen: "將於 {when} 傳送",
+    sendLaterTitle: "排程傳送",
+    newThreadDesc: "選擇此對話開始的時間。將使用輸入框中已選的模型與環境。",
+    messageDesc: "選擇此訊息傳送的時間。",
+    cancel: "取消",
+    scheduling: "排程中…",
+    scheduleSend: "確認排程傳送",
+    nothingToSchedule: "沒有可排程傳送的內容",
+    nothingToScheduleDesc: "請先輸入訊息，再選擇排程傳送。",
+  },
+});
+
 function SendLaterPicker() {
+  const { t } = sendLaterI18n.useI18n();
   const composer = useComposer();
   const isEmpty = composer.isEmpty;
   const isOpen = useSendLaterOpen(composer.key);
@@ -144,7 +189,7 @@ function SendLaterPicker() {
 
   async function schedule(at: number): Promise<void> {
     if (at <= Date.now()) {
-      setError("That time has just passed. Pick another.");
+      setError(t("timeJustPassed"));
       return;
     }
     setBusy(true);
@@ -155,7 +200,9 @@ function SendLaterPicker() {
         sendAt: at,
       });
       closeSendLater();
-      toast.success(`Sending ${formatScheduleTime(at, Date.now())}`);
+      toast.success(
+        t("sendingWhen", { when: formatScheduleTime(at, Date.now()) }),
+      );
     } catch (scheduleError: unknown) {
       setError(errorMessage(scheduleError));
     } finally {
@@ -183,11 +230,11 @@ function SendLaterPicker() {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Send later</DialogTitle>
+          <DialogTitle>{t("sendLaterTitle")}</DialogTitle>
           <DialogDescription>
             {composer.scope.kind === "new-thread"
-              ? "Choose when this thread should start. It will use the model and environment selected in the composer."
-              : "Choose when this message should send."}
+              ? t("newThreadDesc")
+              : t("messageDesc")}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -222,10 +269,10 @@ function SendLaterPicker() {
               type="button"
               variant="outline"
             >
-              Cancel
+              {t("cancel")}
             </Button>
             <Button disabled={busy || !preview.ok} type="submit">
-              {busy ? "Scheduling…" : "Schedule send"}
+              {busy ? t("scheduling") : t("scheduleSend")}
             </Button>
           </div>
         </form>
@@ -242,8 +289,9 @@ const sendLater: ComposerSendMenuItem = {
   disabled: (composer) => composer.isSubmittingBlocked,
   run: ({ composer }) => {
     if (!openSendLater(composer)) {
-      toast.error("Nothing to schedule", {
-        description: "Type a message first, then choose Send later.",
+      const locale = experimental_getLocale();
+      toast.error(sendLaterI18n.tFor(locale, "nothingToSchedule"), {
+        description: sendLaterI18n.tFor(locale, "nothingToScheduleDesc"),
       });
     }
   },

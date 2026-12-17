@@ -8,9 +8,31 @@ import {
   DialogTitle,
 } from "@bb/shared-ui/dialog";
 import { Input } from "@bb/shared-ui/input";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import { RenameDialog } from "@bb/shared-ui/rename-dialog";
 
 const HOST_NAME_MAX_LENGTH = 100;
+
+const machineRenameI18n = createSharedTranslator({
+  en: {
+    title: "Rename machine",
+    description: "Choose a new name for {name}.",
+    machineNameAria: "Machine name",
+    submit: "Rename machine",
+  },
+  "zh-CN": {
+    title: "重命名设备",
+    description: "为 {name} 输入新名称。",
+    machineNameAria: "设备名称",
+    submit: "重命名设备",
+  },
+  "zh-TW": {
+    title: "重新命名裝置",
+    description: "為 {name} 輸入新名稱。",
+    machineNameAria: "裝置名稱",
+    submit: "重新命名裝置",
+  },
+});
 
 interface MachineRenameDialogProps {
   target: Host | null;
@@ -58,6 +80,7 @@ function MachineRenameDialogContent({
   onRename: (host: Host, name: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
+  const { t } = machineRenameI18n.useTranslate();
   const [nextName, setNextName] = useState(target.name);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -71,16 +94,16 @@ function MachineRenameDialogContent({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Rename machine</DialogTitle>
+        <DialogTitle>{t("title")}</DialogTitle>
         <DialogDescription>
-          Choose a new name for {target.name}.
+          {t("description", { name: target.name })}
         </DialogDescription>
       </DialogHeader>
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-2">
           <Input
             ref={inputRef}
-            aria-label="Machine name"
+            aria-label={t("machineNameAria")}
             value={nextName}
             maxLength={HOST_NAME_MAX_LENGTH}
             autoCorrect="off"
@@ -97,7 +120,7 @@ function MachineRenameDialogContent({
             type="submit"
             disabled={pending || nextName.trim().length === 0}
           >
-            Rename machine
+            {t("submit")}
           </Button>
         </DialogFooter>
       </form>

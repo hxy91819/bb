@@ -7,6 +7,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { Button } from "@bb/shared-ui/button";
 import { EmptyStatePanel } from "@bb/shared-ui/empty-state";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { useMeasuredValue } from "@bb/shared-ui/hooks/use-measured-value";
 import type { DiffPresentation } from "@bb/shared-ui/git-diff/renderers";
 import type { DiffFileEntry } from "../../contract.js";
@@ -64,9 +65,35 @@ import {
 
 const EMPTY_DIFF_FILES: readonly DiffFileEntry[] = [];
 const REPOS_ONLY_TARGET = { type: "uncommitted" } as const;
-const REPOS_ONLY_SELECT_OPTIONS = [
-  { value: UNCOMMITTED_GIT_DIFF_SELECTION, label: "Uncommitted changes" },
-];
+
+const diffTabI18n = experimental_createPluginI18n({
+  en: {
+    uncommittedChanges: "Uncommitted changes",
+    hostPaused: "{host} is paused",
+    readsOnceResumed:
+      "bb reads this worktree's changes once the machine is resumed.",
+    readsOnceAvailable:
+      "bb reads this worktree's changes once it is available.",
+    noGitRepoInWorktree: "No git repository in this worktree.",
+    retry: "Retry",
+  },
+  "zh-CN": {
+    uncommittedChanges: "未提交变更",
+    hostPaused: "{host} 已暂停",
+    readsOnceResumed: "设备恢复后，bb 将读取此工作树的变更。",
+    readsOnceAvailable: "此工作树可用后，bb 将读取其变更。",
+    noGitRepoInWorktree: "此工作树中没有 Git 仓库。",
+    retry: "重试",
+  },
+  "zh-TW": {
+    uncommittedChanges: "未提交變更",
+    hostPaused: "{host} 已暫停",
+    readsOnceResumed: "裝置恢復後，bb 將讀取此工作樹的變更。",
+    readsOnceAvailable: "此工作樹可用後，bb 將讀取其變更。",
+    noGitRepoInWorktree: "此工作樹中沒有 Git 儲存庫。",
+    retry: "重試",
+  },
+});
 
 function readBorderBoxWidth(element: HTMLElement): number {
   return element.getBoundingClientRect().width;
@@ -154,6 +181,7 @@ function WorktreesDiff({
 }
 
 function WorktreeDiff({ worktree }: { worktree: Worktree }) {
+  const { t } = diffTabI18n.useI18n();
   if (worktree.unavailable === null) {
     return <EnvironmentDiffTabGate environmentId={worktree.id} worktree />;
   }
@@ -165,13 +193,11 @@ function WorktreeDiff({ worktree }: { worktree: Worktree }) {
         <div className="flex flex-col items-center gap-2 text-center">
           <span>
             {paused && worktree.host !== null
-              ? `${worktree.host.name} is paused`
+              ? t("hostPaused", { host: worktree.host.name })
               : worktree.unavailable}
           </span>
           <span className="text-muted-foreground">
-            {paused
-              ? "bb reads this worktree's changes once the machine is resumed."
-              : "bb reads this worktree's changes once it is available."}
+            {paused ? t("readsOnceResumed") : t("readsOnceAvailable")}
           </span>
           {paused && worktree.host !== null ? (
             <ResumeMachineButton hostId={worktree.host.id} />
@@ -189,6 +215,7 @@ function EnvironmentDiffTabGate({
   environmentId: string;
   worktree?: boolean;
 }) {
+  const { t } = diffTabI18n.useI18n();
   const status = useGitStatus(environmentId);
   const notApplicable = status.result?.outcome === "not_applicable";
   const repoCount = useGitRepoCount(environmentId, notApplicable);
@@ -224,7 +251,7 @@ function EnvironmentDiffTabGate({
       <>
         <DiffToolbarLeadingRow />
         <EmptyStatePanel className="m-4 rounded-lg" role="status">
-          No git repository in this worktree.
+          {t("noGitRepoInWorktree")}
         </EmptyStatePanel>
       </>
     );
@@ -247,7 +274,7 @@ function EnvironmentDiffTabGate({
             size="sm"
             onClick={status.retry}
           >
-            Retry
+            {t("retry")}
           </Button>
         </div>
       </EmptyStatePanel>
@@ -255,14 +282,15 @@ function EnvironmentDiffTabGate({
   );
 }
 
-const LOADING_SELECT_OPTIONS = buildGitDiffSelectionOptions([], {
-  hasUncommittedChanges: false,
-});
 const LOADING_DIFF_STATS = summarizeDiffFileEntries(EMPTY_DIFF_FILES);
 const NO_EXTENSION_COUNTS: readonly (readonly [string, number])[] = [];
 function ignoreLoadingInput(): void {}
 
 function DiffTabLoading({ filters }: { filters: DiffFileFilters }) {
+  diffTabI18n.useI18n();
+  const loadingSelectOptions = buildGitDiffSelectionOptions([], {
+    hasUncommittedChanges: false,
+  });
   const rootRef = useRef<HTMLDivElement>(null!);
   const width = useMeasuredValue<HTMLDivElement, number | undefined>(
     rootRef,
@@ -277,7 +305,7 @@ function DiffTabLoading({ filters }: { filters: DiffFileFilters }) {
       <div className={DIFF_TOOLBAR_CHROME_CLASS} inert>
         <GitDiffToolbar
           selectionValue={ALL_GIT_DIFF_SELECTION}
-          selectionOptions={LOADING_SELECT_OPTIONS}
+          selectionOptions={loadingSelectOptions}
           onSelectionChange={ignoreLoadingInput}
           isSelectorDisabled
           stats={LOADING_DIFF_STATS}
@@ -319,6 +347,7 @@ function EnvironmentDiffTab({
   gitDiffFilters: DiffFileFilters;
   onGitDiffFiltersChange: (filters: DiffFileFilters) => void;
 }) {
+  const { t } = diffTabI18n.useI18n();
   const rootRef = useRef<HTMLDivElement>(null!);
   const width = useMeasuredValue<HTMLDivElement, number | undefined>(
     rootRef,
@@ -357,11 +386,17 @@ function EnvironmentDiffTab({
   });
   const { gitDiffFileFilter, onGitDiffSelectionChange, setGitDiffFileFilter } =
     panelState;
+  const reposOnlySelectOptions = useMemo(
+    () => [
+      { value: UNCOMMITTED_GIT_DIFF_SELECTION, label: t("uncommittedChanges") },
+    ],
+    [t],
+  );
   const gitDiffTarget = reposOnly
     ? REPOS_ONLY_TARGET
     : panelState.gitDiffTarget;
   const gitDiffSelectOptions = reposOnly
-    ? REPOS_ONLY_SELECT_OPTIONS
+    ? reposOnlySelectOptions
     : panelState.gitDiffSelectOptions;
   const gitDiffSelectValue = reposOnly
     ? UNCOMMITTED_GIT_DIFF_SELECTION

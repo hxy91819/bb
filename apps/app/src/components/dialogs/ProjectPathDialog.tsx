@@ -23,6 +23,10 @@ import {
   DialogTitle,
 } from "@bb/shared-ui/dialog";
 import { Input } from "@bb/shared-ui/input";
+import {
+  createSharedTranslator,
+  type SharedUiLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { LazyRemotePathBrowser } from "@/components/dialogs/LazyRemotePathBrowser";
 import { MachineStatusDot } from "@/components/machines/MachineStatusDot";
@@ -83,6 +87,108 @@ export interface ProjectPathDialogProps {
   onSubmit: ProjectPathDialogSubmitHandler;
 }
 
+const projectPathDialogI18n = createSharedTranslator({
+  en: {
+    titleCreate: "Add project",
+    titleUpdate: "Update project path",
+    titleAddSource: "Add project source",
+    titleAddFolder: "Add folder",
+    titleChangeFolder: "Change folder",
+    submitCreate: "Add project",
+    submitUpdate: "Save path",
+    submitAddSource: "Add source",
+    submitAddFolder: "Add folder",
+    submitChangeFolder: "Save folder",
+    wslDesc:
+      "Enter an absolute WSL path{hostSuffix} to the project folder, such as /home/me/repo or /mnt/c/...",
+    winDesc:
+      "Enter an absolute Windows path{hostSuffix} to the project folder, such as C:\\Users\\me\\repo.",
+    defaultDesc: "Enter an absolute path{hostSuffix} to the project folder.",
+    onHostSuffix: " on {host}",
+    chooseFolderError: "Choose a folder.",
+    chooseProjectFolderError: "Choose a project folder.",
+    deriveNameError: "Could not derive a project name from that path.",
+    folderTargetDesc:
+      "Every thread in {project} on {host} can read and write this folder. Pick a folder outside the project's checkout.",
+    browseDesc:
+      "Browse to the project folder{hostSuffix}, or edit the path directly.",
+    noMachineOnlineDesc:
+      "No machine is online. Start one to choose a project folder.",
+    machineAria: "Machine",
+    selectMachine: "Select a machine",
+    offline: "Offline",
+    allMachinesOffline:
+      "Every machine is offline. Bring one online to browse its folders.",
+    projectPathAria: "Project path",
+    projectNamePrefix: "Project name:",
+  },
+  "zh-CN": {
+    titleCreate: "添加项目",
+    titleUpdate: "更新项目路径",
+    titleAddSource: "添加项目来源",
+    titleAddFolder: "添加文件夹",
+    titleChangeFolder: "更改文件夹",
+    submitCreate: "添加项目",
+    submitUpdate: "保存路径",
+    submitAddSource: "添加来源",
+    submitAddFolder: "添加文件夹",
+    submitChangeFolder: "保存文件夹",
+    wslDesc:
+      "请输入{hostSuffix}项目目录的 WSL 绝对路径，例如 /home/me/repo 或 /mnt/c/...",
+    winDesc:
+      "请输入{hostSuffix}项目目录的 Windows 绝对路径，例如 C:\\Users\\me\\repo。",
+    defaultDesc: "请输入{hostSuffix}项目目录的绝对路径。",
+    onHostSuffix: " {host} 上",
+    chooseFolderError: "请选择文件夹。",
+    chooseProjectFolderError: "请选择项目文件夹。",
+    deriveNameError: "无法从该路径推导项目名称。",
+    folderTargetDesc:
+      "{host} 上 {project} 的所有会话均可读写此文件夹。请选择项目检出目录之外的文件夹。",
+    browseDesc: "浏览选择{hostSuffix}项目目录，或直接输入路径。",
+    noMachineOnlineDesc: "当前没有在线的机器，请先启动一台机器再选择项目目录。",
+    machineAria: "机器",
+    selectMachine: "选择机器",
+    offline: "离线",
+    allMachinesOffline:
+      "所有机器均处于离线状态，请使一台机器上线以浏览文件夹。",
+    projectPathAria: "项目路径",
+    projectNamePrefix: "项目名称：",
+  },
+  "zh-TW": {
+    titleCreate: "新增專案",
+    titleUpdate: "更新專案路徑",
+    titleAddSource: "新增專案來源",
+    titleAddFolder: "新增資料夾",
+    titleChangeFolder: "變更資料夾",
+    submitCreate: "新增專案",
+    submitUpdate: "儲存路徑",
+    submitAddSource: "新增來源",
+    submitAddFolder: "新增資料夾",
+    submitChangeFolder: "儲存資料夾",
+    wslDesc:
+      "請輸入{hostSuffix}專案資料夾的 WSL 絕對路徑，例如 /home/me/repo 或 /mnt/c/...",
+    winDesc:
+      "請輸入{hostSuffix}專案資料夾的 Windows 絕對路徑，例如 C:\\Users\\me\\repo。",
+    defaultDesc: "請輸入{hostSuffix}專案資料夾的絕對路徑。",
+    onHostSuffix: " {host} 上",
+    chooseFolderError: "請選擇資料夾。",
+    chooseProjectFolderError: "請選擇專案資料夾。",
+    deriveNameError: "無法從該路徑推導專案名稱。",
+    folderTargetDesc:
+      "{host} 上 {project} 的所有對話皆可讀寫此資料夾。請選擇專案簽出目錄以外的資料夾。",
+    browseDesc: "瀏覽選擇{hostSuffix}專案資料夾，或直接編輯路徑。",
+    noMachineOnlineDesc:
+      "目前沒有連線中的電腦，請先啟動一台電腦再選擇專案資料夾。",
+    machineAria: "電腦",
+    selectMachine: "選擇電腦",
+    offline: "離線",
+    allMachinesOffline:
+      "所有電腦皆處於離線狀態，請先讓一台電腦上線以瀏覽資料夾。",
+    projectPathAria: "專案路徑",
+    projectNamePrefix: "專案名稱：",
+  },
+});
+
 export function ProjectPathDialog({
   target,
   pending = false,
@@ -128,56 +234,73 @@ interface PlatformCopy {
   placeholder: string;
 }
 
-function getDialogTitle(kind: ProjectPathDialogTarget["kind"]): string {
+function getDialogTitle(
+  kind: ProjectPathDialogTarget["kind"],
+  locale: SharedUiLocale,
+): string {
   switch (kind) {
     case "create":
-      return "Add project";
+      return projectPathDialogI18n.translate(locale, "titleCreate");
     case "update":
-      return "Update project path";
+      return projectPathDialogI18n.translate(locale, "titleUpdate");
     case "add-source":
-      return "Add project source";
+      return projectPathDialogI18n.translate(locale, "titleAddSource");
     case "add-folder":
-      return "Add folder";
+      return projectPathDialogI18n.translate(locale, "titleAddFolder");
     case "change-folder":
-      return "Change folder";
+      return projectPathDialogI18n.translate(locale, "titleChangeFolder");
   }
 }
 
-function getDialogSubmitLabel(kind: ProjectPathDialogTarget["kind"]): string {
+function getDialogSubmitLabel(
+  kind: ProjectPathDialogTarget["kind"],
+  locale: SharedUiLocale,
+): string {
   switch (kind) {
     case "create":
-      return "Add project";
+      return projectPathDialogI18n.translate(locale, "submitCreate");
     case "update":
-      return "Save path";
+      return projectPathDialogI18n.translate(locale, "submitUpdate");
     case "add-source":
-      return "Add source";
+      return projectPathDialogI18n.translate(locale, "submitAddSource");
     case "add-folder":
-      return "Add folder";
+      return projectPathDialogI18n.translate(locale, "submitAddFolder");
     case "change-folder":
-      return "Save folder";
+      return projectPathDialogI18n.translate(locale, "submitChangeFolder");
   }
 }
 
 function getPlatformCopy(
   platform: HostPlatform | null,
   hostName: string | null,
+  locale: SharedUiLocale,
 ): PlatformCopy {
   const placeholder = "/path/to/project";
-  const hostSuffix = hostName ? ` on ${hostName}` : "";
+  const hostSuffix = hostName
+    ? projectPathDialogI18n.translate(locale, "onHostSuffix", {
+        host: hostName,
+      })
+    : "";
   if (platform === "wsl") {
     return {
-      description: `Enter an absolute WSL path${hostSuffix} to the project folder, such as /home/me/repo or /mnt/c/...`,
+      description: projectPathDialogI18n.translate(locale, "wslDesc", {
+        hostSuffix,
+      }),
       placeholder,
     };
   }
   if (platform === "win32") {
     return {
-      description: `Enter an absolute Windows path${hostSuffix} to the project folder, such as C:\\Users\\me\\repo.`,
+      description: projectPathDialogI18n.translate(locale, "winDesc", {
+        hostSuffix,
+      }),
       placeholder: "C:\\path\\to\\project",
     };
   }
   return {
-    description: `Enter an absolute path${hostSuffix} to the project folder.`,
+    description: projectPathDialogI18n.translate(locale, "defaultDesc", {
+      hostSuffix,
+    }),
     placeholder,
   };
 }
@@ -191,6 +314,7 @@ export function ProjectPathDialogContent({
   hosts,
   onSubmit,
 }: ProjectPathDialogContentProps) {
+  const { locale, t } = projectPathDialogI18n.useTranslate();
   const inputId = useId();
   const isPointerCoarse = usePointerCoarse();
   const targetHostId = projectPathDialogTargetHostId(target) ?? hostId;
@@ -237,7 +361,7 @@ export function ProjectPathDialogContent({
   const [validationMessage, setValidationMessage] = useState<string | null>(
     null,
   );
-  const copy = getPlatformCopy(platform, selectedHostName);
+  const copy = getPlatformCopy(platform, selectedHostName, locale);
   const placeholder = targetCurrentPath || copy.placeholder;
 
   const selectedPath = selectedHostId
@@ -259,9 +383,7 @@ export function ProjectPathDialogContent({
 
     if (!selectedPath) {
       setValidationMessage(
-        isFolderTarget
-          ? "Choose a folder."
-          : "Choose a project folder.",
+        isFolderTarget ? t("chooseFolderError") : t("chooseProjectFolderError"),
       );
       return;
     }
@@ -278,26 +400,31 @@ export function ProjectPathDialogContent({
       target.kind === "create" &&
       !deriveProjectNameFromPath(normalizedPath)
     ) {
-      setValidationMessage("Could not derive a project name from that path.");
+      setValidationMessage(t("deriveNameError"));
       return;
     }
 
     void onSubmit(target, normalizedPath, selectedHostId);
   };
 
+  const hostSuffix = selectedHostName
+    ? t("onHostSuffix", { host: selectedHostName })
+    : "";
+
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{getDialogTitle(target.kind)}</DialogTitle>
+        <DialogTitle>{getDialogTitle(target.kind, locale)}</DialogTitle>
         <DialogDescription>
           {isFolderTarget
-            ? `Every thread in ${target.projectName} on ${target.hostName} can read and write this folder. Pick a folder outside the project's checkout.`
+            ? t("folderTargetDesc", {
+                project: target.projectName,
+                host: target.hostName,
+              })
             : selectedHostId
-              ? `Browse to the project folder${
-                  selectedHostName ? ` on ${selectedHostName}` : ""
-                }, or edit the path directly.`
+              ? t("browseDesc", { hostSuffix })
               : noMachineAvailable
-                ? "No machine is online. Start one to choose a project folder."
+                ? t("noMachineOnlineDesc")
                 : copy.description}
         </DialogDescription>
       </DialogHeader>
@@ -308,7 +435,7 @@ export function ProjectPathDialogContent({
               <Button
                 type="button"
                 variant="outline"
-                aria-label="Machine"
+                aria-label={t("machineAria")}
                 disabled={pending}
                 className="w-full justify-between font-normal"
               >
@@ -317,7 +444,7 @@ export function ProjectPathDialogContent({
                     <MachineStatusDot connected={selectedHostConnected} />
                   ) : null}
                   <span className="min-w-0 truncate">
-                    {selectedHost?.name ?? "Select a machine"}
+                    {selectedHost?.name ?? t("selectMachine")}
                   </span>
                 </span>
                 <Icon
@@ -328,7 +455,7 @@ export function ProjectPathDialogContent({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
-              mobileTitle="Machine"
+              mobileTitle={t("machineAria")}
               className="max-h-72 w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto"
             >
               {machineOptions?.map((host) => {
@@ -348,7 +475,7 @@ export function ProjectPathDialogContent({
                     <span className="min-w-0 flex-1 truncate">{host.name}</span>
                     {!connected ? (
                       <span className="shrink-0 text-xs text-subtle-foreground">
-                        Offline
+                        {t("offline")}
                       </span>
                     ) : null}
                     <Icon
@@ -377,12 +504,12 @@ export function ProjectPathDialogContent({
           />
         ) : noMachineAvailable ? (
           <p className="rounded-md border px-3 py-6 text-center text-sm text-muted-foreground">
-            Every machine is offline. Bring one online to browse its folders.
+            {t("allMachinesOffline")}
           </p>
         ) : (
           <Input
             id={inputId}
-            aria-label="Project path"
+            aria-label={t("projectPathAria")}
             value={manualPath}
             autoFocus={!isPointerCoarse}
             disabled={pending}
@@ -397,7 +524,7 @@ export function ProjectPathDialogContent({
           <div className="space-y-1">
             {target.kind === "create" && derivedProjectName ? (
               <p className="flex min-w-0 gap-1 text-sm text-muted-foreground">
-                <span className="shrink-0">Project name:</span>
+                <span className="shrink-0">{t("projectNamePrefix")}</span>
                 <span className="min-w-0 truncate font-medium text-foreground">
                   {derivedProjectName}
                 </span>
@@ -418,7 +545,7 @@ export function ProjectPathDialogContent({
               noMachineAvailable
             }
           >
-            {getDialogSubmitLabel(target.kind)}
+            {getDialogSubmitLabel(target.kind, locale)}
           </Button>
         </DialogFooter>
       </form>

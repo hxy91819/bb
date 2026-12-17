@@ -38,6 +38,124 @@ import {
   isAbortLikeError,
 } from "@/lib/mutation-errors";
 import { getSettingsTargetPath } from "@/components/settings/settings-sections";
+import {
+  createSharedTranslator,
+  type SharedUiLocale,
+} from "@bb/shared-ui/lib/document-locale";
+
+const addMachineI18n = createSharedTranslator({
+  en: {
+    serverNoticeGeneric:
+      "The new machine will connect to your bb server. Keep the server machine on so the new machine can keep working.",
+    serverNoticeNamed:
+      "The new machine will connect to the bb server on {name}. Keep that computer on so the new machine can keep working.",
+    addMachineTitle: "Add a machine",
+    checkingAccess: "Checking machine access…",
+    checkAccessFailed: "Couldn’t check whether machines can reach this server.",
+    tryAgain: "Try again",
+    setUpAccessTitle: "Set up machine access",
+    setUpAccessDesc:
+      "A new machine has to reach this server over the network. Set up at least one route for it to get here.",
+    prepareFailed: "Couldn't prepare an enrollment command.",
+    onOtherMachineRun: "On the other machine, run:",
+    osGroupAria: "Machine operating system",
+    macOrLinux: "macOS or Linux",
+    macLinuxShort: "Mac/Linux",
+    windows: "Windows",
+    preparingShort: "Preparing a command…",
+    waitingShort: "Waiting for it to connect…",
+    hostConnected: "{name} connected",
+    copied: "Copied",
+    copyCommandAria: "Copy command",
+    copy: "Copy",
+    commandUsed: "Command used",
+    commandExpired: "Command expired",
+    getNewCommand: "Get a new command",
+    generateNewCommand: "Generate a new command",
+    expiresInShort: "Expires in {time}",
+    commandExpiresIn: "Command expires in {time}",
+    runThisCommandDesc:
+      "Run this command on the machine you want to add. It installs bb and keeps the machine connected to this server.",
+    preparingEnrollment: "Preparing an enrollment command…",
+    waitingForConnect: "Waiting for the machine to connect…",
+    openMachine: "Open machine",
+    runInPowerShell: "Run in PowerShell",
+  },
+  "zh-CN": {
+    serverNoticeGeneric:
+      "新机器将连接到你的 bb 服务端。请保持运行服务端的机器开机在线，以便新机器正常工作。",
+    serverNoticeNamed:
+      "新机器将连接到运行在 {name} 上的 bb 服务端。请保持该电脑开机在线，以便新机器正常工作。",
+    addMachineTitle: "添加机器",
+    checkingAccess: "正在检查机器连接条件…",
+    checkAccessFailed: "无法检查其他机器是否能访问到此服务端。",
+    tryAgain: "重试",
+    setUpAccessTitle: "配置机器访问路由",
+    setUpAccessDesc:
+      "新机器需要通过网络访问此服务端，请先配置至少一条连接路由。",
+    prepareFailed: "无法生成机器接入命令。",
+    onOtherMachineRun: "在另一台机器上运行：",
+    osGroupAria: "机器操作系统",
+    macOrLinux: "macOS 或 Linux",
+    macLinuxShort: "Mac/Linux",
+    windows: "Windows",
+    preparingShort: "正在准备命令…",
+    waitingShort: "等待连接中…",
+    hostConnected: "{name} 已连接",
+    copied: "已复制",
+    copyCommandAria: "复制命令",
+    copy: "复制",
+    commandUsed: "命令已使用",
+    commandExpired: "命令已过期",
+    getNewCommand: "重新获取命令",
+    generateNewCommand: "重新生成命令",
+    expiresInShort: "{time} 后过期",
+    commandExpiresIn: "命令将在 {time} 后过期",
+    runThisCommandDesc:
+      "在你要添加的机器上运行以下命令，它将自动安装 bb 并保持与当前服务端的连接。",
+    preparingEnrollment: "正在准备接入命令…",
+    waitingForConnect: "正在等待机器连接…",
+    openMachine: "打开机器设置",
+    runInPowerShell: "在 PowerShell 中运行",
+  },
+  "zh-TW": {
+    serverNoticeGeneric:
+      "新電腦將連線至你的 bb 伺服器。請保持執行伺服器的電腦開機在線，以便新電腦正常運作。",
+    serverNoticeNamed:
+      "新電腦將連線至執行於 {name} 上的 bb 伺服器。請保持該電腦開機在線，以便新電腦正常運作。",
+    addMachineTitle: "新增電腦",
+    checkingAccess: "正在檢查電腦連線條件…",
+    checkAccessFailed: "無法檢查其他電腦是否能連線至此伺服器。",
+    tryAgain: "重試",
+    setUpAccessTitle: "設定電腦連線路由",
+    setUpAccessDesc:
+      "新電腦必須透過網路連線至此伺服器，請先設定至少一條連線路由。",
+    prepareFailed: "無法準備電腦註冊指令。",
+    onOtherMachineRun: "在另一台電腦上執行：",
+    osGroupAria: "電腦作業系統",
+    macOrLinux: "macOS 或 Linux",
+    macLinuxShort: "Mac/Linux",
+    windows: "Windows",
+    preparingShort: "正在準備指令…",
+    waitingShort: "等待連線中…",
+    hostConnected: "{name} 已連線",
+    copied: "已複製",
+    copyCommandAria: "複製指令",
+    copy: "複製",
+    commandUsed: "指令已使用",
+    commandExpired: "指令已過期",
+    getNewCommand: "取得新指令",
+    generateNewCommand: "重新產生指令",
+    expiresInShort: "{time} 後過期",
+    commandExpiresIn: "指令將於 {time} 後過期",
+    runThisCommandDesc:
+      "在你要新增的電腦上執行此指令，它會安裝 bb 並保持與此伺服器的連線。",
+    preparingEnrollment: "正在準備註冊指令…",
+    waitingForConnect: "正在等待電腦連線…",
+    openMachine: "開啟電腦設定",
+    runInPowerShell: "在 PowerShell 中執行",
+  },
+});
 
 const MANUAL_MACHINE_PROVIDER_ID = "manual";
 
@@ -115,10 +233,15 @@ export function AddMachineContent({
   );
 }
 
-function serverMachineNotice(serverMachineName: string | null): string {
+function serverMachineNotice(
+  serverMachineName: string | null,
+  locale: SharedUiLocale,
+): string {
   return serverMachineName === null
-    ? "The new machine will connect to your bb server. Keep the server machine on so the new machine can keep working."
-    : `The new machine will connect to the bb server on ${serverMachineName}. Keep that computer on so the new machine can keep working.`;
+    ? addMachineI18n.translate(locale, "serverNoticeGeneric")
+    : addMachineI18n.translate(locale, "serverNoticeNamed", {
+        name: serverMachineName,
+      });
 }
 
 export type MachineAccessGateState =
@@ -133,12 +256,13 @@ export function MachineAccessGate({
   state: MachineAccessGateState;
   children: ReactNode;
 }) {
+  const { t } = addMachineI18n.useTranslate();
   if (state.status === "checking") {
     return (
       <>
-        <DialogTitle className="sr-only">Add a machine</DialogTitle>
+        <DialogTitle className="sr-only">{t("addMachineTitle")}</DialogTitle>
         <p role="status" className="text-sm text-subtle-foreground">
-          Checking machine access…
+          {t("checkingAccess")}
         </p>
       </>
     );
@@ -147,14 +271,14 @@ export function MachineAccessGate({
     return (
       <>
         <DialogHeader>
-          <DialogTitle>Add a machine</DialogTitle>
+          <DialogTitle>{t("addMachineTitle")}</DialogTitle>
           <DialogDescription className="text-destructive-text">
-            Couldn’t check whether machines can reach this server.
+            {t("checkAccessFailed")}
           </DialogDescription>
         </DialogHeader>
         <div className="flex justify-end">
           <Button variant="outline" size="sm" onClick={state.onRetry}>
-            Try again
+            {t("tryAgain")}
           </Button>
         </div>
       </>
@@ -163,11 +287,8 @@ export function MachineAccessGate({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Set up machine access</DialogTitle>
-        <DialogDescription>
-          A new machine has to reach this server over the network. Set up at
-          least one route for it to get here.
-        </DialogDescription>
+        <DialogTitle>{t("setUpAccessTitle")}</DialogTitle>
+        <DialogDescription>{t("setUpAccessDesc")}</DialogDescription>
       </DialogHeader>
       {children}
     </>
@@ -283,6 +404,7 @@ async function createManualMachine(
 function useManualMachineEnrollment(
   onFailed: EnrollmentFailureHandler | undefined,
 ): ManualMachineEnrollment {
+  const { t } = addMachineI18n.useTranslate();
   const onFailedRef = useRef(onFailed);
   useEffect(() => {
     onFailedRef.current = onFailed;
@@ -340,7 +462,7 @@ function useManualMachineEnrollment(
     errorMessage: createMachine.isError
       ? getMutationErrorMessage({
           error: createMachine.error,
-          fallbackMessage: "Couldn't prepare an enrollment command.",
+          fallbackMessage: t("prepareFailed"),
         })
       : null,
     retry: () => start({ replaceLaunch: false }),
@@ -401,7 +523,15 @@ export function QuickMachineSetupView({
   onRetry: () => void;
   onRegenerate: () => void;
 }) {
+  const { t } = addMachineI18n.useTranslate();
   const [platform, setPlatform] = useState<MachineLaunchPlatform>("posix");
+  const platforms: readonly {
+    id: MachineLaunchPlatform;
+    shortLabel: string;
+  }[] = [
+    { id: "posix", shortLabel: t("macLinuxShort") },
+    { id: "windows", shortLabel: t("windows") },
+  ];
   if (errorMessage !== null) {
     return (
       <div className="flex flex-col items-start gap-2 text-xs">
@@ -409,7 +539,7 @@ export function QuickMachineSetupView({
           {errorMessage}
         </p>
         <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-          Try again
+          {t("tryAgain")}
         </Button>
       </div>
     );
@@ -418,13 +548,13 @@ export function QuickMachineSetupView({
     <div className="flex flex-col gap-3 text-xs text-muted-foreground">
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <p className="text-foreground">On the other machine, run:</p>
+          <p className="text-foreground">{t("onOtherMachineRun")}</p>
           <div
             role="group"
-            aria-label="Machine operating system"
+            aria-label={t("osGroupAria")}
             className="flex items-center gap-1"
           >
-            {MACHINE_LAUNCH_PLATFORMS.map((option, index) => (
+            {platforms.map((option, index) => (
               <span key={option.id} className="flex items-center gap-1">
                 {index > 0 ? <span aria-hidden="true">·</span> : null}
                 <button
@@ -457,9 +587,7 @@ export function QuickMachineSetupView({
       </div>
       {connectedHost === null ? (
         <PendingStatus>
-          {command === null
-            ? "Preparing a command…"
-            : "Waiting for it to connect…"}
+          {command === null ? t("preparingShort") : t("waitingShort")}
         </PendingStatus>
       ) : (
         <p role="status" className="flex items-center gap-1.5 text-foreground">
@@ -468,7 +596,7 @@ export function QuickMachineSetupView({
             aria-hidden
             className="size-3.5 shrink-0 text-success"
           />
-          {connectedHost.name} connected
+          {t("hostConnected", { name: connectedHost.name })}
         </p>
       )}
     </div>
@@ -486,6 +614,7 @@ function QuickMachineCommand({
   unavailable: boolean;
   onRegenerate: () => void;
 }) {
+  const { t } = addMachineI18n.useTranslate();
   const { copied, copy } = useClipboardCopy({ text: command });
   const remaining = useCountdown(expiresAt);
   const expired = remaining <= 0;
@@ -500,7 +629,7 @@ function QuickMachineCommand({
           variant="ghost"
           size="icon"
           className="size-6 shrink-0"
-          aria-label={copied ? "Copied" : "Copy command"}
+          aria-label={copied ? t("copied") : t("copyCommandAria")}
           disabled={expired || unavailable}
           onClick={() => void copy()}
         >
@@ -512,16 +641,18 @@ function QuickMachineCommand({
         </Button>
       </div>
       {unavailable ? (
-        <p role="status">Command used</p>
+        <p role="status">{t("commandUsed")}</p>
       ) : expired ? (
         <p role="status" className="flex flex-wrap items-center gap-x-2">
-          Command expired
+          {t("commandExpired")}
           <InlineTextButton onClick={onRegenerate}>
-            Get a new command
+            {t("getNewCommand")}
           </InlineTextButton>
         </p>
       ) : (
-        <p className="tabular-nums">Expires in {formatCountdown(remaining)}</p>
+        <p className="tabular-nums">
+          {t("expiresInShort", { time: formatCountdown(remaining) })}
+        </p>
       )}
     </div>
   );
@@ -544,23 +675,23 @@ export function ManualMachineSetupView({
   onRegenerate: () => void;
   onOpenMachine: () => void;
 }) {
+  const { locale, t } = addMachineI18n.useTranslate();
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Add a machine</DialogTitle>
+        <DialogTitle>{t("addMachineTitle")}</DialogTitle>
         <DialogDescription
           className={
             errorMessage === null ? undefined : "text-destructive-text"
           }
         >
-          {errorMessage ??
-            "Run this command on the machine you want to add. It installs bb and keeps the machine connected to this server."}
+          {errorMessage ?? t("runThisCommandDesc")}
         </DialogDescription>
       </DialogHeader>
       {errorMessage === null ? null : (
         <div className="flex justify-end">
           <Button variant="outline" size="sm" onClick={onRetry}>
-            Try again
+            {t("tryAgain")}
           </Button>
         </div>
       )}
@@ -586,8 +717,8 @@ export function ManualMachineSetupView({
               />
               <span role="status" className="text-sm text-muted-foreground">
                 {command === null
-                  ? "Preparing an enrollment command…"
-                  : "Waiting for the machine to connect…"}
+                  ? t("preparingEnrollment")
+                  : t("waitingForConnect")}
               </span>
             </>
           ) : (
@@ -597,7 +728,7 @@ export function ManualMachineSetupView({
                 role="status"
                 className="min-w-0 flex-1 truncate text-sm text-foreground"
               >
-                {connectedHost.name} connected
+                {t("hostConnected", { name: connectedHost.name })}
               </span>
               <Button
                 asChild
@@ -609,7 +740,7 @@ export function ManualMachineSetupView({
                   to={getSettingsTargetPath({ machineId: connectedHost.id })}
                   onClick={onOpenMachine}
                 >
-                  Open machine
+                  {t("openMachine")}
                   <Icon name="ArrowRight" />
                 </Link>
               </Button>
@@ -619,7 +750,7 @@ export function ManualMachineSetupView({
       ) : null}
       {errorMessage === null ? (
         <p className="text-xs text-subtle-foreground">
-          {serverMachineNotice(serverMachineName)}
+          {serverMachineNotice(serverMachineName, locale)}
         </p>
       ) : null}
     </>
@@ -627,15 +758,6 @@ export function ManualMachineSetupView({
 }
 
 type MachineLaunchPlatform = "posix" | "windows";
-
-const MACHINE_LAUNCH_PLATFORMS: readonly {
-  id: MachineLaunchPlatform;
-  label: string;
-  shortLabel: string;
-}[] = [
-  { id: "posix", label: "macOS or Linux", shortLabel: "Mac/Linux" },
-  { id: "windows", label: "Windows", shortLabel: "Windows" },
-];
 
 export function MachineLaunchCommand({
   command,
@@ -650,7 +772,15 @@ export function MachineLaunchCommand({
   unavailable?: boolean;
   onRegenerate: () => void;
 }) {
+  const { t } = addMachineI18n.useTranslate();
   const [platform, setPlatform] = useState<MachineLaunchPlatform>("posix");
+  const platforms: readonly {
+    id: MachineLaunchPlatform;
+    label: string;
+  }[] = [
+    { id: "posix", label: t("macOrLinux") },
+    { id: "windows", label: t("windows") },
+  ];
   const shownCommand = platform === "windows" ? windowsCommand : command;
   const { copied, copy } = useClipboardCopy({ text: shownCommand });
   const remaining = useCountdown(expiresAt);
@@ -659,10 +789,10 @@ export function MachineLaunchCommand({
     <div className="overflow-hidden rounded-md border border-border bg-muted/30">
       <div
         role="group"
-        aria-label="Machine operating system"
+        aria-label={t("osGroupAria")}
         className="flex items-center gap-1 border-b border-border px-2 py-1.5"
       >
-        {MACHINE_LAUNCH_PLATFORMS.map((option) => (
+        {platforms.map((option) => (
           <Button
             key={option.id}
             type="button"
@@ -677,7 +807,7 @@ export function MachineLaunchCommand({
         ))}
         {platform === "windows" ? (
           <span className="ml-auto text-xs text-subtle-foreground">
-            Run in PowerShell
+            {t("runInPowerShell")}
           </span>
         ) : null}
       </div>
@@ -687,12 +817,12 @@ export function MachineLaunchCommand({
       <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2">
         {unavailable ? (
           <span role="status" className="text-xs text-subtle-foreground">
-            Command used
+            {t("commandUsed")}
           </span>
         ) : expired ? (
           <>
             <span role="status" className="text-xs text-subtle-foreground">
-              Command expired
+              {t("commandExpired")}
             </span>
             <Button
               type="button"
@@ -701,7 +831,7 @@ export function MachineLaunchCommand({
               className="h-7 px-2 text-xs"
               onClick={onRegenerate}
             >
-              Generate a new command
+              {t("generateNewCommand")}
             </Button>
           </>
         ) : (
@@ -709,7 +839,7 @@ export function MachineLaunchCommand({
             role="status"
             className="text-xs tabular-nums text-subtle-foreground"
           >
-            Command expires in {formatCountdown(remaining)}
+            {t("commandExpiresIn", { time: formatCountdown(remaining) })}
           </span>
         )}
         <Button
@@ -720,7 +850,7 @@ export function MachineLaunchCommand({
           disabled={expired || unavailable}
           onClick={() => void copy()}
         >
-          {copied ? "Copied" : "Copy"}
+          {copied ? t("copied") : t("copy")}
         </Button>
       </div>
     </div>

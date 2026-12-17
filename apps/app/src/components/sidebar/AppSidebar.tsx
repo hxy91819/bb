@@ -7,6 +7,10 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { PERSONAL_PROJECT_ID, THREAD_JUMP_APP_COMMAND_IDS } from "@bb/domain";
 import { useNavigate } from "react-router-dom";
@@ -109,6 +113,7 @@ export function AppSidebar({
   isSettingsActive,
   alternateBody,
 }: AppSidebarProps) {
+  const locale = useDocumentLocale();
   const placement = sidebarNavigationPlacement(navigation);
   const [desktopInfo] = useState(getBbDesktopInfo);
   const isFramed = useIsSidebarFramed();
@@ -316,9 +321,16 @@ export function AppSidebar({
                   {
                     id: "settings" as const,
                     href: settingsRoutePath,
-                    ariaLabel: settingsShortcut
-                      ? `Settings (${settingsShortcut.label})`
-                      : "Settings",
+                    ariaLabel: (() => {
+                      const settingsText = pickLocaleValue(locale, {
+                        en: "Settings",
+                        "zh-CN": "设置",
+                        "zh-TW": "設定",
+                      });
+                      return settingsShortcut
+                        ? `${settingsText} (${settingsShortcut.label})`
+                        : settingsText;
+                    })(),
                     ariaKeyShortcuts: settingsShortcut?.ariaKeyshortcuts,
                     onActivate: () => {
                       closeOnMobile();

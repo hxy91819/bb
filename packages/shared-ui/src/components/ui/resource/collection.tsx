@@ -1,5 +1,9 @@
 import { ExpandableText } from "../expandable-text";
 import type { ReactNode, Ref } from "react";
+import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "../../../lib/document-locale";
 import { Button, type ButtonProps } from "../button";
 import { ScrollArea } from "../scroll-area";
 import { cn } from "../../../lib/utils";
@@ -296,9 +300,14 @@ export function ResourceShelfSeeAllAction({
   className,
   ...props
 }: Omit<ButtonProps, "children" | "size" | "variant">) {
+  const locale = useDocumentLocale();
   return (
     <ResourceShelfAction className={className} {...props}>
-      See all
+      {pickLocaleValue(locale, {
+        en: "See all",
+        "zh-CN": "查看全部",
+        "zh-TW": "檢視全部",
+      })}
     </ResourceShelfAction>
   );
 }
@@ -448,17 +457,27 @@ export function ResourceTemplateBrowseCard({
   description: ReactNode;
   onUse: () => void;
 }) {
+  const locale = useDocumentLocale();
+  const useLabel = pickLocaleValue(locale, {
+    en: `Use template: ${title}`,
+    "zh-CN": `使用模板：${title}`,
+    "zh-TW": `使用範本：${title}`,
+  });
   return (
     <ResourceBrowseCard
       title={title}
       description={description}
       descriptionLines={3}
-      openLabel={`Use template: ${title}`}
+      openLabel={useLabel}
       pointerOnlyOpen
       headerAction={
         <ResourceActionButton
-          label={`Use template: ${title}`}
-          tooltipLabel="Use template"
+          label={useLabel}
+          tooltipLabel={pickLocaleValue(locale, {
+            en: "Use template",
+            "zh-CN": "使用模板",
+            "zh-TW": "使用範本",
+          })}
           icon="MessageCirclePlus"
           className="size-7 hover:bg-state-hover focus-visible:bg-state-hover"
           onClick={onUse}

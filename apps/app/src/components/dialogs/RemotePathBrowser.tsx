@@ -33,6 +33,71 @@ import { sdk } from "@/lib/sdk";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
+import {
+  createSharedTranslator,
+  getDocumentLocale,
+  type SharedUiLocale,
+} from "@bb/shared-ui/lib/document-locale";
+
+const remotePathBrowserI18n = createSharedTranslator({
+  en: {
+    enterFolderName: "Enter a folder name.",
+    noSlashes: "Folder names can't contain slashes.",
+    createFailed: "Couldn't create that folder.",
+    readFailed: "Couldn't read this folder.",
+    loading: "Loading…",
+    emptyFolder: "This folder is empty.",
+    projectPathAria: "Project path",
+    goToPathAria: "Go to path",
+    parentFolderAria: "Go to parent folder",
+    driveTitle: "Drive",
+    newFolderAria: "New folder",
+    editPathAria: "Edit path",
+    createNewFolderAria: "Create new folder",
+    newFolderNameAria: "New folder name",
+    folderNamePlaceholder: "Folder name",
+    createFolderAria: "Create folder",
+    cancelNewFolderAria: "Cancel new folder",
+  },
+  "zh-CN": {
+    enterFolderName: "请输入文件夹名称。",
+    noSlashes: "文件夹名称不能包含斜杠。",
+    createFailed: "无法创建该文件夹。",
+    readFailed: "无法读取此文件夹。",
+    loading: "加载中…",
+    emptyFolder: "此文件夹为空。",
+    projectPathAria: "项目路径",
+    goToPathAria: "跳转至路径",
+    parentFolderAria: "返回上级文件夹",
+    driveTitle: "磁盘分区",
+    newFolderAria: "新建文件夹",
+    editPathAria: "编辑路径",
+    createNewFolderAria: "创建新文件夹",
+    newFolderNameAria: "新文件夹名称",
+    folderNamePlaceholder: "文件夹名称",
+    createFolderAria: "创建文件夹",
+    cancelNewFolderAria: "取消新建文件夹",
+  },
+  "zh-TW": {
+    enterFolderName: "請輸入資料夾名稱。",
+    noSlashes: "資料夾名稱不能包含斜線。",
+    createFailed: "無法建立該資料夾。",
+    readFailed: "無法讀取此資料夾。",
+    loading: "載入中…",
+    emptyFolder: "此資料夾為空。",
+    projectPathAria: "專案路徑",
+    goToPathAria: "前往路徑",
+    parentFolderAria: "返回上層資料夾",
+    driveTitle: "磁碟機",
+    newFolderAria: "新增資料夾",
+    editPathAria: "編輯路徑",
+    createNewFolderAria: "建立新資料夾",
+    newFolderNameAria: "新資料夾名稱",
+    folderNamePlaceholder: "資料夾名稱",
+    createFolderAria: "建立資料夾",
+    cancelNewFolderAria: "取消新增資料夾",
+  },
+});
 
 interface Crumb {
   label: string;
@@ -54,10 +119,16 @@ export function toBreadcrumb(directory: string): Crumb[] {
   return crumbs;
 }
 
-export function getFolderNameValidationMessage(name: string): string | null {
-  if (!name) return "Enter a folder name.";
-  if (name === "." || name === "..") return "Enter a folder name.";
-  if (/[\\/]/.test(name)) return "Folder names can't contain slashes.";
+export function getFolderNameValidationMessage(
+  name: string,
+  locale: SharedUiLocale = getDocumentLocale(),
+): string | null {
+  if (!name || name === "." || name === "..") {
+    return remotePathBrowserI18n.translate(locale, "enterFolderName");
+  }
+  if (/[\\/]/.test(name)) {
+    return remotePathBrowserI18n.translate(locale, "noSlashes");
+  }
   return null;
 }
 
@@ -82,6 +153,7 @@ export function RemotePathBrowser({
   onDirectoryChange,
   disabled = false,
 }: RemotePathBrowserProps) {
+  const { locale, t } = remotePathBrowserI18n.useTranslate();
   const [currentPath, setCurrentPath] = useState<string | null>(initialPath);
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
@@ -172,7 +244,7 @@ export function RemotePathBrowser({
       setNewFolderError(
         getMutationErrorMessage({
           error: mutationError,
-          fallbackMessage: "Couldn't create that folder.",
+          fallbackMessage: t("createFailed"),
         }),
       );
     },
@@ -189,7 +261,7 @@ export function RemotePathBrowser({
       return;
     }
     const name = newFolderName.trim();
-    const message = getFolderNameValidationMessage(name);
+    const message = getFolderNameValidationMessage(name, locale);
     if (message) {
       setNewFolderError(message);
       return;
@@ -238,7 +310,7 @@ export function RemotePathBrowser({
         icon="AlertCircle"
         message={getMutationErrorMessage({
           error,
-          fallbackMessage: "Couldn't read this folder.",
+          fallbackMessage: t("readFailed"),
         })}
         messageClassName="text-destructive"
         className="px-2 py-3"
@@ -249,12 +321,12 @@ export function RemotePathBrowser({
       <EmptyState
         icon="Spinner"
         iconMotion="spin"
-        message="Loading…"
+        message={t("loading")}
         className="px-2 py-3"
       />
     );
   } else if (entries.length === 0) {
-    body = <EmptyState message="This folder is empty." className="px-2 py-3" />;
+    body = <EmptyState message={t("emptyFolder")} className="px-2 py-3" />;
   } else {
     body = (
       <ul className="relative" style={{ height: entriesTotalSize }}>
@@ -317,7 +389,7 @@ export function RemotePathBrowser({
           <>
             <Input
               ref={editInputRef}
-              aria-label="Project path"
+              aria-label={t("projectPathAria")}
               className="h-7 flex-1 text-xs"
               value={editValue}
               disabled={disabled}
@@ -338,7 +410,7 @@ export function RemotePathBrowser({
               variant="ghost"
               size="icon"
               className="size-7 shrink-0"
-              aria-label="Go to path"
+              aria-label={t("goToPathAria")}
               disabled={disabled}
               onClick={commitEditor}
             >
@@ -352,7 +424,7 @@ export function RemotePathBrowser({
               variant="ghost"
               size="icon"
               className="size-7 shrink-0"
-              aria-label="Go to parent folder"
+              aria-label={t("parentFolderAria")}
               disabled={interactionDisabled || !data?.parent}
               onClick={() => {
                 if (data?.parent) navigateTo(data.parent);
@@ -392,7 +464,7 @@ export function RemotePathBrowser({
                       </DropdownMenuTrigger>
                       <DropdownMenuContent
                         align="start"
-                        mobileTitle="Drive"
+                        mobileTitle={t("driveTitle")}
                         className="max-h-72 overflow-y-auto"
                       >
                         {roots.map((root) => (
@@ -428,7 +500,7 @@ export function RemotePathBrowser({
                 variant="ghost"
                 size="icon"
                 className="size-7 shrink-0"
-                aria-label="New folder"
+                aria-label={t("newFolderAria")}
                 disabled={!canCreateFolderHere}
                 onClick={startCreatingFolder}
               >
@@ -440,7 +512,7 @@ export function RemotePathBrowser({
               variant="ghost"
               size="icon"
               className="size-7 shrink-0"
-              aria-label="Edit path"
+              aria-label={t("editPathAria")}
               disabled={interactionDisabled}
               onClick={openEditor}
             >
@@ -460,7 +532,7 @@ export function RemotePathBrowser({
         {isCreatingFolder ? (
           <div
             role="group"
-            aria-label="Create new folder"
+            aria-label={t("createNewFolderAria")}
             className="mb-1 flex flex-col gap-1"
           >
             <div className="flex items-center gap-2 px-2">
@@ -470,11 +542,11 @@ export function RemotePathBrowser({
               />
               <Input
                 ref={newFolderInputRef}
-                aria-label="New folder name"
+                aria-label={t("newFolderNameAria")}
                 className="-ml-1 h-7 min-w-0 flex-1 px-1 text-sm"
                 value={newFolderName}
                 disabled={interactionDisabled}
-                placeholder="Folder name"
+                placeholder={t("folderNamePlaceholder")}
                 onChange={(event) => {
                   setNewFolderName(event.target.value);
                   setNewFolderError(null);
@@ -495,7 +567,7 @@ export function RemotePathBrowser({
                   variant="ghost"
                   size="icon"
                   className="size-7 shrink-0"
-                  aria-label="Create folder"
+                  aria-label={t("createFolderAria")}
                   disabled={interactionDisabled}
                   onClick={commitNewFolder}
                 >
@@ -510,7 +582,7 @@ export function RemotePathBrowser({
                   variant="ghost"
                   size="icon"
                   className="size-7 shrink-0"
-                  aria-label="Cancel new folder"
+                  aria-label={t("cancelNewFolderAria")}
                   disabled={interactionDisabled}
                   onClick={cancelCreatingFolder}
                 >

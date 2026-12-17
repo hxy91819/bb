@@ -1,5 +1,8 @@
+import { type SupportedLocale } from "@bb/domain";
+import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
 import { atomWithStorage } from "jotai/utils";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
+import { commandPaletteI18n } from "./palette-i18n";
 import { createThreadArchiveFilterAtom } from "@/lib/thread-lifecycle-filter";
 
 export const paletteThreadLifecyclesAtom = createThreadArchiveFilterAtom(
@@ -11,6 +14,25 @@ export const PALETTE_THREAD_SORT_OPTIONS = [
   { value: "updated", label: "Updated at" },
   { value: "created", label: "Created at" },
 ] as const;
+
+export function getLocalizedPaletteThreadSortOptions(
+  locale: SupportedLocale = getDocumentLocale(),
+) {
+  return [
+    {
+      value: "relevance" as const,
+      label: commandPaletteI18n.translate(locale, "relevance"),
+    },
+    {
+      value: "updated" as const,
+      label: commandPaletteI18n.translate(locale, "updatedAt"),
+    },
+    {
+      value: "created" as const,
+      label: commandPaletteI18n.translate(locale, "createdAt"),
+    },
+  ];
+}
 
 export type PaletteThreadSort =
   (typeof PALETTE_THREAD_SORT_OPTIONS)[number]["value"];

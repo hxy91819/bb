@@ -1,6 +1,11 @@
 import type { Host } from "@bb/domain";
 import type { SystemMachineProvider } from "@bb/server-contract";
 import { RETRY_ACTION_ICON } from "@bb/domain/update-state";
+import {
+  createSharedTranslator,
+  getDocumentLocale,
+  type SharedUiLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import type { ResourceOverflowMenuItem } from "@bb/shared-ui/resource-list";
 import { serverMachineRemoveDisabledReason } from "@/components/machines/MachineRemoveDialog";
 import { machineLifecycleAction } from "@/components/machines/MachineLifecycleActions";
@@ -28,6 +33,7 @@ export interface MachineActionsArgs {
   serverMoveEnabled?: boolean;
   lifecycleActionPending?: boolean;
   retryUpdatePending?: boolean;
+  locale?: SharedUiLocale;
   onRename: () => void;
   onReconnect: () => void;
   onRetryUpdate?: () => void;
@@ -38,15 +44,45 @@ export interface MachineActionsArgs {
   onRemove?: () => void;
 }
 
+const machineActionsI18n = createSharedTranslator({
+  en: {
+    rename: "Rename",
+    reconnect: "Reconnect",
+    retryingUpdate: "Retrying update…",
+    retryUpdate: "Retry update",
+    moveServerHere: "Move server here",
+    removeMachine: "Remove machine",
+  },
+  "zh-CN": {
+    rename: "重命名",
+    reconnect: "重新连接",
+    retryingUpdate: "正在重试更新…",
+    retryUpdate: "重试更新",
+    moveServerHere: "将服务端迁移至此",
+    removeMachine: "移除机器",
+  },
+  "zh-TW": {
+    rename: "重新命名",
+    reconnect: "重新連線",
+    retryingUpdate: "正在重試更新…",
+    retryUpdate: "重試更新",
+    moveServerHere: "將伺服器轉移至此",
+    removeMachine: "移除電腦",
+  },
+});
+
 export function machineActions(args: MachineActionsArgs): MachineAction[] {
+  const locale = args.locale ?? getDocumentLocale();
+  const t = (key: keyof typeof machineActionsI18n.catalog.en) =>
+    machineActionsI18n.translate(locale, key);
   const actions: MachineAction[] = [
-    { id: "rename", label: "Rename", icon: "Edit", onSelect: args.onRename },
+    { id: "rename", label: t("rename"), icon: "Edit", onSelect: args.onRename },
   ];
 
   if (canReconnectMachine(args.host))
     actions.push({
       id: "reconnect",
-      label: "Reconnect",
+      label: t("reconnect"),
       icon: "RotateCcw",
       onSelect: args.onReconnect,
     });
@@ -57,8 +93,8 @@ export function machineActions(args: MachineActionsArgs): MachineAction[] {
       id: "retry-update",
       label:
         (args.retryUpdatePending ?? false)
-          ? "Retrying update…"
-          : "Retry update",
+          ? t("retryingUpdate")
+          : t("retryUpdate"),
       icon: RETRY_ACTION_ICON,
       disabled: args.retryUpdatePending ?? false,
       onSelect: onRetryUpdate,
@@ -85,7 +121,7 @@ export function machineActions(args: MachineActionsArgs): MachineAction[] {
   if (args.canMoveServerHere)
     actions.push({
       id: "move-server",
-      label: "Move server here",
+      label: t("moveServerHere"),
       icon: "MoveTo",
       onSelect: args.onMoveServerHere,
     });
@@ -94,7 +130,7 @@ export function machineActions(args: MachineActionsArgs): MachineAction[] {
   if (onRemove !== undefined)
     actions.push({
       id: "remove",
-      label: "Remove machine",
+      label: t("removeMachine"),
       icon: "Trash2",
       tone: "destructive",
       ...(args.isPrimary

@@ -6,6 +6,7 @@ import {
 import { Icon } from "@bb/shared-ui/icon";
 import { Button } from "@bb/shared-ui/button";
 import { Switch } from "@bb/shared-ui/switch";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import { SettingsWithControl } from "@bb/shared-ui/settings-section";
 import { useReorderDnd } from "@bb/shared-ui/use-reorder-dnd";
 import { useSidebarSortable } from "@bb/shared-ui/sortable-motion";
@@ -15,7 +16,29 @@ import {
 } from "@/components/sidebar/sidebarFooterPreferences";
 import { FooterItemIcon } from "@/components/plugin/PluginSidebarFooterItems";
 
+const sidebarFooterSettingsI18n = createSharedTranslator({
+  en: {
+    label: "Sidebar footer",
+    description: "Drag to reorder.",
+    reorderAria: "Reorder {label}",
+    showInFooterAria: "Show {label} in footer",
+  },
+  "zh-CN": {
+    label: "侧边栏底部栏",
+    description: "拖拽可调整按钮顺序。",
+    reorderAria: "调整 {label} 顺序",
+    showInFooterAria: "在底部栏显示 {label}",
+  },
+  "zh-TW": {
+    label: "側邊欄底部列",
+    description: "拖曳可調整按鈕順序。",
+    reorderAria: "調整 {label} 順序",
+    showInFooterAria: "在底部列顯示 {label}",
+  },
+});
+
 export function SidebarFooterSettings() {
+  const { t } = sidebarFooterSettingsI18n.useTranslate();
   const preferences = useSidebarFooterPreferences();
   const { dndContextProps, onClickCapture } = useReorderDnd({
     onDragEnd(event) {
@@ -28,8 +51,9 @@ export function SidebarFooterSettings() {
   });
   return (
     <SettingsWithControl
-      label="Sidebar footer"
-      description="Drag to reorder."
+      anchor="Sidebar footer"
+      label={t("label")}
+      description={t("description")}
       controlPlacement="below"
     >
       <div
@@ -74,6 +98,7 @@ function FooterSettingsRow({
   disabled: boolean;
   onVisibleChange(visible: boolean): void;
 }) {
+  const { t } = sidebarFooterSettingsI18n.useTranslate();
   const { dragBindings, setNodeRef, style } = useSidebarSortable({
     id: item.key,
     disabled: false,
@@ -93,7 +118,7 @@ function FooterSettingsRow({
         ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
-        aria-label={`Reorder ${item.label}`}
+        aria-label={t("reorderAria", { label: item.label })}
       >
         <Icon name="DragDropVertical" className="size-4" />
       </Button>
@@ -103,7 +128,7 @@ function FooterSettingsRow({
         checked={visible}
         disabled={disabled}
         onCheckedChange={onVisibleChange}
-        aria-label={`Show ${item.label} in footer`}
+        aria-label={t("showInFooterAria", { label: item.label })}
       />
     </div>
   );

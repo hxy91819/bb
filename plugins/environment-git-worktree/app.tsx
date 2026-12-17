@@ -19,6 +19,7 @@ import {
   COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
 } from "@bb/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@bb/shared-ui/icon";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
 import {
@@ -47,14 +48,129 @@ import { WarmPoolSettings } from "./warm-pool-settings.js";
 import type { WorktreeInputs, worktreeRpcContract } from "./server.js";
 import type { WarmPoolStatus } from "./warm-pools.js";
 
+const worktreePluginI18n = experimental_createPluginI18n({
+  en: {
+    newWorktree: "New worktree",
+    branchFromPrefix: "Branch from:",
+    reusePrefix: "Reuse:",
+    existingWorktree: "Existing worktree",
+    defaultBranchValue: "default",
+    plusOneFolder: "+1 folder",
+    plusManyFolders: "+{count} folders",
+    createFromBaseTitle: "Create a worktree from {base}",
+    createFromBaseWithFoldersTitle:
+      "Create a worktree from {base}, and worktrees of {folders} from their default branches",
+    worktreeAria: "Worktree",
+    workInHeader: "Work in:",
+    searchBranches: "Search branches",
+    searchWorktrees: "Search worktrees",
+    createWorktreeTitle: "Create a worktree for this thread",
+    useExistingWorktreeTitle: "Use a worktree you already have",
+    folderWorktreesHeader: "Folder worktrees:",
+    defaultBranch: "Default branch",
+    useDefaultBranchTitle: "Use the repository's default branch",
+    useDefaultBranchOneWarmTitle:
+      "Use the repository's default branch · 1 warm worktree ready",
+    useDefaultBranchManyWarmTitle:
+      "Use the repository's default branch · {count} warm worktrees ready",
+    warmCount: "{count} warm",
+    loadingBranches: "Loading branches...",
+    noBranchesFound: "No branches found.",
+    existingWorktreeHeader: "Existing worktree:",
+    loadingWorktrees: "Loading worktrees...",
+    couldNotLoadWorktrees:
+      "Could not load worktrees. Select Existing worktree to retry.",
+    selectExistingToLoad: "Select Existing worktree to load worktrees.",
+    noExistingWorktrees: "No existing worktrees found.",
+    noMatchingWorktrees: "No matching worktrees found.",
+    detachedHead: "Detached HEAD",
+    lockedSuffix: " · locked",
+    prunableSuffix: " · prunable",
+    openWorktreeSettingsTitle: "Open worktree settings, such as warm worktrees",
+    worktreeSettings: "Worktree settings",
+  },
+  "zh-CN": {
+    newWorktree: "新建工作树",
+    branchFromPrefix: "基线分支：",
+    reusePrefix: "复用：",
+    existingWorktree: "已有工作树",
+    defaultBranchValue: "默认分支",
+    plusOneFolder: "+1 个文件夹",
+    plusManyFolders: "+{count} 个文件夹",
+    createFromBaseTitle: "基于 {base} 创建工作树",
+    createFromBaseWithFoldersTitle:
+      "基于 {base} 创建工作树，并基于各自默认分支创建 {folders} 的工作树",
+    worktreeAria: "工作树",
+    workInHeader: "工作方式：",
+    searchBranches: "搜索分支",
+    searchWorktrees: "搜索工作树",
+    createWorktreeTitle: "为此会话创建独立工作树",
+    useExistingWorktreeTitle: "使用已有工作树",
+    folderWorktreesHeader: "子目录工作树：",
+    defaultBranch: "默认分支",
+    useDefaultBranchTitle: "使用仓库默认分支",
+    useDefaultBranchOneWarmTitle: "使用仓库默认分支 · 1 个预热工作树已就绪",
+    useDefaultBranchManyWarmTitle:
+      "使用仓库默认分支 · {count} 个预热工作树已就绪",
+    warmCount: "{count} 个预热就绪",
+    loadingBranches: "正在加载分支...",
+    noBranchesFound: "未找到分支。",
+    existingWorktreeHeader: "已有工作树：",
+    loadingWorktrees: "正在加载工作树...",
+    couldNotLoadWorktrees: "无法加载工作树，请选择“已有工作树”重试。",
+    selectExistingToLoad: "选择“已有工作树”以加载列表。",
+    noExistingWorktrees: "未找到已有工作树。",
+    noMatchingWorktrees: "没有匹配的工作树。",
+    detachedHead: "分离 HEAD",
+    lockedSuffix: " · 已锁定",
+    prunableSuffix: " · 可清理",
+    openWorktreeSettingsTitle: "打开工作树设置（如预热工作树）",
+    worktreeSettings: "工作树设置",
+  },
+  "zh-TW": {
+    newWorktree: "新增工作樹",
+    branchFromPrefix: "基準分支：",
+    reusePrefix: "重用：",
+    existingWorktree: "現有工作樹",
+    defaultBranchValue: "預設分支",
+    plusOneFolder: "+1 個資料夾",
+    plusManyFolders: "+{count} 個資料夾",
+    createFromBaseTitle: "基於 {base} 建立工作樹",
+    createFromBaseWithFoldersTitle:
+      "基於 {base} 建立工作樹，並基於各自預設分支建立 {folders} 的工作樹",
+    worktreeAria: "工作樹",
+    workInHeader: "工作方式：",
+    searchBranches: "搜尋分支",
+    searchWorktrees: "搜尋工作樹",
+    createWorktreeTitle: "為此對話建立獨立工作樹",
+    useExistingWorktreeTitle: "使用現有工作樹",
+    folderWorktreesHeader: "子目錄工作樹：",
+    defaultBranch: "預設分支",
+    useDefaultBranchTitle: "使用儲存庫預設分支",
+    useDefaultBranchOneWarmTitle: "使用儲存庫預設分支 · 1 個預熱工作樹已就緒",
+    useDefaultBranchManyWarmTitle:
+      "使用儲存庫預設分支 · {count} 個預熱工作樹已就緒",
+    warmCount: "{count} 個預熱就緒",
+    loadingBranches: "正在載入分支...",
+    noBranchesFound: "找不到分支。",
+    existingWorktreeHeader: "現有工作樹：",
+    loadingWorktrees: "正在載入工作樹...",
+    couldNotLoadWorktrees: "無法載入工作樹，請選擇「現有工作樹」重試。",
+    selectExistingToLoad: "選擇「現有工作樹」以載入清單。",
+    noExistingWorktrees: "找不到現有工作樹。",
+    noMatchingWorktrees: "沒有符合的工作樹。",
+    detachedHead: "分離 HEAD",
+    lockedSuffix: " · 已鎖定",
+    prunableSuffix: " · 可清理",
+    openWorktreeSettingsTitle: "開啟工作樹設定（如預熱工作樹）",
+    worktreeSettings: "工作樹設定",
+  },
+});
+
 const DEFAULT_INPUTS: WorktreeInputs = {
   branch: { kind: "default" },
   folders: [],
 };
-const NEW_WORKTREE_LABEL = "New worktree";
-const BRANCH_FROM_PREFIX = "Branch from:";
-const REUSE_PREFIX = "Reuse:";
-const EXISTING_WORKTREE_LABEL = "Existing worktree";
 const NEW_WORKTREE_ROW_VALUE = "intent:new";
 const EXISTING_WORKTREE_ROW_VALUE = "intent:existing";
 const DEFAULT_BRANCH_ROW_VALUE = "default-branch";
@@ -169,10 +285,6 @@ function warmReadyCount(
   return pool.checkouts
     .filter((checkout) => checkout.hostId === hostId && checkout.size > 0)
     .reduce((total, checkout) => total + checkout.ready, 0);
-}
-
-function warmWorktreesLabel(count: number): string {
-  return count === 1 ? "1 warm worktree" : `${count} warm worktrees`;
 }
 
 function WorktreeInputsControl({
@@ -414,11 +526,12 @@ function WorktreeInputsControl({
         ? undefined
         : worktreeRowValue(firstSelectableWorktree.path);
 
+  const { t } = worktreePluginI18n.useI18n();
   const defaultBase =
     baseResult?.projectId === projectId && baseResult?.hostId === hostId
       ? baseResult.branch
       : null;
-  const baseBranchLabel = branchName ?? defaultBase ?? "default";
+  const baseBranchLabel = branchName ?? defaultBase ?? t("defaultBranchValue");
   const warmReady =
     warmResult?.projectId === projectId && warmResult?.hostId === hostId
       ? warmResult.ready
@@ -429,18 +542,25 @@ function WorktreeInputsControl({
     ...folders.filter((folder) => !offeredFolders.includes(folder)),
   ];
   const triggerPrefix =
-    existingPath === null ? BRANCH_FROM_PREFIX : REUSE_PREFIX;
+    existingPath === null ? t("branchFromPrefix") : t("reusePrefix");
+  const folderSuffix =
+    folders.length === 1
+      ? t("plusOneFolder")
+      : t("plusManyFolders", { count: folders.length });
   const triggerValue =
     existingPath === null
       ? folders.length === 0
         ? baseBranchLabel
-        : `${baseBranchLabel} +${folders.length} ${folders.length === 1 ? "folder" : "folders"}`
+        : `${baseBranchLabel} ${folderSuffix}`
       : worktreePathLabel(existingPath);
   const triggerTitle =
     existingPath ??
     (folders.length === 0
-      ? `Create a worktree from ${baseBranchLabel}`
-      : `Create a worktree from ${baseBranchLabel}, and worktrees of ${folders.join(", ")} from their default branches`);
+      ? t("createFromBaseTitle", { base: baseBranchLabel })
+      : t("createFromBaseWithFoldersTitle", {
+          base: baseBranchLabel,
+          folders: folders.join(", "),
+        }));
 
   const updateOpen = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -487,7 +607,7 @@ function WorktreeInputsControl({
           variant="ghost"
           size="sm"
           disabled={projectId === null}
-          aria-label="Worktree"
+          aria-label={t("worktreeAria")}
           role="combobox"
           aria-expanded={open}
           className={cn(
@@ -530,7 +650,7 @@ function WorktreeInputsControl({
         align="start"
         sideOffset={6}
         collisionPadding={16}
-        mobileTitle="Work in:"
+        mobileTitle={t("workInHeader")}
         autoFocusRef={inputRef}
         className={cn(BRANCH_PICKER_CONTENT_CLASS_NAME, "md:w-72")}
       >
@@ -543,10 +663,10 @@ function WorktreeInputsControl({
             query={query}
             onQueryChange={setQuery}
             ariaLabel={
-              intent === "new" ? "Search branches" : "Search worktrees"
+              intent === "new" ? t("searchBranches") : t("searchWorktrees")
             }
             placeholder={
-              intent === "new" ? "Search branches" : "Search worktrees"
+              intent === "new" ? t("searchBranches") : t("searchWorktrees")
             }
           />
           <div
@@ -554,19 +674,22 @@ function WorktreeInputsControl({
             className="min-h-0 max-h-[60vh] overflow-y-auto overscroll-contain px-1 pb-1 pt-0 md:h-80"
             onWheel={(event) => event.stopPropagation()}
           >
-            <BranchPickerSectionHeader label="Work in:" sticky={false} />
+            <BranchPickerSectionHeader
+              label={t("workInHeader")}
+              sticky={false}
+            />
             <BranchPickerRow
               value={NEW_WORKTREE_ROW_VALUE}
               icon="Plus"
               selected={intent === "new"}
-              title="Create a worktree for this thread"
+              title={t("createWorktreeTitle")}
               onSelect={() => {
                 setIntent("new");
                 setQuery("");
               }}
             >
               <span className="min-w-0 flex-1 truncate">
-                {NEW_WORKTREE_LABEL}
+                {t("newWorktree")}
               </span>
             </BranchPickerRow>
             <BranchPickerRow
@@ -574,7 +697,7 @@ function WorktreeInputsControl({
               icon="FolderGit"
               disabled={projectId === null || hostId === null}
               selected={intent === "existing"}
-              title="Use a worktree you already have"
+              title={t("useExistingWorktreeTitle")}
               onSelect={() => {
                 setIntent("existing");
                 setQuery("");
@@ -582,7 +705,7 @@ function WorktreeInputsControl({
               }}
             >
               <span className="min-w-0 flex-1 truncate">
-                {EXISTING_WORKTREE_LABEL}
+                {t("existingWorktree")}
               </span>
             </BranchPickerRow>
             <div className="my-1 h-px bg-border/60" />
@@ -590,7 +713,9 @@ function WorktreeInputsControl({
               <>
                 {folderOptions.length > 0 && query.trim() === "" ? (
                   <>
-                    <BranchPickerSectionHeader label="Folder worktrees:" />
+                    <BranchPickerSectionHeader
+                      label={t("folderWorktreesHeader")}
+                    />
                     {folderOptions.map((folder) => (
                       <BranchPickerRow
                         key={folder}
@@ -614,28 +739,32 @@ function WorktreeInputsControl({
                     <div className="my-1 h-px bg-border/60" />
                   </>
                 ) : null}
-                <BranchPickerSectionHeader label="Branch from:" />
+                <BranchPickerSectionHeader label={t("branchFromPrefix")} />
                 <BranchPickerRow
                   value={DEFAULT_BRANCH_ROW_VALUE}
                   icon="GitMerge"
                   selected={existingPath === null && branchName === null}
                   title={
-                    warmReady > 0
-                      ? `Use the repository's default branch. ${warmWorktreesLabel(warmReady)} ready, so the thread starts right away.`
-                      : "Use the repository's default branch"
+                    warmReady === 1
+                      ? t("useDefaultBranchOneWarmTitle")
+                      : warmReady > 1
+                        ? t("useDefaultBranchManyWarmTitle", {
+                            count: warmReady,
+                          })
+                        : t("useDefaultBranchTitle")
                   }
                   onSelect={() =>
                     submit({ branch: { kind: "default" }, folders })
                   }
                 >
                   <span className="min-w-0 flex-1 truncate">
-                    Default branch
+                    {t("defaultBranch")}
                   </span>
                   {warmReady > 0 ? (
                     <>
                       {" "}
                       <Pill variant="secondary" size="sm" className="shrink-0">
-                        {warmReady} warm
+                        {t("warmCount", { count: warmReady })}
                       </Pill>
                     </>
                   ) : null}
@@ -660,25 +789,27 @@ function WorktreeInputsControl({
                 {branchOptions.length === 0 ? (
                   <p className="px-2 py-3 text-center text-xs text-muted-foreground">
                     {branchState.isLoading
-                      ? "Loading branches..."
-                      : "No branches found."}
+                      ? t("loadingBranches")
+                      : t("noBranchesFound")}
                   </p>
                 ) : null}
               </>
             ) : (
               <>
-                <BranchPickerSectionHeader label="Existing worktree:" />
+                <BranchPickerSectionHeader
+                  label={t("existingWorktreeHeader")}
+                />
                 {worktreeOptions.length === 0 ? (
                   <p className="px-2 py-3 text-center text-xs text-muted-foreground">
                     {scopedWorktreeResult?.loading
-                      ? "Loading worktrees..."
+                      ? t("loadingWorktrees")
                       : scopedWorktreeResult?.error
-                        ? "Could not load worktrees. Select Existing worktree to retry."
+                        ? t("couldNotLoadWorktrees")
                         : scopedWorktreeResult === null
-                          ? "Select Existing worktree to load worktrees."
+                          ? t("selectExistingToLoad")
                           : worktrees.length === 0
-                            ? "No existing worktrees found."
-                            : "No matching worktrees found."}
+                            ? t("noExistingWorktrees")
+                            : t("noMatchingWorktrees")}
                   </p>
                 ) : null}
                 {worktreeOptions.map((worktree) => (
@@ -698,9 +829,9 @@ function WorktreeInputsControl({
                         <bdi dir="ltr">{worktree.path}</bdi>
                       </span>
                       <span className="min-w-0 truncate text-xs text-muted-foreground">
-                        {worktree.branch ?? "Detached HEAD"}
-                        {worktree.locked ? " · locked" : ""}
-                        {worktree.prunable ? " · prunable" : ""}
+                        {worktree.branch ?? t("detachedHead")}
+                        {worktree.locked ? t("lockedSuffix") : ""}
+                        {worktree.prunable ? t("prunableSuffix") : ""}
                       </span>
                     </span>
                   </BranchPickerRow>
@@ -713,11 +844,11 @@ function WorktreeInputsControl({
               value={WORKTREE_SETTINGS_ROW_VALUE}
               icon="Settings"
               selected={false}
-              title="Open worktree settings, such as warm worktrees"
+              title={t("openWorktreeSettingsTitle")}
               onSelect={openWorktreeSettings}
             >
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                Worktree settings
+                {t("worktreeSettings")}
               </span>
             </BranchPickerRow>
           </div>

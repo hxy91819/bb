@@ -1,5 +1,9 @@
 import { useMemo } from "react";
 import type { ExperimentalSidebarNavigationPlacement } from "@get-bb/plugin-sdk";
+import {
+  pickLocaleValue,
+  useDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import type { SidebarVisibilityItem } from "@bb/shared-ui/sidebar-visibility-customize";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
 import {
@@ -16,6 +20,7 @@ export function SidebarNavigationCustomize({
   placement: ExperimentalSidebarNavigationPlacement;
   onClose: (restoreFocus: boolean) => void;
 }) {
+  const locale = useDocumentLocale();
   const model = useSidebarNavigationModel();
   const items = useMemo<SidebarVisibilityItem[]>(
     () =>
@@ -40,7 +45,11 @@ export function SidebarNavigationCustomize({
     >
       <SidebarVisibilityCustomize
         title={title}
-        listLabel="Sidebar navigation"
+        listLabel={pickLocaleValue(locale, {
+          en: "Sidebar navigation",
+          "zh-CN": "侧边栏导航",
+          "zh-TW": "側邊欄導覽",
+        })}
         variant="compact"
         items={items}
         visibleIds={arrangement.visibleKeys}

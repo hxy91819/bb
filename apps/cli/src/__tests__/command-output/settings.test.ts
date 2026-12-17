@@ -346,6 +346,30 @@ describe("bb settings commands", () => {
     );
   });
 
+  it("updates the general locale preference and rejects invalid locales", async () => {
+    const put = vi.fn(async ({ json }) => json);
+    stubServerApi({
+      "v1.system.config.$get": vi.fn(async () => ({
+        generalSettings: defaultAppSettings,
+        experiments: defaultExperiments,
+      })),
+      "v1.settings.general.$put": put,
+    });
+
+    await runCommand(["settings", "general", "locale", "zh-CN"], register);
+
+    expect(put).toHaveBeenCalledWith({
+      json: { ...defaultAppSettings, locale: "zh-CN" },
+    });
+
+    await expect(
+      runCommand(["settings", "general", "locale", "fr-FR"], register),
+    ).rejects.toThrow("process.exit:1");
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("Invalid value 'fr-FR' for 'locale'"),
+    );
+  });
+
   it("reads usage from a selected machine", async () => {
     const getUsage = vi.fn(async () => ({
       codex: { status: "unauthenticated" },

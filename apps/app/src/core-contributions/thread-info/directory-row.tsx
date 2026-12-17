@@ -10,6 +10,7 @@ import {
   CopyableInlineLabelView,
   useCopiedFeedback,
 } from "@bb/shared-ui/copy-button";
+import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 import { formatHomePathForDisplay } from "@bb/shared-ui/lib/utils";
 import { useFittedPathMiddle } from "@bb/shared-ui/truncate-path-middle";
 
@@ -21,7 +22,29 @@ function measureCopyIconWidth(container: HTMLElement): number {
   return icon.getBoundingClientRect().width + (Number.isNaN(gap) ? 0 : gap);
 }
 
+const directoryRowI18n = createSharedTranslator({
+  en: {
+    directoryCopied: "Directory copied",
+    failedToCopyDirectory: "Failed to copy directory",
+    directory: "Directory",
+    copyDirectory: "Copy directory",
+  },
+  "zh-CN": {
+    directoryCopied: "目录已复制",
+    failedToCopyDirectory: "复制目录失败",
+    directory: "目录",
+    copyDirectory: "复制目录",
+  },
+  "zh-TW": {
+    directoryCopied: "目錄已複製",
+    failedToCopyDirectory: "複製目錄失敗",
+    directory: "目錄",
+    copyDirectory: "複製目錄",
+  },
+});
+
 function DirectoryValue({ path }: { path: string }) {
+  const { t } = directoryRowI18n.useTranslate();
   const { containerRef, fitted } = useFittedPathMiddle<HTMLDivElement>(
     formatHomePathForDisplay(path),
     measureCopyIconWidth,
@@ -30,18 +53,18 @@ function DirectoryValue({ path }: { path: string }) {
   const copy = useCallback(async () => {
     if (copied) return;
     if (await copyToClipboard({ text: path })) {
-      toast.success("Directory copied");
+      toast.success(t("directoryCopied"));
       markCopied();
     } else {
-      toast.error("Failed to copy directory");
+      toast.error(t("failedToCopyDirectory"));
     }
-  }, [copied, markCopied, path]);
+  }, [copied, markCopied, path, t]);
   return (
-    <DetailRow icon="FolderOpen" label="Directory">
+    <DetailRow icon="FolderOpen" label={t("directory")}>
       <div ref={containerRef} className="min-w-0">
         <CopyableInlineLabelView
           text={path}
-          label="Copy directory"
+          label={t("copyDirectory")}
           title={path}
           copied={copied}
           onCopy={() => {

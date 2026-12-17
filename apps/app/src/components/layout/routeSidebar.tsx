@@ -3,9 +3,15 @@ import { matchPath } from "react-router-dom";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import { LazySettingsSidebar } from "@/components/settings/LazySettingsSidebar";
 import { SectionSidebar } from "@/components/sidebar/SectionSidebar";
+import { sidebarNavigationHostI18n } from "@/components/sidebar/sidebarNavigationItems";
 import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
-import { isPluginsRoutePath, SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
+import {
+  AUTOMATIONS_PLUGIN_ID,
+  isPluginsRoutePath,
+  SETTINGS_ROUTE_PATH,
+  SKILLS_PLUGIN_ID,
+} from "@/lib/route-paths";
 
 export interface RouteSidebarProps {
   backTo: string | null;
@@ -33,26 +39,48 @@ const PLUGINS_ROUTE_SIDEBAR: RouteSidebar = {
   render: (props) => <ResourceSidebar {...props} />,
 };
 
+function PluginPanelRouteSidebarView({
+  panel,
+  subPath,
+  ...props
+}: RouteSidebarProps & {
+  panel: PluginNavPanelSlot;
+  subPath: string;
+}) {
+  const { t } = sidebarNavigationHostI18n.useTranslate();
+  const PanelSidebar = panel.experimental_sidebar;
+  if (PanelSidebar === undefined) return null;
+  const localizedTitle =
+    panel.pluginId === SKILLS_PLUGIN_ID && panel.title === "Skills"
+      ? t("skills")
+      : panel.pluginId === AUTOMATIONS_PLUGIN_ID &&
+          panel.title === "Automations"
+        ? t("automations")
+        : panel.title;
+  return (
+    <SectionSidebar title={localizedTitle} testIdPrefix="plugin" {...props}>
+      <PluginSlotMount
+        key={`${panel.pluginId}/${panel.id}/${panel.generation}`}
+        pluginId={panel.pluginId}
+        slotKind="navPanelSidebar"
+        slotId={panel.id}
+        crashResetKey={`${panel.generation}/${subPath}`}
+      >
+        <PanelSidebar subPath={subPath} />
+      </PluginSlotMount>
+    </SectionSidebar>
+  );
+}
+
 function pluginPanelRouteSidebar({
   panel,
   subPath,
 }: RouteSidebarPluginPanel): RouteSidebar | null {
-  const PanelSidebar = panel.experimental_sidebar;
-  if (PanelSidebar === undefined) return null;
+  if (panel.experimental_sidebar === undefined) return null;
   return {
     id: `plugin/${panel.pluginId}/${panel.id}/${panel.generation}/${subPath}`,
     render: (props) => (
-      <SectionSidebar title={panel.title} testIdPrefix="plugin" {...props}>
-        <PluginSlotMount
-          key={`${panel.pluginId}/${panel.id}/${panel.generation}`}
-          pluginId={panel.pluginId}
-          slotKind="navPanelSidebar"
-          slotId={panel.id}
-          crashResetKey={`${panel.generation}/${subPath}`}
-        >
-          <PanelSidebar subPath={subPath} />
-        </PluginSlotMount>
-      </SectionSidebar>
+      <PluginPanelRouteSidebarView panel={panel} subPath={subPath} {...props} />
     ),
   };
 }

@@ -105,6 +105,52 @@
             );
           }
         } catch {}
+        var storedLocale = null;
+        try {
+          storedLocale = localStorage.getItem("bb.locale");
+        } catch {}
+        function resolveInitialBrowserLocale() {
+          var tags =
+            navigator.languages && navigator.languages.length > 0
+              ? navigator.languages
+              : navigator.language
+                ? [navigator.language]
+                : [];
+          for (var i = 0; i < tags.length; i++) {
+            var raw = String(tags[i] || "")
+              .trim()
+              .toLowerCase()
+              .replace(/_/g, "-");
+            if (!raw) continue;
+            var parts = raw.split("-");
+            if (parts[0] === "zh") {
+              var isHant = false;
+              for (var j = 1; j < parts.length; j++) {
+                if (!parts[j] || parts[j].length === 1) break;
+                if (parts[j] === "hans") return "zh-CN";
+                if (
+                  parts[j] === "hant" ||
+                  parts[j] === "tw" ||
+                  parts[j] === "hk" ||
+                  parts[j] === "mo"
+                ) {
+                  isHant = true;
+                }
+              }
+              return isHant ? "zh-TW" : "zh-CN";
+            }
+            if (parts[0] === "en") return "en";
+          }
+          return "en";
+        }
+        var resolvedLocale =
+          storedLocale === "en" ||
+          storedLocale === "zh-CN" ||
+          storedLocale === "zh-TW"
+            ? storedLocale
+            : resolveInitialBrowserLocale();
+        document.documentElement.lang = resolvedLocale;
+        document.documentElement.dataset.bbLocale = resolvedLocale;
       })();
     </script>
   </head>
