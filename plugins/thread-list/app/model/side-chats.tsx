@@ -243,7 +243,7 @@ export function SideChatsPanel({ threadId }: ExperimentalThreadActionTabProps) {
             type="button"
             aria-pressed={chat.id === selectedId}
             onClick={() => setSelectedId(chat.id)}
-            className="flex items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-surface-hover aria-pressed:bg-surface-hover"
+            className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-state-hover aria-pressed:bg-state-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isSideChatUnread(chat) && (
               <span

@@ -1954,10 +1954,18 @@ function ProjectListComponent({
             />
           </AutomationRows.Provider>
           {checkingAncestry && (
-            <div role="status">Checking thread ancestry…</div>
+            <div
+              role="status"
+              className="pl-2 py-1 text-2xs text-muted-foreground"
+            >
+              Checking thread ancestry…
+            </div>
           )}
           {providerKey && !contributedProjection ? (
-            <div role="status">
+            <div
+              role="status"
+              className="pl-2 py-1 text-2xs text-muted-foreground"
+            >
               Grouping unavailable; showing Custom. Your selection is saved.
             </div>
           ) : null}

@@ -1,5 +1,12 @@
 import type { ExperimentalPanelController } from "@get-bb/plugin-sdk";
+import { Button } from "@bb/shared-ui/button";
+import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@bb/shared-ui/chrome-style-tokens";
+import {
+  COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+  COARSE_POINTER_ICON_SIZE_CLASS,
+} from "@bb/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@bb/shared-ui/icon";
+import { cn } from "@bb/shared-ui/lib/utils";
 import { lazyComponent } from "@/lib/lazy-component";
 import type {
   PluginCommandPaletteActionSlot,
@@ -31,16 +38,25 @@ export function SearchButton({
   panel: ExperimentalPanelController;
 }) {
   return (
-    <button
+    <Button
       type="button"
-      className="inline-flex size-7 items-center justify-center rounded hover:bg-state-hover"
+      variant="ghost"
+      size="icon"
+      className={cn(
+        COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+        CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+      )}
       aria-label={title}
       onClick={() => {
         openSearch(threadId, panel);
       }}
     >
-      <Icon name="Search" />
-    </button>
+      <Icon
+        name="Search"
+        className={COARSE_POINTER_ICON_SIZE_CLASS}
+        aria-hidden="true"
+      />
+    </Button>
   );
 }
 

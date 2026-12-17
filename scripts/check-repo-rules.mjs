@@ -15,6 +15,83 @@ function underAny(roots) {
   return (rel) => roots.some((root) => rel.startsWith(root));
 }
 
+const DEFINED_SURFACE_TOKENS = new Set([
+  "surface-recessed",
+  "surface-recessed-solid",
+  "surface-recessed-soft-solid",
+  "surface-raised",
+  "surface-raised-solid",
+  "surface-scrim",
+  "surface-destructive",
+  "surface-destructive-border",
+  "surface-attention",
+  "surface-selected",
+  "surface-selected-border",
+]);
+
+function countUndefinedThemeUtilities(text) {
+  let count = 0;
+  for (const match of text.matchAll(
+    /(?:^|[\s"'`:!])(text-ui-[a-z0-9-]+|(?:bg|text|border|ring)-(surface-[a-z0-9-]+))\b/gu,
+  )) {
+    const surfaceToken = match[2];
+    if (!surfaceToken || !DEFINED_SURFACE_TOKENS.has(surfaceToken)) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function countRawButtonUnsizedIcons(text) {
+  let count = 0;
+  const openRe = /<button\b/gu;
+  let match;
+  while ((match = openRe.exec(text)) !== null) {
+    let i = match.index + match[0].length;
+    let braceDepth = 0;
+    let quote = null;
+    while (i < text.length) {
+      const ch = text[i];
+      if (quote) {
+        if (ch === "\\" && i + 1 < text.length) {
+          i += 2;
+          continue;
+        }
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'" || ch === "`") {
+        quote = ch;
+      } else if (ch === "{") {
+        braceDepth++;
+      } else if (ch === "}") {
+        braceDepth = Math.max(0, braceDepth - 1);
+      } else if (ch === ">" && braceDepth === 0) {
+        break;
+      }
+      i++;
+    }
+    if (i >= text.length) break;
+    if (text[i - 1] === "/") continue;
+    const attrs = text.slice(match.index + match[0].length, i);
+    const closeIdx = text.indexOf("</button>", i + 1);
+    if (closeIdx < 0) continue;
+    const body = text.slice(i + 1, closeIdx);
+    if (
+      /\[&[^\]]*data-icon-root[^\]]*\]:size-|BUTTON_CLASS|MENU_ITEM_CLASS|TRIGGER_CLASS|SIDEBAR_CONTROL/u.test(
+        attrs,
+      )
+    ) {
+      continue;
+    }
+    for (const iconMatch of body.matchAll(/<Icon\b([\s\S]*?)\/>/gu)) {
+      const iconAttrs = iconMatch[1];
+      if (!/(?:size-|w-\d|h-\d|ICON_SIZE|CLASS)/u.test(iconAttrs)) {
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
 export const RULES = [
   {
     id: "no-arbitrary-text-size",
@@ -68,6 +145,28 @@ export const RULES = [
       /from\s+["'](?:@radix-ui\/react-dialog|@radix-ui\/react-alert-dialog|vaul)["']/gu,
     message:
       "Import dialogs and drawers from @bb/shared-ui. Raw Radix/vaul modals add inert/aria-hidden to the app root; compact slide-outs, pickers and popovers use the shared persistent responsive drawer (@bb/shared-ui/responsive-drawer).",
+  },
+  {
+    id: "no-undefined-theme-utility",
+    files: (rel) =>
+      underAny(UI_ROOTS)(rel) &&
+      /\.(tsx|ts|css)$/u.test(rel) &&
+      !TEST_FILE.test(rel) &&
+      !STORY_FILE.test(rel),
+    test: countUndefinedThemeUtilities,
+    message:
+      "Undefined Tailwind theme utility (e.g. text-ui-* or unknown *-surface-*). Tailwind v4 silently emits 0 rules; use tokens declared in apps/app/src/components/ui/theme.css (such as text-2xs, bg-state-hover, bg-state-active).",
+  },
+  {
+    id: "no-raw-button-unsized-icon",
+    files: (rel) =>
+      underAny(UI_ROOTS)(rel) &&
+      /\.tsx$/u.test(rel) &&
+      !TEST_FILE.test(rel) &&
+      !STORY_FILE.test(rel),
+    test: countRawButtonUnsizedIcons,
+    message:
+      "Unsized <Icon /> inside a raw <button>. Bare <Icon /> defaults to 24x24px; use Button + shared chrome classes (e.g. COARSE_POINTER_HEADER_ICON_BUTTON_CLASS) or pass an explicit icon size class.",
   },
   {
     id: "vitest-shared-worker-projects",

@@ -816,6 +816,50 @@ it("switches a transferred AGY profile back to its custom command without changi
   await host.harness.setSettings({ preferBundledAgy: false });
   await vi.waitFor(() => expect(launch()).toMatchObject({ command: "custom" }));
   expect(registeredIds(host)).toContain("acp-cursor-sdk");
+  expect(
+    host.harness.registrations.providerRegistrations.find(
+      (p) => p.id === "acp-cursor-sdk",
+    )?.icon,
+  ).toBe("provider-acp/registry-cursor");
+});
+
+it("keeps bundled AGY brand icon over migrated legacy Zap placeholder while honoring custom icons", async () => {
+  vi.mocked(enhancedBin).mockReturnValueOnce("/bin");
+  const host = createFakePluginHost({
+    pluginId: PLUGIN_ID,
+    experimental_declaredIconNames: DECLARED_ICON_NAMES,
+    settings: {
+      preferBundledAgy: true,
+      customAgents: customAgents({
+        id: "agy",
+        displayName: "Antigravity (AGY)",
+        command: "custom",
+        icon: "Zap",
+      }),
+    },
+  });
+  host.harness.sdk.stub("plugins.list", async () => ({ plugins: [] }));
+  await acpProvidersPlugin(host.bb);
+  const agyRegistration = () =>
+    host.harness.registrations.providerRegistrations.find(
+      (p) => p.id === "acp-agy",
+    );
+  expect(agyRegistration()?.icon).toBe("provider-acp/registry-antigravity-acp");
+  expect(agyRegistration()?.strings?.iconTint).toEqual({
+    light: "#3186FF",
+    dark: "#60A5FA",
+  });
+
+  await host.harness.setSettings({
+    customAgents: customAgents({
+      id: "agy",
+      displayName: "Antigravity (AGY)",
+      command: "custom",
+      icon: "Sparkles",
+    }),
+  });
+  await vi.waitFor(() => expect(agyRegistration()?.icon).toBe("Sparkles"));
+  expect(agyRegistration()?.strings?.iconTint).toBeUndefined();
 });
 
 it("passes the Cursor shortlist to model discovery and keeps Grok probe preferences", async () => {

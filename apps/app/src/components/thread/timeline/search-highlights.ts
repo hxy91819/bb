@@ -2,6 +2,7 @@ import { useEffect, type RefObject } from "react";
 import { useTimelinePaneThreadId } from "@/lib/timeline-viewport";
 
 const name = "bb-thread-search";
+const graphemes = new Intl.Segmenter();
 const queries = new Map<string, string>();
 const listeners = new Map<string, Set<() => void>>();
 function fold(value: string) {
@@ -32,7 +33,9 @@ function* ranges(body: HTMLElement, query: string) {
     const parent = node.parentElement;
     if (
       !parent ||
-      parent.closest('button,[hidden],[aria-hidden="true"],[role="button"]')
+      parent.closest(
+        'button,[hidden],[aria-hidden="true"],[role="button"],[contenteditable="true"]',
+      )
     ) {
       block = null;
       continue;
@@ -48,7 +51,7 @@ function* ranges(body: HTMLElement, query: string) {
     const normalized = fold(text);
     if (!normalized.includes(query)) continue;
     const offsets: number[] = [];
-    for (const { index, segment } of new Intl.Segmenter().segment(text)) {
+    for (const { index, segment } of graphemes.segment(text)) {
       for (let i = 0, length = fold(segment).length; i < length; i++)
         offsets.push(index);
     }

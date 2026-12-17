@@ -91,6 +91,8 @@ import {
   SIDEBAR_ROW_OPEN_IN_SPLIT_STATE_CLASS,
   SIDEBAR_ROW_SELECTED_STATE_CLASS,
   SIDEBAR_STATUS_GLYPH_BOX_CLASS,
+  SIDEBAR_STATUS_ICON_CLASS,
+  SIDEBAR_WORKING_STATUS_COLOR_CLASS,
   getSidebarThreadGroupLineLeft,
   getSidebarThreadRowPaddingLeft,
 } from "@/components/ui/sidebar-row-classes";
@@ -679,7 +681,7 @@ function ThreadRowComponent({
     return (
       <span
         data-sidebar-thread-decorations={placement}
-        className="pointer-events-none relative flex h-4 w-max min-w-0 max-w-[40%] shrink flex-wrap content-start items-center gap-1 overflow-hidden text-ui-xs text-muted-foreground"
+        className="pointer-events-none relative flex h-4 w-max min-w-0 max-w-[40%] shrink flex-wrap content-start items-center gap-1 overflow-hidden text-2xs leading-none text-muted-foreground"
         style={{
           minWidth: hasAvatar ? "1rem" : undefined,
         }}
@@ -768,16 +770,21 @@ function ThreadRowComponent({
               : "contents"
           }
         >
+          {renderDecorations("leading")}
           <span
             className={cn(
-              "pointer-events-none relative flex min-w-0 items-center self-stretch",
+              "pointer-events-none relative flex items-center self-stretch",
+              decorations.length > 0
+                ? provider
+                  ? "min-w-11"
+                  : "min-w-5"
+                : "min-w-0",
               ((crossProjectLabel === null &&
                 (!parentOptions || !hasChildren)) ||
                 isEditing) &&
                 "flex-1",
             )}
           >
-            {renderDecorations("leading")}
             {provider ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -785,7 +792,7 @@ function ThreadRowComponent({
                     data-sidebar-thread-provider={provider.id}
                     role="img"
                     aria-label={provider.displayName}
-                    className="pointer-events-auto relative z-[31] flex size-4 shrink-0 items-center justify-center mr-2 text-muted-foreground"
+                    className="pointer-events-auto relative z-[31] flex size-4 max-md:pointer-coarse:size-5 shrink-0 items-center justify-center mr-2 text-muted-foreground"
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
@@ -795,7 +802,7 @@ function ThreadRowComponent({
                     <ProviderIcon
                       providerKind="agent"
                       provider={provider}
-                      className="size-3.5"
+                      className="size-3.5 max-md:pointer-coarse:size-4.5"
                     />
                   </span>
                 </TooltipTrigger>
@@ -869,18 +876,28 @@ function ThreadRowComponent({
               {badge}
             </span>
           )}
-          {date && (
-            <time
-              dateTime={date.iso}
-              data-sidebar-thread-date=""
-              title={date.full}
-              className={cn(
-                "shrink-0 text-2xs leading-none tabular-nums text-subtle-foreground",
-                !badge && "ml-auto",
-              )}
-            >
-              {date.compact}
-            </time>
+          {!isEditing && date && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <time
+                  dateTime={date.iso}
+                  data-sidebar-thread-date=""
+                  title={date.full}
+                  className={cn(
+                    "pointer-events-auto relative z-[31] shrink-0 text-2xs leading-none tabular-nums text-subtle-foreground",
+                    !badge && "ml-auto",
+                  )}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    rowLinkRef.current?.click();
+                  }}
+                >
+                  {date.compact}
+                </time>
+              </TooltipTrigger>
+              <TooltipContent side="top">{date.full}</TooltipContent>
+            </Tooltip>
           )}
           {renderDecorations("trailing")}
         </span>
@@ -888,7 +905,7 @@ function ThreadRowComponent({
           <span
             className={cn(
               "mt-px hidden min-w-0 basis-full has-[[data-thread-row-metadata][data-has-items]]:flex",
-              provider !== undefined && "pl-6",
+              provider !== undefined && "pl-6 max-md:pointer-coarse:pl-7",
             )}
           >
             <ThreadRowMetadata thread={thread} />
@@ -980,11 +997,18 @@ function ThreadRowComponent({
                     {unread ? (
                       <UnreadWorkingGlyph label={workingIndicatorLabel} />
                     ) : (
-                      <span role="img" aria-label={workingIndicatorLabel}>
+                      <span
+                        role="img"
+                        aria-label={workingIndicatorLabel}
+                        className="inline-flex size-4 items-center justify-center"
+                      >
                         <ActivityMotion
                           motion="shine"
                           icon="ChildThread"
-                          className="size-4"
+                          className={cn(
+                            SIDEBAR_STATUS_ICON_CLASS,
+                            SIDEBAR_WORKING_STATUS_COLOR_CLASS,
+                          )}
                           aria-hidden
                         />
                       </span>
