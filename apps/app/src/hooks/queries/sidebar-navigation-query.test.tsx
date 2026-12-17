@@ -270,7 +270,7 @@ describe("useSidebarNavigation", () => {
   });
 
   it("stores a bounded copy off the critical path and replays it", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     try {
       const manyThreads = Array.from(
         { length: MAX_CACHED_SIDEBAR_THREADS_PER_PROJECT + 20 },
@@ -289,7 +289,10 @@ describe("useSidebarNavigation", () => {
       const warm = renderHook(() => useSidebarNavigation({ view: "full" }), {
         wrapper: warmHarness.wrapper,
       });
-      await waitFor(() => expect(warm.result.current.data).toEqual(large));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(warm.result.current.data).toEqual(large);
       expect(
         window.localStorage.getItem(SIDEBAR_BOOTSTRAP_CACHE_KEY),
       ).toBeNull();

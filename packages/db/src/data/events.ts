@@ -1478,6 +1478,12 @@ export interface ListStoredTurnInputAcceptedRowsByClientRequestIdsArgs {
   threadId: string;
 }
 
+export interface ListStoredTurnInputDeliveryRowsByClientRequestIdsArgs {
+  afterSequence: number;
+  clientRequestIds: readonly ClientTurnRequestId[];
+  threadId: string;
+}
+
 export interface ListStoredTurnRejectedRowsByClientRequestIdsArgs {
   afterSequence: number;
   clientRequestIds: readonly ClientTurnRequestId[];
@@ -2652,6 +2658,39 @@ export function getStoredTurnRequestEventForTurn(
   );
 }
 
+export function listStoredTurnRequestEventsForTurn(
+  db: DbQueryConnection,
+  args: GetStoredTurnRequestEventForTurnArgs,
+): StoredTurnRequestEventRow[] {
+  const accepted = alias(events, "accepted_turn_inputs");
+  const requested = alias(events, "requested_turn_inputs");
+  return db
+    .select({
+      data: requested.data,
+      sequence: requested.sequence,
+      threadId: requested.threadId,
+      type: requested.type,
+    })
+    .from(sql`${events} AS accepted_turn_inputs INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .innerJoin(
+      requested,
+      and(
+        eq(requested.threadId, accepted.threadId),
+        eq(requested.type, "client/turn/requested"),
+        sql`json_extract(${requested.data}, '$.requestId') = json_extract(${accepted.data}, '$.clientRequestId')`,
+      ),
+    )
+    .where(
+      and(
+        eq(accepted.threadId, args.threadId),
+        eq(accepted.turnId, args.turnId),
+        eq(accepted.type, "turn/input/accepted"),
+      ),
+    )
+    .orderBy(accepted.sequence)
+    .all();
+}
+
 export interface StoredThreadEventDataRow {
   data: string;
   sequence: number;
@@ -2737,6 +2776,34 @@ export function listStoredTurnInputAcceptedRowsByClientRequestIds(
           [...args.clientRequestIds],
         ),
         gt(events.sequence, args.afterSequence),
+      ),
+    )
+    .orderBy(events.sequence)
+    .all();
+}
+
+export function listStoredTurnInputDeliveryRowsByClientRequestIds(
+  db: DbConnection,
+  args: ListStoredTurnInputDeliveryRowsByClientRequestIdsArgs,
+): StoredEventRow[] {
+  if (args.clientRequestIds.length === 0) {
+    return [];
+  }
+
+  const clientRequestIdConditions = args.clientRequestIds.map(
+    (clientRequestId) =>
+      sql`json_extract(${events.data}, '$.clientRequestId') = ${clientRequestId}`,
+  );
+
+  return db
+    .select(storedEventRowFields)
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, args.threadId),
+        eq(events.type, "turn/input/delivery"),
+        gt(events.sequence, args.afterSequence),
+        or(...clientRequestIdConditions),
       ),
     )
     .orderBy(events.sequence)
@@ -6229,13 +6296,13 @@ export function getLatestStoredThreadInterruptedDataBetweenSequences(
   );
 }
 
-export function getLatestStoredTurnSystemOperationData(
+export function getLatestStoredTurnSystemOperation(
   db: DbQueryConnection,
   args: { operation: string; threadId: string; turnId: string },
-): string | null {
+): { data: string; sequence: number } | null {
   return (
     db
-      .select({ data: events.data })
+      .select({ data: events.data, sequence: events.sequence })
       .from(events)
       .where(
         and(
@@ -6248,7 +6315,28 @@ export function getLatestStoredTurnSystemOperationData(
       )
       .orderBy(desc(events.sequence))
       .limit(1)
-      .get()?.data ?? null
+      .get() ?? null
+  );
+}
+
+export function hasStoredNonSystemTurnRequestAfterSequence(
+  db: DbQueryConnection,
+  args: { afterSequence: number; threadId: string },
+): boolean {
+  return (
+    db
+      .select({ id: events.id })
+      .from(events)
+      .where(
+        and(
+          eq(events.threadId, args.threadId),
+          eq(events.type, "client/turn/requested"),
+          gt(events.sequence, args.afterSequence),
+          sql`json_extract(${events.data}, '$.initiator') != 'system'`,
+        ),
+      )
+      .limit(1)
+      .get() !== undefined
   );
 }
 

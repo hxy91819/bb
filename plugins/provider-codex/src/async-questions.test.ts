@@ -114,7 +114,7 @@ describe("Codex async questions", () => {
     expect(pending.title.length).toBeLessThanOrEqual(160);
     expect(pending.title.endsWith("…")).toBe(true);
     expect(title.startsWith(pending.title.slice(0, -1))).toBe(true);
-    expect(pending.payload).toEqual({
+    expect(pending.payload).toMatchObject({
       questions: [{ title, options: ["a", "b", "c"] }],
     });
   });
@@ -171,11 +171,14 @@ describe("Codex async questions", () => {
     );
   });
 
-  it("ignores threads from other providers", async () => {
-    const host = createHost([questionRow(5)]);
+  it.each(["claude-code", "codex-unregistered"])(
+    "ignores unowned provider %s",
+    async (providerId) => {
+      const host = createHost([questionRow(5)]);
 
-    await notify(host, "claude-code");
+      await notify(host, providerId);
 
-    expect(host.harness.sdk.callsTo("threads.events.list")).toEqual([]);
-  });
+      expect(host.harness.sdk.callsTo("threads.events.list")).toEqual([]);
+    },
+  );
 });

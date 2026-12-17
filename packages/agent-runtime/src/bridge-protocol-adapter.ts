@@ -18,7 +18,8 @@ import {
   THREAD_DELTA_NOTIFICATION_METHOD,
   providerRecoveryNotificationSchema,
   sessionReplacedNotificationSchema,
-  threadDeltaNotificationParamsSchema,
+  steeringThreadDeltaNotificationParamsSchema,
+  type SteeringThreadDelta,
   threadIdentityNotificationSchema,
   type BridgeCapabilities,
 } from "@bb/provider-bridge-protocol";
@@ -162,7 +163,7 @@ export function createBridgeProtocolAdapter(
       : declaredFork;
   }
   let deferredEventsListener: DeferredThreadEventsListener | null = null;
-  const deltaAssembler = createDeltaAssembler({
+  const deltaAssembler = createDeltaAssembler<SteeringThreadDelta>({
     providerId: options.id,
     onDeferredEvents: (threadId, events) => {
       deferredEventsListener?.(threadId, events);
@@ -430,6 +431,7 @@ export function createBridgeProtocolAdapter(
             params: {
               threadId: command.threadId,
               providerThreadId: command.providerThreadId,
+              ...cwdAndStaticProviderOptions(undefined),
             },
           };
         case "thread/name/set":
@@ -439,6 +441,7 @@ export function createBridgeProtocolAdapter(
             params: {
               threadId: command.threadId,
               providerThreadId: command.providerThreadId,
+              ...cwdAndStaticProviderOptions(undefined),
               title: command.title,
             },
           });
@@ -449,6 +452,7 @@ export function createBridgeProtocolAdapter(
             params: {
               threadId: command.threadId,
               providerThreadId: command.providerThreadId,
+              ...cwdAndStaticProviderOptions(undefined),
             },
           });
         case "thread/unarchive":
@@ -458,6 +462,7 @@ export function createBridgeProtocolAdapter(
             params: {
               threadId: command.threadId,
               providerThreadId: command.providerThreadId,
+              ...cwdAndStaticProviderOptions(undefined),
             },
           });
         case "thread/backgroundTask/stop":
@@ -477,6 +482,7 @@ export function createBridgeProtocolAdapter(
             params: {
               threadId: command.threadId,
               providerThreadId: command.providerThreadId,
+              ...cwdAndStaticProviderOptions(undefined),
             },
           });
       }
@@ -540,7 +546,7 @@ export function createBridgeProtocolAdapter(
     translateEvent(event: ProviderRuntimeEvent): ThreadEvent[] {
       const method = event.method;
       if (method === THREAD_DELTA_NOTIFICATION_METHOD) {
-        const parsed = threadDeltaNotificationParamsSchema.safeParse(
+        const parsed = steeringThreadDeltaNotificationParamsSchema.safeParse(
           event.params,
         );
         if (!parsed.success) {

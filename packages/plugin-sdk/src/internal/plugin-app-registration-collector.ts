@@ -1,6 +1,9 @@
+import { experimental_validatePluginContext, type JsonValue } from "@bb/domain";
 import type { ComponentType } from "react";
 import { z } from "zod";
 import type {
+  experimental_ThreadListGroupingRegistration,
+  experimental_ThreadRowDecorationRegistration,
   ExperimentalTabRegistration,
   ComposerCustomization,
   ExperimentalAppOverlayRegistration,
@@ -171,6 +174,7 @@ class SidebarFooterCollector implements ExperimentalSidebarFooter {
 }
 
 export interface LegacyThreadPanelActionRegistration {
+  experimental_pinned?: boolean;
   id: string;
   title: string;
   icon?: string;
@@ -637,6 +641,8 @@ export interface CollectedPluginAppRegistrations {
   threadContextCardRows: ExperimentalThreadContextCardRowRegistration[];
   threadContextCardSections: CollectedThreadContextCardSectionRegistration[];
   threadActions: PluginThreadActionRegistration<unknown>[];
+  threadListGroupings: experimental_ThreadListGroupingRegistration<unknown>[];
+  threadRowDecorations: experimental_ThreadRowDecorationRegistration<unknown>[];
   browserToolbarActions: ExperimentalPluginBrowserToolbarActionRegistration[];
   fileOpeners: CollectedFileOpenerRegistration[];
   sourceCodeRenderers: PluginSourceCodeRendererRegistration[];
@@ -743,6 +749,99 @@ function collectPanelAction<C, Run>(
   };
 }
 
+const threadCreationCaptures = new WeakMap<
+  object,
+  { capture: (() => JsonValue | undefined) | null }
+>();
+const contextSnapshots = new WeakMap<object, Record<string, JsonValue>>();
+
+function freezeContext<T extends JsonValue>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) freezeContext(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function snapshotContext(value: unknown): Record<string, JsonValue> {
+  const existing =
+    value !== null && typeof value === "object"
+      ? contextSnapshots.get(value)
+      : undefined;
+  if (existing !== undefined) return existing;
+  const snapshot = freezeContext(experimental_validatePluginContext(value));
+  contextSnapshots.set(snapshot, snapshot);
+  return snapshot;
+}
+
+export class ThreadCreationContextRegistry {
+  private readonly registrations = new Map<string, object>();
+
+  set(pluginId: string, registrations: object): void {
+    this.registrations.set(pluginId, registrations);
+  }
+
+  remove(pluginId: string, expected?: object): void {
+    if (expected === undefined || this.registrations.get(pluginId) === expected)
+      this.registrations.delete(pluginId);
+  }
+
+  clear(): void {
+    this.registrations.clear();
+  }
+
+  capture(): Record<string, JsonValue> {
+    const snapshot = [...this.registrations.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([pluginId, registrations]) => ({
+        pluginId,
+        registrations,
+        capture: threadCreationCaptures.get(registrations)?.capture,
+      }));
+    const values: Record<string, JsonValue> = {};
+    for (const { pluginId, registrations, capture } of snapshot) {
+      const value = capture?.();
+      if (value !== undefined) {
+        const cloned = experimental_validatePluginContext({
+          [pluginId]: value,
+        });
+        Object.assign(values, cloned);
+      }
+      if (
+        this.registrations.get(pluginId) !== registrations ||
+        threadCreationCaptures.get(registrations)?.capture !== capture
+      ) {
+        throw new Error("plugin_context_changed");
+      }
+    }
+    if (
+      snapshot.length !== this.registrations.size ||
+      snapshot.some(
+        ({ pluginId, registrations, capture }) =>
+          this.registrations.get(pluginId) !== registrations ||
+          threadCreationCaptures.get(registrations)?.capture !== capture,
+      )
+    ) {
+      throw new Error("plugin_context_changed");
+    }
+    return snapshotContext(values);
+  }
+
+  prepare<T extends object>(
+    request: T,
+  ): T & { experimental_pluginContext: Record<string, JsonValue> } {
+    const explicit =
+      "experimental_pluginContext" in request
+        ? request.experimental_pluginContext
+        : undefined;
+    return {
+      ...request,
+      experimental_pluginContext:
+        explicit === undefined ? this.capture() : snapshotContext(explicit),
+    };
+  }
+}
+
 export function collectPluginAppRegistrations(
   definition: PluginAppDefinition,
   onWarning: (message: string) => void = (message) => console.warn(message),
@@ -786,6 +885,8 @@ export function collectPluginAppRegistrations(
     threadContextCardRows: [],
     threadContextCardSections: [],
     threadActions: [],
+    threadListGroupings: [],
+    threadRowDecorations: [],
     browserToolbarActions: [],
     fileOpeners: [],
     sourceCodeRenderers: [],
@@ -804,6 +905,10 @@ export function collectPluginAppRegistrations(
     contentScripts: [],
   };
   sidebarFooterItemsByRegistrationSet.set(collected, sidebarFooterItems);
+  const threadCreationCapture: {
+    capture: (() => JsonValue | undefined) | null;
+  } = { capture: null };
+  threadCreationCaptures.set(collected, threadCreationCapture);
   const seenIds = {
     homepageSection: new Set<string>(),
     settingsSection: new Set<string>(),
@@ -832,6 +937,8 @@ export function collectPluginAppRegistrations(
     threadContextCardRow: new Set<string>(),
     threadContextCardSection: new Set<string>(),
     threadAction: new Set<string>(),
+    threadListGrouping: new Set<string>(),
+    threadRowDecoration: new Set<string>(),
     browserToolbarAction: new Set<string>(),
     fileOpener: new Set<string>(),
     sourceCodeRenderer: new Set<string>(),
@@ -884,6 +991,21 @@ export function collectPluginAppRegistrations(
       (registration.run !== undefined || registration.params !== undefined)
     ) {
       throw new Error(`${kind}: run and params require action availability`);
+    }
+    const pinned =
+      "experimental_pinned" in registration
+        ? registration.experimental_pinned
+        : undefined;
+    if (pinned !== undefined && typeof pinned !== "boolean") {
+      throw new Error(`${kind}: "experimental_pinned" must be a boolean`);
+    }
+    if (
+      pinned !== undefined &&
+      (availability !== "action" || context.kind !== "thread")
+    ) {
+      throw new Error(
+        `${kind}: experimental_pinned requires a thread action tab`,
+      );
     }
     const target = registration.experimental_target;
     if (
@@ -1028,6 +1150,7 @@ export function collectPluginAppRegistrations(
         collectTab(
           {
             ...action,
+            experimental_pinned: registration.experimental_pinned ?? false,
             icon: action.icon ?? "",
             context: { kind: "thread" },
             availability: "action",
@@ -1064,6 +1187,7 @@ export function collectPluginAppRegistrations(
   };
 
   definition.setup({
+    experimental_threadListContributionVersion: 2,
     commands: { register: registerCommand },
     slots: {
       ...legacySlotAliases,
@@ -1555,6 +1679,46 @@ export function collectPluginAppRegistrations(
             : {}),
         });
       },
+      experimental_threadListGrouping(registration) {
+        const kind = "slots.experimental_threadListGrouping";
+        const id = requireSlotId(kind, registration?.id);
+        requireUniqueId(kind, seenIds.threadListGrouping, id);
+        if (typeof registration.projection !== "function") {
+          throw new Error(`${kind}: "projection" must be a function`);
+        }
+        if (
+          registration.useData !== undefined &&
+          typeof registration.useData !== "function"
+        ) {
+          throw new Error(`${kind}: "useData" must be a function`);
+        }
+        collected.threadListGroupings.push({
+          id,
+          title: requireNonEmptyString(kind, "title", registration.title),
+          ...(registration.useData ? { useData: registration.useData } : {}),
+          projection: registration.projection,
+        });
+      },
+      experimental_threadRowDecoration(registration) {
+        const kind = "slots.experimental_threadRowDecoration";
+        const id = requireSlotId(kind, registration?.id);
+        requireUniqueId(kind, seenIds.threadRowDecoration, id);
+        if (typeof registration.item !== "function") {
+          throw new Error(`${kind}: "item" must be a function`);
+        }
+        if (
+          registration.useData !== undefined &&
+          typeof registration.useData !== "function"
+        ) {
+          throw new Error(`${kind}: "useData" must be a function`);
+        }
+        collected.threadRowDecorations.push({
+          id,
+          title: requireNonEmptyString(kind, "title", registration.title),
+          ...(registration.useData ? { useData: registration.useData } : {}),
+          item: registration.item,
+        });
+      },
       experimental_browserToolbarAction(registration) {
         const kind = "slots.experimental_browserToolbarAction";
         const id = requireSlotId(kind, registration?.id);
@@ -1766,6 +1930,24 @@ export function collectPluginAppRegistrations(
           machineProviderId,
           component: requireComponent(kind, registration.component),
         });
+      },
+    },
+    experimental_threadCreationContext: {
+      register(registration) {
+        if (threadCreationCapture.capture !== null)
+          throw new Error(
+            "experimental_threadCreationContext.register: duplicate registration",
+          );
+        if (typeof registration?.capture !== "function")
+          throw new Error(
+            "experimental_threadCreationContext.register: capture must be a function",
+          );
+        const capture = registration.capture;
+        threadCreationCapture.capture = capture;
+        return () => {
+          if (threadCreationCapture.capture === capture)
+            threadCreationCapture.capture = null;
+        };
       },
     },
     experimental_sidebarFooter: new SidebarFooterCollector(

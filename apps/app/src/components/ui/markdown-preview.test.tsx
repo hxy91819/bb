@@ -4,13 +4,13 @@ import { ApplicationUrlDialog } from "@/components/ApplicationUrlDialog";
 import { resolveApplicationUrlConfirmation } from "@/lib/application-url";
 import { LazyMarkdownHtml } from "./lazy-markdown-html";
 import { AppNavigationHostProvider } from "@/lib/app-navigation-host";
+import { stubResizeObserverDeliveries } from "@/test/resize-observer-deliveries";
 import {
   LOCAL_FILE_TEST_HOST_ID,
   createMarkdownLocalFileHostTestWrapper,
 } from "@/test/fixtures/markdown-local-file-host";
 
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -20,7 +20,6 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { highlightMarkdownCode } from "./markdown-code-highlight";
 import { MarkdownPreview } from "./markdown-preview";
-import { WIDE_BLOCK_START_OFFSET_VARIABLE } from "./wide-block";
 import {
   MarkdownLocalFileContextMenuContext,
   type MarkdownLinkRouting,
@@ -58,61 +57,6 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function mockResizeObserverDeliveries(): {
-  notifyResize: () => void;
-  observerCount: () => number;
-  observed: Element[];
-} {
-  const observed: Element[] = [];
-  const observers: Array<{
-    callback: ResizeObserverCallback;
-    instance: ResizeObserver;
-    targets: Set<Element>;
-  }> = [];
-
-  class ResizeObserverMock {
-    private readonly record: (typeof observers)[number];
-    constructor(callback: ResizeObserverCallback) {
-      this.record = {
-        callback,
-        instance: this as unknown as ResizeObserver,
-        targets: new Set(),
-      };
-      observers.push(this.record);
-    }
-    observe(target: Element): void {
-      observed.push(target);
-      this.record.targets.add(target);
-    }
-    unobserve(target: Element): void {
-      this.record.targets.delete(target);
-    }
-    disconnect(): void {
-      this.record.targets.clear();
-    }
-  }
-
-  vi.stubGlobal("ResizeObserver", ResizeObserverMock);
-  return {
-    observed,
-    observerCount: () => observers.length,
-    notifyResize: () => {
-      act(() => {
-        for (const { callback, instance, targets } of observers) {
-          if (targets.size === 0) continue;
-          callback(
-            Array.from(
-              targets,
-              (target) => ({ target }) as unknown as ResizeObserverEntry,
-            ),
-            instance,
-          );
-        }
-      });
-    },
-  };
-}
-
 function requireElement(container: ParentNode, selector: string): Element {
   const element = container.querySelector(selector);
   if (element === null) {
@@ -122,327 +66,34 @@ function requireElement(container: ParentNode, selector: string): Element {
 }
 
 describe("MarkdownPreview", () => {
-  it("shares one observer and observes content width only for table previews", () => {
-    const { notifyResize, observed, observerCount } =
-      mockResizeObserverDeliveries();
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-      bottom: 100,
-      height: 100,
-      left: 0,
-      right: 320,
-      top: 0,
-      width: 320,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+  it("shows a table expand control only when the table overflows its column", () => {
+    const deliverResize = stubResizeObserverDeliveries();
+    const narrow = render(<MarkdownPreview content={"| A |\n| - |\n| B |"} />);
+    deliverResize();
+    expect(screen.queryByRole("button", { name: "Expand table" })).toBeNull();
+    narrow.unmount();
 
-    const plain = render(<MarkdownPreview content="Plain paragraph" />);
-    expect(observed).toHaveLength(0);
-    plain.unmount();
-
-    const { container } = render(
-      <>
-        <MarkdownPreview content={"| A |\n| - |\n| B |"} />
-        <MarkdownPreview content={"| C |\n| - |\n| D |"} />
-      </>,
-    );
-    const breakouts = Array.from(
-      container.querySelectorAll("table"),
-      (table) => table.parentElement?.parentElement,
-    );
-
-    expect(observerCount()).toBe(1);
-    expect(observed).toHaveLength(2);
-    expect(
-      observed.every((element) =>
-        element.hasAttribute("data-markdown-preview"),
-      ),
-    ).toBe(true);
-    expect(
-      breakouts.every(
-        (breakout) => breakout?.style.getPropertyValue("--md-content-w") !== "",
-      ),
-    ).toBe(true);
-    notifyResize();
-    expect(
-      breakouts.every(
-        (breakout) =>
-          breakout?.style.getPropertyValue("--md-content-w") === "320px",
-      ),
-    ).toBe(true);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+    render(<MarkdownPreview content={"| A |\n| - |\n| B |"} />);
+    deliverResize();
+    expect(screen.getByRole("button", { name: "Expand table" })).not.toBeNull();
   });
 
-  it("keeps tables in the column when wide blocks are contained", () => {
-    const table = "| A |\n| - |\n| B |";
-    const { container } = render(
-      <>
-        <div data-testid="breakout">
-          <MarkdownPreview content={table} />
-        </div>
-        <div data-testid="contained">
-          <MarkdownPreview content={table} wideBlockLayout="contained" />
-        </div>
-      </>,
-    );
+  it("opens and closes the expanded table dialog", () => {
+    const deliverResize = stubResizeObserverDeliveries();
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+    render(<MarkdownPreview content={"| A |\n| - |\n| B |"} />);
+    deliverResize();
 
-    const breakout = screen
-      .getByTestId("breakout")
-      .querySelector("[data-wide-block]");
-    expect(breakout?.getAttribute("data-wide-block")).toBe("content");
-    expect(breakout?.className).toContain("my-2");
-    expect(
-      screen.getByTestId("contained").querySelector("[data-wide-block]"),
-    ).toBeNull();
-    expect(
-      screen.getByTestId("contained").querySelector("table")?.parentElement
-        ?.className,
-    ).toBe("max-w-full overflow-x-auto my-2");
-    expect(container.querySelectorAll("table")).toHaveLength(2);
-  });
+    fireEvent.click(screen.getByRole("button", { name: "Expand table" }));
+    expect(document.querySelectorAll("table")).toHaveLength(2);
 
-  it("caps the table breakout at the nearest horizontally clipped ancestor", () => {
-    const { notifyResize } = mockResizeObserverDeliveries();
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function (this: HTMLElement) {
-        const left = Number(this.dataset.left ?? 100);
-        const width = Number(this.dataset.width ?? 300);
-        return {
-          bottom: 10,
-          height: 10,
-          left,
-          right: left + width,
-          top: 0,
-          width,
-          x: left,
-          y: 0,
-          toJSON: () => ({}),
-        };
-      },
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close table preview" }),
     );
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
-      function (this: Element) {
-        return Number((this as HTMLElement).dataset.width ?? 300);
-      },
-    );
-
-    const renderClipped = (clipWidth: number) =>
-      render(
-        <div
-          data-left="0"
-          data-width={String(clipWidth)}
-          style={{ overflowX: "hidden" }}
-        >
-          <MarkdownPreview content={"| A |\n| - |\n| B |"} />
-        </div>,
-      );
-
-    const flush = renderClipped(400);
-    const flushBlock =
-      flush.container.querySelector("table")?.parentElement?.parentElement;
-    notifyResize();
-    expect(flushBlock?.style.getPropertyValue("--md-wide-block-max")).toBe(
-      "calc(300px - 2rem)",
-    );
-    flush.unmount();
-
-    const roomy = renderClipped(600);
-    const roomyBlock =
-      roomy.container.querySelector("table")?.parentElement?.parentElement;
-    notifyResize();
-    expect(roomyBlock?.style.getPropertyValue("--md-wide-block-max")).toBe(
-      "calc(500px - 2rem)",
-    );
-    roomy.unmount();
-
-    const sheet = document.createElement("style");
-    sheet.textContent = ".overflow-x-hidden { overflow-x: hidden; }";
-    document.head.appendChild(sheet);
-    const rooted = render(
-      <div data-left="0" data-width="600">
-        <MarkdownPreview
-          className="overflow-x-hidden"
-          content={"| A |\n| - |\n| B |"}
-        />
-      </div>,
-    );
-    const rootedBlock =
-      rooted.container.querySelector("table")?.parentElement?.parentElement;
-    notifyResize();
-    expect(rootedBlock?.style.getPropertyValue("--md-wide-block-max")).toBe(
-      "calc(300px - 2rem)",
-    );
-    sheet.remove();
-    rooted.unmount();
-
-    const startAlignedSheet = document.createElement("style");
-    startAlignedSheet.textContent = `.start-aligned [data-markdown-preview] { ${WIDE_BLOCK_START_OFFSET_VARIABLE}: 0px; }`;
-    document.head.appendChild(startAlignedSheet);
-    const startAligned = render(
-      <div
-        className="start-aligned"
-        data-left="0"
-        data-width="1200"
-        style={{ overflowX: "hidden" }}
-      >
-        <MarkdownPreview content={"| A |\n| - |\n| B |"} />
-      </div>,
-    );
-    const startAlignedBlock =
-      startAligned.container.querySelector("table")?.parentElement
-        ?.parentElement;
-    notifyResize();
-    expect(
-      startAlignedBlock?.style.getPropertyValue("--md-wide-block-max"),
-    ).toBe("calc(1100px - 1rem)");
-    startAlignedSheet.remove();
-  });
-
-  it("sizes a table from the last measured column before its first paint, so it never lays out wider and then rewraps", () => {
-    mockResizeObserverDeliveries();
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-      bottom: 100,
-      height: 100,
-      left: 0,
-      right: 342,
-      top: 0,
-      width: 342,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    const { container } = render(
-      <MarkdownPreview content={"| A |\n| - |\n| B |"} />,
-    );
-    const breakout = container.querySelector("table")?.parentElement
-      ?.parentElement as HTMLElement;
-    expect(breakout.style.getPropertyValue("--md-content-w")).not.toBe("");
-  });
-
-  it("starts a table from the geometry its own column last measured, never from another column's", () => {
-    const { notifyResize } = mockResizeObserverDeliveries();
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function (this: HTMLElement) {
-        const width = this.isConnected
-          ? Number(this.closest<HTMLElement>("[data-width]")?.dataset.width)
-          : 0;
-        return {
-          bottom: 10,
-          height: 10,
-          left: 0,
-          right: width,
-          top: 0,
-          width,
-          x: 0,
-          y: 0,
-          toJSON: () => ({}),
-        };
-      },
-    );
-    const column = (width: number, content: string) => (
-      <div data-timeline-row-list="top-level" data-width={String(width)}>
-        <div data-message-column="assistant">
-          <MarkdownPreview content={content} />
-        </div>
-      </div>
-    );
-    const view = render(
-      <>
-        {column(712, "| A |\n| - |\n| B |")}
-        {column(265, "| C |\n| - |\n| D |")}
-      </>,
-    );
-    const widths = Array.from(
-      view.container.querySelectorAll("table"),
-      (table) =>
-        table.parentElement?.parentElement?.style.getPropertyValue(
-          "--md-content-w",
-        ),
-    );
-    expect(widths).toEqual(["712px", "265px"]);
-    view.unmount();
-    notifyResize();
-  });
-
-  it("forgets a column's table geometry when the column resizes, even with no table mounted", async () => {
-    const { notifyResize } = mockResizeObserverDeliveries();
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function (this: HTMLElement) {
-        const width = this.isConnected
-          ? Number(this.closest<HTMLElement>("[data-width]")?.dataset.width)
-          : 0;
-        return {
-          bottom: 10,
-          height: 10,
-          left: 0,
-          right: width,
-          top: 0,
-          width,
-          x: 0,
-          y: 0,
-          toJSON: () => ({}),
-        };
-      },
-    );
-    const column = (width: number, content: string) => (
-      <div data-timeline-row-list="top-level" data-width={String(width)}>
-        <div data-message-column="assistant">
-          <MarkdownPreview content={content} />
-        </div>
-      </div>
-    );
-    const view = render(column(712, "| A |\n| - |\n| B |"));
-    notifyResize();
-    view.rerender(column(712, "No table."));
-    await act(async () => {});
-    notifyResize();
-    view.rerender(column(390, "No table."));
-    notifyResize();
-    view.rerender(column(390, "| C |\n| - |\n| D |"));
-    expect(
-      view.container
-        .querySelector("table")
-        ?.parentElement?.parentElement?.style.getPropertyValue(
-          "--md-content-w",
-        ),
-    ).toBe("390px");
-    view.unmount();
-    notifyResize();
-  });
-
-  it("skips height-only resize events for tables", () => {
-    const { notifyResize } = mockResizeObserverDeliveries();
-    let width = 320;
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      () => ({
-        bottom: 0,
-        height: 0,
-        left: 0,
-        right: width,
-        top: 0,
-        width,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }),
-    );
-
-    const { container } = render(
-      <MarkdownPreview content={"| A |\n| - |\n| B |"} />,
-    );
-    const breakout = container.querySelector("table")?.parentElement
-      ?.parentElement as HTMLElement;
-    expect(breakout.style.getPropertyValue("--md-content-w")).not.toBe("");
-    notifyResize();
-    expect(breakout.style.getPropertyValue("--md-content-w")).toBe("320px");
-
-    breakout.style.setProperty("--md-content-w", "sentinel");
-    notifyResize();
-    expect(breakout.style.getPropertyValue("--md-content-w")).toBe("sentinel");
-
-    width = 480;
-    notifyResize();
-    expect(breakout.style.getPropertyValue("--md-content-w")).toBe("480px");
+    expect(document.querySelectorAll("table")).toHaveLength(1);
   });
 
   it("keeps the starting number of an ordered list", () => {

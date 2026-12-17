@@ -1,3 +1,4 @@
+import { navigatePage } from "@/lib/page-start";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { SystemAppUpdateResult } from "@bb/server-contract";
 import { appToast } from "@/components/ui/app-toast";
@@ -57,7 +58,7 @@ const FAILURE_TOAST_DURATION_MS = 60_000;
 const RESTART_PATIENCE_MS = 3 * 60 * 1000;
 
 function reloadPage(): void {
-  window.location.reload();
+  navigatePage("app-update");
 }
 
 export function AppUpdateHost({

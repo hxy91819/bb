@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ClientTurnRequestId, ThreadEvent } from "@bb/domain";
 import { threadScope, turnScope } from "@bb/domain";
-import type { DeltaItemShape, ThreadDelta } from "../thread-delta.js";
+import type {
+  DeltaItemShape,
+  SteeringThreadDelta,
+  ThreadDelta,
+} from "../thread-delta.js";
 import {
   createDeltaAssembler,
   type DeltaAssembler,
@@ -12,7 +16,7 @@ const THREAD_ID = "thr_1";
 const CREQ = "creq_abcdefghjk" as ClientTurnRequestId;
 const CREQ_2 = "creq_bcdefghjkm" as ClientTurnRequestId;
 
-function createAssembler(): DeltaAssembler {
+function createAssembler(): DeltaAssembler<SteeringThreadDelta> {
   return createDeltaAssembler({
     providerId: "pi",
     entropyPrefix: "as-test",
@@ -21,8 +25,8 @@ function createAssembler(): DeltaAssembler {
 }
 
 function assemble(
-  assembler: DeltaAssembler,
-  ...deltas: ThreadDelta[]
+  assembler: DeltaAssembler<SteeringThreadDelta>,
+  ...deltas: SteeringThreadDelta[]
 ): ThreadEvent[] {
   return assembler.assemble({ threadId: THREAD_ID, deltas });
 }
@@ -145,6 +149,60 @@ describe("delta assembler", () => {
       expect.objectContaining({
         type: "turn/input/accepted",
         clientRequestId: CREQ_2,
+        scope: turnScope(turnId ?? ""),
+      }),
+    ]);
+  });
+
+  it("queues input delivery and drains it right after turn/started", () => {
+    const assembler = createAssembler();
+    expect(
+      assemble(assembler, {
+        kind: "input.delivery",
+        clientRequestId: CREQ,
+        delivery: "interrupted",
+      }),
+    ).toEqual([]);
+
+    const events = assemble(assembler, { kind: "turn.open" });
+    expect(events.map((event) => event.type)).toEqual([
+      "turn/started",
+      "turn/input/delivery",
+    ]);
+    expect(events[1]).toMatchObject({
+      clientRequestId: CREQ,
+      delivery: "interrupted",
+      scope: events[0]?.scope,
+    });
+  });
+
+  it("emits input delivery into an already-open turn and allows corrections", () => {
+    const assembler = createAssembler();
+    assemble(assembler, { kind: "turn.open" });
+    const turnId = assembler.getOpenTurnId(THREAD_ID);
+    const first = assemble(assembler, {
+      kind: "input.delivery",
+      clientRequestId: CREQ_2,
+      delivery: "steer",
+    });
+    expect(first).toEqual([
+      expect.objectContaining({
+        type: "turn/input/delivery",
+        clientRequestId: CREQ_2,
+        delivery: "steer",
+        scope: turnScope(turnId ?? ""),
+      }),
+    ]);
+    const correction = assemble(assembler, {
+      kind: "input.delivery",
+      clientRequestId: CREQ_2,
+      delivery: "interrupted",
+    });
+    expect(correction).toEqual([
+      expect.objectContaining({
+        type: "turn/input/delivery",
+        clientRequestId: CREQ_2,
+        delivery: "interrupted",
         scope: turnScope(turnId ?? ""),
       }),
     ]);

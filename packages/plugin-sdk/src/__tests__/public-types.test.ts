@@ -1,3 +1,5 @@
+import type { PluginBrowserBbSdk } from "../app-contract.js";
+import type { ThreadEventType } from "@bb/domain";
 import { readFile } from "node:fs/promises";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type {
@@ -20,6 +22,7 @@ type ExpectedBbPluginApiKey =
   | "experimental_machines"
   | "onInstall"
   | "experimental_serverAccess"
+  | "experimental_threadCreationContext"
   | "hosts"
   | "http"
   | "log"
@@ -37,6 +40,9 @@ type ExpectedBbPluginApiKey =
 
 const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "BbPluginApi",
+  "experimental_ThreadCreationContext",
+  "experimental_ThreadCreationDescriptor",
+  "experimental_ThreadCreationPrepareArgs",
   "MessageDispatchHookContext",
   "MessageDispatchHookDecision",
   "PluginAgents",
@@ -112,6 +118,7 @@ const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "ExperimentalPluginProviderEnvEntry",
   "ExperimentalPluginProviderEnvHealth",
   "ExperimentalPluginProviderEnvHealthContext",
+  "ExperimentalPluginProviderHostOptionsContext",
   "PluginProviderExtensionKindDeclaration",
   "PluginProviderFallbackModel",
   "PluginProviderMaintenance",
@@ -401,4 +408,15 @@ it("requires provider presentation fields in author-facing declarations", () => 
     description: string;
     icon: string;
   }>();
+});
+
+it("keeps stored steering delivery outside both stable plugin event APIs", () => {
+  type Stable = Exclude<ThreadEventType, "turn/input/delivery">;
+  type Reads = BbPluginApi["sdk"]["threads"] | PluginBrowserBbSdk["threads"];
+  type Page = Awaited<ReturnType<Reads["events"]["list"]>>;
+  type Event = NonNullable<Awaited<ReturnType<Reads["events"]["wait"]>>>;
+  type Match = Extract<Awaited<ReturnType<Reads["wait"]>>, { event: unknown }>;
+  expectTypeOf<Page[number]["type"]>().toEqualTypeOf<Stable>();
+  expectTypeOf<Event["type"]>().toEqualTypeOf<Stable>();
+  expectTypeOf<Match["event"]["type"]>().toEqualTypeOf<Stable>();
 });

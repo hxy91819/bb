@@ -102,6 +102,7 @@ describe.each<OrganizationMode>(["chronological", "project"])(
       setPreferencesMirrorStorageForTest(null);
       const slot = await act(async () =>
         renderSlot(registration, props("thr_a"), {
+          sdk: { subscribe: () => () => {}, threads: { list: async () => [] } },
           sidebarThreads: {
             projects: [
               makePluginProject({

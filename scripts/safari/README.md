@@ -1,0 +1,15 @@
+# Safari 16.4 source lint
+
+Run the root `lint:safari` script with the repository package manager for the fixtures and browser scan. Root `lint` includes it.
+
+## Local pre-commit hook
+
+Run `pnpm install --frozen-lockfile` at the repository root. Outside CI, `prepare` installs the hook when Git uses its default hooks directory and no pre-commit hook exists. After an install with scripts disabled, run `node scripts/safari/install.mjs`. Existing bb hooks already call the same entry point.
+
+If `git config --get core.hooksPath` is set or you maintain your own hook, keep the existing checks and run `node scripts/safari/staged.mjs || exit 1` from the repository root in the active pre-commit hook. Ensure the hook is executable. Run `git hook run pre-commit` to verify it.
+
+The hook checks formatting and lint on staged files and runs repository rules and the Safari browser scan on the staged snapshot. It leaves the index and working files untouched. Correct errors and stage the fixes before retrying. Run affected typechecks and tests separately before committing.
+
+The Oxlint JS rule uses MDN Safari support for direct calls and constructors, named globals and members, plus selected instance methods identified by name. It recognizes matching branch, early return and short-circuit checks. Prefer a local fallback such as `typeof el.checkVisibility === "function" ? el.checkVisibility() : visibleByLayout(el)`. It cannot prove fallback semantics, resolve aliases or distinguish every user-defined method. CSS, syntax, third-party code and dynamic module names are outside this check.
+
+The scan starts at app sources and plugin manifest app entries, following runtime imports into workspace packages. Keep the scripts synchronized across bb and bb-plugins. Each repository owns its baseline. Each entry allows one exact call in one file with a reason. Pin each waiver to the original file SHA-256. A changed file loses the waiver and any remaining unsupported call fails lint. A successful scan reports inactive waivers without failing. Remove them when the fix reaches the branch base so the lint branch still passes on its own.

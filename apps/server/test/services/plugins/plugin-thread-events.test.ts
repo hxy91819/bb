@@ -1,9 +1,26 @@
-import { getLatestThreadSequence, getOwnerUserId } from "@bb/db";
+import {
+  getLatestThreadSequence,
+  getOwnerUserId,
+  listStoredEventRows,
+  listQueuedThreadMessages,
+} from "@bb/db";
+import {
+  emitPluginThreadEvents,
+  setPluginThreadEventEmitter,
+} from "../../../src/services/plugins/plugin-thread-events.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { threadScope, turnScope } from "@bb/domain";
+import { threadScope, turnScope, turnRequestEventDataSchema } from "@bb/domain";
+import { groupHostDaemonEvents } from "@bb/host-daemon-contract";
+import {
+  internalAuthHeaders,
+  listPendingQueuedCommandsForHost,
+  reportQueuedCommandSuccess,
+} from "../../helpers/commands.js";
+import { queueChildThreadTurnNotificationBestEffort } from "../../../src/services/threads/child-thread-notifications.js";
+import { runQueuedMessageDispatch } from "../../../src/services/threads/queued-message-dispatch.js";
 import { moveThreadStatus } from "../../helpers/thread-status.js";
 import { beginProjectDeletion } from "../../../src/services/projects/project-deletion.js";
 import { createThreadRecord } from "../../../src/services/threads/thread-create-helpers.js";
@@ -19,6 +36,7 @@ import {
 import { createUserQuestionPayload } from "../../helpers/pending-interactions.js";
 import {
   createTestAppHarness,
+  startTestServer,
   testLogger,
   type TestAppHarness,
 } from "../../helpers/test-app.js";
@@ -46,11 +64,16 @@ interface RecordedInteractionPayload extends RecordedThreadPayload {
 
 const globals = globalThis as Record<string, unknown>;
 
-async function setUpPluginHarness(serverSource: string): Promise<{
+async function setUpPluginHarness(
+  serverSource: string,
+  withSdk = false,
+): Promise<{
   harness: TestAppHarness;
   cleanup(): Promise<void>;
 }> {
-  const harness = await createTestAppHarness();
+  const server = withSdk ? await startTestServer() : null;
+  const harness = server ?? (await createTestAppHarness());
+  if (server) server.pluginService.bindSdk({ baseUrl: server.baseUrl });
   const workDir = await mkdtemp(join(tmpdir(), "bb-plugin-events-"));
   const rootDir = join(workDir, "bb-plugin-observer");
   await mkdir(rootDir, { recursive: true });
@@ -75,7 +98,8 @@ async function setUpPluginHarness(serverSource: string): Promise<{
     async cleanup() {
       await harness.pluginService.stop();
       await rm(workDir, { recursive: true, force: true });
-      await harness.cleanup();
+      if (server) await server.close();
+      else await harness.cleanup();
     },
   };
 }
@@ -502,7 +526,7 @@ describe("plugin thread lifecycle events", () => {
         input: [],
         createdByUserId: getOwnerUserId(harness.db),
         origin: null,
-        pluginMetadata: null,
+        pluginMetadata: [],
         projectId: project.id,
         providerId: "codex",
         startedOnBehalfOf: null,
@@ -547,7 +571,7 @@ describe("plugin thread lifecycle events", () => {
               createdByUserId: getOwnerUserId(harness.db),
               origin: "plugin",
               originPluginId,
-              pluginMetadata: null,
+              pluginMetadata: [],
               projectId: project.id,
               providerId: "codex",
               startedOnBehalfOf: null,
@@ -984,4 +1008,379 @@ describe("plugin thread lifecycle events", () => {
       await cleanup();
     }
   });
+});
+
+it("coalesces thread appends and delivers current status without reading history", async () => {
+  const recorded: Array<{
+    thread: { id: string; status: string };
+    sequence: number;
+  }> = [];
+  globals.__sequenceEvents = recorded;
+  const { harness, cleanup } = await setUpPluginHarness(`
+    export default function plugin(bb) {
+      bb.events.on("experimental_thread.events", (payload) => {
+        globalThis.__sequenceEvents.push(payload);
+      });
+    }
+  `);
+  try {
+    const { thread } = seedThreadFixture(harness, {
+      thread: { status: "starting" },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    for (let i = 0; i < 20; i++) emitPluginThreadEvents(thread.id);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(recorded).toHaveLength(0);
+    moveThreadStatus(lifecycleDeps(harness), {
+      move: "run.started",
+      threadId: thread.id,
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(recorded).toMatchObject([
+      {
+        thread: { id: thread.id, status: "active" },
+        sequence: getLatestThreadSequence(harness.db, { threadId: thread.id }),
+      },
+    ]);
+    emitPluginThreadEvents(thread.id);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(recorded).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(recorded).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+    delete globals.__sequenceEvents;
+    await cleanup();
+  }
+});
+
+it.each([
+  "exhausted",
+  "cancelled",
+  "completed",
+  "restarted",
+  "restarted-idle",
+  "restarted-sibling",
+])("settles parent notifications when retry is %s", async (outcome) => {
+  const recorded: unknown[] = [];
+  globals.__retryDecisions = recorded;
+  const { harness, cleanup } = await setUpPluginHarness(
+    `
+    export default function plugin(bb: any) {
+      bb.events.on("turn.failed", async (event: any) => {
+        (globalThis as any).__retryDecisions.push(event);
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        if (event.attemptNumber === 1) {
+          await bb.sdk.threads.retry({
+            threadId: event.threadId,
+            turnRequestId: event.requestId,
+            sendAt: Date.now() + 60000,
+            reason: "Provider overloaded",
+          });
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+      });
+    }
+  `,
+    true,
+  );
+  try {
+    const {
+      thread: parent,
+      environment,
+      project,
+      session,
+    } = seedThreadFixture(harness);
+    seedThreadRuntimeState(harness.deps, {
+      threadId: parent.id,
+      environmentId: environment.id,
+      providerThreadId: "parent-provider",
+    });
+    const child = seedThread(harness.deps, {
+      projectId: project.id,
+      environmentId: environment.id,
+      parentThreadId: parent.id,
+      status: "active",
+    });
+    seedThreadRuntimeState(harness.deps, {
+      threadId: child.id,
+      environmentId: environment.id,
+      providerThreadId: "child-provider",
+    });
+    const notices = () =>
+      listStoredEventRows(harness.db, { threadId: parent.id })
+        .filter((row) => row.type === "client/turn/requested")
+        .map((row) => turnRequestEventDataSchema.parse(JSON.parse(row.data)))
+        .filter((data) => data.initiator === "system");
+    const finish = async (turnId: string, status: "failed" | "completed") => {
+      seedTurnStarted(harness.deps, {
+        threadId: child.id,
+        environmentId: environment.id,
+        turnId,
+      });
+      const response = await harness.app.request("/internal/session/events", {
+        method: "POST",
+        headers: internalAuthHeaders(harness),
+        body: JSON.stringify({
+          sessionId: session.id,
+          eventGroups: groupHostDaemonEvents([
+            {
+              threadId: child.id,
+              event: {
+                type: "turn/completed",
+                threadId: child.id,
+                providerThreadId: "child-provider",
+                scope: turnScope(turnId),
+                status,
+              },
+            },
+          ]),
+        }),
+      });
+      expect(response.status).toBe(200);
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await finish("first-attempt", "failed");
+    await vi.waitFor(() => expect(recorded).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(notices()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() =>
+      expect(listQueuedThreadMessages(harness.db, child.id)).toHaveLength(1),
+    );
+    expect(notices()).toHaveLength(0);
+    if (outcome.startsWith("restarted")) {
+      const sibling =
+        outcome === "restarted-sibling"
+          ? seedThread(harness.deps, {
+              projectId: project.id,
+              environmentId: environment.id,
+              parentThreadId: parent.id,
+              status: "idle",
+            })
+          : null;
+      if (sibling !== null)
+        await queueChildThreadTurnNotificationBestEffort(harness.deps, {
+          childThread: sibling,
+          parentThreadId: parent.id,
+          turnStatus: "completed",
+          turnId: null,
+        });
+      vi.clearAllTimers();
+      setPluginThreadEventEmitter(undefined);
+      vi.setSystemTime(Date.now() + 12000);
+      await runQueuedMessageDispatch(
+        harness.deps,
+        outcome === "restarted-idle"
+          ? { kind: "thread-ready", threadId: parent.id }
+          : { kind: "time-reached", now: Date.now() },
+      );
+      if (sibling === null) expect(notices()).toHaveLength(0);
+      else {
+        expect(notices()).toHaveLength(1);
+        expect(notices()[0]?.systemMessageSubject).toMatchObject({
+          outcomes: [{ threadId: sibling.id, status: "completed" }],
+        });
+      }
+      expect(listQueuedThreadMessages(harness.db, parent.id)).toHaveLength(0);
+      return;
+    }
+    if (outcome === "cancelled") {
+      const queued = listQueuedThreadMessages(harness.db, child.id)[0]!;
+      const response = await harness.app.request(
+        `/api/v1/threads/${child.id}/queued-messages/${queued.id}`,
+        { method: "DELETE" },
+      );
+      expect(response.status).toBe(200);
+      await vi.advanceTimersByTimeAsync(3000);
+      await vi.waitFor(() => expect(notices()).toHaveLength(1));
+      expect(notices()[0]?.systemMessageKind).toBe("child-failed");
+      expect(listQueuedThreadMessages(harness.db, child.id)).toHaveLength(0);
+      return;
+    }
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(notices()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(60000);
+    await runQueuedMessageDispatch(harness.deps, {
+      kind: "time-reached",
+      now: Date.now(),
+    });
+    expect(listQueuedThreadMessages(harness.db, child.id)).toHaveLength(0);
+    const submittedRetry = await vi.waitFor(() => {
+      const command = listPendingQueuedCommandsForHost(environment.hostId).find(
+        ({ command }) =>
+          command.type === "turn.submit" && command.threadId === child.id,
+      );
+      if (!command) throw new Error("Expected a submitted retry");
+      return command;
+    });
+    await reportQueuedCommandSuccess(harness, submittedRetry, {
+      trace: { spans: [] },
+    });
+    if (outcome === "completed") {
+      await finish("recovered-attempt", "completed");
+      await vi.advanceTimersByTimeAsync(2000);
+      await vi.waitFor(() => expect(notices()).toHaveLength(1));
+      expect(notices()[0]?.systemMessageKind).toBe("child-completed");
+      return;
+    }
+    await finish("last-attempt", "failed");
+    await vi.waitFor(() => expect(recorded).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.waitFor(() => expect(notices()).toHaveLength(1));
+    expect(notices()[0]?.systemMessageSubject).toMatchObject({
+      outcomes: [{ threadId: child.id, status: "failed" }],
+    });
+  } finally {
+    vi.useRealTimers();
+    delete globals.__retryDecisions;
+    await cleanup();
+  }
+});
+
+it.each(["absent", "declined", "threw", "timed-out", "retry-rejected"])(
+  "notifies the parent when the retry listener is %s",
+  async (decision) => {
+    const recorded: unknown[] = [];
+    globals.__retryDecisions = recorded;
+    const source =
+      decision === "absent"
+        ? "export default function plugin() {}"
+        : `
+      export default function plugin(bb: any) {
+        bb.events.on("turn.failed", async (event: any) => {
+          (globalThis as any).__retryDecisions.push(event);
+          if (${JSON.stringify(decision)} === "threw") throw new Error("Retry unavailable");
+          if (${JSON.stringify(decision)} === "timed-out") await new Promise(() => {});
+          if (${JSON.stringify(decision)} === "retry-rejected") await bb.sdk.threads.retry({ threadId: event.threadId, turnRequestId: "invalid" });
+        });
+      }
+    `;
+    const { harness, cleanup } = await setUpPluginHarness(source, true);
+    try {
+      const {
+        thread: parent,
+        environment,
+        project,
+      } = seedThreadFixture(harness);
+      seedThreadRuntimeState(harness.deps, {
+        threadId: parent.id,
+        environmentId: environment.id,
+        providerThreadId: "parent-provider",
+      });
+      const child = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: parent.id,
+        status: "active",
+      });
+      seedThreadRuntimeState(harness.deps, {
+        threadId: child.id,
+        environmentId: environment.id,
+        providerThreadId: "child-provider",
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      moveThreadStatus(lifecycleDeps(harness), {
+        threadId: child.id,
+        move: "run.failed",
+      });
+      await queueChildThreadTurnNotificationBestEffort(harness.deps, {
+        childThread: child,
+        parentThreadId: parent.id,
+        turnStatus: "failed",
+        turnId: null,
+      });
+      if (decision !== "absent")
+        await vi.waitFor(() => expect(recorded).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(12000);
+      await vi.waitFor(() =>
+        expect(
+          listStoredEventRows(harness.db, { threadId: parent.id }).filter(
+            (row) =>
+              row.type === "client/turn/requested" &&
+              JSON.parse(row.data).systemMessageKind === "child-failed",
+          ),
+        ).toHaveLength(1),
+      );
+      expect(listQueuedThreadMessages(harness.db, child.id)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+      delete globals.__retryDecisions;
+      await cleanup();
+    }
+  },
+);
+
+it("keeps the original failure deadline when another child joins the batch", async () => {
+  const recorded: unknown[] = [];
+  globals.__retryDecisions = recorded;
+  const { harness, cleanup } = await setUpPluginHarness(`
+    export default function plugin(bb: any) {
+      bb.events.on("turn.failed", async (event: any) => {
+        (globalThis as any).__retryDecisions.push(event);
+        await new Promise(() => {});
+      });
+    }
+  `);
+  try {
+    const { thread: parent, environment, project } = seedThreadFixture(harness);
+    seedThreadRuntimeState(harness.deps, {
+      threadId: parent.id,
+      environmentId: environment.id,
+      providerThreadId: "parent-provider",
+    });
+    const child = seedThread(harness.deps, {
+      projectId: project.id,
+      environmentId: environment.id,
+      parentThreadId: parent.id,
+      status: "active",
+    });
+    seedThreadRuntimeState(harness.deps, {
+      threadId: child.id,
+      environmentId: environment.id,
+      providerThreadId: "child-provider",
+    });
+    const sibling = seedThread(harness.deps, {
+      projectId: project.id,
+      environmentId: environment.id,
+      parentThreadId: parent.id,
+      status: "idle",
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    moveThreadStatus(lifecycleDeps(harness), {
+      threadId: child.id,
+      move: "run.failed",
+    });
+    await queueChildThreadTurnNotificationBestEffort(harness.deps, {
+      childThread: child,
+      parentThreadId: parent.id,
+      turnStatus: "failed",
+      turnId: null,
+    });
+    await vi.waitFor(() => expect(recorded).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(3000);
+    await queueChildThreadTurnNotificationBestEffort(harness.deps, {
+      childThread: sibling,
+      parentThreadId: parent.id,
+      turnStatus: "completed",
+      turnId: null,
+    });
+    await vi.advanceTimersByTimeAsync(9000);
+    const notices = () =>
+      listStoredEventRows(harness.db, { threadId: parent.id })
+        .filter((row) => row.type === "client/turn/requested")
+        .map((row) => turnRequestEventDataSchema.parse(JSON.parse(row.data)))
+        .filter((data) => data.initiator === "system");
+    await vi.waitFor(() => expect(notices()).toHaveLength(1));
+    expect(notices()[0]?.systemMessageSubject).toMatchObject({
+      outcomes: [
+        { threadId: child.id, status: "failed" },
+        { threadId: sibling.id, status: "completed" },
+      ],
+    });
+  } finally {
+    vi.useRealTimers();
+    delete globals.__retryDecisions;
+    await cleanup();
+  }
 });

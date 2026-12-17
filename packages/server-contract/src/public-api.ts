@@ -1,5 +1,12 @@
-import { experimentalThreadActivityRequestSchema, type ExperimentalThreadActivityInput, type ExperimentalThreadActivityResponse } from "./api/thread-activity.js";
-import { type ThreadMessageSearchQuery, type ThreadMessageSearchResponse } from "./api/threads.js";
+import {
+  experimentalThreadActivityRequestSchema,
+  type ExperimentalThreadActivityInput,
+  type ExperimentalThreadActivityResponse,
+} from "./api/thread-activity.js";
+import {
+  type ThreadMessageSearchQuery,
+  type ThreadMessageSearchResponse,
+} from "./api/threads.js";
 import {
   machineEnvironmentSetSchema,
   machineEnvironmentDeleteSchema,
@@ -11,6 +18,9 @@ import {
 import {
   type DesktopQuitStatus,
   machineEnvironmentReplaceSchema,
+  pageStartSchema,
+  type PageStart,
+  type RecordedPageStart,
   recordTelemetryEventRequestSchema,
   setAiServiceSelectionRequestSchema,
   systemProviderEnabledRequestSchema,
@@ -2267,6 +2277,18 @@ export const publicApiRoutes = {
       method: "get",
       request: noRequest(),
       response: jsonResponse<SystemSetupGuideResponse>(),
+    }),
+    recordPageStart: defineRoute({
+      path: "/system/page-starts",
+      method: "post",
+      request: jsonRequest<EmptyInput, PageStart>(pageStartSchema),
+      response: jsonResponse<OperationResponse>(),
+    }),
+    pageStarts: defineRoute({
+      path: "/system/page-starts",
+      method: "get",
+      request: noRequest(),
+      response: jsonResponse<RecordedPageStart[]>(),
     }),
     recordTelemetryEvent: defineRoute({
       path: "/system/telemetry/events",

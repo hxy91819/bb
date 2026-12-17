@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { preventOverlayTriggerSelection } from "@bb/shared-ui/overlay-trigger";
@@ -133,6 +126,18 @@ interface SelectionMenuButton {
 
 const SELECTION_ICON_CLASS = "size-3.5 text-muted-foreground";
 
+function withBookmarkActionsLast(
+  actions: readonly ThreadTimelineMessageAction[],
+): readonly ThreadTimelineMessageAction[] {
+  const leading: ThreadTimelineMessageAction[] = [];
+  const trailing: ThreadTimelineMessageAction[] = [];
+  for (const action of actions) {
+    if (action.pluginId === "bookmarks") trailing.push(action);
+    else leading.push(action);
+  }
+  return trailing.length === 0 ? actions : [...leading, ...trailing];
+}
+
 function messageActionButton(
   action: ThreadTimelineMessageAction,
 ): SelectionMenuButton {
@@ -160,22 +165,13 @@ function ActionButton({
   action: SelectionMenuButton;
   onDismiss: () => void;
 }) {
-  const ignoreNextClickRef = useRef(false);
   const activate = () => {
     flushSync(() => {
       action.activate();
-      window.getSelection()?.removeAllRanges();
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed) selection.removeAllRanges();
       onDismiss();
     });
-  };
-  const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "mouse") return;
-    event.preventDefault();
-    ignoreNextClickRef.current = true;
-  };
-  const handlePointerUp = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "mouse" || !ignoreNextClickRef.current) return;
-    activate();
   };
   return (
     <button
@@ -183,18 +179,10 @@ function ActionButton({
       disabled={action.disabled}
       className={SELECTION_ACTION_BUTTON_CLASS}
       onMouseDown={(event: MouseEvent) => preventOverlayTriggerSelection(event)}
-      onPointerDown={handlePointerDown}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={() => {
-        ignoreNextClickRef.current = false;
+      onPointerDown={(event) => {
+        if (event.pointerType !== "mouse") event.preventDefault();
       }}
-      onClick={() => {
-        if (ignoreNextClickRef.current) {
-          ignoreNextClickRef.current = false;
-          return;
-        }
-        activate();
-      }}
+      onClick={activate}
     >
       {action.icon}
       {action.label}
@@ -266,7 +254,7 @@ export function TimelineSelectionMenu({
           },
         ]
       : []),
-    ...actions.map(messageActionButton),
+    ...withBookmarkActionsLast(actions).map(messageActionButton),
   ];
   if (buttons.length === 0) return null;
 

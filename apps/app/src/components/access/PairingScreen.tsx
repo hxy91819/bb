@@ -1,3 +1,4 @@
+import { navigatePage } from "@/lib/page-start";
 import { Button } from "@bb/shared-ui/button";
 import { Input } from "@bb/shared-ui/input";
 import { useMutation } from "@tanstack/react-query";
@@ -41,7 +42,7 @@ function NativeShellSignIn({ shell }: { shell: NativeShell }) {
     void renewNativeShellSession(shell).then(
       (renewed) => {
         if (cancelled) return;
-        if (renewed) window.location.replace(returnPath());
+        if (renewed) navigatePage("session-renewed", returnPath());
         else setRenewFailed(true);
       },
       () => {
@@ -89,7 +90,7 @@ function CodePairingScreen({ reason }: PairingScreenProps) {
     mutationFn: (pairingCode: string) =>
       redeemPairingCode(pairingCode, getBbDesktopInfo()),
     meta: { showErrorToast: false },
-    onSuccess: () => window.location.replace(returnPath()),
+    onSuccess: () => navigatePage("pairing", returnPath()),
   });
   const autoSubmitted = useRef(false);
 

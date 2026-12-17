@@ -516,6 +516,36 @@ describe("BrowserTabDeck native browser first-show ordering", () => {
     },
   );
 
+  it.each([
+    ["https://example.org", true],
+    ["http://example.org", true],
+    ["not a URL", false],
+    ["about:blank", false],
+  ] as const)(
+    "offers safe actions for %s without URL.canParse",
+    async (url, canOpen) => {
+      const descriptor = Object.getOwnPropertyDescriptor(URL, "canParse");
+      Object.defineProperty(URL, "canParse", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      try {
+        render(renderTargetDeck({ ...savedTab({}), url }));
+        await screen.findByText("Browser tabs need the desktop app");
+        expect(
+          screen.getByRole("button", { name: "Copy link" }),
+        ).not.toBeNull();
+        expect(
+          Boolean(screen.queryByRole("button", { name: "Open in browser" })),
+        ).toBe(canOpen);
+      } finally {
+        if (descriptor) Object.defineProperty(URL, "canParse", descriptor);
+        else Reflect.deleteProperty(URL, "canParse");
+      }
+    },
+  );
+
   it("recreates an explicitly reopened page once when its owning desktop activates it", async () => {
     const { api, attachments } = createRecordingBrowserApi();
     const desktopTarget = {

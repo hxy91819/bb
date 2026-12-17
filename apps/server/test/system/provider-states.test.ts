@@ -30,6 +30,7 @@ function readyHealth(providerId: string): ProviderHealth {
 }
 
 const INSTALLED_ONLY_PROVIDER_IDS = new Set([
+  "acp-dsh",
   "acp-opencode",
   "acp-omp",
   "acp-hermes-agent",
@@ -67,6 +68,7 @@ describe("getProviderStates", () => {
         "codex",
         "claude-code",
         "pi",
+        "acp-cursor",
         "acp-grok",
       ]);
       expect(result.providers).toEqual(
@@ -287,6 +289,8 @@ describe("getProviderStates", () => {
       expect(checked.slice(0, 3)).toEqual(["codex", "claude-code", "pi"]);
       expect([...checked].sort()).toEqual(
         [
+          "acp-cursor",
+          "acp-dsh",
           "acp-antigravity",
           "acp-fx",
           "acp-grok",
@@ -302,6 +306,7 @@ describe("getProviderStates", () => {
         "codex",
         "claude-code",
         "pi",
+        "acp-cursor",
         "acp-opencode",
         "acp-grok",
       ]);
@@ -318,8 +323,6 @@ describe("getProviderStates", () => {
           sessionId: session.id,
           handle: async (request) => {
             if (request.command.type === "provider.health") {
-              // Hermes answers slowest, so whichever caller asks second
-              // still finds the first caller's check in flight.
               const delayMs =
                 request.command.providerId === "acp-hermes-agent" ? 50 : 5;
               await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -355,7 +358,7 @@ describe("getProviderStates", () => {
             request.command.providerId === "acp-hermes-agent",
         );
         expect(hermesChecks).toHaveLength(1);
-        expect(responder.requests).toHaveLength(9);
+        expect(responder.requests).toHaveLength(11);
         expect(states.providers.map((provider) => provider.providerId)).toEqual(
           listed.map((provider) => provider.id),
         );
@@ -595,7 +598,7 @@ describe("getProviderStates", () => {
 
       expect(result.providers[0]?.providerId).toBe("codex");
       expect(primaryCalls).toBe(0);
-      expect(healthCwds).toEqual(Array(9).fill(environment.path));
+      expect(healthCwds).toEqual(Array(11).fill(environment.path));
     });
   });
 });

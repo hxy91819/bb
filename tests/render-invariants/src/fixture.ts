@@ -110,6 +110,21 @@ async function waitForPendingQuestion(
   throw new Error(`Thread ${threadId} never raised its question`);
 }
 
+async function prewarmHostProviders({ api, hostId }: IntegrationHarness) {
+  const [providers, installations] = await Promise.all([
+    api.system.providers.$get({ query: { hostId } }),
+    api.hosts[":id"]["provider-clis"].status.$get({
+      param: { id: hostId },
+      query: {},
+    }),
+  ]);
+  if (!providers.ok || !installations.ok) {
+    throw new Error(
+      `Host discovery failed (providers ${providers.status}, CLI status ${installations.status})`,
+    );
+  }
+}
+
 export async function startRenderFixture(
   options: { port?: number } = {},
 ): Promise<RenderFixture> {
@@ -124,6 +139,7 @@ export async function startRenderFixture(
     builtinPlugins: UI_PLUGINS,
   });
   try {
+    await prewarmHostProviders(harness);
     setAppSettings(harness.db, {
       ...getAppSettings(harness.db),
       onboardingCompletedAt: new Date(0).toISOString(),

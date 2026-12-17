@@ -69,6 +69,13 @@ export function canAppKeybindingsFireTogether(
   left: Pick<AppKeybinding, "command" | "when">,
   right: Pick<AppKeybinding, "command" | "when">,
 ): boolean {
+  if (
+    (left.when.all.includes("terminalFocus") &&
+      right.when.none.includes("terminalFocus")) ||
+    (right.when.all.includes("terminalFocus") &&
+      left.when.none.includes("terminalFocus"))
+  )
+    return false;
   const leftPage = appKeybindingPage(left);
   const rightPage = appKeybindingPage(right);
   return leftPage === null || rightPage === null || leftPage === rightPage;

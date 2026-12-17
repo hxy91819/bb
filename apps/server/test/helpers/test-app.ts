@@ -475,6 +475,19 @@ export async function withTestHarness<T>(
 
 registerTestHarnessWarmup(() => withTestHarness(async () => undefined));
 
+export async function withSdkTestServer(
+  overrides: TestAppHarnessConfigOverrides,
+  run: (harness: RunningTestServer) => Promise<void>,
+): Promise<void> {
+  const server = await startTestServer(overrides);
+  try {
+    server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+    await run(server);
+  } finally {
+    await server.close();
+  }
+}
+
 export async function startTestServer(
   overrides: TestAppHarnessConfigOverrides = {},
 ): Promise<RunningTestServer> {

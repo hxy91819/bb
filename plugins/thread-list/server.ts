@@ -7,6 +7,7 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
+  conflictingGroupingPreference,
   defaultPreferences,
   describePreference,
   getPreferenceDefault,
@@ -85,6 +86,16 @@ export function createPreferenceStore(bb: BbPluginApi) {
     return values;
   }
 
+  async function clearConflictingGrouping(
+    key: PreferenceKey,
+    value: PreferenceValues[PreferenceKey],
+    origin: string | null,
+  ) {
+    const conflict = conflictingGroupingPreference(key);
+    if (value === true && conflict !== null)
+      await write(conflict, false, origin);
+  }
+
   async function write<Key extends PreferenceKey>(
     key: Key,
     value: unknown,
@@ -94,6 +105,7 @@ export function createPreferenceStore(bb: BbPluginApi) {
     if (!parsed.success) {
       throw new PreferenceValidationError(key, parsed.message);
     }
+    await clearConflictingGrouping(key, parsed.value, origin);
     await bb.storage.kv.set(kvKey(key), parsed.value);
     bb.realtime.publish(PREFERENCES_CHANGED_CHANNEL, {
       key,
@@ -106,8 +118,9 @@ export function createPreferenceStore(bb: BbPluginApi) {
   async function reset<Key extends PreferenceKey>(
     key: Key,
   ): Promise<PreferenceValue<Key>> {
-    await bb.storage.kv.delete(kvKey(key));
     const value = getPreferenceDefault(key);
+    await clearConflictingGrouping(key, value, null);
+    await bb.storage.kv.delete(kvKey(key));
     bb.realtime.publish(PREFERENCES_CHANGED_CHANNEL, {
       key,
       value,

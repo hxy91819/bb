@@ -359,3 +359,112 @@ describe("createAppVersionService", () => {
     expect(response.updateAvailable).toBe(false);
   });
 });
+
+describe("Linux archive updates", () => {
+  const fork = {
+    platform: "linux",
+    arch: "x64",
+    tag: "fork-v0.52.0-20261215.2",
+    version: "0.52.0",
+    source: "c".repeat(40),
+    updateVersion: "0.52.0-fork.20261215.2",
+  } as const;
+  function channel(
+    body: unknown,
+    calls: FetchCall[],
+    arch: "x64" | "arm64" = "x64",
+  ) {
+    return createAppVersionService({
+      fork: { ...fork, arch },
+      installKind: "npm",
+      sourceCommit: null,
+      config: { appVersion: "0.52.0", isDevelopment: false },
+      fetchImpl: createStubFetch([{ body }], calls),
+      logger: testLogger,
+    });
+  }
+  function release(tag: string, arch = "x64") {
+    return {
+      tag_name: tag,
+      draft: false,
+      prerelease: false,
+      body: "Change summary",
+      assets: [
+        {
+          name: `bb-${tag}-linux-${arch}.tar.gz`,
+          size: 100,
+          digest: "sha256:" + "1".repeat(64),
+        },
+      ],
+    };
+  }
+  it("compares numeric revisions, filters missing Linux builds and returns fork release notes", async () => {
+    const calls: FetchCall[] = [];
+    const tag = "fork-v0.52.0-20261215.10";
+    const service = channel(
+      [
+        release("fork-v0.52.0-20261215.9"),
+        release(tag),
+        { ...release("fork-v0.52.1-20261217.1"), assets: [] },
+        { ...release("fork-v0.53.0-20261217.1"), prerelease: true },
+        release("fork-desktop-latest"),
+      ],
+      calls,
+    );
+    expect(await service.getSystemVersion()).toMatchObject({
+      currentVersion: fork.updateVersion,
+      latestVersion: "0.52.0-fork.20261215.10",
+      installKind: "fork",
+      source: "github",
+      updateAvailable: true,
+      upgradeCommand: "bb updates app apply",
+      forkRelease: { tag, notes: "Change summary" },
+    });
+    await service.getSystemVersion();
+    expect(calls.map((c) => c.url)).toEqual([
+      "https://api.github.com/repos/invclaw/bb/releases?per_page=30",
+    ]);
+  });
+  it("selects the newest verified build for each installed architecture", async () => {
+    const shared = "fork-v0.52.0-20261215.3";
+    const x64 = "fork-v0.52.0-20261215.4";
+    const releases = [
+      release(x64),
+      {
+        ...release(shared),
+        assets: [...release(shared).assets, ...release(shared, "arm64").assets],
+      },
+    ];
+    expect(
+      await channel(releases, [], "arm64").getSystemVersion(),
+    ).toMatchObject({
+      forkRelease: { tag: shared },
+    });
+    expect(await channel(releases, [], "x64").getSystemVersion()).toMatchObject(
+      {
+        forkRelease: { tag: x64 },
+      },
+    );
+    expect(
+      await channel([release(x64)], [], "arm64").getSystemVersion(),
+    ).toMatchObject({
+      updateAvailable: false,
+    });
+  });
+  it("never offers npm or a downgrade when the feed is absent or behind", async () => {
+    for (const body of [
+      null,
+      [],
+      [release("fork-v0.51.0-20261231.1")],
+      [release(fork.tag)],
+    ]) {
+      const calls: FetchCall[] = [];
+      expect(await channel(body, calls).getSystemVersion()).toMatchObject({
+        source: "github",
+        updateAvailable: false,
+        upgradeCommand: "bb updates app apply",
+      });
+      expect(calls).toHaveLength(1);
+    }
+  });
+});

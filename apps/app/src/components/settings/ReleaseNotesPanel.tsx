@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import { useQuery } from "@tanstack/react-query";
 import { Icon } from "@bb/shared-ui/icon";
 import { OverflowFade } from "@bb/shared-ui/overflow-fade";
+import { forkReleaseTagUrl } from "@bb/config/fork-release";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import {
   CHANGELOG_ENTRIES,
@@ -157,6 +158,41 @@ function IncomingCommits({ update }: { update: SourceUpdateNotes }) {
         <li className="pl-3">and {String(remaining)} more</li>
       ) : null}
     </ul>
+  );
+}
+
+export function ForkReleaseNotes({
+  id,
+  version,
+  release,
+}: {
+  id: string;
+  version: string;
+  release: { tag: string; notes: string };
+}) {
+  const href = forkReleaseTagUrl + encodeURIComponent(release.tag);
+  return (
+    <section
+      id={id}
+      aria-label={`bb ${version} changelog`}
+      data-updates-domain="release-notes"
+      className="bg-sidebar px-4 py-3 text-xs leading-relaxed text-muted-foreground"
+    >
+      <div className="mb-2 max-h-64 overflow-y-auto">
+        {release.notes.split(/\n\s*\n/u).map((text, index) => (
+          <p className="mb-2" key={index}>
+            <Inline text={text} />
+          </p>
+        ))}
+      </div>
+      <ExternalLink
+        href={href}
+        className={FOOTER_LINK_CLASS_NAME}
+        onOpen={() => openUrlInExternalBrowser(href)}
+      >
+        View {release.tag} on GitHub
+      </ExternalLink>
+    </section>
   );
 }
 

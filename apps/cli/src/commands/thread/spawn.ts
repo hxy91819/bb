@@ -2,7 +2,9 @@ import { outputJson } from "../../command-result.js";
 import { Command } from "commander";
 import {
   jsonValueSchema,
+  experimental_validatePluginContext,
   PERSONAL_PROJECT_ID,
+  pluginIdSchema,
   threadVisibilitySchema,
   type EnvironmentMachineSelection,
   type Thread,
@@ -47,6 +49,7 @@ const PROVIDER_HELP =
   "Provider ID for the thread. Omit to use the project's remembered provider choice";
 
 interface ThreadSpawnCommandOptions {
+  experimentalPluginContext?: string;
   prompt?: string;
   promptFile?: string;
   json?: boolean;
@@ -76,11 +79,33 @@ interface ThreadSpawnCommandOptions {
   section?: string;
   pinned?: boolean;
   originKind?: string;
+  originPlugin?: string;
   sourceThread?: string;
   sourceSeqEnd?: string;
   visibility?: string;
   parentNotifications?: string;
   sendAt?: string;
+}
+
+const AUTOMATIONS_PLUGIN_ID = "automations";
+
+export function resolveSpawnOrigin(args: {
+  originPlugin?: string;
+  automationId?: string;
+}): { origin: "cli" } | { origin: "plugin"; originPluginId: string } {
+  if (args.originPlugin !== undefined) {
+    const parsed = pluginIdSchema.safeParse(args.originPlugin.trim());
+    if (!parsed.success) {
+      throw new Error(
+        `Invalid --origin-plugin "${args.originPlugin}": plugin IDs must start with a lowercase letter or digit and contain only lowercase letters, digits, and hyphens.`,
+      );
+    }
+    return { origin: "plugin", originPluginId: parsed.data };
+  }
+  if (args.automationId?.trim()) {
+    return { origin: "plugin", originPluginId: AUTOMATIONS_PLUGIN_ID };
+  }
+  return { origin: "cli" };
 }
 
 export function looksLikePath(value: string): boolean {
@@ -413,7 +438,15 @@ export function registerSpawnCommand(
       "JSON value for an --environment-provider that declares inputs (`bb environment providers --json` shows the schema)",
     )
     .option("--send-at <when>", SEND_AT_HELP)
+    .option(
+      "--experimental-plugin-context <json>",
+      "Explicit plugin creation context snapshot; no browser identity is inferred",
+    )
     .option("--origin-kind <kind>", "Thread origin: fork")
+    .option(
+      "--origin-plugin <id>",
+      "Attribute the thread to a plugin ID (defaults to automations when BB_AUTOMATION_ID is set)",
+    )
     .option("--source-thread <id>", "Source thread for a fork")
     .option(
       "--source-seq-end <seq>",
@@ -572,6 +605,10 @@ export function registerSpawnCommand(
         if (opts.originKind !== undefined && opts.originKind !== "fork") {
           throw new Error("--origin-kind must be fork.");
         }
+        const spawnOrigin = resolveSpawnOrigin({
+          originPlugin: opts.originPlugin,
+          automationId: process.env.BB_AUTOMATION_ID,
+        });
         const sourceSeqEnd =
           opts.sourceSeqEnd === undefined
             ? undefined
@@ -600,7 +637,15 @@ export function registerSpawnCommand(
             sdk,
           });
           thread = await sdk.threads.spawn({
-            origin: "cli",
+            ...spawnOrigin,
+            ...(opts.experimentalPluginContext === undefined
+              ? {}
+              : {
+                  experimental_pluginContext:
+                    experimental_validatePluginContext(
+                      JSON.parse(opts.experimentalPluginContext),
+                    ),
+                }),
             projectId,
             ...(providerId ? { providerId } : {}),
             ...(opts.model ? { model: opts.model } : {}),

@@ -1,3 +1,4 @@
+import { builtinSourceId } from "./plugin-succession.js";
 import {
   findProviderEnvironmentContainingPath,
   listPathInstalledPluginSources,
@@ -34,10 +35,7 @@ import {
   type BundledPluginRegistration,
 } from "./builtin-registry.js";
 import { BUNDLED_MARKETPLACE_NAME } from "../plugin-catalog/marketplace-manifest.js";
-import {
-  BUILTIN_PLUGIN_SOURCE_ID,
-  BUILTIN_PLUGIN_SOURCE_NAME,
-} from "./builtin-plugin-source.js";
+import { BUILTIN_PLUGIN_SOURCE_NAME } from "./builtin-plugin-source.js";
 import { bundledReleaseProvenance } from "./plugin-list-plan.js";
 import {
   CURATED_PLUGIN_MARKETPLACE_NAME,
@@ -750,7 +748,7 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
     }
     return registerInstalled({
       offeredBy: {
-        sourceId: BUILTIN_PLUGIN_SOURCE_ID,
+        sourceId: builtinSourceId(bundled.pluginId),
         sourceName: BUILTIN_PLUGIN_SOURCE_NAME,
         installedBy: "user",
       },

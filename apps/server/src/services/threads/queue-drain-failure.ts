@@ -84,6 +84,7 @@ export function recordQueuedMessageDrainFailure(
     isParentNotifiableChildThread(args.thread, "failed")
   ) {
     void queueChildThreadTurnNotificationBestEffort(deps, {
+      author: null,
       childThread: args.thread,
       parentThreadId: args.thread.parentThreadId,
       turnStatus: "failed",

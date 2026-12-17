@@ -1,3 +1,4 @@
+import { bindTabletFocus } from "./editor/tablet-focus";
 import {
   experimental_ComposerRoot as ComposerRoot,
   experimental_FailedVoiceRecordings as FailedVoiceRecordings,
@@ -976,6 +977,11 @@ function focusEditorAtEnd(editor: Editor): void {
     .scrollIntoView();
   editor.view.dispatch(transaction);
   editor.view.focus();
+}
+
+function isPromptEditorFocusable(dom: HTMLElement): boolean {
+  if (typeof dom.checkVisibility !== "function") return true;
+  return dom.checkVisibility();
 }
 
 const SAFARI_POST_COMPOSITION_KEYDOWN_WINDOW_MS = 500;
@@ -2047,6 +2053,9 @@ export function PromptBoxInternal({
     },
     [],
   );
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) return bindTabletFocus(editor.view.dom);
+  }, [editor]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -2123,13 +2132,51 @@ export function PromptBoxInternal({
       scheduleRevealEditorSelection();
     };
 
-    if (typeof window.requestAnimationFrame !== "function") {
+    let visibilityObserver: IntersectionObserver | null = null;
+    let deferredFocusOrigin: Element | null = null;
+    const stopDeferredFocus = () => {
+      visibilityObserver?.disconnect();
+      visibilityObserver = null;
+      deferredFocusOrigin = null;
+    };
+    const focusEditorWhenVisible = () => {
+      if (editor.isDestroyed || document.activeElement === editor.view.dom) {
+        stopDeferredFocus();
+        return;
+      }
+      if (
+        !isPromptEditorFocusable(editor.view.dom) &&
+        typeof IntersectionObserver === "function"
+      ) {
+        if (visibilityObserver === null) {
+          deferredFocusOrigin = document.activeElement;
+          visibilityObserver = new IntersectionObserver(focusEditorWhenVisible);
+          visibilityObserver.observe(editor.view.dom);
+        }
+        return;
+      }
+      const activeElement = document.activeElement;
+      const focusMovedElsewhere =
+        deferredFocusOrigin !== null &&
+        activeElement !== deferredFocusOrigin &&
+        activeElement !== null &&
+        activeElement !== document.body &&
+        activeElement !== document.documentElement;
+      stopDeferredFocus();
+      if (focusMovedElsewhere) return;
       focusEditor();
-      return;
+    };
+
+    if (typeof window.requestAnimationFrame !== "function") {
+      focusEditorWhenVisible();
+      return () => visibilityObserver?.disconnect();
     }
 
-    const handle = window.requestAnimationFrame(focusEditor);
-    return () => window.cancelAnimationFrame(handle);
+    const handle = window.requestAnimationFrame(focusEditorWhenVisible);
+    return () => {
+      window.cancelAnimationFrame(handle);
+      visibilityObserver?.disconnect();
+    };
   }, [
     autoFocus,
     editor,
@@ -2553,6 +2600,22 @@ export function PromptBoxInternal({
       const currentEditor = editorRef.current;
       if (!currentEditor || activeTrigger === null) return;
       if (activeTrigger.kind !== "command") return;
+      if (commandSearch.experimental_select?.(item) === true) {
+        triggerKeyRef.current = "";
+        dismissedTriggerRef.current = {
+          start: activeTrigger.from,
+          end: activeTrigger.to,
+          hasLeftRange: false,
+          reopenBeforeOffset: null,
+        };
+        setComposerMenu(null);
+        currentEditor
+          .chain()
+          .focus()
+          .deleteRange({ from: activeTrigger.from, to: activeTrigger.to })
+          .run();
+        return;
+      }
 
       const trailingText = mentionPillTrailingText(
         currentEditor.state.doc,
@@ -2579,7 +2642,7 @@ export function PromptBoxInternal({
         },
       });
     },
-    [activeTrigger, insertPromptMentionPill],
+    [activeTrigger, commandSearch, insertPromptMentionPill, setComposerMenu],
   );
 
   const applyTrigger = useCallback(
@@ -2648,6 +2711,14 @@ export function PromptBoxInternal({
   const focusEnd = useCallback(() => {
     if (isPointerCoarse) {
       pendingFocusEndRef.current = false;
+      const currentEditor = editorRef.current;
+      if (currentEditor && !currentEditor.isDestroyed) {
+        currentEditor.view.dispatch(
+          currentEditor.state.tr.setSelection(
+            TextSelection.atEnd(currentEditor.state.doc),
+          ),
+        );
+      }
       return;
     }
     const currentEditor = editorRef.current;
@@ -3549,6 +3620,7 @@ export function PromptBoxInternal({
                   aria-live="polite"
                 >
                   <ComposerPlusMenuSlot
+                    isAttaching={isAttaching}
                     actions={promptActions}
                     onAttach={
                       onAttachFiles

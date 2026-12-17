@@ -27,6 +27,7 @@ No bundled plugin uses it now: Marketplace, its first user, moved back into core
 Docs: `frontend-core-slots.md`, Plugin Guide → Full-page panels. Before
 stabilization, review query encoding, history and split focus restoration, and
 whether header/sidebar/tab consumers need the same pane-scoped value.
+
 ## Thread message search
 
 `PluginBbSdk.threads.experimental_searchMessages({ threadId, query, limit?, offset?, signal? })`
@@ -1602,10 +1603,22 @@ content-block vocabulary; decide whether legacy aggregate fields still need to
 be accepted; and define any image MIME validation, decoding, or payload-size
 policy at the server boundary.
 
+## Steering deltas (`@get-bb/plugin-sdk/provider-bridge`)
+
+`experimental_steeringThreadDeltaSchema` and
+`experimental_steeringThreadDeltaNotificationParamsSchema` accept individual
+deltas and batches including delivery and rejection. See
+[the provider protocol](provider-plugin-api.md). Before stabilization, decide
+how upstream bridges and runtimes negotiate support for both kinds.
+
 ## The ACP bridge kit (`@get-bb/plugin-sdk/provider-bridge/acp`)
 
-**Kept experimental (2026-08-22).** Five members remain, each with an open
-question below. The kit grows with a consumer, not ahead of one.
+**Kept experimental (2026-08-22).** The original five members have open
+questions below.
+
+`experimental_steeringAcpProviderBridge` opts the ACP emitter into the
+[steering grammar](provider-plugin-api.md). Before stabilization, decide
+whether runtime negotiation can replace the separate entry point.
 
 `experimental_acpProviderBridge` is the generic Agent Client Protocol bridge a
 plugin re-exports, backed by `packages/provider-bridge-acp` (the official
@@ -1618,6 +1631,7 @@ agent for its `agentCapabilities`, and `experimental_acpAgentProbeSchema`
 validates the answer across a host RPC boundary.
 `experimental_acpLaunchSpecSchema` / `AcpLaunchSpec` is the launch spec the
 bridge parses.
+Successful probe replies include optional `checkpointFork` for the `cursor-acp/checkpoint` extension. Absence remains tip-only; the bridge verifies advertised checkpoint support before executing a checkpoint fork.
 
 `experimental_registerAcpDialect` adds a dialect. A plugin calls it at module
 load in its `bb.host` artifact with an `AcpDialect` and names the id as
@@ -1627,8 +1641,8 @@ unregistered id resolves to the generic dialect. bb's own dialects resolve
 through the same registry (`resolveAcpDialect`).
 
 `@get-bb/plugin-sdk/provider-bridge/acp-next`, the subpath the kit was
-previewed under (2026-10-09), re-exports this kit unchanged and is
-deprecated. Each subpath is bundled with its own dialect registry, so a
+previewed under (2026-10-09), preserves the original kit and is deprecated.
+The steering entry is available only on `/acp`. Each subpath is bundled with its own dialect registry, so a
 plugin must import every member from one of them. Remove it at the next
 major.
 
@@ -6622,42 +6636,15 @@ Stabilize after deciding whether depth, recency window, and limit should be
 caller options, and after exercising slow or network-mounted home directories
 and Windows hosts.
 
-## Shared VCS process admission (`@get-bb/plugin-sdk/host`)
+## Host-scoped provider options
 
-`experimental_runVcsProcess(command, args, operation, options)` admits a `git`
-or `gh` operation to the runtime's shared queue before invoking it. `args` are
-the command's arguments; they classify git network subcommands (`fetch`,
-`pull`, `push`, `clone`, `ls-remote`, `submodule update`, `remote update`).
-Arguments without a network subcommand, including an empty list for pipelines,
-admit to the local pool. The call holds the permit until the returned promise
-settles; callers must await child close and termination cleanup. Calls nested
-inside an admitted operation run under the outer permit without queueing again.
-`ExperimentalVcsProcessOptions` accepts `priority` (`interactive`, `status`,
-`background`), an optional cancellation signal, and `slots` for pipelines
-that start multiple git children. Queue cancellation prevents spawning; callers
-own cancellation of running children. Execution timeouts begin after admission.
+`PluginProviderDeclaration.models.experimental_cache` defaults to `true`. Setting it to `false` makes each server catalog read await a host probe, coalesces concurrent requests, and prevents serving a previous identity's catalog on failure. This is intended for externally managed credentials; bridge-local connections may still be reused while their credentials are unchanged. Stabilization requires API-level identity-change, concurrent-probe, failure and recovery coverage while default providers retain the existing cache behavior.
 
-The runtime keeps two disjoint pools. The local pool admits
-`clamp(os.availableParallelism() - 2, 4, 6)` local git children, computed once
-per runtime: background work can fill two fewer slots and status work one
-fewer, so eight or more cores give six, five, and four. The
-network pool admits at most four network git or `gh` children, with at most two
-`gh`: background work can fill two slots and status work three. Waiters gain one
-priority level every 15 seconds. FIFO applies within effective priority in each
-pool: when the first waiter that is not held back by the GitHub lane needs more
-slots than its pool has free, later waiters in that pool wait behind it, so
-pipelines are not starved by single-slot work. A blocked GitHub waiter does not
-block eligible network git work, and neither pool blocks the other. The budget
-is shared across module copies in one Node runtime, including bundled plugins.
-Separate host daemons and server processes own separate budgets; arbitrary
-commands run by agents or terminals are outside this queue.
+`PluginProviderDeclaration.experimental_deriveHostOptions(context)` resolves a bounded plain JSON object synchronously from the target `hostId` and the plugin's current non-secret settings. It uses the same 64 KiB validation as bridge options. The server merges the result over static bridge options for model discovery, health, usage, installation, thread execution and native-root resolution; thread-specific `deriveProviderOptions` values override base values during execution. Failures identify the provider and do not fall back to default configuration. Core treats provider fields as opaque JSON.
 
-Core buffered git/gh reads, streaming status/diff reads, blob reads, shell
-pipelines, watcher setup, environment provisioning, and the GitHub plugin use
-this path. The CLI and SDK's workspace reads and mutations reach the same host
-handlers. Host commands give explicit user mutations and diff panels interactive
-priority, status reads status priority, and PR polling/watcher setup/provisioning
-background priority.
+`ExperimentalPluginProviderHostOptionsContext` defines that input. `ExperimentalNativeRootsResolveInput.experimental_providerOptions` carries the same validated base options to host root resolvers; it is omitted for declarations without the new hook, preserving existing installed resolvers. Native-root cache keys include the options. Host daemon protocol 239 advertises the restored home-binding semantics on the desktop-v0.46.1 baseline (protocol 237), alongside the fork ACP delivery extension (protocol 238).
+
+Stabilization requires independent-host and independent-provider discovery, execution and cache-isolation proof; invalid and throwing hooks must fail rather than silently switch identity. Preserve compatibility with declarations and installed root resolvers that do not opt in, and audit payload limits and settings changes before removing the experimental names.
 
 Before stabilization, audit cancellation and permit release on all supported
 platforms, mixed plugin bundles sharing the singleton, aging under sustained
@@ -6920,6 +6907,91 @@ own value, so plugins built against the old constant keep working.
 - **Core callers:** core's parent thread renders here as the banner part of its thread context item (see that entry), with `experimental_useThread` for its data, `navigate.experimental_threadHref` for the link, `experimental_threadDisplayTitle`, `experimental_ThreadTitleText` (`inline`) and `experimental_useThreadTitleDisplayText` for the title. `ThreadPromptContextBanner` (`apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx`) renders items' banner parts and adapted segments through `useThreadContextSegments` and `ThreadContextSegmentMount` (`apps/app/src/components/plugin/PluginThreadContextSegments.tsx`), and read-only history runs the same placement and visibility (`useVisibleThreadContextSegments`) over the parent thread alone. Every banner part, core's included, mounts through `PluginSlotMount`, so core gets the same crash boundary, summary group and in-place routing of plain `<a href>` clicks as plugins. Both banners hand focus through `useThreadContextSegmentDisclosure` (`PluginThreadContextSegments.tsx`), which supplies `isExpanded`, `onToggle`, `toggleRef` and `collapseRef` to core and plugin segments alike; core's parent thread and the Git plugin's changed files attach both refs and have no focus code of their own. The Git plugin's changed files segment shows only when its git status carries a workspace with changes (`useChangedFilesSegmentVisible`, `plugins/git/ui/segment/ChangedFilesSegment.tsx`; a non-git environment reports `not_applicable` and an unreachable one `unavailable`, neither with a workspace), and GitHub PR Status's only when the environment has a pull request, so neither needs the host to withhold non-git environments. Active child threads are a separate core row above the context row (`ThreadChildThreadsBanner`), not a segment. Contract tests: `ThreadPromptContextBanner.segments.test.tsx`, including one focus-handoff case table run against core's parent thread (writable and read-only), the Git segment and a plugin segment.
 - **Stabilization:** audit per-component mounts and crash recovery across reloads and plugin disable, `segments` stability while visibility settles, focus handoff when the collapse control renders after an asynchronous load, independent panes, and compact widths with several plugin segments. Then rename project-wide and remove this entry.
 
+## Composer action selection
+
+`ExperimentalComposerCommandSearch.experimental_select(suggestion)` dispatches a registered action command through the host's shared panel action path. Returning true lets the editor remove the slash query and close its menu; false or absence preserves normal command mention insertion. Core composer uses this interface. Stabilization requires action and normal-command tests across composer replacements, stale suggestion handling and menu closure.
+
+## Thread creation context
+
+`PluginAppBuilder.experimental_threadCreationContext` and
+`experimental_AppThreadCreationContext` / `experimental_AppThreadCreationContextRegistration`
+capture one synchronous client-local JSON contribution per plugin generation.
+`BbPluginApi.experimental_threadCreationContext`, `experimental_ThreadCreationContext`,
+`experimental_ThreadCreationDescriptor` and `experimental_ThreadCreationPrepareArgs`
+validate and asynchronously prepare only that plugin's initial metadata, including
+absent-context inheritance chosen by the plugin. Create/fork SDK requests and
+`NewThreadRequest.experimental_pluginContext` carry a namespace map independent of
+origin. Explicit maps, including `{}`, suppress frontend capture, not backend handlers.
+Legacy seed keys may not overlap prepared keys. All namespaces commit with the
+thread, and disposed generations cannot commit late results. Preparation must not
+perform persistent side effects. This does not change daemon wire or core tables.
+
+Core uses the same request preparation for NewThreadComposer, useCreateThread,
+message forks before their first await, provider handoff, and plugin-bound browser
+spawn/fork. PluginNewThreadComposer forwards the captured request. Server create,
+fork and backend SDK creation share the same preparation and immediate DB transaction.
+Existing-thread start, delayed dispatch and retries do not recapture or prepare.
+CLI spawn/fork accept `--experimental-plugin-context`; no browser identity is inferred.
+Unknown creation responses are not replayed or deduplicated.
+
+The frontend test surface adds `experimental_createThreadCreationContextHost`,
+`experimental_ThreadCreationContextHost` and
+`RenderSlotOptions.experimental_threadCreationContextHost` for independent clients
+and managed registration lifetimes; backend fake hosts expose the same registration
+contract and preparation driver.
+
+Before stabilization, verify independent-client snapshots, all native/plugin
+entrances and RPC forwarding, strict JSON and UTF-8 limits, legacy compatibility,
+parent/source separation, concurrent preparation, timeout/disposal fences, second
+namespace rollback and postcommit notification visibility. Exercise delayed dispatch,
+provider retry and unknown response recovery, and validate web, desktop and mobile
+WebView behavior with independent third-party consumers. No list or activity surface
+is introduced by this creation-only interface.
+
+## Composable thread list contributions
+
+`app.slots.experimental_threadListGrouping<Data>` registers
+`{ id, title, useData?, projection }`; `experimental_threadRowDecoration<Data>`
+registers `{ id, title, useData?, item }`. The app binds plugin identity and
+generation, mounts each collector in its plugin context, and isolates hook and
+projection failures. Public `experimental_ThreadList*` and
+`experimental_ThreadRowDecoration*` types expose data and pure descriptions,
+without list layout, atoms, drag models or external-store protocols.
+
+`experimental_useThreadListContributions({ rootThreadIds, groupingKey, visible? })`
+discovers providers and reads the selected projection. Provider keys are
+`<pluginId>/<registrationId>`. Visible consumers merge all candidate roots
+before folding/windowing. `experimental_useThreadRowDecorations(thread, { groupingKey })` merges
+visible row demand and returns additions sorted by full registration key. Each
+registration has one app-wide collector; plugins own metadata batching/cache and
+realtime cleanup. Descriptions enforce text/accessible label bounds and same-origin
+avatars. Version 2 allows omitted/null text only with a visible avatar, normalizes
+placement to leading or trailing (default), and passes the actual canonical
+groupingKey to pure item callbacks (null for built-in or fallback modes). Custom
+list consumers pass their effective key through experimental_ThreadRowDecorationOptions.
+PluginAppBuilder.experimental_threadListContributionVersion is 2 in supported hosts;
+check app.experimental_threadListContributionVersion >= 2 during setup. Missing or 1
+means the old contract; do not infer host support from the SDK package version. The bundled list shares its effective mode through
+one row context and displays native project badges in contributed groups,
+including children and pinned rows, using the existing project-name cache.
+Loading differs from ungrouped; errors preserve usable rows.
+
+The core app owns the runtime through `ThreadListContributions`; the bundled
+thread-list consumes it in `ProjectList`, `SidebarViewItems`, `useSidebarThreadReveal`
+and `ThreadRow`. Machine and contributed adapters share root-tree projection;
+project/custom mode policy, pinning, ordering and DnD remain private. Existing
+thread actions share the demand and collector boundary primitives. Missing or
+failed selected providers temporarily use chronological without rewriting saved
+preferences. Group state remains in the thread-list KV preferences.
+
+Stabilization requires public registration/consumer and built runtime tests for
+multiple owners and list consumers, root versus visible demand, plugin context,
+disposal/reload, loading/error recovery, bounded accessibility and stable identity;
+shared machine/external adapter invariants for parent trees and environment isolation;
+regressions for all three original modes and CLI/RPC preferences; and live desktop
+and compact Safari checks for navigation, reveal, dragging and actions. No member,
+creation or activity query semantics are supplied by these list contributions.
+
 ## Thread activity evidence
 
 `PluginBbSdk.threads.experimental_activity`, `ExperimentalPluginThreadActivityArgs`,
@@ -6932,6 +7004,12 @@ scalar/type and public access filtering, binary/sequence keyset continuation,
 wire budgets, real fork startup boundary tests, retained/live coverage, and
 independent consumers exercising per-item cursors. The Plugin Guide's thread
 plugin metadata card owns the API reference. No daemon protocol change.
+
+## `ExperimentalTabRegistration.experimental_pinned`
+
+Declares the action's null-params tab as always present and non-closable on existing thread surfaces while the registration is active. The app uses the ordinary plugin-panel tab identity, persisted selection, rendering, navigation and open/close paths. It preserves panel visibility and the selected tab; parameterized tabs remain closable. Disabling or removing the registration releases the pin, leaving the persisted tab under the ordinary unavailable-plugin behavior. The New thread surface is unaffected; older hosts ignore the opt-in.
+
+Stabilization requires live verification of initial and hydrated thread state, language/title updates, reload/disable/re-enable, close shortcuts, parameterized siblings and mobile tab navigation. Core callers are `useThreadFileTabs`, `ThreadDetailView` and the shared secondary-panel tab strip; native controls, SDK `openThreadPanel` and CLI thread tab operations use the same persisted tab model. Bookmarks is an external consumer; no bookmark-specific core policy is added.
 
 ## Collapsible stack card (`experimental_CollapsibleStackCard`)
 

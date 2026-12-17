@@ -748,15 +748,39 @@ async function activateContentScripts(
   }
 }
 
+async function removeFrontend(
+  pluginId: string,
+  state: PluginFrontendReconcileState,
+  deps: PluginFrontendReconcileDeps,
+) {
+  state.pendingControllers.get(pluginId)?.abort();
+  state.pendingControllers.delete(pluginId);
+  await deactivateCommittedGeneration(pluginId, state, deps);
+  state.records.delete(pluginId);
+  state.appliedHashes.delete(pluginId);
+  state.diagnostics.delete(pluginId);
+  deps.diagnosticsChanged?.();
+}
+
 export async function reconcilePluginFrontends(
   state: PluginFrontendReconcileState,
   deps: PluginFrontendReconcileDeps,
   onChanges?: () => void,
 ): Promise<void> {
   if (state.discarded) return;
-  const { candidates, startingPluginIds } = await deps.fetchCandidates();
+  const { candidates: available, startingPluginIds } =
+    await deps.fetchCandidates();
+  const sidebarFallback = available.some(
+    (candidate) =>
+      candidate.pluginId === "thread-list" && candidate.bundle.compatible,
+  )
+    ? available.find((candidate) => candidate.pluginId === "thread-list-extras")
+    : undefined;
+  const candidates = sidebarFallback
+    ? available.filter((candidate) => candidate !== sidebarFallback)
+    : available;
   if (state.discarded) return;
-  const candidateIds = new Set(candidates.map((c) => c.pluginId));
+  const candidateIds = new Set(available.map((c) => c.pluginId));
   if (
     [...state.records.keys()].some((pluginId) => !candidateIds.has(pluginId)) ||
     candidates.some((candidate) => !isCandidateApplied(candidate, state))
@@ -771,13 +795,7 @@ export async function reconcilePluginFrontends(
   ]);
   for (const pluginId of [...state.records.keys()]) {
     if (candidateIds.has(pluginId)) continue;
-    state.pendingControllers.get(pluginId)?.abort();
-    state.pendingControllers.delete(pluginId);
-    await deactivateCommittedGeneration(pluginId, state, deps);
-    state.records.delete(pluginId);
-    state.appliedHashes.delete(pluginId);
-    state.diagnostics.delete(pluginId);
-    deps.diagnosticsChanged?.();
+    await removeFrontend(pluginId, state, deps);
   }
   let closeSlotBatch = deps.beginSlotBatch();
   try {
@@ -785,6 +803,13 @@ export async function reconcilePluginFrontends(
       closeSlotBatch();
       closeSlotBatch = deps.beginSlotBatch();
     });
+    if (
+      sidebarFallback &&
+      !state.discarded &&
+      !state.activeGenerations.has("thread-list")
+    ) {
+      await reconcileCandidate(sidebarFallback, state, deps);
+    }
   } finally {
     closeSlotBatch();
   }
@@ -1027,6 +1052,14 @@ async function reconcileCandidate(
   );
   state.pendingControllers.delete(pluginId);
   state.pendingStatusOwners.delete(pluginId);
+  if (
+    activationResult.ok &&
+    !state.discarded &&
+    pluginId === "thread-list" &&
+    state.records.has("thread-list-extras")
+  ) {
+    await removeFrontend("thread-list-extras", state, deps);
+  }
   if (state.discarded) {
     if (activationResult.ok) {
       await runContentScriptDisposers(

@@ -1,10 +1,18 @@
+import { withAgyUsage } from "./usage-bridge.js";
 import os from "node:os";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { experimental_probeAcpAgent } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { acpHostContract } from "./contract.js";
 import { resolveAcpNativeRoots } from "./native-roots/index.js";
 
-export { experimental_acpProviderBridge as experimental_providerBridge } from "@get-bb/plugin-sdk/provider-bridge/acp";
+import { experimental_steeringAcpProviderBridge } from "@get-bb/plugin-sdk/provider-bridge/acp";
+import { enhancedBin } from "./enhanced.js";
+import { withEnhancedMaintenance } from "./enhanced-maintenance.js";
+
+export const experimental_providerBridge = withEnhancedMaintenance(
+  withAgyUsage(experimental_steeringAcpProviderBridge),
+  enhancedBin(),
+);
 
 export default experimental_defineHostEntry({
   contract: acpHostContract,
@@ -14,7 +22,7 @@ export default experimental_defineHostEntry({
         command: input.command,
         args: input.args,
         env: input.env,
-        cwd: context.experimental_paths.tempDir,
+        cwd: input.cwd ?? context.experimental_paths.tempDir,
       }),
     resolveNativeRoots: (input) =>
       resolveAcpNativeRoots({

@@ -77,3 +77,45 @@ it("reconnects after a first connection fails without a close event", async () =
     vi.useRealTimers();
   }
 });
+
+it("keeps the timeline change but omits extension event names from subscriptions", () => {
+  const socket: BbRealtimeSocket = {
+    close() {},
+    onclose: null,
+    onerror: null,
+    onmessage: null,
+    onopen: null,
+    readyState: 0,
+    send() {},
+  };
+  const sdk = createBbSdk({
+    transport: createHttpTransport({
+      baseUrl: "http://bb.test",
+      runtime: "node",
+      websocket: () => socket,
+    }),
+  });
+  const callback = vi.fn();
+  const unsubscribe = sdk.subscribe({ event: "thread:changed", callback });
+  try {
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: "changed",
+        entity: "thread",
+        id: "thr_1",
+        changes: ["events-appended"],
+        metadata: {
+          eventTypes: ["turn/input/delivery", "turn/input/accepted"],
+          timelineSequence: 42,
+        },
+      }),
+    });
+    expect(callback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: { eventTypes: ["turn/input/accepted"], timelineSequence: 42 },
+      }),
+    );
+  } finally {
+    unsubscribe();
+  }
+});

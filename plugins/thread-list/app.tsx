@@ -1,4 +1,9 @@
 import {
+  mountActivityMotion,
+  MotionSettings,
+} from "./app/preferences/activity-motion.js";
+import { SideChatsSync, SideChatsPanel } from "./app/model/side-chats.js";
+import {
   definePluginApp,
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
@@ -22,6 +27,7 @@ function ThreadList({
       <SidebarScrollAreaProvider scrollElement={experimental_scrollElement}>
         <TooltipProvider>
           <PreferencesSync />
+          <SideChatsSync />
           <ThreadListReveal />
           <ThreadSelectionProvider activeThreadId={activeThreadId}>
             <ProjectList
@@ -41,6 +47,15 @@ function ThreadListReveal() {
 }
 
 export default definePluginApp((app) => {
+  app.contentScripts.register({
+    id: "thread-activity-motion",
+    mount: mountActivityMotion,
+  });
+  app.slots.settingsSection({
+    id: "motion",
+    title: "This device",
+    component: MotionSettings,
+  });
   app.slots.experimental_threadList({
     id: "thread-list",
     title: "Thread list",
@@ -49,4 +64,13 @@ export default definePluginApp((app) => {
     component: ThreadList,
   });
   app.slots.experimental_threadAction(moveThreadAction);
+  app.slots.experimental_tab({
+    context: { kind: "thread" },
+    availability: "action",
+    id: "side-chats",
+    title: "Side chats",
+    icon: "SideChat",
+    component: SideChatsPanel,
+    layout: "flush",
+  });
 });

@@ -283,6 +283,14 @@ usage dialect), `thread/identity`, `session/replaced`, `provider/recovery`,
 `provider/raw`, `notifications/cancelled`, and `error`, plus the request
 channels `item/tool/call` and `interaction/request`.
 
+The default ACP entry and `ThreadDeltaKind` use the upstream vocabulary. To emit
+`input.delivery` and `input.rejected` in this distribution, export
+`experimental_steeringAcpProviderBridge` as `experimental_providerBridge` from
+`@get-bb/plugin-sdk/provider-bridge/acp`. Consumers can import `SteeringThreadDelta`,
+`SteeringThreadDeltaKind`, `experimental_steeringThreadDeltaSchema` and
+`experimental_steeringThreadDeltaNotificationParamsSchema` from
+`@get-bb/plugin-sdk/provider-bridge` to handle the extended grammar.
+
 Recovery is typed, never text-matched:
 
 ```ts

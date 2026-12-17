@@ -9,6 +9,7 @@ import {
   createQueuedThreadMessageInTransaction,
   deleteClaimedQueuedThreadMessageBatchInTransaction,
   deleteCoalescedQueuedThreadMessageInTransaction,
+  deleteUnclaimedQueuedThreadMessagesBySystemNoticeKindInTransaction,
   deleteQueuedRetriesForThreadEventSuffixInTransaction,
   deleteQueuedThreadMessage,
   getFirstUnclaimedQueuedRetry,
@@ -17,6 +18,7 @@ import {
   getQueuedThreadStartMessage,
   hasClaimedQueuedThreadMessages,
   hasLiveQueuedRetry,
+  getQueuedRetryOfTurnRequest,
   hasQueuedRetryOfTurnRequest,
   holdQueuedThreadMessageForEdit,
   isThreadQueueAutoSendPaused,
@@ -191,6 +193,21 @@ function prepareCoalescedRow(db: DbConnection, fixture: HistoryFixture): void {
 }
 
 export const QUEUED_THREAD_MESSAGES_COST_CASES: readonly QueryCostCase[] = [
+  {
+    name: `${QUEUED}#deleteUnclaimedQueuedThreadMessagesBySystemNoticeKindInTransaction`,
+    prepare: (db, fixture) => {
+      fillQueues(db, fixture, {
+        systemNotice: { kind: "child-completed", subject: null },
+      });
+    },
+    run: (db, fixture) =>
+      db.transaction((tx) =>
+        deleteUnclaimedQueuedThreadMessagesBySystemNoticeKindInTransaction(tx, {
+          threadId: fixture.threadId,
+          kind: "child-completed",
+        }),
+      ),
+  },
   {
     name: `${QUEUED}#supersedeQueuedRetriesInTransaction`,
     run: (db, fixture) =>
@@ -510,6 +527,17 @@ export const QUEUED_THREAD_MESSAGES_COST_CASES: readonly QueryCostCase[] = [
       listQueuedThreadMessagesWaitingOnKind(db, {
         threadId: fixture.threadId,
         kind: "turn-starting",
+      }),
+  },
+  {
+    name: `${QUEUED}#getQueuedRetryOfTurnRequest`,
+    prepare: (db, fixture) => {
+      fillQueues(db, fixture);
+    },
+    run: (db, fixture) =>
+      getQueuedRetryOfTurnRequest(db, {
+        threadId: fixture.threadId,
+        retryOfTurnRequestId: fixture.pendingRequestId,
       }),
   },
   {

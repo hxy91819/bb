@@ -378,3 +378,123 @@ it("validates lifecycle selection through CLI and RPC and broadcasts it", async 
     payload: { key: "threadLifecycles", value: ["archived"], origin: null },
   });
 });
+
+it("persists namespaced organization and canonical group state through CLI and RPC without collisions", async () => {
+  const { bb, harness } = setup();
+  await plugin(bb);
+  const key = `contribution:${encodeURIComponent(JSON.stringify(["alpha/owners", "group", "a:/雪"]))}`;
+  const other = `contribution:${encodeURIComponent(JSON.stringify(["beta/owners", "group", "a:/雪"]))}`;
+  for (const value of [
+    "project",
+    "machine",
+    "chronological",
+    "alpha/owners",
+    "beta/owners",
+  ]) {
+    const result = await harness.behavior.runCli([
+      "prefs",
+      "set",
+      "organizationMode",
+      value,
+    ]);
+    expect(result.exitCode).toBe(0);
+    await expect(
+      harness.behavior.callRpc("listPreferences", null),
+    ).resolves.toMatchObject({ preferences: { organizationMode: value } });
+  }
+  for (const [preference, value] of [
+    ["collapsedContributionGroups", [key, other]],
+    ["contributionGroupOrder", [other, "pinned", key]],
+    ["hiddenGroups", [key]],
+  ] as const) {
+    const result = await harness.behavior.runCli([
+      "prefs",
+      "set",
+      preference,
+      JSON.stringify(value),
+    ]);
+    expect(result.exitCode).toBe(0);
+    await expect(
+      bb.storage.kv.get(`preference:${preference}`),
+    ).resolves.toEqual(value);
+    expect(harness.realtimeSignals).toContainEqual({
+      channel: "preferences",
+      payload: { key: preference, value, origin: null },
+    });
+  }
+  for (const value of [
+    "alpha/owners/extra",
+    "alpha owners/x",
+    "/owners",
+    "alpha/",
+    "alpha/%2F",
+  ]) {
+    await expect(
+      harness.behavior.callRpc("setPreference", {
+        key: "organizationMode",
+        value,
+      }),
+    ).rejects.toThrow(/Invalid value/);
+  }
+  for (const value of [
+    "contribution:alpha/owners/a",
+    key.toLowerCase(),
+    `contribution:${encodeURIComponent(JSON.stringify(["alpha/owners", "loading", "a"]))}`,
+  ]) {
+    await expect(
+      harness.behavior.callRpc("setPreference", {
+        key: "hiddenGroups",
+        value: [value],
+      }),
+    ).rejects.toThrow(/Invalid value/);
+  }
+  await expect(bb.storage.kv.get("preference:organizationMode")).resolves.toBe(
+    "beta/owners",
+  );
+});
+
+it("reads transferred extras KV alongside official-only layout settings", async () => {
+  const { bb, harness } = setup();
+  for (const [key, value] of Object.entries({
+    "preference:dateGrouping": false,
+    "preference:separateAutomationThreads": false,
+    "preference:collapsedProjects": ["proj_app"],
+    "preference:rowActions": ["thread-list-extras/move"],
+    "preference:showRowMetadata": true,
+    "migration:ui-preferences:v1": true,
+  })) {
+    await bb.storage.kv.set(key, value);
+  }
+  await plugin(bb);
+  await expect(
+    harness.behavior.callRpc("listPreferences", null),
+  ).resolves.toMatchObject({
+    preferences: {
+      dateGrouping: false,
+      separateAutomationThreads: false,
+      collapsedProjects: ["proj_app"],
+      rowActions: ["thread-list/move"],
+      showRowMetadata: true,
+    },
+  });
+});
+
+it("switches between read and date grouping via RPC and reset", async () => {
+  const { bb, harness } = setup();
+  await plugin(bb);
+  await harness.behavior.callRpc("setPreference", {
+    key: "groupByReadStatus",
+    value: true,
+  });
+  await expect(
+    harness.behavior.callRpc("listPreferences", null),
+  ).resolves.toMatchObject({
+    preferences: { dateGrouping: false, groupByReadStatus: true },
+  });
+  await harness.behavior.callRpc("resetPreference", { key: "dateGrouping" });
+  await expect(
+    harness.behavior.callRpc("listPreferences", null),
+  ).resolves.toMatchObject({
+    preferences: { dateGrouping: true, groupByReadStatus: false },
+  });
+});

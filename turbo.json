@@ -5,7 +5,12 @@
     "BB_TEST_DURATIONS_DIR",
     "npm_config_store_dir",
     "pnpm_config_store_dir",
+    "TMPDIR",
+    "npm_config_cache",
+    "WRANGLER_HOME",
+    "XDG_CONFIG_HOME",
     "PSModuleAnalysisCachePath",
+    "VITEST_FS_MODULE_CACHE_PATH",
     "VITEST_MAX_WORKERS"
   ],
   "tasks": {
@@ -287,7 +292,7 @@
     },
     "@bb/desktop#build": {
       "dependsOn": ["bb-app#build"],
-      "env": ["BB_DESKTOP_RELEASE_CHANNEL"],
+      "env": ["BB_DESKTOP_RELEASE_CHANNEL", "BB_DESKTOP_UPDATE_BASE_URL"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/desktop/**",
@@ -446,6 +451,7 @@
     "clean": {
       "cache": false
     },
+    "//#lint:safari": { "cache": false },
     "lint": {
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -710,9 +716,10 @@
         "$TURBO_ROOT$/.github/workflows/ci-cache-maintenance.yml",
         "$TURBO_ROOT$/scripts/lib/**",
         "$TURBO_ROOT$/scripts/forkable-plugins.json",
-        "$TURBO_ROOT$/.github/APPROVED_CONTRIBUTORS",
-        "$TURBO_ROOT$/.github/workflows/approve-contributor.yml",
-        "$TURBO_ROOT$/.github/workflows/pr-gate.yml",
+        "$TURBO_ROOT$/.github/workflows/bb-box.yml",
+        "$TURBO_ROOT$/.github/workflows/version-lockstep.yml",
+        "$TURBO_ROOT$/.github/workflows/safari-compat.yml",
+        "$TURBO_ROOT$/.github/workflows/fork-release.yml",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/scripts/*.mjs",
         "$TURBO_ROOT$/turbo.json",
@@ -817,6 +824,7 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/resource-profile.mjs",
         "$TURBO_ROOT$/plugins/*/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
         "!$TURBO_ROOT$/plugins/*/dist/**",
@@ -927,6 +935,7 @@
       "dependsOn": ["topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/plugins/provider-claude-code/src/**",
         "$TURBO_ROOT$/packages/domain/src/**",
         "$TURBO_ROOT$/packages/plugin-sdk/src/**",
         "$TURBO_ROOT$/packages/provider-bridge-protocol/src/**",
@@ -1772,6 +1781,26 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "bb-plugin-bookmarks#typecheck": {
+      "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
+    },
+    "bb-plugin-bookmarks#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@get-bb/plugin-sdk#build",
+        "topo"
+      ]
+    },
+    "bb-plugin-todo#typecheck": {
+      "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
+    },
+    "bb-plugin-todo#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@get-bb/plugin-sdk#build",
+        "topo"
       ]
     },
     "bb-plugin-drafts#typecheck": {

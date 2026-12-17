@@ -196,7 +196,7 @@ describe("public provider installation routes", () => {
         const response = await harness.app.request(`${url}${query}`);
         expect(response.status).toBe(200);
         const body: ProviderCliStatusResponse = await response.json();
-        expect(Object.keys(body)).toHaveLength(4);
+        expect(Object.keys(body)).toHaveLength(5);
         return [...new Set(Object.values(body).map((s) => s.currentVersion))];
       };
       const count = () =>
@@ -207,26 +207,26 @@ describe("public provider installation routes", () => {
       const dateNow = vi.spyOn(Date, "now").mockImplementation(() => clock);
       try {
         await Promise.all(Array.from({ length: 8 }, () => readVersions()));
-        expect(count()).toBe(4);
+        expect(count()).toBe(5);
         harness.hub.notifyHost(host.id, ["host-connected"]);
         expect(await readVersions()).toEqual(["1.0.0"]);
-        expect(count()).toBe(4);
+        expect(count()).toBe(5);
 
         version = "1.1.0";
         clock += PROVIDER_INSTALLATION_STATUS_FRESH_MS + 1;
         expect(await readVersions()).toEqual(["1.0.0"]);
-        await vi.waitFor(() => expect(pushes).toBe(4));
+        await vi.waitFor(() => expect(pushes).toBe(5));
         expect(await readVersions()).toEqual(["1.1.0"]);
-        expect(count()).toBe(8);
+        expect(count()).toBe(10);
 
         expect(await readVersions("?refresh=true")).toEqual(["1.1.0"]);
-        expect(count()).toBe(12);
-        expect(pushes).toBe(4);
+        expect(count()).toBe(15);
+        expect(pushes).toBe(5);
 
         version = "1.2.0";
         expect(await readVersions("?refresh=true")).toEqual(["1.2.0"]);
-        expect(count()).toBe(16);
-        expect(pushes).toBe(8);
+        expect(count()).toBe(20);
+        expect(pushes).toBe(10);
 
         const installed = await harness.app.request(
           `${API}/hosts/${host.id}/provider-clis/install`,
@@ -239,8 +239,8 @@ describe("public provider installation routes", () => {
         expect(installed.status).toBe(200);
         version = "1.3.0";
         expect(await readVersions()).toEqual(["1.3.0"]);
-        expect(count()).toBe(20);
-        expect(pushes).toBe(8);
+        expect(count()).toBe(25);
+        expect(pushes).toBe(10);
       } finally {
         dateNow.mockRestore();
         responder.unregister();
@@ -269,12 +269,14 @@ describe("public provider installation routes", () => {
         "codex",
         "claude-code",
         "pi",
+        "acp-cursor",
         "acp-grok",
       ]);
       expect(Object.values(body).map((status) => status.displayName)).toEqual([
         "Codex",
         "Claude Code",
         "Pi",
+        "Cursor",
         "Grok Build",
       ]);
       expect(
@@ -297,7 +299,7 @@ describe("public provider installation routes", () => {
               ? request.command.providerId
               : null,
           ),
-      ).toEqual(["codex", "claude-code", "pi", "acp-grok"]);
+      ).toEqual(["codex", "claude-code", "pi", "acp-cursor", "acp-grok"]);
     });
   });
 
@@ -332,10 +334,16 @@ describe("public provider installation routes", () => {
 
       expect(response.status).toBe(200);
       const body = (await readJson(response)) as ProviderCliStatusResponse;
-      expect(Object.keys(body)).toEqual(["codex", "pi", "acp-grok"]);
+      expect(Object.keys(body)).toEqual([
+        "codex",
+        "pi",
+        "acp-cursor",
+        "acp-grok",
+      ]);
       expect(Object.values(body).map((status) => status.displayName)).toEqual([
         "Codex",
         "Pi",
+        "Cursor",
         "Grok Build",
       ]);
       expect(warn).toHaveBeenCalledWith(

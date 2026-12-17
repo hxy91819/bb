@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
 
+import {
+  defaultAppSettings,
+  defaultAppTheme,
+  defaultExperiments,
+} from "@bb/domain";
+import { makeThreadResponse } from "../index.js";
 import { useEffect, useState } from "react";
 import { cleanup, fireEvent, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +20,7 @@ import type {
 import {
   installTestPluginRuntime,
   loadPluginApp,
+  experimental_createThreadCreationContextHost,
   mountPluginContentScripts,
   renderSlot,
 } from "../app.js";
@@ -27,6 +34,7 @@ const {
   experimental_useFixedTabTarget,
   ThreadChat,
   useBbNavigate,
+  useSdk,
   useComposer,
   useComposers,
   useComposerView,
@@ -388,6 +396,42 @@ describe("loadPluginApp", () => {
     ).rejects.toThrow('slots.experimental_appOverlay: duplicate id "office"');
   });
 
+  it("validates the thread-panel pin opt-in and defaults it off", async () => {
+    for (const experimental_pinned of [undefined, false, true]) {
+      const collected = await loadPluginApp(
+        definePluginApp((builder) => {
+          builder.slots.experimental_tab({
+            context: { kind: "thread" },
+            availability: "action",
+            icon: "Columns",
+            id: "saved",
+            title: "Saved items",
+            component: () => null,
+            experimental_pinned: experimental_pinned ?? false,
+          });
+        }),
+      );
+      expect(collected.threadPanelActions[0]?.experimental_pinned).toBe(
+        experimental_pinned ?? false,
+      );
+    }
+    await expect(
+      loadPluginApp(
+        definePluginApp((builder) => {
+          builder.slots.experimental_tab({
+            context: { kind: "thread" },
+            availability: "action",
+            icon: "Columns",
+            id: "saved",
+            title: "Saved items",
+            component: () => null,
+            experimental_pinned: "true" as never,
+          });
+        }),
+      ),
+    ).rejects.toThrow('"experimental_pinned" must be a boolean');
+  });
+
   it("captures and validates setup guide section registrations", async () => {
     function Section() {
       return <li>section</li>;
@@ -495,6 +539,8 @@ describe("loadPluginApp", () => {
       "first",
       "second",
     ]);
+    delete captured.threadListGroupings;
+    delete captured.threadRowDecorations;
     const mounted = await mountPluginContentScripts(captured, {
       pluginId: "demo",
       generation: 7,
@@ -1976,5 +2022,269 @@ describe("sidebar navigation test runtime", () => {
         }),
       ),
     ).rejects.toThrow('slots.experimental_sidebarHeader: duplicate id "icons"');
+  });
+});
+
+it("defaults missing distribution fields in baseline slot fixtures", async () => {
+  const { hiddenProviders, ...settings } = defaultAppSettings;
+  const config = {
+    serverId: "",
+    routes: [],
+    serverAccess: {
+      providers: [],
+      effectiveUrl: null,
+      urlSource: null,
+      localNetwork: {
+        bindHost: "127.0.0.1" as const,
+        addresses: [],
+        listenerError: null,
+      },
+    },
+    generalSettings: settings,
+    keybindings: [],
+    defaultKeybindings: [],
+    keybindingOverrides: [],
+    performanceDiagnosticsAvailable: false,
+    experiments: defaultExperiments,
+    requireSignIn: false,
+    appearance: defaultAppTheme,
+    customThemes: [],
+    pluginThemes: [],
+    featureFlags: {
+      placeholder: false,
+      initiatorTelemetry: true,
+      timelineWindowEventBudget: 1_500,
+    },
+    hostDaemonPort: null,
+    localHelperPorts: [],
+    serverUrl: "",
+    primaryHostId: null,
+    primaryHostPlatform: null,
+    voiceTranscriptionEnabled: false,
+    dataDir: "",
+  };
+  class SystemFake {
+    async attention() {
+      return { hasAttention: true };
+    }
+    async config() {
+      return config;
+    }
+    async updateGeneralSettings() {
+      return { ...settings, hiddenProviders: undefined };
+    }
+  }
+  function Probe() {
+    const sdk = useSdk();
+    const [providers, setProviders] = useState<string>();
+    async function save() {
+      const { hasAttention } = await sdk.system.attention();
+      const { generalSettings } = await sdk.system.config();
+      const result = await sdk.system.updateGeneralSettings(settings);
+      setProviders(
+        JSON.stringify([
+          hasAttention,
+          generalSettings.hiddenProviders,
+          result.hiddenProviders,
+        ]),
+      );
+    }
+    return <button onClick={() => void save()}>{providers ?? "Save"}</button>;
+  }
+  const slot = renderSlot(
+    { component: Probe },
+    {},
+    {
+      experimental_threadListPlugins: [
+        { pluginId: "baseline", registrations: {} },
+      ],
+      sdk: { system: new SystemFake() },
+    },
+  );
+  fireEvent.click(slot.getByText("Save"));
+  expect(
+    await slot.findByText(
+      JSON.stringify([true, hiddenProviders, hiddenProviders]),
+    ),
+  ).toBeDefined();
+});
+
+describe("thread creation context clients", () => {
+  it("passes a composer snapshot through a plugin SDK spawn without recapturing", async () => {
+    const host = experimental_createThreadCreationContextHost();
+    let selected = "A";
+    const capture = vi.fn(() => ({ memberId: selected }));
+    const { experimental_NewThreadComposer: Composer } =
+      await import("../../app.js");
+    function Panel() {
+      const sdk = useSdk();
+      const [created, setCreated] = useState("");
+      return (
+        <>
+          <Composer
+            initialPrompt="work"
+            onSubmit={async (request) => {
+              selected = "B";
+              const thread = await sdk.threads.spawn(request);
+              setCreated(thread.id);
+            }}
+          />
+          <output>{created}</output>
+        </>
+      );
+    }
+    const app = await loadPluginApp(
+      definePluginApp((builder) => {
+        builder.experimental_threadCreationContext.register({ capture });
+        builder.slots.navPanel({
+          id: "create",
+          title: "Create",
+          icon: "Plus",
+          path: "create",
+          component: Panel,
+        });
+      }),
+    );
+    host.mount("team", app);
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        experimental_threadCreationContextHost: host,
+        sdk: {
+          threads: {
+            spawn: async (request) =>
+              makeThreadResponse({
+                id: JSON.stringify(request.experimental_pluginContext),
+              }),
+          },
+        },
+      },
+    );
+    fireEvent.click(slot.getByRole("button", { name: "Start thread" }));
+    await slot.findByText('{"team":{"memberId":"A"}}');
+    expect(capture).toHaveBeenCalledTimes(1);
+    fireEvent.click(slot.getByRole("button", { name: "Start thread" }));
+    await slot.findByText('{"team":{"memberId":"B"}}');
+    expect(capture).toHaveBeenCalledTimes(2);
+    slot.lifecycle.unmount();
+    host.dispose();
+  });
+
+  it("isolates windows, snapshots selection, and honors explicit requests and lifecycle", async () => {
+    const first = experimental_createThreadCreationContextHost();
+    const second = experimental_createThreadCreationContextHost();
+    let selected = "A";
+    let unregister = () => {};
+    const app = await loadPluginApp({
+      __bbPluginApp: true,
+      setup(builder) {
+        unregister = builder.experimental_threadCreationContext.register({
+          capture: () => ({ memberId: selected }),
+        });
+      },
+    });
+    const stop = first.mount("team", app);
+    second.mount(
+      "team",
+      await loadPluginApp({
+        __bbPluginApp: true,
+        setup(builder) {
+          builder.experimental_threadCreationContext.register({
+            capture: () => ({ memberId: "B" }),
+          });
+        },
+      }),
+    );
+    const request = first.prepare({ prompt: "work" });
+    selected = "C";
+    expect(request.experimental_pluginContext).toEqual({
+      team: { memberId: "A" },
+    });
+    expect(
+      first.prepare({
+        experimental_pluginContext: request.experimental_pluginContext,
+      }).experimental_pluginContext,
+    ).toEqual({ team: { memberId: "A" } });
+    expect(first.capture()).toEqual({ team: { memberId: "C" } });
+    expect(second.capture()).toEqual({ team: { memberId: "B" } });
+    expect(
+      first.prepare({ experimental_pluginContext: {} })
+        .experimental_pluginContext,
+    ).toEqual({});
+    unregister();
+    expect(first.capture()).toEqual({});
+    const replacement = await loadPluginApp({
+      __bbPluginApp: true,
+      setup(builder) {
+        builder.experimental_threadCreationContext.register({
+          capture: () => "replacement",
+        });
+      },
+    });
+    const stopReplacement = first.mount("team", replacement);
+    stop();
+    expect(first.capture()).toEqual({ team: "replacement" });
+    stopReplacement();
+    expect(first.capture()).toEqual({});
+    second.dispose();
+    expect(second.capture()).toEqual({});
+  });
+
+  it("rejects duplicate collectors and invalid or oversized captures", async () => {
+    await expect(
+      loadPluginApp({
+        __bbPluginApp: true,
+        setup(builder) {
+          builder.experimental_threadCreationContext.register({
+            capture: () => null,
+          });
+          builder.experimental_threadCreationContext.register({
+            capture: () => null,
+          });
+        },
+      }),
+    ).rejects.toThrow("duplicate registration");
+    const host = experimental_createThreadCreationContextHost();
+    for (const value of [
+      NaN,
+      { invalid: undefined },
+      new Date(),
+      Promise.resolve("identity"),
+      "x".repeat(256 * 1024),
+    ]) {
+      host.mount(
+        "team",
+        await loadPluginApp({
+          __bbPluginApp: true,
+          setup(builder) {
+            builder.experimental_threadCreationContext.register({
+              capture: () => value as never,
+            });
+          },
+        }),
+      );
+      expect(() => host.capture()).toThrow();
+    }
+    host.dispose();
+  });
+
+  it("fails a capture when its plugin generation is removed during capture", async () => {
+    const host = experimental_createThreadCreationContextHost();
+    let stop = () => {};
+    const app = await loadPluginApp({
+      __bbPluginApp: true,
+      setup(builder) {
+        builder.experimental_threadCreationContext.register({
+          capture: () => {
+            stop();
+            return "A";
+          },
+        });
+      },
+    });
+    stop = host.mount("team", app);
+    expect(() => host.capture()).toThrow("plugin_context_changed");
+    expect(host.capture()).toEqual({});
   });
 });

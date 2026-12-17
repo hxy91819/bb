@@ -1008,3 +1008,34 @@ describe("a composer box that reports wrong run and upload state", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
+
+it("clears the thread draft through the official composer plus menu", async () => {
+  await registerComposerPlugin();
+  const { store } = renderSurface(SURFACES[0]);
+  await composerBox();
+  expect(store.draft().text).toBe(INITIAL_TEXT);
+  const rows = await openMenuRows("Prompt actions");
+  expect(rows.filter((label) => label.includes("Clear all"))).toHaveLength(1);
+  fireEvent.click(screen.getByText("Clear all"));
+  await waitFor(() =>
+    expect(store.draft()).toMatchObject({
+      text: "",
+      attachments: [],
+      mentions: [],
+    }),
+  );
+});
+
+it("prevents clearing a draft while files are still being added", async () => {
+  await registerComposerPlugin();
+  const { setAttachments } = renderSurface(SURFACES[0], {
+    ...CONTRACT_ATTACHMENTS,
+    isAttaching: true,
+  });
+  await openMenuRows("Prompt actions");
+  expect(menuRow("Clear all").getAttribute("aria-disabled")).toBe("true");
+  setAttachments({ ...CONTRACT_ATTACHMENTS, isAttaching: false });
+  await waitFor(() =>
+    expect(menuRow("Clear all").getAttribute("aria-disabled")).not.toBe("true"),
+  );
+});

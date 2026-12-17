@@ -38,6 +38,9 @@ import type {
   SystemVersionQuery,
   SystemVersionResponse,
   SystemVoiceTranscriptionResponse,
+  OperationResponse,
+  PageStart,
+  RecordedPageStart,
   RecordTelemetryEventRequest,
   TestAiServiceRequest,
   TestAiServiceResponse,
@@ -189,6 +192,8 @@ export interface SystemArea {
   installCliSkills(
     args: SystemInstallCliSkillsArgs,
   ): Promise<SystemInstallCliSkillsResult>;
+  experimental_recordPageStart(input: PageStart): Promise<OperationResponse>;
+  experimental_pageStarts(): Promise<RecordedPageStart[]>;
   experimental_recordTelemetryEvent(
     args: SystemRecordTelemetryEventArgs,
     options?: SystemRecordTelemetryEventOptions,
@@ -237,6 +242,84 @@ export interface SystemArea {
   ): Promise<SystemCliCommandStatusResult>;
   experimental_installCliCommand(): Promise<SystemCliCommandStatusResult>;
   experimental_removeCliCommand(): Promise<SystemCliCommandStatusResult>;
+}
+
+type PluginSystemVersion = Omit<
+  SystemVersionResult,
+  "installKind" | "source"
+> & {
+  installKind: "desktop" | "npm" | "source" | null;
+  source: "npm";
+  distribution?: Pick<SystemVersionResult, "installKind" | "source">;
+};
+
+type PluginAppUpdateStatus = Omit<SystemAppUpdateStatusResult, "support"> & {
+  support:
+    | Extract<SystemAppUpdateStatusResult["support"], { kind: "unsupported" }>
+    | {
+        kind: "supported";
+        mode: "npm" | "source";
+        distribution?: { mode: "fork" };
+      };
+};
+
+function pluginUpdateStatus(
+  status: SystemAppUpdateStatusResult,
+): PluginAppUpdateStatus {
+  const { support } = status;
+  if (support.kind === "unsupported") return { ...status, support };
+  return {
+    ...status,
+    support:
+      support.mode === "fork"
+        ? { kind: "supported", mode: "npm", distribution: { mode: "fork" } }
+        : { kind: "supported", mode: support.mode },
+  };
+}
+
+export interface PluginSystemArea extends SystemArea {
+  version(args?: SystemVersionArgs): Promise<PluginSystemVersion>;
+  appUpdate(args?: SystemAppUpdateArgs): Promise<PluginAppUpdateStatus>;
+  applyAppUpdate(
+    args: SystemApplyAppUpdateArgs,
+  ): Promise<PluginAppUpdateStatus>;
+  acknowledgeAppUpdate(
+    args: SystemAcknowledgeAppUpdateArgs,
+  ): Promise<PluginAppUpdateStatus>;
+  experimental_scheduleAppUpdate(): Promise<PluginAppUpdateStatus>;
+  experimental_cancelScheduledAppUpdate(): Promise<PluginAppUpdateStatus>;
+  experimental_setAppUpdateAuto(args: {
+    enabled: boolean;
+  }): Promise<PluginAppUpdateStatus>;
+}
+
+export function pluginSystemArea(system: SystemArea): PluginSystemArea {
+  return {
+    ...system,
+    appUpdate: (args) => system.appUpdate(args).then(pluginUpdateStatus),
+    applyAppUpdate: (args) =>
+      system.applyAppUpdate(args).then(pluginUpdateStatus),
+    acknowledgeAppUpdate: (args) =>
+      system.acknowledgeAppUpdate(args).then(pluginUpdateStatus),
+    experimental_scheduleAppUpdate: () =>
+      system.experimental_scheduleAppUpdate().then(pluginUpdateStatus),
+    experimental_cancelScheduledAppUpdate: () =>
+      system.experimental_cancelScheduledAppUpdate().then(pluginUpdateStatus),
+    experimental_setAppUpdateAuto: (args) =>
+      system.experimental_setAppUpdateAuto(args).then(pluginUpdateStatus),
+    async version(args) {
+      const result = await system.version(args);
+      const { installKind, source } = result;
+      return {
+        ...result,
+        installKind: installKind === "fork" ? "npm" : installKind,
+        source: "npm",
+        ...(installKind === "fork" || source === "github"
+          ? { distribution: { installKind, source } }
+          : {}),
+      };
+    },
+  };
 }
 
 function versionQuery(args: SystemVersionArgs | undefined): SystemVersionQuery {
@@ -363,6 +446,17 @@ export function createSystemArea(args: CreateSdkAreaArgs): SystemArea {
       return transport.readJson(
         transport.api.v1.system["cli-skills"].install.$post({ json: input }),
       );
+    },
+    async experimental_recordPageStart(input) {
+      return transport.readJson(
+        transport.api.v1.system["page-starts"].$post(
+          { json: input },
+          { init: { keepalive: true } },
+        ),
+      );
+    },
+    async experimental_pageStarts() {
+      return transport.readJson(transport.api.v1.system["page-starts"].$get());
     },
     async experimental_recordTelemetryEvent(input, options) {
       return transport.readJson(

@@ -1,3 +1,10 @@
+import { SidebarDay } from "../rows/sidebar-day.js";
+import { getDateGroupLabels } from "./dateGroups.js";
+import {
+  sidebarDateGroupingAtom,
+  sidebarGroupByReadStatusAtom,
+  sidebarChronologicalSortAtom,
+} from "../preferences/atoms.js";
 import {
   ThreadCreationPlacementScope,
   useThreadCreationPlacement,
@@ -28,6 +35,7 @@ import {
   useCallback,
   useMemo,
   useState,
+  useContext,
   type CSSProperties,
   type MouseEventHandler,
   type ReactNode,
@@ -245,6 +253,7 @@ interface ChronologicalBuiltInSidebarSections {
 
 interface ChronologicalSectionThreadSectionsProps extends SectionThreadTreeProps {
   builtInSections: ChronologicalBuiltInSidebarSections;
+  environmentGrouping?: boolean;
   onCreateThread?: (split: boolean) => void;
   topLevelSectionOrder: readonly SidebarSectionId[];
   fullSectionOrder: readonly SidebarSectionId[];
@@ -1643,6 +1652,7 @@ function ThreadTreeLoadingSkeleton() {
 }
 
 interface SectionThreadTreeItemsProps {
+  dateGroups?: boolean;
   items: readonly ProjectThreadItem[];
   sectionDnd: SectionThreadDndState | null;
   projectId?: string;
@@ -1741,6 +1751,7 @@ function useWindowedThreadItems({
 }
 
 function SectionThreadTreeItems({
+  dateGroups = false,
   items,
   sectionDnd,
   projectId,
@@ -1755,6 +1766,17 @@ function SectionThreadTreeItems({
   onCreateThreadInSection,
   onRemoveSection,
 }: SectionThreadTreeItemsProps) {
+  const now = useContext(SidebarDay);
+  const dates = useAtomValue(sidebarDateGroupingAtom);
+  const unread = useAtomValue(sidebarGroupByReadStatusAtom);
+  const sort = useAtomValue(sidebarChronologicalSortAtom);
+  const labels = useMemo(
+    () =>
+      dateGroups && dates && !unread
+        ? getDateGroupLabels(items, sort, now)
+        : null,
+    [items, sort, now, dateGroups, dates, unread],
+  );
   const { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys } =
     useWindowedThreadItems({
       items,
@@ -1765,7 +1787,7 @@ function SectionThreadTreeItems({
   const rows = (
     <SidebarWindowedItems
       itemKeys={itemKeys}
-      estimateRows={estimateRows}
+      estimateRows={(index) => estimateRows(index) + (labels?.[index] ? 1 : 0)}
       getNavigationEntries={getNavigationEntries}
       alwaysMountedKeys={alwaysMountedKeys}
       renderItem={(index) => {
@@ -1776,6 +1798,11 @@ function SectionThreadTreeItems({
         const itemKey = getSidebarItemKey(item);
         return (
           <Fragment key={itemKey}>
+            {labels?.[index] && (
+              <div className="px-4 py-1 text-ui-xs text-muted-foreground">
+                {labels[index]}
+              </div>
+            )}
             <SectionDndItemRow
               projectId={projectId ?? getItemProjectId(item)}
               item={item}
@@ -1897,6 +1924,7 @@ export const ChronologicalSectionThreadSections = memo(
     onToggleThreadCollapsed,
     onToggleEnvironmentCollapsed,
     builtInSections,
+    environmentGrouping,
     topLevelSectionOrder,
     fullSectionOrder,
     onTopLevelSectionOrderChange,
@@ -1918,9 +1946,11 @@ export const ChronologicalSectionThreadSections = memo(
       },
       [collapsedThreadIds, onToggleThreadCollapsed],
     );
-    const groupThreadsByEnvironment = useAtomValue(
+    const preferredEnvironmentGrouping = useAtomValue(
       sidebarGroupThreadsByEnvironmentAtom,
     );
+    const groupThreadsByEnvironment =
+      environmentGrouping ?? preferredEnvironmentGrouping;
     const rootItems = useMemo(
       () =>
         buildSectionThreadList(
@@ -1964,6 +1994,7 @@ export const ChronologicalSectionThreadSections = memo(
 
     const renderItems = (items: readonly ProjectThreadItem[]) => (
       <SectionThreadTreeItems
+        dateGroups={items === looseItems}
         items={items}
         sectionDnd={renderedSectionDnd}
         selectedThreadId={selectedThreadId}

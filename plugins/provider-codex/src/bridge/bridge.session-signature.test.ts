@@ -37,6 +37,7 @@ beforeEach(() => {
   scriptPath = join(workspaceDir, "script.json");
   writeFileSync(scriptPath, JSON.stringify({ requestLogPath, launchLogPath }));
   stubFakeCodexAppServer(scriptPath);
+  vi.stubEnv("CODEX_HOME", join(workspaceDir, "codex-home"));
   harness = createBridgeJsonRpcTestHarness(handleLine);
 });
 

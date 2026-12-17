@@ -30,6 +30,7 @@ export interface AcpAgentCapabilities {
     close: boolean;
     delete: boolean;
     fork: boolean;
+    checkpointFork: boolean;
     additionalDirectories: boolean;
     systemPrompt: boolean;
   };
@@ -37,6 +38,7 @@ export interface AcpAgentCapabilities {
   steering: boolean;
   authMethods: AcpAuthMethod[];
   meta: AcpJsonObject;
+  initializeMeta: AcpJsonObject;
 }
 
 export class AcpUnsupportedProtocolVersionError extends Error {
@@ -159,6 +161,8 @@ export function readAcpAgentCapabilities(
       close: isPresent(session, "close"),
       delete: isPresent(session, "delete"),
       fork: isPresent(session, "fork"),
+      checkpointFork:
+        readMeta(objectAt(session, "fork"))?.["cursor-acp/checkpoint"] === true,
       additionalDirectories: isPresent(session, "additionalDirectories"),
       systemPrompt: isPresent(session, "systemPrompt"),
     },
@@ -169,5 +173,6 @@ export function readAcpAgentCapabilities(
     ),
     authMethods: decodeAuthMethods(initializeResult["authMethods"]),
     meta: readMeta(agent) ?? {},
+    initializeMeta: readMeta(initializeResult) ?? {},
   };
 }

@@ -24,6 +24,7 @@ const VALUE_SETTING_CHANGES: {
 } = {
   providerOrder: () => ({ providerOrder: ["codex", PROVIDER_ID] }),
   defaultProviderId: () => ({ defaultProviderId: "codex" }),
+  hiddenProviders: () => ({ hiddenProviders: [PROVIDER_ID] }),
   providerCompletedTurnDisplay: () => ({
     providerCompletedTurnDisplay: { [PROVIDER_ID]: "flat" },
   }),

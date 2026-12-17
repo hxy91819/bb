@@ -268,6 +268,8 @@ export const BUILTIN_PLUGINS = [
 }));
 
 export const OFFICIAL_PLUGINS = [
+  { name: "bookmarks", pluginId: "bookmarks", defaultEnabled: true },
+  { name: "todo", pluginId: "todo", defaultEnabled: true },
   {
     name: "environment-modal-sandbox",
     pluginId: "environment-modal-sandbox",

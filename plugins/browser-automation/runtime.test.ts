@@ -190,14 +190,17 @@ const writeScript = async (path: string, body: string) => {
 };
 
 describeOnPosix("runtime session", () => {
-  it("disables Chrome's macOS app-bundle clone, which a signal stop leaves behind", async () => {
+  it("waits for Chrome's port and browser path with macOS app-bundle cloning disabled", async () => {
     const root = await mkdtemp(join(tmpdir(), "browser-runtime-test-"));
     dirs.push(root);
     const binary = join(root, "dev-browser");
+    const endpointFile = join(root, "endpoint");
     await writeScript(
       binary,
-      `if (process.argv[2] !== "daemon") fs.writeSync(1, ${JSON.stringify(JSON.stringify(done))} + "\\n");
-else { fs.writeFileSync(process.env.DEV_BROWSER_HOME + "/daemon.pid", String(process.pid)); setInterval(() => {}, 1000); }`,
+      `if (process.argv[2] !== "daemon") {
+  fs.writeFileSync(${JSON.stringify(endpointFile)}, process.argv[process.argv.indexOf("--connect") + 1]);
+  fs.writeSync(1, ${JSON.stringify(JSON.stringify(done))} + "\\n");
+} else { fs.writeFileSync(process.env.DEV_BROWSER_HOME + "/daemon.pid", String(process.pid)); setInterval(() => {}, 1000); }`,
     );
     const argsFile = join(root, "chrome-args.json");
     await mkdir(join(root, "runtime"));
@@ -207,7 +210,12 @@ else { fs.writeFileSync(process.env.DEV_BROWSER_HOME + "/daemon.pid", String(pro
 fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(args));
 const profile = args.find((arg) => arg.startsWith("--user-data-dir=")).slice(16);
 fs.mkdirSync(profile, { recursive: true });
-fs.writeFileSync(profile + "/DevToolsActivePort", "9222\\n/devtools/browser/test\\n");
+const portFile = profile + "/DevToolsActivePort";
+fs.writeFileSync(portFile, "");
+setTimeout(() => {
+  fs.appendFileSync(portFile, "9222\\n");
+  setTimeout(() => fs.appendFileSync(portFile, "/devtools/browser/test"), 150);
+}, 150);
 setInterval(() => {}, 1000);`,
     );
     const session = await createRuntime({
@@ -217,6 +225,9 @@ setInterval(() => {}, 1000);`,
       signal: AbortSignal.timeout(10_000),
     });
     await session.close();
+    expect(await readFile(endpointFile, "utf8")).toBe(
+      "ws://127.0.0.1:9222/devtools/browser/test",
+    );
     expect(JSON.parse(await readFile(argsFile, "utf8"))).toContain(
       "--disable-features=MacAppCodeSignClone",
     );

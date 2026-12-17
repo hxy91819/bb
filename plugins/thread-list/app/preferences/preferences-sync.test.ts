@@ -287,3 +287,45 @@ describe("preferences sync with a provided store", () => {
     expect(getDefaultStore().get(preferencesReadyAtom())).toBe(false);
   });
 });
+
+it("reads the extras mirror and transferred settings with official action IDs", async () => {
+  const saved = {
+    organizationMode: "machine",
+    rowActions: ["thread-list-extras/move", "bb--core/read"],
+    dateGrouping: false,
+    separateAutomationThreads: false,
+    collapsedThreads: ["thr_a"],
+    hiddenGroups: ["threads"],
+  };
+  mirror.setItem("bb.thread-list-extras.preferences.v1", JSON.stringify(saved));
+  expect(hydratePreferencesFromMirror()).toBe(true);
+  const store = getDefaultStore();
+  expect(store.get(createSyncedPreferenceAtom("organizationMode"))).toBe(
+    "machine",
+  );
+  await hydratePreferences(fakeRpc(saved));
+  expect(JSON.parse(mirror.getItem(MIRROR_KEY)!)).toMatchObject({
+    ...saved,
+    rowActions: ["thread-list/move", "bb--core/read"],
+    showEmptyProjects: true,
+    showRowMetadata: false,
+  });
+});
+
+it("turns off the conflicting grouping locally and persists it without waiting for an echo", async () => {
+  const rpc = fakeRpc();
+  await hydratePreferences(rpc);
+  const store = getDefaultStore();
+  const date = createSyncedPreferenceAtom("dateGrouping");
+  const read = createSyncedPreferenceAtom("groupByReadStatus");
+  store.set(read, true);
+  expect(store.get(date)).toBe(false);
+  await vi.advanceTimersByTimeAsync(200);
+  await flushPreferenceWritesForTest();
+  expect(rpc.calls).toContainEqual({
+    method: "setPreference",
+    input: expect.objectContaining({ key: "dateGrouping", value: false }),
+  });
+  store.set(date, true);
+  expect(store.get(read)).toBe(false);
+});

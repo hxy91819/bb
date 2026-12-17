@@ -1,3 +1,15 @@
+import { ActivityMotion } from "@/components/ui/activity-motion";
+import { useUnreadSideChats } from "../model/side-chats.js";
+import { SidebarDay, AutomationRows } from "./sidebar-day.js";
+import {
+  sidebarOrganizationModeAtom,
+  sidebarChronologicalSortAtom,
+} from "../preferences/atoms.js";
+import {
+  formatThreadCompactDate,
+  getThreadDateTimestamp,
+} from "./thread-date.js";
+import { ThreadListRowContext } from "../list/ThreadListRowContext.js";
 import {
   memo,
   createContext,
@@ -35,6 +47,7 @@ import {
   experimental_ThreadRowMetadata as ThreadRowMetadata,
   experimental_THREAD_ACTION_GROUPS,
   experimental_useThreadActions,
+  experimental_useThreadRowDecorations,
   experimental_useSidebarThreadSplit,
   experimental_ProviderIcon as ProviderIcon,
   ThreadTitle,
@@ -252,6 +265,54 @@ function renderThreadRowContainer({
   );
 }
 
+function UnreadWorkingGlyph({ label }: { label: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      className="relative inline-flex size-4 items-center justify-center text-muted-foreground"
+    >
+      <ActivityMotion
+        motion="spin"
+        className="absolute inset-0 inline-flex items-center justify-center"
+        aria-hidden
+      >
+        <svg
+          viewBox="0 0 20 20"
+          className="size-full"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          <circle
+            cx="10"
+            cy="10"
+            r="8"
+            strokeDasharray="32 18"
+            opacity="0.65"
+          />
+        </svg>
+      </ActivityMotion>
+      <svg
+        viewBox="0 0 20 20"
+        className="relative size-full"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
+      >
+        <rect x="5" y="6.5" width="10" height="7" rx="1" />
+        <path d="m5.5 7 4.5 3.5 4.5-3.5" />
+      </svg>
+    </span>
+  );
+}
+
 function ThreadTrailingIndicator({
   status,
   hideIdleDraftLabel,
@@ -337,9 +398,23 @@ function ThreadRowComponent({
   );
   const showActive = isSelected || (isActive && !selectionHidesActive);
   const labelTitle = thread.displayTitle;
-  const crossProjectName = useSidebarProjectName(crossProjectId);
+  const groupingKey = useContext(ThreadListRowContext);
+  const rowProjectId = groupingKey ? thread.projectId : crossProjectId;
+  const automation = useContext(AutomationRows);
+  const mode = useAtomValue(sidebarOrganizationModeAtom);
+  const now = useContext(SidebarDay);
+  const sort = useAtomValue(sidebarChronologicalSortAtom);
+  const stamp = automation ? getThreadDateTimestamp(thread, sort) : null;
+  const date = stamp === null ? null : formatThreadCompactDate(stamp, now);
+  const badge = useSidebarProjectName(
+    (automation || mode === "chronological") &&
+      (options.depth === 0 || !thread.parentThreadId || crossProjectId)
+      ? thread.projectId
+      : null,
+  );
+  const crossProjectName = useSidebarProjectName(rowProjectId);
   const crossProjectLabel =
-    crossProjectId === null
+    rowProjectId === null
       ? null
       : crossProjectName
         ? `In project ${crossProjectName}`
@@ -361,8 +436,16 @@ function ThreadRowComponent({
     rename;
   const finishCustomizingActions = useThreadRowActionsCustomizing(thread.id);
   const isCustomizingActions = finishCustomizingActions !== null;
+  const titlePointerType = useRef("mouse");
+  const recordTitlePointer: PointerEventHandler<HTMLElement> = (event) => {
+    titlePointerType.current = event.pointerType;
+    if (event.pointerType !== "mouse") {
+      lastSidebarTitleClick = null;
+    }
+  };
   const startTitleEditing = useCallback(
     (event: { preventDefault: () => void; stopPropagation: () => void }) => {
+      if (titlePointerType.current !== "mouse") return;
       event.preventDefault();
       event.stopPropagation();
       startEditingFromDoubleClick();
@@ -381,6 +464,9 @@ function ThreadRowComponent({
     openThreadInSplit(thread.id);
   }, [openThreadInSplit, thread.id]);
   const rowActionKeys = useAtomValue(threadRowActionsAtom);
+  const decorations = experimental_useThreadRowDecorations(thread, {
+    groupingKey,
+  });
   const quickActions = experimental_useThreadActions(thread, {
     keys: thread.archivedAt !== null ? ARCHIVED_ROW_ACTION_KEYS : rowActionKeys,
     requestRename: () => {
@@ -422,12 +508,47 @@ function ThreadRowComponent({
       ? parentOptions.hiddenThreads
       : NO_HIDDEN_THREADS;
   const hiddenChildrenHaveDraft = useThreadsHaveDraft(hiddenThreads);
-  const trailingStatus = experimental_resolveThreadStatus({
+  const chatUnread = useUnreadSideChats(thread.id, hiddenThreads);
+  const unread =
+    !thread.isArchived &&
+    (chatUnread || (thread.parentThreadId === null && thread.isUnread));
+  const resolved = experimental_resolveThreadStatus({
     thread,
     hiddenThreads,
     hasUnsubmittedDraft: hasComposerDraft || hiddenChildrenHaveDraft,
     rowStatus: pluginThreadRowStatus,
   });
+  const trailingStatus: PluginThreadStatus =
+    chatUnread &&
+    unread &&
+    ["none", "draft", "queued-waiting"].includes(resolved.indicator) &&
+    !resolved.rowStatus
+      ? { ...resolved, indicator: "unread-success", label: "Unread side chat" }
+      : resolved;
+  const working =
+    trailingStatus.isWorking &&
+    !trailingStatus.rowStatus &&
+    ![
+      "unread-error",
+      "waiting-for-input",
+      "working-draft",
+      "queued-failed",
+    ].includes(trailingStatus.indicator);
+  const childOnly =
+    working &&
+    hasHiddenChildren &&
+    !experimental_resolveThreadStatus({
+      thread,
+      hiddenThreads: NO_HIDDEN_THREADS,
+      hasUnsubmittedDraft: false,
+      rowStatus: pluginThreadRowStatus,
+    }).isWorking;
+  const workingIndicatorLabel =
+    working && unread
+      ? "Thread working with unread replies"
+      : childOnly
+        ? "Child threads working"
+        : null;
   const splitIndicatorLabel = trailingStatus.label
     ? `${labelTitle} — open in split; ${trailingStatus.label}`
     : `${labelTitle} — open in split`;
@@ -517,6 +638,90 @@ function ThreadRowComponent({
     rename.onCloseAutoFocus(event);
   };
 
+  const handleThreadLinkClick: MouseEventHandler<HTMLAnchorElement> = (
+    event,
+  ) => {
+    if (isEditing) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (selectionStore.handleClick(thread.id, event, event.currentTarget)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (splitAvailable && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      openInSplit();
+      return;
+    }
+    const isMouseClick =
+      titlePointerType.current === "mouse" && event.detail > 0;
+    if (!isMouseClick) lastSidebarTitleClick = null;
+    if (
+      isMouseClick &&
+      consumeSidebarTitleDoubleClick(thread.id) &&
+      startEditingFromDoubleClick()
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onProjectSelect?.();
+  };
+  const renderDecorations = (placement: "leading" | "trailing") => {
+    const entries = decorations.filter(
+      (entry) => entry.decoration.placement === placement,
+    );
+    if (isEditing || entries.length === 0) return null;
+    const hasAvatar = entries.some((entry) => entry.decoration.avatar);
+    return (
+      <span
+        data-sidebar-thread-decorations={placement}
+        className="pointer-events-none relative flex h-4 w-max min-w-0 max-w-[40%] shrink flex-wrap content-start items-center gap-1 overflow-hidden text-ui-xs text-muted-foreground"
+        style={{
+          minWidth: hasAvatar ? "1rem" : undefined,
+        }}
+      >
+        {entries.map(({ key, decoration }) => (
+          <a
+            key={key}
+            href={thread.href}
+            draggable={false}
+            tabIndex={-1}
+            role="img"
+            aria-label={decoration.accessibleLabel}
+            title={decoration.accessibleLabel}
+            className={cn(
+              "pointer-events-auto relative z-[31] flex h-4 min-w-0 max-w-full shrink-0 items-center gap-1",
+              decoration.avatar && "min-w-4",
+            )}
+            onPointerDownCapture={recordTitlePointer}
+            onClick={handleThreadLinkClick}
+            onMouseDown={(event) => {
+              if (event.button === 0) event.preventDefault();
+            }}
+            onDoubleClick={isEditing ? undefined : startTitleEditing}
+          >
+            {decoration.avatar ? (
+              <img
+                src={decoration.avatar.src}
+                alt=""
+                className="size-4 shrink-0 rounded-full object-cover"
+              />
+            ) : null}
+            {decoration.text !== null ? (
+              <span aria-hidden="true" className="truncate">
+                {decoration.text}
+              </span>
+            ) : null}
+          </a>
+        ))}
+      </span>
+    );
+  };
+
   const rowContent = (
     <>
       {parentOptions?.stickyLevel !== undefined && parentGuideLeft !== null ? (
@@ -549,35 +754,8 @@ function ThreadRowComponent({
           data-sidebar-thread-shortcut-target=""
           data-sidebar-thread-id={thread.id}
           data-sidebar-rename-anchor=""
-          onClick={(event) => {
-            if (isEditing) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            if (
-              selectionStore.handleClick(thread.id, event, event.currentTarget)
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            if (splitAvailable && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              openInSplit();
-              return;
-            }
-            if (
-              event.detail > 0 &&
-              consumeSidebarTitleDoubleClick(thread.id) &&
-              startEditingFromDoubleClick()
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            onProjectSelect?.();
-          }}
+          onPointerDownCapture={recordTitlePointer}
+          onClick={handleThreadLinkClick}
           onDoubleClick={isEditing ? undefined : startTitleEditing}
           aria-label={linkLabel}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
@@ -599,6 +777,7 @@ function ThreadRowComponent({
                 "flex-1",
             )}
           >
+            {renderDecorations("leading")}
             {provider ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -636,6 +815,7 @@ function ThreadRowComponent({
                   crossProjectLabel !== null && "min-w-0 truncate",
                 )}
                 title={labelTitle}
+                onPointerDownCapture={recordTitlePointer}
                 onDoubleClick={startTitleEditing}
               >
                 <ThreadTitle threadId={thread.id} />
@@ -675,6 +855,24 @@ function ThreadRowComponent({
             />
           ) : null}
         </span>
+        {badge && (
+          <span
+            title={`Project: ${badge}`}
+            className="min-w-0 max-w-[38%] shrink-0 truncate rounded bg-muted px-1 text-ui-xs text-muted-foreground"
+          >
+            {badge}
+          </span>
+        )}
+        {date && (
+          <time
+            dateTime={date.iso}
+            title={date.full}
+            className="shrink-0 text-ui-xs text-muted-foreground"
+          >
+            {date.compact}
+          </time>
+        )}
+        {renderDecorations("trailing")}
         {!showRowMetadata || isEditing || isCustomizingActions ? null : (
           <span
             className={cn(
@@ -760,7 +958,33 @@ function ThreadRowComponent({
                   "absolute inset-0 flex items-center justify-center",
                 )}
               >
-                {miniMap ? (
+                {workingIndicatorLabel ? (
+                  <span
+                    data-sidebar-thread-trailing-indicator=""
+                    className={cn(
+                      SIDEBAR_ROW_GLYPH_SLOT_CLASS,
+                      SIDEBAR_STATUS_GLYPH_BOX_CLASS,
+                    )}
+                  >
+                    {unread ? (
+                      <UnreadWorkingGlyph label={workingIndicatorLabel} />
+                    ) : (
+                      <span role="img" aria-label={workingIndicatorLabel}>
+                        <ActivityMotion
+                          motion="shine"
+                          icon="ChildThread"
+                          className="size-4"
+                          aria-hidden
+                        />
+                      </span>
+                    )}
+                  </span>
+                ) : miniMap &&
+                  !(
+                    unread &&
+                    trailingStatus.indicator === "unread-success" &&
+                    !trailingStatus.rowStatus
+                  ) ? (
                   <span
                     data-sidebar-thread-trailing-indicator=""
                     className={cn(

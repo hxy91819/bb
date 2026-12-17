@@ -227,6 +227,19 @@ function normalizedColumns(
   } as const;
 }
 
+export function resolveInstalledPluginRelease(
+  row: InstalledPluginRow,
+  release: UpsertInstalledPluginInput,
+): InstalledPluginRow {
+  return {
+    ...row,
+    ...normalizedColumns(release),
+    source: release.source,
+    version: release.version,
+    rootDir: release.rootDir,
+  };
+}
+
 export function listInstalledPlugins(db: DbConnection): InstalledPluginRow[] {
   return db
     .select({ plugin: installedPlugins, artifactPath: pluginArtifacts.path })
@@ -246,7 +259,7 @@ export function listInstalledPlugins(db: DbConnection): InstalledPluginRow[] {
 }
 
 export function getInstalledPlugin(
-  db: DbConnection,
+  db: DbQueryConnection,
   id: string,
 ): InstalledPluginRow | undefined {
   const result = db
@@ -302,7 +315,7 @@ export function normalizeInstalledPluginRegistration(
 }
 
 export function upsertInstalledPlugin(
-  db: DbConnection,
+  db: DbQueryConnection,
   plugin: UpsertInstalledPluginInput,
 ): InstalledPluginRow {
   const now = Date.now();
@@ -369,7 +382,7 @@ export function setInstalledPluginDirectProvenance(
 }
 
 export function setInstalledPluginEnabled(
-  db: DbConnection,
+  db: DbQueryConnection,
   id: string,
   enabled: boolean,
 ): boolean {

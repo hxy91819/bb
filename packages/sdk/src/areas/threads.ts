@@ -14,12 +14,14 @@ import {
   type JsonValue,
   type JsonObject,
   type ResolvedThreadExecutionOptions,
+  threadEventTypeValues,
   type ThreadEventRow,
   type ThreadEventType,
   type QueuedMessageWaitHolder,
   type ThreadQueuedMessage,
   type ThreadStatus,
   validatePluginMetadata,
+  experimental_validatePluginContext,
 } from "@bb/domain";
 import {
   DEFAULT_TURN_RETRY_REASON,
@@ -620,9 +622,10 @@ export interface ThreadWaitArgs {
   timeoutMs?: number;
 }
 
-export type ThreadWaitResult =
+export type ThreadWaitResult = WaitResult<ThreadEventRow>;
+type WaitResult<Event extends ThreadEventRow> =
   | {
-      event: NonNullable<ThreadEventWaitResult>;
+      event: Event;
       matched: true;
       target: Extract<ThreadWaitTarget, { kind: "event" }>;
       threadId: string;
@@ -696,6 +699,59 @@ export interface ThreadEventsArea {
    */
   list(args: ThreadEventsListArgs): Promise<ThreadEventsListResult>;
   wait(args: ThreadEventWaitArgs): Promise<ThreadEventWaitResult>;
+}
+
+type StableEvent = Exclude<ThreadEventRow, { type: "turn/input/delivery" }>;
+type StableEventType = StableEvent["type"];
+type PluginEventQuery = Omit<ThreadEventsListArgs, "types"> & {
+  types?: readonly [StableEventType, ...StableEventType[]];
+};
+export interface PluginThreadEventReads {
+  events: {
+    list(args: PluginEventQuery): Promise<StableEvent[]>;
+    wait(args: ThreadEventWaitArgs): Promise<StableEvent | null>;
+  };
+  wait(args: ThreadWaitArgs): Promise<WaitResult<StableEvent>>;
+}
+
+const [firstEventType, ...otherEventTypes] = threadEventTypeValues;
+const pluginEventTypes: NonNullable<PluginEventQuery["types"]> = [
+  firstEventType,
+  ...otherEventTypes.filter((type) => type !== "turn/input/delivery"),
+];
+
+function stableEvent(row: ThreadEventRow): StableEvent {
+  if (row.type === "turn/input/delivery")
+    throw new Error(
+      "Steering delivery is outside the stable plugin event vocabulary",
+    );
+  return row;
+}
+
+export function pluginThreadEventReads(
+  threads: Pick<ThreadsArea, "events" | "wait">,
+): PluginThreadEventReads {
+  return {
+    events: {
+      async list(args) {
+        const rows = await threads.events.list({
+          ...args,
+          types: args.types ?? pluginEventTypes,
+        });
+        return rows.map(stableEvent);
+      },
+      async wait(args) {
+        const row = await threads.events.wait(args);
+        return row === null ? null : stableEvent(row);
+      },
+    },
+    async wait(args) {
+      const result = await threads.wait(args);
+      return "event" in result
+        ? { ...result, event: stableEvent(result.event) }
+        : result;
+    },
+  };
 }
 
 export interface ThreadQueuedMessagesArea {
@@ -1126,6 +1182,13 @@ function spawnJson(args: ThreadSpawnArgs): CreateThreadRequest {
   } = args;
   return {
     ...request,
+    ...(args.experimental_pluginContext === undefined
+      ? {}
+      : {
+          experimental_pluginContext: experimental_validatePluginContext(
+            args.experimental_pluginContext,
+          ),
+        }),
     ...(args.pluginMetadata === undefined
       ? {}
       : { pluginMetadata: validatePluginMetadata(args.pluginMetadata) }),
@@ -1139,6 +1202,13 @@ function spawnJson(args: ThreadSpawnArgs): CreateThreadRequest {
 function forkJson(args: ThreadForkArgs): ForkThreadRequest {
   return {
     ...args,
+    ...(args.experimental_pluginContext === undefined
+      ? {}
+      : {
+          experimental_pluginContext: experimental_validatePluginContext(
+            args.experimental_pluginContext,
+          ),
+        }),
     ...(args.pluginMetadata === undefined
       ? {}
       : { pluginMetadata: validatePluginMetadata(args.pluginMetadata) }),

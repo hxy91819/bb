@@ -1,6 +1,12 @@
 # Codebase Guidelines
 
-Lints, tests and CI enforce most conventions; their failure messages say what to do. This file holds only what they cannot check.
+## Task Completion
+
+- Carry the requested change through implementation, relevant verification, and fixes for failures it causes. Continue authorized, reversible local work without asking for approval at each step; ask when a missing user decision blocks progress.
+- Match verification to the change. Once relevant checks pass, broaden or repeat them only for new changes, failures, or unresolved concerns.
+- Commit only task changes and preserve unrelated work. Report any blocked verification or delivery steps.
+- Follow [Contributing](CONTRIBUTING.md) and the [development principles](docs/DEVELOPMENT.md). Start short-lived branches from current main in separate worktrees. Keep the root checkout on main.
+- Use the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/) for ownership and compatibility questions. Keep shared guidance in English.
 
 ## Code And Contracts
 
@@ -23,35 +29,24 @@ Lints, tests and CI enforce most conventions; their failure messages say what to
 
 - Use targeted `WHERE`/`JOIN` queries instead of loading all rows and filtering in JavaScript. Add indexes only when a query needs them.
 
+## UI
+
+- Touch-editable controls must compute to at least 16 CSS px at every viewport width, including PWA and plugin panels. Use the shared input typography token with cascade protection against later plugin utilities. Verify emitted CSS and focus/type with host and plugin styles loaded; report iOS Simulator/device verification separately from desktop browser emulation. Preserve user pinch zoom in the viewport configuration.
+
 ## Build And Test
 
-- Run builds, typechecks, and tests through Turbo so dependencies build first: `pnpm exec turbo run <task> --filter=<package name>` (add `-- <paths>` for specific test files). Lint with `pnpm exec oxlint <paths>`, format with `pnpm exec oxfmt <paths>`, and run `node scripts/check-repo-rules.mjs`.
-- Test plausible failure modes; skip trivial getters/setters and framework wiring.
+- Run resource-heavy local builds, full-package tests, and source app launches through `scripts/run-resource-isolated -- <command>`; use `--profile package` for the serialized package build. Treat scope refusal or an OOM exit as a failed check. Keep only one scoped verification or package job active at a time.
+- Use Turbo for builds, typechecks, and tests so upstream dependencies run first: `pnpm exec turbo run <task> --filter=@bb/<pkg>`. Use the package's actual name for other scopes. Bypass orchestration only for deliberate investigation; do not invoke package scripts or raw `tsc` routinely.
+- Generated modules are gitignored: `packages/templates/src/generated/`, `packages/plugin-build/src/generated/`, `packages/plugin-sdk/bundled-types/`, and the bb-plugin-authoring skill's `references/*-api-index.md` (the SDK export lists, from `packages/plugin-sdk/scripts/api-index.mjs`). Never commit them or add a `--check` mode. New generated modules need Turbo tasks with explicit inputs, outputs, and consumer dependencies.
+- If a plugin cannot resolve `@get-bb/plugin-sdk`, run `pnpm exec turbo run build:types --filter=@get-bb/plugin-sdk`.
+- Test plausible failure modes; avoid trivial getters/setters and framework wiring. Pipe slow test output to a file and inspect it.
+- Build Vitest projects with `sharedWorkerProjects` from `vitest.shared.ts`. Node tests share workers (`isolate: false`); DOM tests and files/helpers that mutate worker-global state receive isolated workers. Restore any global state a test changes.
+- On checkout, run `pnpm install --frozen-lockfile` to install the pre-commit hook. With install scripts disabled, run `node scripts/safari/install.mjs`. For a custom hook or `core.hooksPath`, follow [hook setup](scripts/safari/README.md). Verify with `git hook run pre-commit` and check for the repository rules and Safari scan output.
+- Before committing, run the affected typechecks and tests through Turbo. The hook checks staged formatting and lint, repository rules and Safari compatibility. Fix formatting with `pnpm exec oxfmt <paths>`, inspect lint with `pnpm exec oxlint <paths>` and rerun `node scripts/check-repo-rules.mjs` as needed.
 
 ## Issues, Pull Requests, And Operations
 
 - End every agent-created issue and PR body with `> AGENT GENERATED`; use `.github/PULL_REQUEST_TEMPLATE.md` for PRs.
 - Never tail the production bb connect gate (`bb-connect`) with `wrangler tail` or live logs: attaching resets its Durable Objects and drops every tunnel. Query stored Workers Logs or the GraphQL Analytics API, or reproduce against `bb-connect-staging`.
-
-<!-- fork-maintenance:start -->
-
-## Fork 维护
-
-开发、引入上游改动、修改插件接口或发布前，按 [bb 开发原则](https://github.com/invclaw/bb/blob/main/docs/DEVELOPMENT.md) 判断集成方式和验证范围。使用短期分支，保护已共享的主干历史。涉及插件兼容性时验证实际的上游和本地插件。
-
-### 迁移期操作（仅适用于旧聚合流程）
-
-以下步骤随旧聚合流程退役。`scripts/fork-base` 会重写 `main`，切换基线前先核对候选提交包含现有 `main` 的改动。统一主干时需同步迁移每日安全维护、分支创建和发布入口。脚本与[维护说明](https://github.com/invclaw/bb/blob/fork-tooling/docs/fork-maintenance.md)在 `fork-tooling` 工作树。
-
-- 根目录永远检出 `main`，个人 fork 的默认分支也设为 `main`：它等于 `fork-base/<tag>`（上游稳定 tag + `security/baseline`），普通 clone 和 BB 默认 worktree 因此包含安全修复。`origin/HEAD` 指向 `origin/main`；`scripts/fork-base` 同步远端 main 与干净的本地 main。不在根目录写产品代码；可以从已同步的 main 拉独立分支。
-- **功能路由**：修改功能或排查问题前，先查[功能维护与插件更新索引](https://github.com/invclaw/bb/blob/fork-tooling/docs/feature-index.md)，按症状找到维护仓库、插件 ID 和源码入口，再进入对应目录。默认 `main` 可用 `git show origin/fork-tooling:docs/feature-index.md` 读取。新增功能、改变职责、插件 ID 或迁仓时同步索引。业务定制优先使用公开插件扩展点。
-- 新功能/修复：在 `fork-tooling` 的 worktree 中用 `scripts/fork-worktree <name>`，从 `fork-base/<base>`（基线 tag + `security/baseline`）拉 `feature/<name>` 或 `fix/<name>`；只有依赖另一 fork 分支时才叠在它上面。完成后推送到 `origin`，并在 `fork-tooling` 分支的 `.fork/branches` 登记一行。
-- 安全基线：`security/baseline` 是所有 worktree 与聚合的唯一安全祖先，收纳已验收的安全修复及其必需的代码/测试适配；修复分支保留在个人 fork 作为本地材料，不再向 get-bb/bb 提 PR。安全修复完成后先合入 `security/baseline`、推送并运行 `scripts/fork-base --base <tag>` 更新 `fork-base/<tag>` 和 main；更换上游 tag 时不得丢弃已有主干历史。新 worktree 默认从 main / origin/main 创建，也可显式选 fork-base；禁止从裸 tag、aggregate 或上游默认分支创建。已有 worktree 用 `git merge fork-base/<tag>` 后重新 `pnpm install --frozen-lockfile && pnpm prune`。
-- 聚合打包：在 `fork-tooling` 的独立 worktree 中运行 `scripts/fork-package`，一条命令完成聚合、验证、提升、构建、发布 tag，串行执行，不要手工拆开并行；聚合只提升到 `aggregate` / `origin/aggregate`，根目录 main 保持安全基线。分支与上游冲突 → 回该分支 rebase 修复；分支之间冲突 → 在聚合 worktree 里只合并两边，rerere 记住。产品修复不写进聚合的 merge 提交。
-- 发布收尾：功能、修复及影响安装产物的依赖改动完成必要验证与适用的 review 后，默认在整项任务最后统一执行 [发布流程](https://github.com/invclaw/bb/blob/fork-tooling/docs/fork-maintenance.md#3-发布预编译聚合包)，完成聚合、推送、tag 触发流水线及 Release 核验；已有持续授权，无需另问是否打包。纯规则与文档改动、已有发布的复用和用户明确要求不发布的处理以该流程为准；分支推送或清单登记完成不等于产品已发布。
-### 上游与部署授权
-
-- 上游反馈：用户规则（2026-12-08）：不再向 get-bb/bb 创建、更新或重开 PR；issue/评论仍需用户逐项确认。迁移期间保留聚合构建引用的分支，新修复在 `.fork/branches` 标为 `fork-only`，历史 PR 链接仅存档。
-- 会停止、重启或替换当前 BB 服务的操作需要用户明确授权，使用 [local-aggregate-deploy](.bb/skills/local-aggregate-deploy/SKILL.md)。允许从 BB 线程内发起并在恢复后完成核验；停服到重新启动及失败回退由独立于目标服务的 systemd 任务执行，线程恢复使用 upgrade-resume 插件。不需要重启服务的 provider 配置、账号绑定和 dispatch alias 修改可由 BB 线程在用户已授权范围内直接完成并验证。
-
-<!-- fork-maintenance:end -->
+- Do not create, update or reopen PRs against get-bb/bb. Obtain explicit authorization for each upstream issue or comment.
+- Obtain explicit user authorization before stopping, restarting or replacing a running bb service.

@@ -131,7 +131,7 @@ function classify(relPath) {
 // Walk every uiItem's closure; each discovered file becomes an item.
 // ---------------------------------------------------------------------------
 const fileByItem = new Map(); // itemName → relPath
-const queue = [];
+const queue = config.libItems.map((name) => `lib/${name}.ts`);
 for (const name of config.uiItems) {
   const relPath = [".tsx", ".ts"]
     .map((extension) => `components/ui/${name}${extension}`)

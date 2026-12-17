@@ -46,6 +46,9 @@ the same change.
 - Read references/backend-sdk.md for the `bb.sdk` area map, threads, plugin
   metadata, files, terminals, attachments, calls to another plugin's RPC, and
   thread files with the `thread.delete_finalize` hook.
+- For plugin metadata captured at thread creation, see the Plugin Guide's
+  thread creation context entry for `app.experimental_threadCreationContext`
+  and `bb.experimental_threadCreationContext`.
 - Read references/backend-api-index.md to check every public backend, host,
   AI-service, and test export.
 - Read references/backend-events.md for lifecycle events, the dispatch hook,
@@ -70,7 +73,9 @@ the same change.
   and Browser toolbar controls.
 - Read references/frontend-thread-list.md to replace the sidebar thread list
   (`experimental_threadList`), read live threads, and window rows against the
-  sidebar's scroll element.
+  sidebar's scroll element. See the Plugin Guide's thread list entry for
+  `experimental_threadListGrouping`, `experimental_threadRowDecoration`, the
+  active `groupingKey`, and `experimental_threadListContributionVersion`.
 - Read references/exclusive-slots.md for which plugin draws a one-plugin
   surface (composer, thread list, navigation, renderers, thread outline, file
   openers, code fences, directives) and how a plugin may write that pick.
@@ -86,7 +91,8 @@ the same change.
 - Read references/frontend-thread-row-metadata.md to add a badge to every thread
   row (`experimental_threadRowMetadata`) or draw those badges on your own rows.
 - Read references/frontend-panel-tabs.md to list the side panel's open tabs,
-  bb's included, and select or close them.
+  bb's included, and select or close them. See the Plugin Guide's thread-tab
+  entry for `experimental_pinned`.
 - Read references/frontend-thread-context-card.md to add a row or section to
   the thread context card beside each thread's transcript, or for a context
   segment's focus handoff and related-thread data.

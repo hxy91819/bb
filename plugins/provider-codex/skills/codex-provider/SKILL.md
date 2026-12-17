@@ -1,6 +1,6 @@
 ---
 name: codex-provider
-description: "Diagnose BB-specific Codex session controls, MCP elicitation and Computer Use app access, model acceptance, and durable goals."
+description: "Configure named Codex homes in BB and diagnose Codex session controls, model acceptance, and durable goals."
 ---
 
 # Codex provider
@@ -9,6 +9,14 @@ The provider requires Codex CLI 0.136.0 or newer. On Codex 0.145.0 and newer,
 `Disable provider subagents` disables native subagent tools through
 `agents.enabled` and overrides `features.multi_agent_v2` to false for BB
 sessions. Older versions retain the legacy subagent settings.
+
+For automatic title, commit-message, or transcription timeouts, run
+`bb settings ai-services test thread-title --json` and inspect the primary
+machine's network. Codex AI requests respect `HTTP_PROXY`, `HTTPS_PROXY`, and
+`NO_PROXY` in the host daemon's launch environment, with lowercase variants
+taking precedence. Changing the agent CLI's proxy configuration alone does
+not configure these requests. The host daemon must inherit the variables when
+it starts.
 
 Codex supports structured plan requests, editing and rerunning eligible messages,
 and compaction through the corresponding core `bb thread` commands.
@@ -106,3 +114,31 @@ only on threads that already use them.
 
 Use the core CLI skill for command syntax and official Codex guidance for
 upstream product behavior.
+
+For named home bindings, configure `homeBindings` through `bb plugin config
+provider-codex set homeBindings` with a JSON list of `id`, `displayName`, and
+`codexHome`. Select `codex-<id>` in provider and thread commands. Paths resolve
+on the execution machine; use the binding's health result for its login command.
+Bindings use file authentication and preserve existing auth symlinks. They bypass
+Account Pooler. Removing a binding preserves its threads; restore the same ID
+and home to resume. Use a new ID when changing the home. Prepare file login with
+`CODEX_HOME=<home> codex -c 'cli_auth_credentials_store="file"' login`.
+
+A binding may also set `command` to an absolute executable path or a `~/` path
+on the execution machine. BB invokes it with `app-server`, without a shell, and
+sets that binding's `CODEX_HOME` and `CODEX_SQLITE_HOME`. Use a wrapper when the
+Codex process needs credentials from a local credential store; the wrapper must
+preserve stdio and forward arguments. Store only its path in BB settings, never
+keys or tokens. Bindings without `command` keep the normal Codex launch path.
+Launcher-managed custom providers that report `requiresOpenaiAuth: false` are
+recognized without a local subscription login. A failed probe returns structured health and waits for its child process to exit.
+Startup and authentication share a ten-second health probe deadline. Successful
+launcher-managed authentication clears unrelated local account and login hints.
+
+For additional workspace sandbox directories, set
+`[sandbox_workspace_write].writable_roots` in the selected `CODEX_HOME/config.toml`
+to an array of absolute paths. BB merges these with its workspace support roots,
+removes duplicates, and keeps workspace-write sandboxing enabled. Each session
+reads its own home; a missing setting preserves the existing roots. Invalid TOML,
+non-array values, and non-absolute entries fail the request with the config path.
+Changes apply on the next turn or session construction, not to a running command.

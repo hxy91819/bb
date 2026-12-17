@@ -1,11 +1,10 @@
+import type { PluginReleaseSelection } from "./plugin-release-selection.js";
 import semver from "semver";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import {
-  getInstalledPlugin,
-  listInstalledPlugins,
   listRecentPluginArtifacts,
   setInstalledPluginSourceClassification,
   setInstalledPluginUpdateState,
@@ -181,6 +180,7 @@ export interface PluginUpdates {
 }
 
 interface PluginUpdatesContext {
+  selection: PluginReleaseSelection;
   deps: PluginServiceDeps;
   registrationMutationKey: string;
   withLifecycleLock: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
@@ -206,6 +206,7 @@ export function createPluginUpdates(
 ): PluginUpdates {
   const {
     deps,
+    selection,
     registrationMutationKey: REGISTRATION_MUTATION_KEY,
     withLifecycleLock,
     withPluginOperationLock,
@@ -604,7 +605,8 @@ export function createPluginUpdates(
   let inFlightSweep: Promise<PluginUpdateCheckEntry[]> | null = null;
 
   function periodicCheckDelay(): number {
-    const stamps = listInstalledPlugins(deps.db)
+    const stamps = selection
+      .list()
       .filter(
         (row) => row.sourceKind !== "path" && row.sourceKind !== "builtin",
       )
@@ -649,7 +651,7 @@ export function createPluginUpdates(
         const index = next++;
         const row = rows[index] as InstalledPluginRow;
         results[index] = await withLifecycleLock(row.id, async () => {
-          const current = getInstalledPlugin(deps.db, row.id);
+          const current = selection.get(row.id);
           if (!current) {
             throw new Error(
               `plugin "${row.id}" disappeared during update check`,
@@ -706,18 +708,19 @@ export function createPluginUpdates(
 
     checkForUpdates(id) {
       if (id !== undefined) {
-        const row = getInstalledPlugin(deps.db, id);
+        const row = selection.get(id);
         if (!row) throw new Error(`unknown plugin "${id}"`);
         return checkRows([row]);
       }
-      inFlightSweep ??= checkRows(listInstalledPlugins(deps.db)).finally(() => {
+      inFlightSweep ??= checkRows(selection.list()).finally(() => {
         inFlightSweep = null;
       });
       return inFlightSweep;
     },
 
     listUpdateResults() {
-      return listInstalledPlugins(deps.db)
+      return selection
+        .list()
         .sort((a, b) => a.id.localeCompare(b.id))
         .map((row) => {
           if (
@@ -742,7 +745,7 @@ export function createPluginUpdates(
     },
 
     async getSource(id) {
-      const row = getInstalledPlugin(deps.db, id);
+      const row = selection.get(id);
       if (row === undefined) return undefined;
       const manifest = await readPluginManifest(row.rootDir).catch(() => null);
       const artifacts = listRecentPluginArtifacts(deps.db, id, 10);
@@ -785,7 +788,7 @@ export function createPluginUpdates(
 
     async applyUpdate(id, options = {}) {
       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
-        const row = getInstalledPlugin(deps.db, id);
+        const row = selection.get(id);
         if (!row) return { ok: false, error: `unknown plugin "${id}"` };
         const safeModeRefusal = safeModeActivationRefusal({
           pluginId: id,
@@ -902,7 +905,7 @@ export function createPluginUpdates(
                 `npm candidate changed during update: resolved ${to.version}, selected ${selected.candidate.version}`,
               );
             }
-            const activationRow = getInstalledPlugin(deps.db, id);
+            const activationRow = selection.get(id);
             if (activationRow === undefined) {
               throw new Error(`plugin "${id}" disappeared before activation`);
             }
@@ -915,7 +918,7 @@ export function createPluginUpdates(
             row.sourceKind === "git" &&
             resolution.outcome === "update-available"
           ) {
-            const activationRow = getInstalledPlugin(deps.db, id);
+            const activationRow = selection.get(id);
             if (activationRow === undefined) {
               throw new Error(`plugin "${id}" disappeared before activation`);
             }
@@ -975,7 +978,7 @@ export function createPluginUpdates(
           warn: (message) => deps.logger.warn(message),
         });
         await runArtifactGc();
-        const updatedRow = getInstalledPlugin(deps.db, id);
+        const updatedRow = selection.get(id);
         if (!updatedRow) {
           throw new Error(`plugin "${id}" disappeared after update`);
         }

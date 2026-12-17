@@ -2,6 +2,7 @@ import type {
   EnvironmentRemoval,
   Environment,
   Host,
+  JsonObject,
   PermissionMode,
   PendingInteraction,
   Project,
@@ -13,6 +14,8 @@ import type {
   ReasoningLevel,
   ServiceTier,
   ThreadCreateOrigin,
+  ThreadOriginKind,
+  StartedOnBehalfOf,
   ThreadQueuedMessage,
   ThreadTurnInitiator,
   WorkspaceProvisionType,
@@ -28,6 +31,8 @@ import type {
   ExperimentalThreadActivityResult,
   EnvironmentCreateArgs,
   EnvironmentCreateResult,
+  PluginSystemArea,
+  PluginThreadEventReads,
   PluginThreadMetadataListArgs,
   PluginThreadMetadataListResult,
   ThreadPluginMetadataArgs,
@@ -1618,6 +1623,11 @@ export interface PluginProviderExtensionKindDeclaration {
  * server builds one for every session and turn command it dispatches on a
  * thread of this provider.
  */
+export interface ExperimentalPluginProviderHostOptionsContext {
+  hostId: string;
+  settings: Readonly<Record<string, PluginSettingValue | undefined>>;
+}
+
 export interface PluginProviderOptionsContext {
   threadId: string;
   projectId: string;
@@ -1834,6 +1844,8 @@ export interface PluginProviderDeclaration {
    * be unique and exactly one entry must be the default.
    */
   models?: {
+    /** Set false to query the host on every catalog read, without serving cached identities. Defaults to true. */
+    experimental_cache?: boolean;
     /**
      * Optional: a provider that only declares a catalog `scope` needs no
      * fallback list, and an omitted list reads as no fallbacks at all.
@@ -1912,6 +1924,10 @@ export interface PluginProviderDeclaration {
    * a buggy hook cannot silently run a turn with default knobs. Must be fast:
    * it sits on the turn-submit path.
    */
+  /** Resolve non-secret base options for all operations on the selected host. */
+  experimental_deriveHostOptions?: (
+    context: ExperimentalPluginProviderHostOptionsContext,
+  ) => Readonly<Record<string, JsonValue>>;
   deriveProviderOptions?: (
     context: PluginProviderOptionsContext,
   ) => Readonly<Record<string, JsonValue>>;
@@ -2494,7 +2510,8 @@ export type ExperimentalPluginThreadActivityArgs =
  * leaves the namespace unchanged. `environments.experimental_create` with
  * `hold: "plugin"` always holds the environment for the calling plugin.
  */
-export type PluginBbSdk = Omit<BbSdk, "threads" | "environments"> & {
+export type PluginBbSdk = Omit<BbSdk, "threads" | "environments" | "system"> & {
+  system: PluginSystemArea;
   environments: Omit<BbSdk["environments"], "experimental_create"> & {
     experimental_create(
       args:
@@ -2504,29 +2521,80 @@ export type PluginBbSdk = Omit<BbSdk, "threads" | "environments"> & {
   };
   threads: Omit<
     BbSdk["threads"],
+    | keyof PluginThreadEventReads
     | "getPluginMetadata"
     | "updatePluginMetadata"
     | "experimental_listPluginMetadata"
     | "experimental_activity"
-  > & {
-    experimental_activity(
-      args: ExperimentalPluginThreadActivityArgs,
-    ): Promise<ExperimentalThreadActivityResult>;
-    getPluginMetadata(
-      args: Omit<ThreadPluginMetadataArgs, "pluginId"> & { pluginId?: string },
-    ): Promise<ThreadPluginMetadataResult>;
-    experimental_listPluginMetadata(
-      args: Omit<PluginThreadMetadataListArgs, "pluginId"> & {
-        pluginId?: string;
-      },
-    ): Promise<PluginThreadMetadataListResult>;
-    updatePluginMetadata(
-      args: Omit<ThreadPluginMetadataUpdateArgs, "pluginId"> & {
-        pluginId?: string;
-      },
-    ): Promise<ThreadPluginMetadataResult>;
-  };
+  > &
+    PluginThreadEventReads & {
+      experimental_activity(
+        args: ExperimentalPluginThreadActivityArgs,
+      ): Promise<ExperimentalThreadActivityResult>;
+      getPluginMetadata(
+        args: Omit<ThreadPluginMetadataArgs, "pluginId"> & {
+          pluginId?: string;
+        },
+      ): Promise<ThreadPluginMetadataResult>;
+      experimental_listPluginMetadata(
+        args: Omit<PluginThreadMetadataListArgs, "pluginId"> & {
+          pluginId?: string;
+        },
+      ): Promise<PluginThreadMetadataListResult>;
+      updatePluginMetadata(
+        args: Omit<ThreadPluginMetadataUpdateArgs, "pluginId"> & {
+          pluginId?: string;
+        },
+      ): Promise<ThreadPluginMetadataResult>;
+    };
 };
+
+export interface experimental_ThreadCreationDescriptor {
+  projectId: string;
+  origin: ThreadCreateOrigin | null;
+  originPluginId: string | null;
+  originKind: ThreadOriginKind | null;
+  parentThreadId: string | null;
+  sourceThreadId: string | null;
+  startedOnBehalfOf: StartedOnBehalfOf | null;
+}
+
+export interface experimental_ThreadCreationPrepareArgs<T> {
+  /** Only this plugin's context, validated by the registered input schema when present. */
+  context: { present: true; value: T } | { present: false };
+  creation: Readonly<experimental_ThreadCreationDescriptor>;
+  /** This plugin's legacy pluginMetadata seed, or null. */
+  legacySeed: JsonObject | null;
+  /** Only this plugin's metadata on the parent; core does not inherit it automatically. */
+  parentMetadata: JsonObject | null;
+  /** Only this plugin's metadata on the fork or handoff source, or null. */
+  sourceMetadata: JsonObject | null;
+  signal: AbortSignal;
+}
+
+export interface experimental_ThreadCreationContext {
+  /**
+   * Register one handler per plugin generation, with a host-bound namespace.
+   * Enabled handlers prepare even when their context is absent. Explicit context
+   * for an unknown or disabled handler rejects creation. Handlers run in parallel
+   * outside the core transaction, under plugin invocation isolation and a 10s
+   * timeout. Disposal aborts the signal and late results cannot create a thread.
+   * Return your namespace's strict JSON object or null, without persistent side
+   * effects. Results may add keys to the legacy seed, but duplicate top-level
+   * keys fail rather than overwrite. Metadata is limited to 256 KiB per namespace
+   * and new contributions to 1 MiB total. All results and the thread commit in one
+   * transaction, independently of origin; legacy seeds still require plugin
+   * origin. Invalid input/output, preparation errors, timeout, and unload reject
+   * creation before any thread row is written. Starting or retrying an existing
+   * thread does not prepare again. The returned object disposes the handler early.
+   */
+  register<Input, Output>(registration: {
+    input: StandardSchemaV1<Input, Output>;
+    prepare(
+      args: experimental_ThreadCreationPrepareArgs<Output>,
+    ): JsonObject | null | Promise<JsonObject | null>;
+  }): { dispose(): void };
+}
 
 /**
  * The API object handed to a plugin's factory. Implemented by
@@ -2572,6 +2640,7 @@ export interface BbPluginApi {
    * reason, or refuse.
    */
   readonly experimental_hooks: PluginHooks;
+  readonly experimental_threadCreationContext: experimental_ThreadCreationContext;
   /**
    * Environment targets: places a thread can run that this plugin
    * provisions. Experimental: see

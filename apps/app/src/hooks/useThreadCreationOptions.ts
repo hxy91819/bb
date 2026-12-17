@@ -1,3 +1,8 @@
+import {
+  distinctProviderOptions,
+  selectReadyProvider,
+  showFixedPermission,
+} from "bb-plugin-provider-acp/enhanced-policy";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AvailableModel,
@@ -72,6 +77,10 @@ import {
   type ExecutionOptionsRouting,
   updateThreadPromptSelections,
 } from "./thread-creation-options/selection-state";
+import {
+  selectVisibleProviders,
+  visibleProviderId,
+} from "./thread-creation-options/visible-providers";
 import {
   resolveModelCatalogSelection,
   resolveModelReasoningLevel,
@@ -253,6 +262,7 @@ export function useThreadCreationOptions(
     initialPermissionMode,
     initialReasoningLevel,
     initialServiceTier,
+    newThreadSelection,
     preferReadyProviderWhenUnset = false,
     preferenceProjectId,
     catalogProjectId,
@@ -363,6 +373,16 @@ export function useThreadCreationOptions(
   const selectedProviderIdBeforeReadyFallback = usesStoredCreateSelections
     ? storedProviderId || renderedThreadSelections.selectedProviderId
     : renderedThreadSelections.selectedProviderId;
+  const systemConfig = useSystemConfig();
+  const hiddenProviderIds = systemConfig.data?.generalSettings?.hiddenProviders;
+  const prefersVisibleProviderSelection =
+    usesStoredCreateSelections || newThreadSelection === true;
+  const preferredProviderId = prefersVisibleProviderSelection
+    ? visibleProviderId(
+        selectedProviderIdBeforeReadyFallback,
+        hiddenProviderIds,
+      )
+    : selectedProviderIdBeforeReadyFallback;
   const rawPermissionMode = usesStoredCreateSelections
     ? storedPermissionMode || renderedThreadSelections.permissionMode
     : renderedThreadSelections.permissionMode;
@@ -416,7 +436,7 @@ export function useThreadCreationOptions(
     executionOptionsQueryEnabled &&
     scope === "new-thread" &&
     preferReadyProviderWhenUnset &&
-    selectedProviderIdBeforeReadyFallback.length === 0;
+    preferredProviderId.length === 0;
   const shouldResolveReadyProvider =
     canResolveReadyProvider && initialReadyProvider.status === "unresolved";
   const providerStatesQuery = useSystemProviderStates({
@@ -425,14 +445,20 @@ export function useThreadCreationOptions(
     hostId: executionOptionsRouting.hostId,
     poll: false,
   });
-  const queriedReadyProviderId = shouldResolveReadyProvider
-    ? providerStatesQuery.data?.providers.find(
-        (provider) => provider.status === "ready",
-      )?.providerId
-    : undefined;
+  const readyProviders = shouldResolveReadyProvider
+    ? selectVisibleProviders(
+        providerStatesQuery.data?.providers ?? [],
+        hiddenProviderIds,
+        (provider) => provider.providerId,
+      ).filter((provider) => provider.status === "ready")
+    : [];
+  const queriedReadyProviderId = selectReadyProvider(readyProviders);
   const readyProviderId =
     initialReadyProvider.status === "resolved"
-      ? (initialReadyProvider.providerId ?? undefined)
+      ? visibleProviderId(
+          initialReadyProvider.providerId ?? "",
+          hiddenProviderIds,
+        ) || undefined
       : queriedReadyProviderId;
   if (shouldResolveReadyProvider && !providerStatesQuery.isPending) {
     setInitialReadyProvider({
@@ -440,8 +466,7 @@ export function useThreadCreationOptions(
       providerId: queriedReadyProviderId ?? null,
     });
   }
-  const rawSelectedProviderId =
-    selectedProviderIdBeforeReadyFallback || readyProviderId || "";
+  const rawSelectedProviderId = preferredProviderId || readyProviderId || "";
   const executionOptionsProviderId = executionOptionsQueryEnabled
     ? rawSelectedProviderId || undefined
     : undefined;
@@ -462,8 +487,22 @@ export function useThreadCreationOptions(
     projectId: executionOptionsProjectId,
   });
   const hostsQuery = useHosts();
-  const systemConfig = useSystemConfig();
   const providers = executionOptionsQuery.data?.providers ?? EMPTY_PROVIDERS;
+  const visibleProviders = useMemo(() => {
+    const visible = selectVisibleProviders(
+      providers,
+      hiddenProviderIds,
+      (provider) => provider.id,
+    );
+    return prefersVisibleProviderSelection
+      ? distinctProviderOptions(visible, rawSelectedProviderId)
+      : visible;
+  }, [
+    providers,
+    hiddenProviderIds,
+    prefersVisibleProviderSelection,
+    rawSelectedProviderId,
+  ]);
   const isLoadingModels =
     executionOptionsQueryEnabled &&
     (executionOptionsQuery.isLoading ||
@@ -492,12 +531,19 @@ export function useThreadCreationOptions(
   const effectiveProviderId = useMemo(() => {
     if (
       rawSelectedProviderId &&
-      providers.some((provider) => provider.id === rawSelectedProviderId)
+      (prefersVisibleProviderSelection ? visibleProviders : providers).some(
+        (provider) => provider.id === rawSelectedProviderId,
+      )
     ) {
       return rawSelectedProviderId;
     }
-    return providers[0]?.id ?? "";
-  }, [providers, rawSelectedProviderId]);
+    return visibleProviders[0]?.id ?? "";
+  }, [
+    providers,
+    visibleProviders,
+    rawSelectedProviderId,
+    prefersVisibleProviderSelection,
+  ]);
 
   const { setValue: setStoredSelectedModel, value: storedSelectedModel } =
     usePromptBoxModelPreference(effectiveProviderId);
@@ -555,9 +601,10 @@ export function useThreadCreationOptions(
 
   const providerOptions = useMemo(
     (): ProviderPickerOption[] =>
-      providers.map((p) => ({
+      visibleProviders.map((p) => ({
         value: p.id,
         label: p.displayName,
+        ...(p.pluginId === undefined ? {} : { pluginId: p.pluginId }),
         icon: getProviderIconInfo("agent", p.id, p)?.icon,
         ...(p.strings?.brandPrefix === undefined
           ? {}
@@ -569,7 +616,7 @@ export function useThreadCreationOptions(
           ? {}
           : { installUrl: p.strings.installUrl }),
       })),
-    [providers],
+    [visibleProviders],
   );
 
   const baseCatalogSelection = useMemo(
@@ -657,7 +704,10 @@ export function useThreadCreationOptions(
   const permissionModes: readonly PermissionMode[] =
     activeProviderCapabilities?.permissionModes ??
     DEFAULT_SUPPORTED_PERMISSION_MODES;
-  const supportsPermissionModeSelection = permissionModes.length > 1;
+  const supportsPermissionModeSelection =
+    permissionModes.length > 1 ||
+    (showFixedPermission(selectedProviderInfo) &&
+      permissionModes[0] === "full");
   const routedHostCeiling = useMemo(() => {
     const hosts = hostsQuery.data;
     if (!hosts) return null;
@@ -814,11 +864,17 @@ export function useThreadCreationOptions(
   const environmentSelectionValue = rawEnvironmentSelectionValue;
   const touchedFieldsPendingReset =
     usesLocalThreadSelections && threadResetKey !== resetKey;
+  const hiddenProviderFallback =
+    prefersVisibleProviderSelection &&
+    selectedProviderIdBeforeReadyFallback.length > 0 &&
+    preferredProviderId.length === 0 &&
+    effectiveProviderId.length > 0;
   const fellBackFromUnofferedProvider =
     rawSelectedProviderId.length > 0 &&
     effectiveProviderId.length > 0 &&
     effectiveProviderId !== rawSelectedProviderId;
   const effectiveInitialProviderSource: ExecutionInputFieldSource | undefined =
+    hiddenProviderFallback ||
     fellBackFromUnofferedProvider ||
     (canResolveReadyProvider &&
       readyProviderId !== undefined &&

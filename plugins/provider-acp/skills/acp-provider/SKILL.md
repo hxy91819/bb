@@ -279,9 +279,17 @@ official ACP registry are added to the same setting by `bb acp add <agent-id>`.
 The plugin re-registers its providers as soon as the setting changes; no
 restart is needed.
 
+The Linux x64 and ARM64 enhanced archives also bundle `agy` and `cursor-sdk`.
+Custom entries with these ids take precedence, including entries in an enabled
+`acp-extensions` plugin. Remove the matching entry and restart to switch.
+Use `bin/bb-cursor login` for SDK login. For AGY, install and sign in to the
+official CLI. Set `AGY_BIN` to its absolute executable path if needed.
+Check `bin/bb-agy status` and use `bin/bb-agy repair` to reinstall the hook.
+AGY uses Full access. Run `bb plugin config provider-acp set preferBundledAgy true` to use the bundled adapter while retaining your saved AGY command. Set it to `false` to restore the command. SDK clients can set the same boolean through `plugins.updateSettings`.
+
 - Required: `id` (lowercase letters, digits, and dashes; permanent),
-  `displayName`, and `command`. The provider id is `acp-<id>`. `grok` is
-  reserved; an entry with id `opencode`, `omp`, `hermes-agent`,
+  `displayName`, and `command`. The provider id is `acp-<id>`. An
+  entry with id `cursor`, `grok`, `dsh`, `opencode`, `omp`, `hermes-agent`,
   `antigravity`, or `fx` replaces the shipped agent.
 - Launch: `args`, `env`, and `cwd`.
 - `modelCli` for CLI model listing and selection, `reasoningCli` for
@@ -306,3 +314,11 @@ restart is needed.
   thread's folder, each a relative path without dot segments.
 - `supportsManualCompaction` (default `false`) shows `/compact` only for agents
   that accept an explicit compaction request.
+- Declare supported controls with `permissionModes`, `reasoningLevels` and
+  `supportsServiceTier`. Use `providerUsage: true` for usage reporting and
+  `dialect: "agy"` for custom AGY wrappers using the local AGY CLI.
+- Set `fork` to `none`, `tip` or `checkpoint` to cap fork support. Omit it
+  to discover support when a thread runs on a host.
+- Set `steeringMode` to `auto`, `interrupt` or `prompt`. When using a launch
+  prepared by an external adapter, retain its command, arguments, model
+  listing arguments and permission insertion position.

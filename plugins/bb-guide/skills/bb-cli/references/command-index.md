@@ -271,6 +271,7 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 ## file
 
 - `bb file`
+- `bb file vscode-url`
 - `bb file read`
 - `bb file write`
 - `bb file list`
@@ -358,6 +359,7 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 
 - `bb diagnostics`
 - `bb diagnostics cli-errors`
+- `bb diagnostics page-starts`
 
 ## voice
 

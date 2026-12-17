@@ -15,6 +15,7 @@ import type {
   DeltaNoTurnFallback,
   DeltaTextChannel,
   ThreadDelta,
+  SteeringThreadDelta,
 } from "../thread-delta.js";
 import { THREAD_DELTA_KEY_SEPARATOR } from "../thread-delta.js";
 import { THREAD_DELTA_GRAMMAR_V3 } from "../version.js";
@@ -129,6 +130,10 @@ interface ThreadAssemblyState {
   currentTurnId: string | undefined;
   lastTurnId: string | undefined;
   pendingAccepted: ClientTurnRequestId[];
+  pendingDeliveries: {
+    clientRequestId: ClientTurnRequestId;
+    delivery: "steer" | "interrupted" | "queued";
+  }[];
   openItemsByKey: Map<string, OpenItemState>;
   commandSnapshotsByKey: Map<string, string>;
   bbItemIdByProviderItemId: Map<string, string>;
@@ -154,13 +159,15 @@ export interface CreateDeltaAssemblerOptions {
   stableItemId?: (threadId: string, providerItemId: string) => string;
 }
 
-export interface AssembleDeltasArgs {
+export interface AssembleDeltasArgs<
+  D extends SteeringThreadDelta = ThreadDelta,
+> {
   threadId: string;
-  deltas: readonly ThreadDelta[];
+  deltas: readonly D[];
 }
 
-export interface DeltaAssembler {
-  assemble(args: AssembleDeltasArgs): ThreadEvent[];
+export interface DeltaAssembler<D extends SteeringThreadDelta = ThreadDelta> {
+  assemble(args: AssembleDeltasArgs<D>): ThreadEvent[];
   getBbItemId(threadId: string, providerItemId: string): string | undefined;
   getProviderItemId(threadId: string, bbItemId: string): string | undefined;
   getBbTurnId(threadId: string, providerTurnId: string): string | undefined;
@@ -209,9 +216,9 @@ function trimOldestEntries<T>(map: Map<string, T>, max: number): void {
   }
 }
 
-export function createDeltaAssembler(
-  options: CreateDeltaAssemblerOptions,
-): DeltaAssembler {
+export function createDeltaAssembler<
+  D extends SteeringThreadDelta = ThreadDelta,
+>(options: CreateDeltaAssemblerOptions): DeltaAssembler<D> {
   const entropyPrefix =
     options.entropyPrefix ?? `da${randomUUID().slice(0, 8)}`;
   const progressThrottleMs = options.progressThrottleMs ?? 500;
@@ -253,6 +260,7 @@ export function createDeltaAssembler(
       currentTurnId: undefined,
       lastTurnId: undefined,
       pendingAccepted: [],
+      pendingDeliveries: [],
       openItemsByKey: new Map(),
       commandSnapshotsByKey: new Map(),
       bbItemIdByProviderItemId: new Map(),
@@ -278,6 +286,7 @@ export function createDeltaAssembler(
           state.currentTurnId !== undefined ||
           state.openItemsByKey.size > 0 ||
           state.pendingAccepted.length > 0 ||
+          state.pendingDeliveries.length > 0 ||
           state.pendingTextByStream.size > 0
         ) {
           continue;
@@ -486,6 +495,20 @@ export function createDeltaAssembler(
         providerThreadId: "",
         scope: turnScope(turnId),
         clientRequestId,
+      });
+    }
+    while (state.pendingDeliveries.length > 0) {
+      const pending = state.pendingDeliveries.shift();
+      if (pending === undefined) {
+        break;
+      }
+      events.push({
+        type: "turn/input/delivery",
+        threadId: UNSTAMPED_THREAD_ID,
+        providerThreadId: "",
+        scope: turnScope(turnId),
+        clientRequestId: pending.clientRequestId,
+        delivery: pending.delivery,
       });
     }
     return turnId;
@@ -1278,10 +1301,22 @@ export function createDeltaAssembler(
 
   function handleDelta(
     state: ThreadAssemblyState,
-    delta: ThreadDelta,
+    delta: SteeringThreadDelta,
     events: EventSink,
   ): void {
     switch (delta.kind) {
+      case "input.rejected": {
+        events.push({
+          type: "client/turn/rejected",
+          threadId: UNSTAMPED_THREAD_ID,
+          scope: threadScope(),
+          requestId: delta.clientRequestId,
+          reason: delta.reason,
+          message: delta.message,
+        });
+        return;
+      }
+
       case "input.accepted": {
         if (delta.providerTurnId !== undefined) {
           events.push({
@@ -1304,6 +1339,36 @@ export function createDeltaAssembler(
           return;
         }
         state.pendingAccepted.push(delta.clientRequestId);
+        return;
+      }
+
+      case "input.delivery": {
+        if (delta.providerTurnId !== undefined) {
+          events.push({
+            type: "turn/input/delivery",
+            threadId: UNSTAMPED_THREAD_ID,
+            providerThreadId: "",
+            scope: turnScope(resolveVouchedTurnId(state, delta.providerTurnId)),
+            clientRequestId: delta.clientRequestId,
+            delivery: delta.delivery,
+          });
+          return;
+        }
+        if (state.currentTurnId !== undefined) {
+          events.push({
+            type: "turn/input/delivery",
+            threadId: UNSTAMPED_THREAD_ID,
+            providerThreadId: "",
+            scope: turnScope(state.currentTurnId),
+            clientRequestId: delta.clientRequestId,
+            delivery: delta.delivery,
+          });
+          return;
+        }
+        state.pendingDeliveries.push({
+          clientRequestId: delta.clientRequestId,
+          delivery: delta.delivery,
+        });
         return;
       }
 
@@ -2189,7 +2254,7 @@ export function createDeltaAssembler(
   }
 
   return {
-    assemble(args: AssembleDeltasArgs): ThreadEvent[] {
+    assemble(args: AssembleDeltasArgs<D>): ThreadEvent[] {
       const events: ThreadEvent[] = [];
       const sink: EventSink = {
         push: (...newEvents: ThreadEvent[]): void => {

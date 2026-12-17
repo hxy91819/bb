@@ -1,3 +1,4 @@
+import { searchId } from "@/views/thread-detail/thread-search";
 import { useMemo } from "react";
 import {
   applyAppKeybindingOverrides,
@@ -39,7 +40,12 @@ export function usePluginCommandBindings() {
                   all: ["mainSurface", "pluginPage"],
                   none: ["modalOpen", "editableFocus"],
                 }
-              : { all: ["mainSurface"], none: ["modalOpen"] },
+              : command.pluginId === searchId
+                ? {
+                    all: ["mainSurface"],
+                    none: ["modalOpen", "terminalFocus", "browserFocus"],
+                  }
+                : { all: ["mainSurface"], none: ["modalOpen"] },
       }),
     );
     const bundledCommands = new Set(

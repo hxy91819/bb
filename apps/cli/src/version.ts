@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -87,4 +87,27 @@ export function resolveBbCliVersion(): string {
     env: process.env,
     fromDir: dirname(fileURLToPath(import.meta.url)),
   });
+}
+
+export function resolveBbDisplayVersion(): string {
+  const root = dirname(dirname(process.execPath));
+  if (
+    process.platform === "linux" &&
+    (process.arch === "x64" || process.arch === "arm64") &&
+    existsSync(join(root, "enhanced/versions.json"))
+  ) {
+    const release: unknown = JSON.parse(
+      readFileSync(join(root, "release.json"), "utf8"),
+    );
+    if (
+      release &&
+      typeof release === "object" &&
+      "arch" in release &&
+      release.arch === process.arch &&
+      "updateVersion" in release &&
+      typeof release.updateVersion === "string"
+    )
+      return release.updateVersion;
+  }
+  return resolveBbCliVersion();
 }

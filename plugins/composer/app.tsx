@@ -11,6 +11,23 @@ function Composer() {
 }
 
 export default definePluginApp((app) => {
+  app.composer.customize({
+    id: "draft-tools",
+    scopes: ["thread", "new-thread"],
+    plusMenu: [
+      {
+        id: "clear-all",
+        label: "Clear all",
+        icon: "Trash2",
+        description:
+          "Remove text, quotes, mentions and uploaded attachments from this draft.",
+        disabled: (composer) => composer.isEmpty || composer.isSubmitting,
+        run: ({ composer }) => {
+          composer.replace({ text: "", mentions: [], attachments: [] });
+        },
+      },
+    ],
+  });
   app.slots.experimental_composer({
     id: "composer",
     title: "Composer",

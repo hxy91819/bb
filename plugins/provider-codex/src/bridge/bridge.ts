@@ -1,8 +1,19 @@
 #!/usr/bin/env node
+import {
+  codexHomeLoginCommand,
+  codexExecutionEnv,
+  resolveCodexExecution,
+  type CodexExecutionContext,
+} from "../execution-context.js";
 
 import { experimental_selectedSkillMentions as selectedSkillMentions } from "@get-bb/plugin-sdk/provider-bridge";
 import type { BridgeMcpServer } from "@get-bb/plugin-sdk/provider-bridge";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { homedir } from "node:os";
+import { readCodexWorkspaceWriteRoots } from "../workspace-write-roots.js";
+import { resolveCodexHome } from "../codex-home.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   isStandaloneBuiltinCompactCommand,
@@ -125,7 +136,12 @@ const codexBridgeCommandSchema = z.discriminatedUnion("method", [
     method: z.literal("initialize"),
     params: initializeParamsSchema,
   }),
-  z.object({ method: z.literal("model/list"), params: modelListParamsSchema }),
+  z.object({
+    method: z.literal("model/list"),
+    params: modelListParamsSchema.extend({
+      envVars: z.record(z.string(), z.string()).optional(),
+    }),
+  }),
   z.object({
     method: z.literal("provider/health"),
     params: providerMaintenanceParamsSchema,
@@ -162,23 +178,33 @@ const codexBridgeCommandSchema = z.discriminatedUnion("method", [
   }),
   z.object({
     method: z.literal("thread/discard"),
-    params: threadDiscardParamsSchema,
+    params: threadDiscardParamsSchema.extend({
+      providerOptions: z.record(z.string(), z.unknown()).optional(),
+    }),
   }),
   z.object({
     method: z.literal("thread/name/set"),
-    params: threadNameSetParamsSchema,
+    params: threadNameSetParamsSchema.extend({
+      providerOptions: z.record(z.string(), z.unknown()).optional(),
+    }),
   }),
   z.object({
     method: z.literal("thread/archive"),
-    params: threadArchiveParamsSchema,
+    params: threadArchiveParamsSchema.extend({
+      providerOptions: z.record(z.string(), z.unknown()).optional(),
+    }),
   }),
   z.object({
     method: z.literal("thread/unarchive"),
-    params: threadUnarchiveParamsSchema,
+    params: threadUnarchiveParamsSchema.extend({
+      providerOptions: z.record(z.string(), z.unknown()).optional(),
+    }),
   }),
   z.object({
     method: z.literal("thread/goal/clear"),
-    params: threadGoalClearParamsSchema,
+    params: threadGoalClearParamsSchema.extend({
+      providerOptions: z.record(z.string(), z.unknown()).optional(),
+    }),
   }),
   z.object({
     method: z.literal("thread/backgroundTask/stop"),
@@ -321,6 +347,7 @@ const CODEX_INITIALIZE_PARAMS = {
 };
 
 const CHILD_REQUEST_TIMEOUT_MS = 60_000;
+const LAUNCHER_HEALTH_TIMEOUT_MS = 10_000;
 const RATE_LIMIT_RECOVERY_TIMEOUT_MS = 5_000;
 const INTERRUPT_SETTLEMENT_TIMEOUT_MS = 5_000;
 const CODEX_ARCHIVED_SESSION_ERROR_PATTERN =
@@ -569,7 +596,9 @@ const codexProviderOptionsSchema = z
   .passthrough();
 
 interface DecodedCodexOptions {
-  sessionOptions: CodexSessionOptions;
+  sessionOptions: CodexSessionOptions & {
+    codexExecution: CodexExecutionContext;
+  };
   additionalWorkspaceWriteRoots: string[];
   daybreak: boolean | null;
 }
@@ -583,6 +612,7 @@ function decodeCodexOptions(
   return {
     sessionOptions: {
       ...options,
+      codexExecution: resolveCodexExecution(options.providerOptions),
       ...(decoded.memoryEnabled !== undefined
         ? { memoryEnabled: decoded.memoryEnabled }
         : {}),
@@ -600,6 +630,20 @@ function requestedDaybreak(options: BridgeExecutionOptions): boolean | null {
   return typeof requested === "boolean" ? requested : null;
 }
 
+function workspaceWriteRootsForOptions(decoded: DecodedCodexOptions): string[] {
+  if (decoded.sessionOptions.permissionScope !== "workspace") {
+    return decoded.additionalWorkspaceWriteRoots;
+  }
+  const env = codexExecutionEnv(
+    decoded.sessionOptions.codexExecution,
+    buildProviderCliEnv(decoded.sessionOptions.envVars),
+  );
+  return [
+    ...decoded.additionalWorkspaceWriteRoots,
+    ...readCodexWorkspaceWriteRoots(resolveCodexHome(homedir(), env)),
+  ];
+}
+
 function environmentHash(
   envVars: Readonly<Record<string, string>> | undefined,
 ): string {
@@ -615,6 +659,7 @@ function constructionSignature(
   envHash: string,
 ): string {
   return JSON.stringify({
+    codexExecution: sessionOptions.codexExecution,
     cwd,
     reasoningLevel: sessionOptions.reasoningLevel ?? null,
     memoryEnabled: sessionOptions.memoryEnabled ?? null,
@@ -1120,6 +1165,7 @@ function handleChildExit(
 
 function spawnChildConnection(callbacks: {
   envVars?: Readonly<Record<string, string>>;
+  execution: CodexExecutionContext;
   recordThreadId: string | null;
   onNotification: (method: string, params: unknown) => void;
   onRequest: (
@@ -1129,9 +1175,16 @@ function spawnChildConnection(callbacks: {
   ) => void;
   onExit: (info: CodexAppServerExitInfo) => void;
 }): CodexAppServerConnection {
-  const env = buildProviderCliEnv(callbacks.envVars);
+  const env = codexExecutionEnv(
+    callbacks.execution,
+    buildProviderCliEnv(callbacks.envVars),
+  );
   const launch = resolveAppServerLaunch(env);
-  const { envVars: _envVars, ...connectionCallbacks } = callbacks;
+  const {
+    envVars: _envVars,
+    execution: _execution,
+    ...connectionCallbacks
+  } = callbacks;
   return createCodexAppServerConnection({
     command: launch.command,
     args: launch.args,
@@ -1146,21 +1199,28 @@ const initializeChildResultSchema = z.object({
   userAgent: z.string().optional(),
 });
 
+function childRequestTimeout(deadline?: number): number {
+  return deadline === undefined
+    ? CHILD_REQUEST_TIMEOUT_MS
+    : Math.max(1, deadline - Date.now());
+}
+
 async function initializeChild(
   connection: CodexAppServerConnection,
+  deadline?: number,
 ): Promise<boolean> {
   const result = await connection.request({
     method: "initialize",
     params: CODEX_INITIALIZE_PARAMS,
     resultSchema: initializeChildResultSchema,
-    timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+    timeoutMs: childRequestTimeout(deadline),
   });
   if (configuredSkillExtraRoots !== null) {
     await connection.request({
       method: "skills/extraRoots/set",
       params: { extraRoots: configuredSkillExtraRoots },
       resultSchema: ignoredChildResultSchema,
-      timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+      timeoutMs: childRequestTimeout(deadline),
     });
   }
   const version = versionFrom(
@@ -1369,8 +1429,9 @@ async function constructThreadSession(
   const decoded = decodeCodexOptions(args.options);
   sessionSerialCounter += 1;
   const serial = sessionSerialCounter;
+  const additionalWorkspaceWriteRoots = workspaceWriteRootsForOptions(decoded);
   const translator = createCodexEventTranslator({
-    additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+    additionalWorkspaceWriteRoots,
   });
   translator.configureInjectedTools(
     (args.dynamicTools ?? []).map((tool) => ({
@@ -1380,7 +1441,10 @@ async function constructThreadSession(
         : { presentation: tool.presentation }),
     })),
   );
-  const launchEnv = buildProviderCliEnv(decoded.sessionOptions.envVars);
+  const launchEnv = codexExecutionEnv(
+    decoded.sessionOptions.codexExecution,
+    buildProviderCliEnv(decoded.sessionOptions.envVars),
+  );
   const poolSelected = Boolean(
     launchEnv[CODEX_POOL_BASE_URL_ENV] && launchEnv[CODEX_POOL_AUTH_TOKEN_ENV],
   );
@@ -1403,10 +1467,10 @@ async function constructThreadSession(
       decoded.sessionOptions,
       envHash,
     ),
-    grantedWriteRoots: decoded.additionalWorkspaceWriteRoots,
+    grantedWriteRoots: additionalWorkspaceWriteRoots,
     environmentHash: envHash,
     turnPermissionSettings: toCodexPermissionSettings({
-      additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+      additionalWorkspaceWriteRoots,
       gitWritableRoots: [],
       options: decoded.sessionOptions,
     }),
@@ -1455,6 +1519,7 @@ async function constructThreadSession(
   let notifications = Promise.resolve();
   const connection = spawnChildConnection({
     envVars: decoded.sessionOptions.envVars,
+    execution: decoded.sessionOptions.codexExecution,
     recordThreadId: args.threadId,
     onNotification: (method, params) => {
       notifications = notifications
@@ -1603,17 +1668,17 @@ async function constructThreadSession(
       args.threadId,
     );
     session.turnPermissionSettings = toCodexPermissionSettings({
-      additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+      additionalWorkspaceWriteRoots,
       gitWritableRoots,
       options: decoded.sessionOptions,
     });
     session.grantedWriteRoots = [
       ...new Set([
-        ...decoded.additionalWorkspaceWriteRoots,
+        ...additionalWorkspaceWriteRoots,
         ...(result.sandbox?.writableRoots ?? []).filter(
           (root) =>
             !gitWritableRoots.includes(root) &&
-            !decoded.additionalWorkspaceWriteRoots.includes(root),
+            !additionalWorkspaceWriteRoots.includes(root),
         ),
       ]),
     ];
@@ -1757,10 +1822,13 @@ async function rebuildThreadSession(
 
 async function withMaintenanceChild<T>(
   fn: (connection: CodexAppServerConnection) => Promise<T>,
+  execution: CodexExecutionContext,
+  deadline?: number,
   envVars?: Readonly<Record<string, string>>,
 ): Promise<T> {
   const connection = spawnChildConnection({
     envVars,
+    execution,
     recordThreadId: null,
     onNotification: () => {},
     onRequest: (_method, _params, responder) => {
@@ -1773,7 +1841,7 @@ async function withMaintenanceChild<T>(
   });
   maintenanceConnections.add(connection);
   try {
-    await initializeChild(connection);
+    await initializeChild(connection, deadline);
     return await fn(connection);
   } finally {
     maintenanceConnections.delete(connection);
@@ -1784,6 +1852,7 @@ async function withMaintenanceChild<T>(
 async function withChildForThread<T>(
   bbThreadId: string,
   fn: (connection: CodexAppServerConnection) => Promise<T>,
+  execution: CodexExecutionContext,
 ): Promise<T> {
   const session = sessionsByBbThreadId.get(bbThreadId);
   if (
@@ -1794,7 +1863,7 @@ async function withChildForThread<T>(
   ) {
     return fn(session.connection);
   }
-  return withMaintenanceChild(fn);
+  return withMaintenanceChild(fn, execution);
 }
 
 type ThreadStartParamsShape = z.infer<typeof threadStartParamsSchema>;
@@ -1824,19 +1893,25 @@ function handleInitialize(id: string | number): void {
 
 async function handleModelList(
   id: string | number,
-  params: z.infer<typeof modelListParamsSchema>,
+  execution: CodexExecutionContext,
+  envVars?: Readonly<Record<string, string>>,
 ): Promise<void> {
   try {
-    await withMaintenanceChild(async (connection) => {
-      const { models, selectedOnlyModels } = await loadModelCatalog(
-        connection,
-        CHILD_REQUEST_TIMEOUT_MS,
-      );
-      sendResult(id, {
-        models,
-        selectedOnlyModels,
-      });
-    }, params.envVars);
+    await withMaintenanceChild(
+      async (connection) => {
+        const { models, selectedOnlyModels } = await loadModelCatalog(
+          connection,
+          CHILD_REQUEST_TIMEOUT_MS,
+        );
+        sendResult(id, {
+          models,
+          selectedOnlyModels,
+        });
+      },
+      execution,
+      undefined,
+      envVars,
+    );
   } catch (error) {
     sendError(
       id,
@@ -1921,7 +1996,7 @@ async function requireLiveSessionForTurn(
   );
   const revokesWriteRoot = (candidate: CodexBridgeSession): boolean =>
     candidate.grantedWriteRoots.some(
-      (root) => !decoded.additionalWorkspaceWriteRoots.includes(root),
+      (root) => !workspaceWriteRootsForOptions(decoded).includes(root),
     );
   const forkWithoutRevokedRoots = (
     candidate: CodexBridgeSession,
@@ -1958,7 +2033,7 @@ async function requireLiveSessionForTurn(
   session.grantedWriteRoots = [
     ...new Set([
       ...session.grantedWriteRoots,
-      ...decoded.additionalWorkspaceWriteRoots,
+      ...workspaceWriteRootsForOptions(decoded),
     ]),
   ];
   return { session, connection: session.connection };
@@ -2311,7 +2386,7 @@ async function handleTurnStart(
       });
     } else {
       const permissionSettings = toCodexPermissionSettings({
-        additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+        additionalWorkspaceWriteRoots: workspaceWriteRootsForOptions(decoded),
         gitWritableRoots: session.translator.getThreadGitWritableRoots(
           params.threadId,
         ),
@@ -2394,7 +2469,7 @@ async function handleTurnSteer(
   try {
     const decoded = decodeCodexOptions(params.options);
     const permissionSettings = toCodexPermissionSettings({
-      additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+      additionalWorkspaceWriteRoots: workspaceWriteRootsForOptions(decoded),
       gitWritableRoots: session.translator.getThreadGitWritableRoots(
         params.threadId,
       ),
@@ -2736,6 +2811,7 @@ function waitForCodexTurnSettlement(
 interface ThreadRefParamsShape {
   threadId: string;
   providerThreadId: string;
+  providerOptions?: Record<string, unknown>;
 }
 
 async function handleThreadGoalClear(
@@ -2743,13 +2819,16 @@ async function handleThreadGoalClear(
   params: ThreadRefParamsShape,
 ): Promise<void> {
   try {
-    const result = await withChildForThread(params.threadId, (connection) =>
-      connection.request({
-        method: "thread/goal/clear",
-        params: { threadId: params.providerThreadId },
-        resultSchema: z.object({ cleared: z.boolean() }),
-        timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
-      }),
+    const result = await withChildForThread(
+      params.threadId,
+      (connection) =>
+        connection.request({
+          method: "thread/goal/clear",
+          params: { threadId: params.providerThreadId },
+          resultSchema: z.object({ cleared: z.boolean() }),
+          timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+        }),
+      resolveCodexExecution(params.providerOptions),
     );
     sendResult(id, result);
   } catch (error) {
@@ -2825,11 +2904,16 @@ async function handleThreadMaintenance(
         await releaseSession(session);
       }
     }
-    sendResult(id, { ok: true });
+    sendResult(
+      id,
+      request.method === "thread/goal/clear" ? { cleared: true } : { ok: true },
+    );
   };
   try {
-    await withChildForThread(params.threadId, (connection) =>
-      sendMaintenanceRequestWithRetries(connection, request),
+    await withChildForThread(
+      params.threadId,
+      (connection) => sendMaintenanceRequestWithRetries(connection, request),
+      resolveCodexExecution(params.providerOptions),
     );
     await settle();
   } catch (error) {
@@ -2934,21 +3018,69 @@ async function handleRequest(
       handleInitialize(request.id);
       break;
     case "model/list":
-      await handleModelList(request.id, request.params);
+      await handleModelList(
+        request.id,
+        resolveCodexExecution(request.params.providerOptions),
+        request.params.envVars,
+      );
       break;
     case "provider/health":
-      sendResult(
-        request.id,
-        await getCodexProviderHealth(
-          buildProviderCliEnv(request.params.envVars),
-        ),
-      );
+      {
+        const execution = resolveCodexExecution(request.params.providerOptions);
+        const result = await getCodexProviderHealth(
+          codexExecutionEnv(
+            execution,
+            buildProviderCliEnv(request.params.envVars),
+          ),
+        );
+        if (result.supported && execution.codexHome !== null)
+          result.health.loginCommand = codexHomeLoginCommand(
+            execution.codexHome,
+          );
+        if (execution.command !== undefined && result.supported) {
+          const deadline = Date.now() + LAUNCHER_HEALTH_TIMEOUT_MS;
+          try {
+            const account = await withMaintenanceChild(
+              (child) =>
+                child.request({
+                  method: "account/read",
+                  params: {},
+                  timeoutMs: childRequestTimeout(deadline),
+                  resultSchema: z.object({ requiresOpenaiAuth: z.boolean() }),
+                }),
+              execution,
+              deadline,
+            );
+            if (!account.requiresOpenaiAuth) {
+              result.health.status = "ready";
+              result.health.accountEmail = null;
+              result.health.planLabel = null;
+              result.health.loginCommand = null;
+              result.health.localLoginCommand = null;
+              result.health.installedVersion = null;
+              result.health.canInstall = false;
+              result.health.canUpdate = false;
+              result.health.statusMessage =
+                "Authentication managed by the configured Codex launcher.";
+            }
+          } catch {
+            if (result.health.status === "ready")
+              result.health.status = "unknown";
+            result.health.statusMessage =
+              "The configured Codex launcher could not be verified.";
+          }
+        }
+        sendResult(request.id, result);
+      }
       break;
     case "provider/usage":
       sendResult(
         request.id,
         await getCodexProviderUsage(
-          buildProviderCliEnv(request.params.envVars),
+          codexExecutionEnv(
+            resolveCodexExecution(request.params.providerOptions),
+            buildProviderCliEnv(request.params.envVars),
+          ),
         ),
       );
       break;
@@ -3096,17 +3228,19 @@ function handleParsedMessage(parsed: unknown): void {
 
 export const handleLine = createBridgeLineHandler({ handleParsedMessage });
 
-function killAllChildren(): void {
+async function killAllChildren(): Promise<void> {
+  const exits: Promise<void>[] = [];
   for (const session of sessionsByBbThreadId.values()) {
     session.closing = true;
-    void session.connection?.kill();
+    if (session.connection) exits.push(session.connection.kill());
     session.connection = null;
   }
   sessionsByBbThreadId.clear();
   for (const connection of maintenanceConnections) {
-    void connection.kill();
+    exits.push(connection.kill());
   }
   maintenanceConnections.clear();
+  await Promise.all(exits);
 }
 
 /** @internal Test cleanup for bridge tests that create a persistent child. */
@@ -3115,15 +3249,15 @@ export const experimental_killAllChildrenForTests = killAllChildren;
 export const experimental_providerBridge = experimental_defineProviderBridge({
   handleLine,
   onClose: () => {
-    killAllChildren();
+    void killAllChildren();
     process.exit(0);
   },
   onSigterm: () => {
-    killAllChildren();
+    void killAllChildren();
     process.exit(0);
   },
   onSigint: () => {
-    killAllChildren();
+    void killAllChildren();
     process.exit(0);
   },
 });

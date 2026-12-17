@@ -7,6 +7,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -131,16 +132,16 @@ it("renders only the changed row on a thread update, and no row while typing an 
       </section>
     </SidebarThreadListHarness>,
   );
-  await settle();
-  expect(renderedRows.has("thr_1")).toBe(true);
-  expect(renderedRows.has("thr_2")).toBe(true);
+  await waitFor(() => {
+    expect(renderedRows.has("thr_1")).toBe(true);
+    expect(renderedRows.has("thr_2")).toBe(true);
+  });
 
   renderedRows.clear();
   await act(async () => {
     patchThreadEntity(queryClient, "thr_1", { title: "Renamed thread" });
   });
-  await settle();
-  expect(screen.getByText("Renamed thread")).toBeTruthy();
+  expect(await screen.findByText("Renamed thread")).toBeTruthy();
   expect([...renderedRows]).toEqual(["thr_1"]);
 
   const question = within(screen.getByRole("region", { name: "Question" }));
@@ -162,8 +163,9 @@ it("moves a row when its sort order changes while nothing is being dragged", asy
       <ThreadList />
     </SidebarThreadListHarness>,
   );
-  await settle();
-  expect(sidebarOrder(["thr_5", "thr_7"])).toEqual(["thr_5", "thr_7"]);
+  await waitFor(() =>
+    expect(sidebarOrder(["thr_5", "thr_7"])).toEqual(["thr_5", "thr_7"]),
+  );
 
   await act(async () => {
     patchThreadEntity(queryClient, "thr_7", {
@@ -171,6 +173,7 @@ it("moves a row when its sort order changes while nothing is being dragged", asy
       latestAttentionAt: 9_000_000,
     });
   });
-  await settle();
-  expect(sidebarOrder(["thr_5", "thr_7"])).toEqual(["thr_7", "thr_5"]);
+  await waitFor(() =>
+    expect(sidebarOrder(["thr_5", "thr_7"])).toEqual(["thr_7", "thr_5"]),
+  );
 });

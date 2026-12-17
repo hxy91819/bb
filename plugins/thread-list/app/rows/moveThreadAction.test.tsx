@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 
+vi.mock(import("@get-bb/plugin-sdk/app"), async (original) => ({
+  ...(await original()),
+}));
+
 import { cleanup, waitFor } from "@testing-library/react";
 import { experimental_makeActionContext } from "@get-bb/plugin-sdk/testing";
 import { createStore, Provider } from "jotai";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   BbNavigate,
@@ -17,13 +21,14 @@ import {
 } from "@get-bb/plugin-sdk/testing/app";
 import { makePluginProject, sdkResult } from "../model/fixtures.js";
 import {
+  preferencesReadyAtom,
   preferenceValueAtom,
   resetPreferencesSyncForTest,
 } from "../preferences/preferences-sync.js";
 
 installTestPluginRuntime();
-const { experimental_useAppPanel, useBbNavigate, useSdk } =
-  await import("@get-bb/plugin-sdk/app");
+const sdkApp = await import("@get-bb/plugin-sdk/app");
+const { experimental_useAppPanel, useBbNavigate, useSdk } = sdkApp;
 const { moveThreadAction } = await import("./moveThreadAction.js");
 
 afterEach(() => {
@@ -98,6 +103,7 @@ function StoreHarness({
 function renderMove(
   organizationMode: "chronological" | "project" = "chronological",
   ancestry: Record<string, string[]> = {},
+  chronologicalSort: "updated" | "created" = "updated",
 ) {
   const store = createStore();
   const collected: { current: Collected | null } = { current: null };
@@ -126,6 +132,7 @@ function renderMove(
         listPreferences: () => ({
           preferences: {
             organizationMode,
+            chronologicalSort,
             manualSectionOrder: [
               "pinned",
               "threads",
@@ -150,11 +157,12 @@ function renderMove(
     bulkItem,
     sdkCalls: slot.inspection.sdkCalls,
     hydrated: () =>
-      waitFor(() =>
+      waitFor(() => {
+        expect(store.get(preferencesReadyAtom())).toBe(true);
         expect(store.get(preferenceValueAtom("organizationMode"))).toBe(
           organizationMode,
-        ),
-      ),
+        );
+      }),
   };
 }
 
@@ -164,6 +172,36 @@ function run(action: PluginThreadAction | null, value: string) {
 }
 
 describe("Move to section", () => {
+  it.each(["updated", "created"] as const)(
+    "reads destinations without a full subscription when only the menu is mounted (%s sort)",
+    async (sort) => {
+      const subscriptions = new Set<string>();
+      const useThreads = sdkApp.experimental_useSidebarThreads;
+      const hook = vi
+        .spyOn(sdkApp, "experimental_useSidebarThreads")
+        .mockImplementation(function useNavigation(options) {
+          const enabled = options?.experimental_enabled !== false;
+          const view = options?.experimental_paginateActive
+            ? "compact"
+            : "full";
+          useEffect(() => {
+            if (enabled) subscriptions.add(view);
+          }, [enabled, view]);
+          return useThreads(options);
+        });
+      try {
+        const { item, hydrated } = renderMove("chronological", {}, sort);
+        await hydrated();
+        expect(item(makeTarget())?.choices?.items).toContainEqual(
+          expect.objectContaining({ label: "Beta" }),
+        );
+        expect([...subscriptions]).toEqual(["compact"]);
+      } finally {
+        hook.mockRestore();
+      }
+    },
+  );
+
   it("offers the sections in the list's order and marks the current one", async () => {
     const { item, hydrated } = renderMove();
     await hydrated();

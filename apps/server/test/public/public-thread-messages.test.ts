@@ -1,3 +1,5 @@
+import { createBbSdk, pluginThreadEventReads } from "@bb/sdk/core";
+import { createHttpTransport } from "@bb/sdk/node";
 import {
   encodeClientTurnRequestIdNumber,
   threadScope,
@@ -61,7 +63,11 @@ function seedTurnEvent(
     threadId: string;
     environmentId: string;
     sequence: number;
-    type: "turn/started" | "turn/input/accepted" | "item/completed";
+    type:
+      | "turn/started"
+      | "turn/input/accepted"
+      | "turn/input/delivery"
+      | "item/completed";
     data: Record<string, unknown>;
   },
 ): void {
@@ -169,9 +175,57 @@ function seedSteeredThread(
     ],
     target: { kind: "new-turn" },
   });
+  seedTurnEvent(deps, {
+    ...ids,
+    sequence: 10,
+    type: "turn/input/delivery",
+    data: {
+      clientRequestId: encodeClientTurnRequestIdNumber({ value: 102 }),
+      delivery: "interrupted",
+    },
+  });
 }
 
 describe("thread messages", () => {
+  it("paginates plugin events before steering delivery while retaining the raw thread log", async () => {
+    await withTestHarness(async (harness) => {
+      const { environment, thread } = seedThreadFixture(harness);
+      seedSteeredThread(harness.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+      });
+      const sdk = createBbSdk({
+        transport: createHttpTransport({
+          baseUrl: "http://localhost",
+          runtime: "node",
+          fetch: async (input, init) =>
+            harness.app.fetch(new Request(input, init)),
+        }),
+      });
+      const plugin = pluginThreadEventReads(sdk.threads);
+      const page = { threadId: thread.id, order: "desc", limit: 1 } as const;
+      expect(await sdk.threads.events.list(page)).toMatchObject([
+        { seq: 10, type: "turn/input/delivery" },
+      ]);
+      expect(await plugin.events.list(page)).toMatchObject([
+        { seq: 9, type: "client/turn/requested" },
+      ]);
+      expect(
+        await plugin.events.list({ ...page, types: ["item/completed"] }),
+      ).toMatchObject([{ seq: 8 }]);
+      const wait = {
+        threadId: thread.id,
+        type: "turn/input/delivery",
+        waitMs: 1,
+      };
+      await expect(plugin.events.wait(wait)).rejects.toThrow(
+        "stable plugin event",
+      );
+      await expect(
+        plugin.wait({ threadId: thread.id, event: wait.type, timeoutMs: 100 }),
+      ).rejects.toThrow("stable plugin event");
+    });
+  });
   it("resolves every timeline conversation row by its message seq", async () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
@@ -235,6 +289,9 @@ describe("thread messages", () => {
       const body = threadMessageResponseSchema.parse(await readJson(response));
       expect(body.before.map((message) => message.messageSeq)).toEqual([1, 4]);
       expect(body.message.messageSeq).toBe(5);
+      expect(body.message.turnRequest).toMatchObject({
+        delivery: "interrupted",
+      });
       expect(body.after.map((message) => message.messageSeq)).toEqual([8]);
 
       const narrow = threadMessageResponseSchema.parse(

@@ -1,7 +1,7 @@
+import { hasQueuedRetryOfTurnRequest } from "@bb/db";
 import {
   getFirstUnclaimedQueuedRetry,
   getThreadFailureKind,
-  hasQueuedRetryOfTurnRequest,
   updateQueuedThreadMessage,
   type QueuedThreadMessageRow,
 } from "@bb/db";
