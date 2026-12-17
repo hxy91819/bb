@@ -29,7 +29,7 @@ We repeated the plugin builds and host operations after #66. All five upstream p
 | External Remote Bridge       | 0.1.0   | Installed from path, lifecycle service running, token list returned success and an empty array               |
 | External File Download       | 0.1.0   | Installed from path, disabled and enabled back to running. Server entry is empty, browser downloads untested |
 
-These observations cover selected server workflows. They leave UI rendering, daemon execution, provider interoperability, other platforms, packaged release binaries, old prebuilt bundles and upgrades from existing databases unverified. External packages used workspace dependencies. This run cannot establish compatibility for every consumer. See the [pending analyzer proposal](plugin-compatibility-proposal.md).
+These observations cover selected server workflows. They leave UI rendering, daemon execution, provider interoperability, other platforms, packaged release binaries, old prebuilt bundles and upgrades from existing databases unverified. External packages used workspace dependencies. This run cannot establish compatibility for every consumer. See the [report-only trial](plugin-compatibility-trial.md).
 
 ## Reproduction
 
