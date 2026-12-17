@@ -8,7 +8,11 @@ windows_assets=()
 while IFS= read -r asset; do windows_assets+=("$asset"); done < windows-assets.txt
 cd release
 
-assets=()
+dmg="bb-${RELEASE_TAG}-macos-arm64-unsigned.dmg"
+test "$(<macos-source.txt)" = "$GITHUB_SHA"
+test -s "$dmg"
+test "$(sha256sum "$dmg")" = "$(<"$dmg.sha256")"
+assets=("$dmg" "$dmg.sha256")
 for arch in x64 arm64; do
   archive="bb-${RELEASE_TAG}-linux-${arch}.tar.gz"
   node --input-type=module - "$archive" "$arch" <<'NODE'
@@ -48,7 +52,9 @@ Both Linux archives include AGY and Cursor SDK adapters, Bun and the AGY hook. I
 
 The universal Plugin SDK npm tarball and provenance JSON come from the same commit. They are for plugin development; SDK package names and versions match the source checkout.
 
-This release includes self-hosted Linux runtimes and a Windows x64 desktop installer. For Linux, choose linux-x64 for x86_64 or linux-arm64 for aarch64, verify the archive checksum, extract it, then run bin/bb-app or bin/bb --help. For Windows, verify the .exe checksum and run the per-user installer. Windows builds without a configured signing certificate are unsigned.
+For Apple Silicon (macOS 13+), download the unsigned DMG and its SHA-256. This build has no Apple Developer ID or notarization. Verify the checksum, drag bb to Applications and update manually from this repository. See [Mac installation](https://github.com/${GH_REPO}/blob/${RELEASE_TAG}/docs/fork-maintenance.md#macos-on-apple-silicon).
+
+This release also includes self-hosted Linux runtimes and a Windows x64 desktop installer. For Linux, choose linux-x64 for x86_64 or linux-arm64 for aarch64, verify the archive checksum, extract it, then run bin/bb-app or bin/bb --help. For Windows, verify the .exe checksum and run the per-user installer. Windows builds without a configured signing certificate are unsigned.
 
 The Windows desktop uses the fork-desktop-latest update channel in this fork. Its prerelease version includes the fork date and revision; it does not update from upstream desktop feeds. Windows provenance and SHA-256 hashes are recorded in bb-fork-windows.json.
 

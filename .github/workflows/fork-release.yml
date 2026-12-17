@@ -157,6 +157,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  macos:
+    if: github.repository == 'invclaw/bb' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/macos-desktop.yml
+    with:
+      tag: ${{ inputs.tag }}
+
   webkit16-smoke:
     if: github.repository == 'invclaw/bb' && github.ref == 'refs/heads/main'
     name: WebKit 16.4 smoke (iPadOS 16)
@@ -194,12 +200,12 @@ jobs:
         env:
           WEBKIT16_PLAYWRIGHT_PATH: /tmp/bb-webkit16-pw/node_modules/playwright-core/index.mjs
         run: |
-          archives=(release/bb-${RELEASE_TAG}-linux-x64.tar.gz)
-          test -f "${archives[0]}"
-          node scripts/fork-release/smoke-webkit16.mjs "${archives[0]}"
+          archive="release/bb-${RELEASE_TAG}-linux-x64.tar.gz"
+          test -f "$archive"
+          node scripts/fork-release/smoke-webkit16.mjs "$archive"
 
   publish:
-    needs: [runtime, sdk, windows, webkit16-smoke]
+    needs: [runtime, sdk, windows, webkit16-smoke, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -227,6 +233,10 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: windows-desktop-x64
+          path: release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: macos-desktop-arm64
           path: release
       - name: Publish GitHub release
         env:
