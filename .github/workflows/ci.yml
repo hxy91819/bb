@@ -5,6 +5,8 @@ on:
     branches:
       - main
   pull_request:
+  schedule:
+    - cron: "17 19 * * *"
   workflow_dispatch:
 
 env:
@@ -12,8 +14,8 @@ env:
   PNPM_VERSION: "12.26.0"
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   plan:
@@ -22,7 +24,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     outputs:
+      full-run: ${{ steps.mode.outputs.mode == 'full' }}
       selection: ${{ steps.select.outputs.selection }}
       provider-probe: ${{ steps.provider-probe.outputs.enabled }}
       query-functions: ${{ github.event_name == 'pull_request' && fromJSON(steps.select.outputs.selection).queryFunctions }}
@@ -40,18 +44,26 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: echo "base=$(node scripts/ci-comparison-base.mjs "$BASE_SHA" "$PR_HEAD_SHA")" >> "$GITHUB_OUTPUT"
+      - name: Select run mode
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mode=$(bash scripts/ci-run-mode.sh)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Select affected checks
         id: select
         env:
           BASE_SHA: ${{ steps.comparison.outputs.base }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MODE: ${{ steps.mode.outputs.mode }}
         run: |
           selection=$(node scripts/plan-ci.mjs --full)
-          if [[ -n "$BASE_SHA" ]]; then
-            if git fetch --no-tags --depth=1 origin "$BASE_SHA" && npx --yes turbo@2.10.12 query affected --base "$BASE_SHA" --head HEAD > "$RUNNER_TEMP/ci-affected.json"; then
-              args=()
-              if [[ -z "$PR_HEAD_SHA" ]]; then args+=(--full); fi
-              selection=$(node scripts/plan-ci.mjs "${args[@]}" --base "$BASE_SHA" --affected "$RUNNER_TEMP/ci-affected.json")
+          if [[ "$MODE" == integration ]]; then
+            selection=$(node scripts/plan-ci.mjs --integration)
+          elif [[ "$MODE" == affected && -n "$BASE_SHA" ]]; then
+            if git fetch --no-tags --depth=1 origin "$BASE_SHA" && npx --yes turbo@2.11.13 query affected --base "$BASE_SHA" --head HEAD > "$RUNNER_TEMP/ci-affected.json"; then
+              selection=$(node scripts/plan-ci.mjs --base "$BASE_SHA" --affected "$RUNNER_TEMP/ci-affected.json")
             else
               echo "::warning::Change detection failed; running full CI."
             fi
@@ -59,6 +71,19 @@ jobs:
           echo "selection=$selection" >> "$GITHUB_OUTPUT"
           echo "$selection" >> "$GITHUB_STEP_SUMMARY"
           echo "Comparison base: $BASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: ./.github/actions/setup-workspace-tools
+        if: ${{ fromJSON(steps.select.outputs.selection).lightweight }}
+        with:
+          pnpm-version: ${{ env.PNPM_VERSION }}
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+      - name: Check standalone scripts and documentation
+        if: ${{ fromJSON(steps.select.outputs.selection).lightweight }}
+        run: |
+          pnpm --filter . install --frozen-lockfile --ignore-scripts
+          node scripts/check-format.mjs
+          bash -n scripts/daily-security
+          pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review{,.test}.mjs
 
       - name: Select live provider probe
         id: provider-probe
@@ -76,7 +101,12 @@ jobs:
         id: dependencies
         env:
           BASE_SHA: ${{ steps.comparison.outputs.base }}
-        run: echo "required=$(node scripts/ci-dependencies-changed.mjs "$BASE_SHA")" >> "$GITHUB_OUTPUT"
+        run: |
+          required=false
+          if [[ "${{ steps.mode.outputs.mode }}" != integration ]]; then
+            required=$(node scripts/ci-dependencies-changed.mjs "$BASE_SHA")
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
 
       - name: Check provider-literal ratchet
         env:
@@ -125,7 +155,8 @@ jobs:
 
   windows-dependency-cache:
     name: Warm Windows dependencies
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.full-run == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 15
     continue-on-error: true
@@ -1202,7 +1233,8 @@ jobs:
 
   node-compat-smoke:
     name: Node Compatibility Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.full-run == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
