@@ -49,7 +49,7 @@ function probe(
   );
 }
 
-test("stable storage rename breaks unchanged consumers even with equal versions", (t) => {
+await test("stable storage rename breaks unchanged consumers even with equal versions", (t) => {
   const evidence = probe(t, original.replace("storage", "storageProbe"));
   assert.equal(verdict(evidence), "break");
   assert.ok(
@@ -59,13 +59,13 @@ test("stable storage rename breaks unchanged consumers even with equal versions"
   );
 });
 
-test("an independent public type is an addition", (t) => {
+await test("an independent public type is an addition", (t) => {
   const rows = probe(t, original + "export type ProbeLabel = string;");
   assert.equal(rows.find((r) => r.symbol === "ProbeLabel")?.result, "addition");
   assert.ok(rows.every((r) => ["pass", "addition"].includes(r.result)));
 });
 
-test("renaming a preview produces separate experimental evidence", (t) => {
+await test("renaming a preview produces separate experimental evidence", (t) => {
   const rows = probe(
     t,
     original.replace("experimental_threadDisplayTitle", "experimental_probe"),
@@ -78,26 +78,26 @@ test("renaming a preview produces separate experimental evidence", (t) => {
   assert.ok(rows.every((r) => ["pass", "experimental"].includes(r.result)));
 });
 
-test("a missing runtime re-export cannot hide behind a declaration", (t) => {
+await test("a missing runtime re-export cannot hide behind a declaration", (t) => {
   const rows = probe(t, original + "export declare function run(): void;", "");
   assert.ok(
     rows.some((r) => r.symbol === "run" && r.result === "inconclusive"),
   );
 });
 
-test("unresolved declarations invalidate evidence", (t) => {
+await test("unresolved declarations invalidate evidence", (t) => {
   assert.throws(
     () => probe(t, original + "export type Foo = Missing;"),
     /Missing/,
   );
 });
 
-test("unchanged generic and branded exports compare across distinct installs", (t) => {
+await test("unchanged generic and branded exports compare across distinct installs", (t) => {
   const rows = probe(t, original);
   assert.ok(rows.every((row) => row.result === "pass"));
 });
 
-test("old optional reads and closed event tables remain valid", (t) => {
+await test("old optional reads and closed event tables remain valid", (t) => {
   const rows = probe(
     t,
     original
@@ -112,7 +112,7 @@ test("old optional reads and closed event tables remain valid", (t) => {
   );
 });
 
-test("narrowing a nested method input rejects old callers", (t) => {
+await test("narrowing a nested method input rejects old callers", (t) => {
   const rows = probe(t, original.replace("key: string", 'key: "only"'));
   assert.ok(
     rows.some(
@@ -121,7 +121,7 @@ test("narrowing a nested method input rejects old callers", (t) => {
   );
 });
 
-test("an extra preview registration on a host builder is experimental through callbacks", (t) => {
+await test("an extra preview registration on a host builder is experimental through callbacks", (t) => {
   const rows = probe(
     t,
     original.replace("maybe?:", "experimental_new(): void; maybe?:"),
@@ -136,7 +136,7 @@ test("an extra preview registration on a host builder is experimental through ca
   assert.ok(rows.every((r) => ["experimental", "pass"].includes(r.result)));
 });
 
-test("extra required arguments and weaker returns break the old call", (t) => {
+await test("extra required arguments and weaker returns break the old call", (t) => {
   const rows = probe(
     t,
     original.replace(
@@ -147,7 +147,7 @@ test("extra required arguments and weaker returns break the old call", (t) => {
   assert.equal(verdict(rows), "break");
 });
 
-test("existing inputs include every previous union variant and object shape", (t) => {
+await test("existing inputs include every previous union variant and object shape", (t) => {
   const rows = probe(
     t,
     original
@@ -157,7 +157,7 @@ test("existing inputs include every previous union variant and object shape", (t
   for (const name of ["EventKind", "SendInput"])
     assert.ok(rows.some((r) => r.symbol === name && r.result === "review"));
 });
-test("hook methods inherit their baseline experimental designation", (t) => {
+await test("hook methods inherit their baseline experimental designation", (t) => {
   const rows = probe(t, original.replace("recheck(): void;", ""));
   assert.ok(
     rows.some(

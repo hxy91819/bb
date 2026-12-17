@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { verdict, failure } from "./report.mjs";
-test("an incomplete or ambiguous run never passes", () => {
+await test("an incomplete or ambiguous run never passes", () => {
   for (const result of [
     "inconclusive",
     "timeout",
@@ -22,7 +22,7 @@ test("an incomplete or ambiguous run never passes", () => {
   assert.equal(verdict([{ result: "break" }]), "break");
 });
 
-test("only stable mismatches with a successful reference scenario count as regressions", () => {
+await test("only stable mismatches with a successful reference scenario count as regressions", () => {
   const reference = [
     { name: "reload", phase: "baseline-host", result: "pass" },
   ];
@@ -39,7 +39,7 @@ test("only stable mismatches with a successful reference scenario count as regre
     "inconclusive",
   );
 });
-test("upgrade attribution needs a successful baseline restart", () => {
+await test("upgrade attribution needs a successful baseline restart", () => {
   const row = { name: "stable RPC", phase: "upgrade" };
   const seed = { ...row, phase: "baseline-host", result: "pass" };
   assert.equal(failure([seed], row, "ERR_ASSERTION"), "inconclusive");
