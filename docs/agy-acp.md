@@ -1,6 +1,6 @@
 # AGY 在 BB 中的可复用配置
 
-在 BB 中使用 [bb-plugins 的 AGY 启动器](https://github.com/hxy91819/bb-plugins/tree/main/tools/agy-launch)及其锁定的 antigravity-acp。调用链是 `BB → Bun → tools/agy-launch/agy-entry.mjs → antigravity-acp → agy -p`。模型预热和执行使用同一个 AGY，登录状态由执行机提供。原生 `agy acp` 有独立的模型发现与轮次行为。
+在 BB 中使用 [bb-plugins 的 AGY 启动器](https://github.com/invclaw/bb-plugins/tree/main/tools/agy-launch)及其锁定的 antigravity-acp。调用链是 `BB → Bun → tools/agy-launch/agy-entry.mjs → antigravity-acp → agy -p`。模型预热和执行使用同一个 AGY，登录状态由执行机提供。原生 `agy acp` 有独立的模型发现与轮次行为。
 
 Keep the [template](../config/agy-acp.example.json) on main. Use the collection lockfile for installation and updates.
 
@@ -16,17 +16,17 @@ bun --version
 bb plugin list --json
 ```
 
-`acp-extensions` 由 [bb-plugins 集合](https://github.com/hxy91819/bb-plugins)的 `acp` 成员提供。尚未安装时执行以下命令；已有插件时保留其来源及配置，按其安装方式更新，不要为了改启动项删除插件。
+`acp-extensions` 由 [bb-plugins 集合](https://github.com/invclaw/bb-plugins)的 `acp` 成员提供。尚未安装时执行以下命令；已有插件时保留其来源及配置，按其安装方式更新，不要为了改启动项删除插件。
 
 ```sh
-bb plugin install git:https://github.com/hxy91819/bb-plugins --plugin acp --yes
+bb plugin install git:https://github.com/invclaw/bb-plugins --plugin acp --yes
 ```
 
 从 `bb-plugins` checkout 安装启动器依赖和配套 hook。更新已有 checkout 前先检查分支与未提交改动。以下命令在执行机运行。
 
 ```sh
 mkdir -p "$HOME/.local/share"
-git clone https://github.com/hxy91819/bb-plugins.git "$HOME/.local/share/bb-plugins"
+git clone https://github.com/invclaw/bb-plugins.git "$HOME/.local/share/bb-plugins"
 git -C "$HOME/.local/share/bb-plugins" checkout --detach bbd12ab6dd0aedb54f8532f53b87c2bc8b802cd5
 agy_launcher="$HOME/.local/share/bb-plugins/tools/agy-launch"
 npm ci --prefix "$agy_launcher" --ignore-scripts
