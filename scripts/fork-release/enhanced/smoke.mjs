@@ -35,7 +35,7 @@ async function initialize(command, env) {
 
 export async function verifyPluginInstructions(directory) {
   const instructions = await readFile(join(directory, "README.md"), "utf8");
-  for (const id of ["bookmarks", "todo"])
+  for (const id of ["bookmarks"])
     assert.ok(instructions.includes(`bin/bb plugin install ${id}`), id);
 }
 

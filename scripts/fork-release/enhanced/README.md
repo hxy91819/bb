@@ -25,15 +25,17 @@ Configure agents on the host even when connecting from mobile.
 
 ## Optional plugins
 
-Todo and Bookmarks ship as independent official plugins. Existing installations
-keep their data. For a new installation, run `bin/bb plugin install todo` or
-`bin/bb plugin install bookmarks` and select the plugin you want to enable.
+Bookmarks ships as an independent official plugin. Existing installations keep
+their data. For a new installation, run `bin/bb plugin install bookmarks` to
+enable it.
 
 To download a file, open the built-in preview and choose **Download** from
 its menu. This works without installing a plugin.
 
-For self-hosted access, the [external collection](https://github.com/hxy91819/bb-plugins)
-provides `machine-gateway`. It requires an address and credentials.
+For optional external plugins such as `todo` and `machine-gateway`, install
+them from the [external collection](https://github.com/hxy91819/bb-plugins).
+Existing `builtin:todo` installations keep their stored database when switching
+to the external `todo` plugin.
 
 ## Package sources
 

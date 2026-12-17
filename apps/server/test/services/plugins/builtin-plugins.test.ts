@@ -298,7 +298,7 @@ describe("builtin plugin reconciliation", () => {
 
   it("offers the official plugins without duplicating active or disabled external installations", async () => {
     const dataDir = join(workDir, "data");
-    const ids = ["bookmarks", "todo"];
+    const ids = ["bookmarks"];
     for (const id of ids) {
       const dir = join(workDir, id);
       await mkdir(dir);
@@ -306,7 +306,7 @@ describe("builtin plugin reconciliation", () => {
         join(dir, "package.json"),
         JSON.stringify({
           name: "bb-plugin-" + id,
-          version: id === "todo" ? "0.1.0" : "0.1.3",
+          version: "0.1.3",
           bb: {
             name: id,
             description: "External installation",
@@ -333,8 +333,8 @@ describe("builtin plugin reconciliation", () => {
         },
         activeArtifactId: null,
         rootDir: dir,
-        version: id === "todo" ? "0.1.0" : "0.1.3",
-        enabled: id === "bookmarks",
+        version: "0.1.3",
+        enabled: false,
       });
       setPluginSettingsValues(db, id, { legacy: id });
     }
@@ -349,9 +349,7 @@ describe("builtin plugin reconciliation", () => {
         .map((p) => p.id)
         .sort(),
     ).toEqual(ids);
-    expect(service.listCliContributions().map((c) => c.name)).toEqual([
-      "bookmarks",
-    ]);
+    expect(service.listCliContributions().map((c) => c.name)).toEqual([]);
     const catalog = createPluginCatalogService({
       db,
       dataDir,
@@ -367,7 +365,7 @@ describe("builtin plugin reconciliation", () => {
         conflictingInstallSource: null,
       });
     }
-    await service.setEnabled("todo", true);
+    await service.setEnabled("bookmarks", true);
     expect(
       service
         .listCliContributions()
@@ -378,9 +376,9 @@ describe("builtin plugin reconciliation", () => {
       expect(getPluginSettingsValues(db, id)).toEqual({ legacy: id });
   }, 30000);
 
-  it("loads external Todo and Bookmarks data under the same IDs and toggles independently", async () => {
+  it("loads external Bookmarks data under the same ID and allows replacing an orphaned builtin with an external plugin in place", async () => {
     const dataDir = join(workDir, "data");
-    const ids = ["bookmarks", "todo"];
+    const ids = ["bookmarks"];
     const registrations = listBundledPluginRegistrations().filter((p) =>
       ids.includes(p.pluginId),
     );
@@ -400,44 +398,83 @@ describe("builtin plugin reconciliation", () => {
       }
       setPluginSettingsValues(db, id, { legacy: id });
     }
-    service = createService({ db, dataDir, registrations });
-    await service.start();
-    for (const id of ids)
-      await service.install("builtin:" + id, { kind: "root" });
-    const commands = (instance: PluginService) =>
-      instance
-        .listCliContributions()
-        .map((c) => c.name)
-        .sort();
-    expect(commands(service)).toEqual(ids);
-    await service.setEnabled("bookmarks", false);
-    await service.stop();
-    service = createService({ db, dataDir, registrations });
-    await service.start();
-    expect(commands(service)).toEqual(["todo"]);
-    expect(
-      await service.runCliCommand("todo", ["show", "T-7", "--json"], {}),
-    ).toMatchObject({
-      exitCode: 0,
-      stdout: expect.stringContaining("Keep me"),
+
+    const orphanedTodoDir = join(dataDir, "plugins", "todo");
+    await mkdir(orphanedTodoDir, { recursive: true });
+    const todoDb = new Database(join(orphanedTodoDir, "data.db"));
+    try {
+      todoDb.exec(
+        "CREATE TABLE items(id INTEGER PRIMARY KEY, title TEXT NOT NULL); INSERT INTO items(title) VALUES ('Keep my todos');",
+      );
+    } finally {
+      todoDb.close();
+    }
+    upsertInstalledPlugin(db, {
+      id: "todo",
+      source: "builtin:todo",
+      provenance: { kind: "builtin" },
+      sourceIntent: { kind: "builtin", name: "todo" },
+      exactResolution: { kind: "builtin" },
+      updateState: {
+        lastCheckAt: null,
+        availableCompatibleVersion: null,
+        newestIncompatibleVersion: null,
+        statusDetail: null,
+      },
+      activeArtifactId: null,
+      rootDir: join(workDir, "missing-builtin-todo"),
+      version: "0.1.0",
+      enabled: true,
     });
-    await service.setEnabled("todo", false);
-    await service.setEnabled("bookmarks", true);
-    expect(commands(service)).toEqual(["bookmarks"]);
+    setPluginSettingsValues(db, "todo", { legacy: "todo" });
+
+    const externalTodoDir = join(workDir, "external-todo");
+    await mkdir(externalTodoDir, { recursive: true });
+    await writeFile(
+      join(externalTodoDir, "package.json"),
+      JSON.stringify({
+        name: "bb-plugin-todo",
+        version: "0.1.0",
+        bb: {
+          name: "Todo",
+          description: "External todo plugin",
+          branding: { icon: "CheckSquare" },
+          server: "./server.ts",
+        },
+      }),
+    );
+    await writeFile(
+      join(externalTodoDir, "server.ts"),
+      `export default function plugin(bb){bb.cli.register({name:"todo",summary:"External todo",commands:[],run:async()=>{const row=bb.storage.database().prepare("SELECT title FROM items").get();return{exitCode:0,stdout:JSON.stringify(row)}}})}`,
+    );
+
+    service = createService({ db, dataDir, registrations });
+    await service.start();
+    expect(service.list().find((p) => p.id === "todo")?.isOrphanedBuiltin).toBe(
+      true,
+    );
+    await service.install("builtin:bookmarks", { kind: "root" });
+    await service.install(externalTodoDir, { kind: "root" });
+    expect(service.list().find((p) => p.id === "todo")).toMatchObject({
+      source: `path:${externalTodoDir}`,
+      isOrphanedBuiltin: false,
+      enabled: true,
+      status: "running",
+    });
+    expect(await service.runCliCommand("todo", [], {})).toMatchObject({
+      exitCode: 0,
+      stdout: expect.stringContaining("Keep my todos"),
+    });
+    expect(getPluginSettingsValues(db, "todo")).toEqual({ legacy: "todo" });
     expect(
       await service.runCliCommand("bookmarks", ["show", "saved", "--json"], {}),
     ).toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining("Selection"),
     });
-    expect(
-      service
-        .list()
-        .map((p) => p.id)
-        .sort(),
-    ).toEqual(ids);
-    for (const id of ids)
-      expect(getPluginSettingsValues(db, id)).toEqual({ legacy: id });
+    expect(getPluginSettingsValues(db, "bookmarks")).toEqual({
+      legacy: "bookmarks",
+    });
   }, 30000);
 
   it("installs and loads a declared builtin on a fresh database", async () => {
