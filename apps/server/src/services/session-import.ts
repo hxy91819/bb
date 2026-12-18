@@ -38,6 +38,7 @@ import { resolvePrimaryHostId } from "./hosts/primary-host.js";
 import { requireNonDestroyedHostWithStatus } from "./lib/entity-lookup.js";
 import { callPluginHostRpc } from "./plugins/plugin-host-rpc.js";
 import type { ProviderRegistration } from "./providers/provider-registry.js";
+import { resolveSystemProviderModels } from "./system/execution-options.js";
 
 const SOURCES_TIMEOUT_MS = 10_000;
 const LIST_TIMEOUT_MS = 20_000;
@@ -495,6 +496,25 @@ function resolveOrCreateProjectAndEnvironment(
   };
 }
 
+async function resolveDefaultImportModel(
+  deps: AppDeps,
+  args: { hostId: string; providerId: string; cwd?: string },
+): Promise<string | null> {
+  try {
+    const catalog = await resolveSystemProviderModels(deps, {
+      hostId: args.hostId,
+      providerId: args.providerId,
+      ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
+    });
+    return (
+      (catalog.models.find((model) => model.isDefault) ?? catalog.models[0])
+        ?.model ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function commitSessionImport(
   deps: AppDeps,
   input: SessionImportCommitRequest,
@@ -519,6 +539,18 @@ export async function commitSessionImport(
     providerId: registration.info.id,
     providerThreadIds: uniqueSelections.map((selection) => selection.sessionId),
   });
+
+  const firstNewSelection = uniqueSelections.find(
+    (selection) => !existingMap.has(selection.sessionId),
+  );
+  const defaultModel =
+    firstNewSelection === undefined
+      ? null
+      : await resolveDefaultImportModel(deps, {
+          hostId: host.id,
+          providerId: registration.info.id,
+          cwd: firstNewSelection.cwd,
+        });
 
   const imported: SessionImportCommitSuccess[] = [];
   const failed: SessionImportCommitFailure[] = [];
@@ -609,6 +641,7 @@ export async function commitSessionImport(
         providerId: registration.info.id,
         providerThreadId: transcript.sessionId,
         createdByUserId: args.createdByUserId,
+        modelOverride: defaultModel,
         title,
         titleFallback,
         createdAt,

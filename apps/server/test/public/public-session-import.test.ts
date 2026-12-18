@@ -3,6 +3,7 @@ import {
   getPublicProjectByLocalPathSource,
   getThread,
   listPublicProjects,
+  setThreadExecutionOverride,
 } from "@bb/db";
 import {
   sessionImportCommitResponseSchema,
@@ -12,6 +13,7 @@ import {
 import { validatePluginProviderDeclaration } from "@get-bb/plugin-sdk/internal/host-policy";
 import { describe, expect, it } from "vitest";
 import { buildPluginProviderRegistration } from "../../src/services/providers/plugin-provider-registration.js";
+import { buildExecutionOptions } from "../../src/services/threads/thread-commands.js";
 import type { JsonValue } from "@bb/domain";
 import type { HostDaemonOnlineRpcResult } from "@bb/host-daemon-contract";
 import {
@@ -99,6 +101,31 @@ describe("public session import API", () => {
         hostId: host.id,
         sessionId: session.id,
         handle: (request) => {
+          if (request.command.type === "provider.list_models") {
+            return {
+              ok: true,
+              result: {
+                models: [
+                  {
+                    id: "alpha-default",
+                    model: "alpha-default",
+                    displayName: "Alpha Default",
+                    description: "Default test model",
+                    isDefault: true,
+                    reasoningDiscovery: "known",
+                    supportedReasoningEfforts: [
+                      {
+                        reasoningEffort: "medium",
+                        description: "Medium",
+                      },
+                    ],
+                    defaultReasoningEffort: "medium",
+                  },
+                ],
+                selectedOnlyModels: [],
+              } as HostDaemonOnlineRpcResult<"provider.list_models">,
+            };
+          }
           if (request.command.type !== "plugin.host.call") {
             return {
               ok: false,
@@ -302,9 +329,31 @@ describe("public session import API", () => {
       const storedThreadA = getThread(harness.db, importedA.threadId);
       expect(storedThreadA?.status).toBe("idle");
       expect(storedThreadA?.title).toBe("Refactor router");
+      expect(storedThreadA?.modelOverride).toBe("alpha-default");
       expect(
         getLastStoredProviderThreadId(harness.db, importedA.threadId),
       ).toBe(sessionA);
+
+      const defaultOptionsRes = await harness.app.request(
+        `${API}/threads/${importedA.threadId}/default-execution-options`,
+      );
+      expect(defaultOptionsRes.status).toBe(200);
+      expect(await readJson(defaultOptionsRes)).toMatchObject({
+        model: "alpha-default",
+        permissionMode: "full",
+      });
+
+      setThreadExecutionOverride(harness.db, {
+        threadId: importedB.threadId,
+        modelOverride: null,
+        reasoningLevelOverride: null,
+      });
+      const fallbackExecution = await buildExecutionOptions(
+        harness.deps,
+        {},
+        { threadId: importedB.threadId },
+      );
+      expect(fallbackExecution.model).toBe("alpha-default");
 
       const listAfterRes = await harness.app.request(
         `${API}/session-import/sessions`,

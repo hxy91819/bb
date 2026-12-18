@@ -107,6 +107,7 @@ export interface CreateImportedThreadWithEventsInput {
   createdByUserId: string;
   title: string | null;
   titleFallback: string | null;
+  modelOverride?: string | null;
   createdAt: number;
   updatedAt: number;
   turns: readonly ImportedTurnRecord[];
@@ -157,6 +158,7 @@ export function createImportedThreadWithEvents(
           projectId: input.projectId,
           environmentId: input.environmentId,
           providerId: input.providerId,
+          modelOverride: input.modelOverride ?? null,
           title: input.title,
           titleFallback: input.titleFallback,
           sectionId: null,
