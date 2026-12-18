@@ -525,6 +525,9 @@ export async function commitSessionImport(
   const createdProjectIds = new Set<string>();
 
   for (const selection of uniqueSelections) {
+    if (args.signal?.aborted) {
+      break;
+    }
     const existing = existingMap.get(selection.sessionId);
     if (existing !== undefined) {
       imported.push({
@@ -621,6 +624,9 @@ export async function commitSessionImport(
         alreadyImported: persisted.alreadyImported,
       });
     } catch (error) {
+      if (args.signal?.aborted) {
+        break;
+      }
       failed.push({
         sessionId: selection.sessionId,
         error:

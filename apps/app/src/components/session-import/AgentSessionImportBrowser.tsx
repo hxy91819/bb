@@ -1,6 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  SessionImportCommitFailure,
+  SessionImportCommitRequest,
   SessionImportCommitResponse,
+  SessionImportCommitSuccess,
   SessionImportListEntry,
   SessionImportProviderSummary,
 } from "@bb/server-contract";
@@ -21,17 +24,40 @@ import {
 import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { useHosts } from "@/hooks/queries/host-queries";
 import {
-  useCommitSessionImport,
+  useInvalidateSessionImportQueries,
   useSessionImportProviders,
   useSessionImportSessions,
 } from "@/hooks/queries/session-import-queries";
 import { formatRelativeTime } from "@/lib/relative-time";
+import { commitSessionImport } from "@/lib/session-import-api";
 import {
+  chunkSessionEntries,
   filterNativeSessions,
   groupNativeSessions,
-  MAX_SESSION_IMPORT_BATCH,
+  SESSION_IMPORT_CHUNK_SIZE,
   type SessionImportSort,
 } from "./agent-session-groups";
+
+interface ImportProgressState {
+  completed: number;
+  total: number;
+  importedCount: number;
+  failedCount: number;
+}
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("name" in error)) {
+    return false;
+  }
+  const name = (error as { name?: unknown }).name;
+  return name === "AbortError" || name === "CanceledError";
+}
+
+function formatImportError(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : "Could not import the selected conversations.";
+}
 
 export interface AgentSessionImportBrowserProps {
   active: boolean;
@@ -95,9 +121,22 @@ export function AgentSessionImportBrowser({
     projectsCreatedCount: number;
     firstThreadId: string | null;
     failed: SessionImportCommitResponse["failed"];
+    stopped: boolean;
   } | null>(null);
+  const [importProgress, setImportProgress] =
+    useState<ImportProgressState | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null);
   const [renderNow] = useState(() => Date.now());
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const requestedHostId =
     selectedHostOverride ??
@@ -148,7 +187,8 @@ export function AgentSessionImportBrowser({
     enabled: active && activeProvider !== null && resolvedHostId !== null,
   });
 
-  const commitMutation = useCommitSessionImport();
+  const invalidateSessionImportQueries = useInvalidateSessionImportQueries();
+  const isImporting = importProgress !== null;
 
   const allSessions = useMemo(() => {
     const pages = sessionsQuery.data?.pages ?? [];
@@ -219,6 +259,7 @@ export function AgentSessionImportBrowser({
   };
 
   const handleHostChange = (hostId: string) => {
+    if (isImporting) return;
     setSelectedHostOverride(hostId);
     if (!singleProviderMode) {
       setSelectedProviderId(null);
@@ -228,32 +269,32 @@ export function AgentSessionImportBrowser({
   };
 
   const handleSelectProvider = (providerId: string) => {
+    if (isImporting) return;
     setSelectedProviderId(providerId);
     setSelectedSourceId(null);
     resetScopeState();
   };
 
   const handleBackToAgents = () => {
+    if (isImporting) return;
     setSelectedProviderId(null);
     setSelectedSourceId(null);
     resetScopeState();
   };
 
   const handleSourceChange = (sourceId: string) => {
+    if (isImporting) return;
     setSelectedSourceId(sourceId);
     resetScopeState();
   };
 
   const toggleSession = (entry: SessionImportListEntry) => {
-    if (entry.imported) return;
+    if (entry.imported || isImporting) return;
     setSelectedSessions((current) => {
       const next = new Map(current);
       if (next.has(entry.sessionId)) {
         next.delete(entry.sessionId);
         return next;
-      }
-      if (next.size >= MAX_SESSION_IMPORT_BATCH) {
-        return current;
       }
       next.set(entry.sessionId, entry);
       return next;
@@ -289,17 +330,16 @@ export function AgentSessionImportBrowser({
 
   const allAcrossFoldersSelected =
     selectableAcrossFolders.length > 0 &&
-    selectedAcrossFoldersCount ===
-      Math.min(selectableAcrossFolders.length, MAX_SESSION_IMPORT_BATCH);
+    selectedAcrossFoldersCount === selectableAcrossFolders.length;
   const allInFolderSelected =
     selectableInFolderEntries.length > 0 &&
-    selectedInFolderCount ===
-      Math.min(selectableInFolderEntries.length, MAX_SESSION_IMPORT_BATCH);
+    selectedInFolderCount === selectableInFolderEntries.length;
 
   const toggleSelectBatch = (
     candidates: readonly SessionImportListEntry[],
     currentlyAllSelected: boolean,
   ) => {
+    if (isImporting) return;
     setSelectedSessions((current) => {
       const next = new Map(current);
       if (currentlyAllSelected) {
@@ -309,7 +349,6 @@ export function AgentSessionImportBrowser({
         return next;
       }
       for (const entry of candidates) {
-        if (next.size >= MAX_SESSION_IMPORT_BATCH) break;
         next.set(entry.sessionId, entry);
       }
       return next;
@@ -325,10 +364,16 @@ export function AgentSessionImportBrowser({
   };
 
   const clearSelection = () => {
+    if (isImporting) return;
     setSelectedSessions(new Map());
   };
 
+  const handleStopImport = () => {
+    abortControllerRef.current?.abort();
+  };
+
   const handleRefresh = () => {
+    if (isImporting) return;
     setCommitError(null);
     if (activeProvider === null) {
       void providersQuery.refetch();
@@ -342,7 +387,7 @@ export function AgentSessionImportBrowser({
       resolvedHostId === null ||
       activeProvider === null ||
       selectedSessions.size === 0 ||
-      commitMutation.isPending
+      abortControllerRef.current !== null
     ) {
       return;
     }
@@ -350,67 +395,175 @@ export function AgentSessionImportBrowser({
     setLastOutcome(null);
 
     const chosen = [...selectedSessions.values()];
-    const payload = {
-      hostId: resolvedHostId,
-      providerId: activeProvider.providerId,
-      ...(effectiveSourceId ? { sourceId: effectiveSourceId } : {}),
-      sessions: chosen.map((entry) => ({
-        sessionId: entry.sessionId,
-        cwd: entry.cwd,
-        title: entry.title,
-        createdAt: entry.createdAt,
-        updatedAt: entry.updatedAt,
-      })),
-    };
+    const chunks = chunkSessionEntries(chosen, SESSION_IMPORT_CHUNK_SIZE);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
-    let response: SessionImportCommitResponse;
-    try {
-      response = await commitMutation.mutateAsync(payload);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Could not import the selected conversations.";
-      setCommitError(message);
+    const allImported: SessionImportCommitSuccess[] = [];
+    const allFailed: SessionImportCommitFailure[] = [];
+    let completedCount = 0;
+    let newlyImportedTotal = 0;
+    let alreadyImportedTotal = 0;
+    let projectsCreatedTotal = 0;
+    let stopped = false;
+    let fatalError: string | null = null;
+
+    setImportProgress({
+      completed: 0,
+      total: chosen.length,
+      importedCount: 0,
+      failedCount: 0,
+    });
+
+    for (const chunk of chunks) {
+      if (controller.signal.aborted) {
+        stopped = true;
+        break;
+      }
+
+      const payload: SessionImportCommitRequest = {
+        hostId: resolvedHostId,
+        providerId: activeProvider.providerId,
+        ...(effectiveSourceId ? { sourceId: effectiveSourceId } : {}),
+        sessions: chunk.map((entry) => ({
+          sessionId: entry.sessionId,
+          cwd: entry.cwd,
+          title: entry.title,
+          createdAt: entry.createdAt,
+          updatedAt: entry.updatedAt,
+        })),
+      };
+
+      let response: SessionImportCommitResponse | null = null;
+      let caughtError: unknown = null;
+      let didThrow = false;
+      try {
+        response = await commitSessionImport(payload, controller.signal);
+      } catch (error) {
+        didThrow = true;
+        caughtError = error;
+      }
+
+      if (didThrow) {
+        if (controller.signal.aborted || isAbortError(caughtError)) {
+          stopped = true;
+        } else {
+          fatalError = formatImportError(caughtError);
+        }
+        break;
+      }
+
+      if (response === null) {
+        break;
+      }
+
+      allImported.push(...response.imported);
+      allFailed.push(...response.failed);
+
+      for (const item of response.imported) {
+        if (item.alreadyImported) {
+          alreadyImportedTotal += 1;
+        } else {
+          newlyImportedTotal += 1;
+          if (item.projectCreated) {
+            projectsCreatedTotal += 1;
+          }
+        }
+      }
+
+      completedCount += chunk.length;
+      const importedIds = new Set(
+        response.imported.map((item) => item.sessionId),
+      );
+
+      if (mountedRef.current) {
+        setSelectedSessions((current) => {
+          const next = new Map(current);
+          for (const id of importedIds) {
+            next.delete(id);
+          }
+          return next;
+        });
+        setImportProgress({
+          completed: completedCount,
+          total: chosen.length,
+          importedCount: newlyImportedTotal,
+          failedCount: allFailed.length,
+        });
+      }
+    }
+
+    abortControllerRef.current = null;
+
+    if (allImported.length > 0 || stopped) {
+      void invalidateSessionImportQueries();
+    }
+
+    if (!mountedRef.current) {
       return;
     }
 
-    const failedIds = new Set(response.failed.map((item) => item.sessionId));
-    setSelectedSessions((current) => {
-      const next = new Map<string, SessionImportListEntry>();
-      for (const [id, entry] of current) {
-        if (failedIds.has(id)) {
-          next.set(id, entry);
+    setImportProgress(null);
+
+    if (fatalError !== null) {
+      setCommitError(fatalError);
+    }
+
+    if (allImported.length > 0 || allFailed.length > 0 || stopped) {
+      setLastOutcome({
+        importedCount: newlyImportedTotal,
+        alreadyImportedCount: alreadyImportedTotal,
+        projectsCreatedCount: projectsCreatedTotal,
+        firstThreadId: allImported[0]?.threadId ?? null,
+        failed: allFailed,
+        stopped,
+      });
+    }
+
+    if (allImported.length > 0 || allFailed.length > 0) {
+      onImported?.({
+        imported: allImported,
+        failed: allFailed,
+      });
+    }
+
+    if (allImported.length > 0 || stopped) {
+      const refetched = await sessionsQuery.refetch();
+      if (mountedRef.current && refetched.data !== undefined) {
+        const nowImportedIds = new Set<string>();
+        for (const page of refetched.data.pages) {
+          for (const session of page.sessions) {
+            if (session.imported) {
+              nowImportedIds.add(session.sessionId);
+            }
+          }
+        }
+        if (nowImportedIds.size > 0) {
+          setSelectedSessions((current) => {
+            let changed = false;
+            const next = new Map(current);
+            for (const id of nowImportedIds) {
+              if (next.delete(id)) {
+                changed = true;
+              }
+            }
+            return changed ? next : current;
+          });
         }
       }
-      return next;
-    });
-
-    const newlyImported = response.imported.filter(
-      (item) => !item.alreadyImported,
-    );
-    const alreadyImported = response.imported.filter(
-      (item) => item.alreadyImported,
-    );
-    const projectsCreatedCount = newlyImported.filter(
-      (item) => item.projectCreated,
-    ).length;
-
-    setLastOutcome({
-      importedCount: newlyImported.length,
-      alreadyImportedCount: alreadyImported.length,
-      projectsCreatedCount,
-      firstThreadId: response.imported[0]?.threadId ?? null,
-      failed: response.failed,
-    });
-    onImported?.(response);
-    void sessionsQuery.refetch();
+    }
   };
 
   const isRefreshing =
     providersQuery.isFetching ||
     (activeProvider !== null && sessionsQuery.isFetching);
-  const atBatchCap = selectedSessions.size >= MAX_SESSION_IMPORT_BATCH;
+  const importPercent =
+    importProgress !== null && importProgress.total > 0
+      ? Math.min(
+          100,
+          Math.round((importProgress.completed / importProgress.total) * 100),
+        )
+      : 0;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -428,8 +581,9 @@ export function AgentSessionImportBrowser({
                 <>
                   <button
                     type="button"
+                    disabled={isImporting}
                     onClick={handleBackToAgents}
-                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
                   >
                     <Icon name="ArrowLeft" className="size-3.5" aria-hidden />
                     Agents
@@ -485,7 +639,11 @@ export function AgentSessionImportBrowser({
 
         <div className="flex items-center gap-2">
           {onlineHosts.length > 1 && resolvedHostId !== null ? (
-            <Select value={resolvedHostId} onValueChange={handleHostChange}>
+            <Select
+              value={resolvedHostId}
+              onValueChange={handleHostChange}
+              disabled={isImporting}
+            >
               <SelectTrigger
                 className="h-8 w-44 text-xs"
                 aria-label="Select machine"
@@ -512,7 +670,7 @@ export function AgentSessionImportBrowser({
             type="button"
             variant="outline"
             size="sm"
-            disabled={isRefreshing}
+            disabled={isRefreshing || isImporting}
             onClick={handleRefresh}
           >
             {isRefreshing ? (
@@ -556,6 +714,7 @@ export function AgentSessionImportBrowser({
             <Select
               value={effectiveSourceId}
               onValueChange={handleSourceChange}
+              disabled={isImporting}
             >
               <SelectTrigger
                 className="h-8 max-w-52 text-xs"
@@ -784,14 +943,14 @@ export function AgentSessionImportBrowser({
                 <label
                   className={cn(
                     "flex min-w-0 items-center gap-3",
-                    !allAcrossFoldersSelected && atBatchCap
+                    isImporting
                       ? "cursor-default text-muted-foreground"
                       : "cursor-pointer text-foreground",
                   )}
                 >
                   <Checkbox
                     checked={allAcrossFoldersSelected}
-                    disabled={!allAcrossFoldersSelected && atBatchCap}
+                    disabled={isImporting}
                     onCheckedChange={toggleSelectAllAcrossFolders}
                     aria-label="Select all conversations"
                   />
@@ -942,7 +1101,7 @@ export function AgentSessionImportBrowser({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={sessionsQuery.isFetchingNextPage}
+                    disabled={sessionsQuery.isFetchingNextPage || isImporting}
                     onClick={() => void sessionsQuery.fetchNextPage()}
                   >
                     {sessionsQuery.isFetchingNextPage
@@ -960,14 +1119,14 @@ export function AgentSessionImportBrowser({
                 <label
                   className={cn(
                     "flex min-w-0 flex-1 items-center gap-3",
-                    !allInFolderSelected && atBatchCap
+                    isImporting
                       ? "cursor-default text-muted-foreground"
                       : "cursor-pointer text-foreground",
                   )}
                 >
                   <Checkbox
                     checked={allInFolderSelected}
-                    disabled={!allInFolderSelected && atBatchCap}
+                    disabled={isImporting}
                     onCheckedChange={toggleSelectAllInFolder}
                     aria-label="Select all conversations in this folder"
                   />
@@ -1033,7 +1192,6 @@ export function AgentSessionImportBrowser({
                 <ul className="divide-y divide-border">
                   {visibleSessions.map((entry) => {
                     const isSelected = selectedSessions.has(entry.sessionId);
-                    const disabledByCap = !isSelected && atBatchCap;
                     const timeLabel = formatSessionTime(
                       sort === "created"
                         ? (entry.createdAt ?? entry.updatedAt)
@@ -1071,14 +1229,14 @@ export function AgentSessionImportBrowser({
                               title={entry.sessionId}
                               className={cn(
                                 "flex min-w-0 flex-1 items-center gap-3",
-                                disabledByCap
+                                isImporting
                                   ? "cursor-default"
                                   : "cursor-pointer",
                               )}
                             >
                               <Checkbox
                                 checked={isSelected}
-                                disabled={disabledByCap}
+                                disabled={isImporting}
                                 onCheckedChange={() => toggleSession(entry)}
                                 aria-label={
                                   entry.title ??
@@ -1130,7 +1288,7 @@ export function AgentSessionImportBrowser({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={sessionsQuery.isFetchingNextPage}
+                    disabled={sessionsQuery.isFetchingNextPage || isImporting}
                     onClick={() => void sessionsQuery.fetchNextPage()}
                   >
                     {sessionsQuery.isFetchingNextPage
@@ -1143,6 +1301,62 @@ export function AgentSessionImportBrowser({
           </>
         )}
       </div>
+
+      {importProgress !== null ? (
+        <div className="flex flex-col gap-2 rounded-md border border-border bg-surface-recessed px-3 py-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <ActivityMotion
+                motion="spin"
+                icon="Spinner"
+                iconClassName="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden
+              />
+              <span className="truncate font-medium text-foreground">
+                Importing conversations…
+              </span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">
+                {importProgress.completed} / {importProgress.total}
+                {importProgress.failedCount > 0
+                  ? ` · ${importProgress.failedCount} failed`
+                  : ""}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="tabular-nums text-muted-foreground">
+                {importPercent}%
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 gap-1 px-2 text-xs"
+                onClick={handleStopImport}
+              >
+                <Icon
+                  name="Square"
+                  className="size-2.5 fill-current"
+                  aria-hidden
+                />
+                Stop
+              </Button>
+            </div>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Conversation import progress"
+            aria-valuemin={0}
+            aria-valuemax={importProgress.total}
+            aria-valuenow={importProgress.completed}
+            className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-200"
+              style={{ width: `${importPercent}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
 
       {commitError ? (
         <div
@@ -1160,22 +1374,34 @@ export function AgentSessionImportBrowser({
             <div className="flex min-w-0 items-center gap-2">
               <Icon
                 name={
-                  lastOutcome.failed.length > 0 ? "AlertCircle" : "CircleCheck"
+                  lastOutcome.failed.length > 0
+                    ? "AlertCircle"
+                    : lastOutcome.stopped && lastOutcome.importedCount === 0
+                      ? "AlertCircle"
+                      : "CircleCheck"
                 }
                 className={cn(
                   "size-4 shrink-0",
                   lastOutcome.failed.length > 0
                     ? "text-destructive"
-                    : "text-success",
+                    : lastOutcome.stopped && lastOutcome.importedCount === 0
+                      ? "text-muted-foreground"
+                      : "text-success",
                 )}
                 aria-hidden
               />
               <span className="text-foreground">
-                {lastOutcome.importedCount > 0
-                  ? `Imported ${lastOutcome.importedCount} ${lastOutcome.importedCount === 1 ? "conversation" : "conversations"}`
-                  : lastOutcome.alreadyImportedCount > 0
-                    ? `${lastOutcome.alreadyImportedCount} already imported`
-                    : "No new conversations imported"}
+                {lastOutcome.stopped
+                  ? lastOutcome.importedCount > 0
+                    ? `Stopped · imported ${lastOutcome.importedCount} ${lastOutcome.importedCount === 1 ? "conversation" : "conversations"}`
+                    : lastOutcome.alreadyImportedCount > 0
+                      ? `Stopped · ${lastOutcome.alreadyImportedCount} already imported`
+                      : "Import stopped"
+                  : lastOutcome.importedCount > 0
+                    ? `Imported ${lastOutcome.importedCount} ${lastOutcome.importedCount === 1 ? "conversation" : "conversations"}`
+                    : lastOutcome.alreadyImportedCount > 0
+                      ? `${lastOutcome.alreadyImportedCount} already imported`
+                      : "No new conversations imported"}
                 {lastOutcome.projectsCreatedCount > 0
                   ? ` · created ${lastOutcome.projectsCreatedCount} ${lastOutcome.projectsCreatedCount === 1 ? "project" : "projects"}`
                   : ""}
@@ -1215,11 +1441,11 @@ export function AgentSessionImportBrowser({
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <p className="text-xs text-muted-foreground">
-          {selectedSessions.size > 0
-            ? atBatchCap
-              ? `${selectedSessions.size} selected (batch limit of ${MAX_SESSION_IMPORT_BATCH} reached)`
-              : `${selectedSessions.size} selected · native files remain untouched`
-            : "Read-only scan · native agent files are never modified"}
+          {importProgress !== null
+            ? "Importing in small batches · native files remain untouched"
+            : selectedSessions.size > 0
+              ? `${selectedSessions.size} selected · native files remain untouched`
+              : "Read-only scan · native agent files are never modified"}
         </p>
 
         <div className="flex items-center gap-2">
@@ -1228,7 +1454,7 @@ export function AgentSessionImportBrowser({
               type="button"
               variant="ghost"
               size="sm"
-              disabled={commitMutation.isPending}
+              disabled={isImporting}
               onClick={clearSelection}
             >
               Clear
@@ -1241,11 +1467,11 @@ export function AgentSessionImportBrowser({
               selectedSessions.size === 0 ||
               activeProvider === null ||
               resolvedHostId === null ||
-              commitMutation.isPending
+              isImporting
             }
             onClick={() => void handleCommit()}
           >
-            {commitMutation.isPending ? (
+            {isImporting ? (
               <ActivityMotion
                 motion="spin"
                 icon="Spinner"
@@ -1255,8 +1481,8 @@ export function AgentSessionImportBrowser({
             ) : (
               <Icon name="Download" className="size-3.5" aria-hidden />
             )}
-            {commitMutation.isPending
-              ? "Importing…"
+            {importProgress !== null
+              ? `Importing… (${importProgress.completed}/${importProgress.total})`
               : selectedSessions.size > 0
                 ? `Import selected (${selectedSessions.size})`
                 : "Import selected"}

@@ -1,8 +1,10 @@
 import type { SessionImportListEntry } from "@bb/server-contract";
 import { describe, expect, it } from "vitest";
 import {
+  chunkSessionEntries,
   filterNativeSessions,
   groupNativeSessions,
+  SESSION_IMPORT_CHUNK_SIZE,
 } from "./agent-session-groups";
 
 function makeEntry(
@@ -81,5 +83,17 @@ describe("agent-session-groups", () => {
     expect(
       filterNativeSessions(entries, "auth", "updated").map((e) => e.sessionId),
     ).toEqual(["a-old-update"]);
+  });
+
+  it("splits selections into bounded chunks for progressive import", () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `s-${index + 1}`);
+    const chunks = chunkSessionEntries(ids);
+    expect(chunks.map((chunk) => chunk.length)).toEqual([
+      SESSION_IMPORT_CHUNK_SIZE,
+      SESSION_IMPORT_CHUNK_SIZE,
+      2,
+    ]);
+    expect(chunks.flat()).toEqual(ids);
+    expect(chunkSessionEntries([])).toEqual([]);
   });
 });

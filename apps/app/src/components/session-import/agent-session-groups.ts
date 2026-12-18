@@ -1,6 +1,18 @@
 import type { SessionImportListEntry } from "@bb/server-contract";
 
-export const MAX_SESSION_IMPORT_BATCH = 100;
+export const SESSION_IMPORT_CHUNK_SIZE = 5;
+
+export function chunkSessionEntries<T>(
+  entries: readonly T[],
+  chunkSize = SESSION_IMPORT_CHUNK_SIZE,
+): T[][] {
+  const safeSize = Math.max(1, Math.floor(chunkSize));
+  const chunks: T[][] = [];
+  for (let index = 0; index < entries.length; index += safeSize) {
+    chunks.push(entries.slice(index, index + safeSize));
+  }
+  return chunks;
+}
 
 export type SessionImportSort = "updated" | "created";
 

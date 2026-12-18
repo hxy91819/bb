@@ -1,15 +1,10 @@
+import { useCallback } from "react";
 import {
   useInfiniteQuery,
-  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import type {
-  SessionImportCommitRequest,
-  SessionImportCommitResponse,
-} from "@bb/server-contract";
 import {
-  commitSessionImport,
   fetchSessionImportProviders,
   fetchSessionImportSessions,
 } from "@/lib/session-import-api";
@@ -73,32 +68,25 @@ export function useSessionImportSessions(args: {
   });
 }
 
-export function useCommitSessionImport() {
+export function useInvalidateSessionImportQueries() {
   const queryClient = useQueryClient();
-  return useMutation<
-    SessionImportCommitResponse,
-    Error,
-    SessionImportCommitRequest
-  >({
-    mutationFn: (input) => commitSessionImport(input),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: [SESSION_IMPORT_QUERY_KEY],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: [SIDEBAR_NAVIGATION_QUERY_KEY],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: [THREADS_QUERY_KEY],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["projects"],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["hostDiscoveredRepos"],
-        }),
-      ]);
-    },
-  });
+  return useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: [SESSION_IMPORT_QUERY_KEY],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: [SIDEBAR_NAVIGATION_QUERY_KEY],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: [THREADS_QUERY_KEY],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["projects"],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["hostDiscoveredRepos"],
+      }),
+    ]);
+  }, [queryClient]);
 }
