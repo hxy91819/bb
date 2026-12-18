@@ -8,6 +8,7 @@ import type { TimelineRow } from "@bb/server-contract";
 import {
   endsInRollUpStep,
   extractThinkingStatusLine,
+  formatThinkingStatusLabel,
   trailingRollUpReasoningRow,
 } from "@bb/thread-view";
 import {
@@ -221,7 +222,7 @@ export function ThreadTimelineSurface({
     !showActiveThinking
       ? trailingRollUpReasoningRow(timelineRowsWithPendingStop)
       : null;
-  const trailingReasoningLabel =
+  const trailingReasoningStatusLine =
     trailingReasoning === null
       ? null
       : (extractThinkingStatusLine(trailingReasoning.detail) ??
@@ -230,6 +231,10 @@ export function ThreadTimelineSurface({
           lastThinkingLabel.id
           ? lastThinkingLabel.label
           : null));
+  const trailingReasoningLabel =
+    trailingReasoningStatusLine === null
+      ? null
+      : formatThinkingStatusLabel(trailingReasoningStatusLine);
   const ongoingIndicatorText = workingIndicatorLabel({
     label: ongoingIndicatorLabel ?? trailingReasoningLabel ?? undefined,
     isThinking: showActiveThinking,
