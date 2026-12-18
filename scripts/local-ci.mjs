@@ -238,7 +238,7 @@ export function buildCheckSteps({
         `node scripts/check-repo-rules.mjs --base ${shellQuote(baseRef)}`,
         "node scripts/check-test-process-identity.mjs",
         "node scripts/check-branch-ref-owner.mjs",
-        "node --test scripts/upstream-review.test.mjs .bb/skills/local-aggregate-deploy/scripts/verify-package-source.test.mjs scripts/daily-security.test.mjs scripts/ci-status.test.mjs scripts/local-ci.test.mjs",
+        "node --test scripts/upstream-review.test.mjs .bb/skills/local-aggregate-deploy/scripts/verify-package-source.test.mjs scripts/daily-security.test.mjs scripts/ci-status.test.mjs scripts/local-ci.test.mjs scripts/local-release.test.mjs",
       ].join(" && "),
     ],
     isolated: false,
@@ -266,7 +266,7 @@ export function buildCheckSteps({
         [
           "node scripts/check-format.mjs",
           "bash -n scripts/daily-security",
-          "pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review.mjs scripts/upstream-review.test.mjs scripts/ci-status.mjs scripts/ci-status.test.mjs scripts/local-ci.mjs scripts/local-ci.test.mjs",
+          "pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review.mjs scripts/upstream-review.test.mjs scripts/ci-status.mjs scripts/ci-status.test.mjs scripts/local-ci.mjs scripts/local-ci.test.mjs scripts/local-release.mjs scripts/local-release.test.mjs",
         ].join(" && "),
       ],
       isolated: false,

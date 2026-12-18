@@ -101,6 +101,8 @@ function isStandaloneMaintenancePath(path) {
       "scripts/ci-status.test.mjs",
       "scripts/local-ci.mjs",
       "scripts/local-ci.test.mjs",
+      "scripts/local-release.mjs",
+      "scripts/local-release.test.mjs",
       "scripts/fork-cutover.mjs",
       "scripts/run-resource-isolated",
       ".github/workflows/fork-release.yml",

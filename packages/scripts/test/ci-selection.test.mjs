@@ -273,6 +273,7 @@ it.each([
   ".github/workflows/fork-release.yml",
   "scripts/ci-status.mjs",
   "scripts/local-ci.mjs",
+  "scripts/local-release.mjs",
   "scripts/run-resource-isolated",
 ])(
   "routes standalone maintenance or tooling file %s to lightweight CI",
