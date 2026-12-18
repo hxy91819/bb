@@ -83,7 +83,7 @@ jobs:
           pnpm --filter . install --frozen-lockfile --ignore-scripts
           node scripts/check-format.mjs
           bash -n scripts/daily-security
-          pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review{,.test}.mjs scripts/ci-status{,.test}.mjs scripts/local-ci{,.test}.mjs
+          pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review{,.test}.mjs scripts/ci-status{,.test}.mjs scripts/local-ci{,.test}.mjs scripts/local-release{,.test}.mjs
 
       - name: Select live provider probe
         id: provider-probe
@@ -137,6 +137,9 @@ jobs:
 
       - name: Test local CI runner
         run: node --test scripts/local-ci.test.mjs
+
+      - name: Test local release runner
+        run: node --test scripts/local-release.test.mjs
 
       - name: Check branch ref owner
         run: node scripts/check-branch-ref-owner.mjs
