@@ -1,4 +1,14 @@
-import type { AvailableModel } from "@bb/domain";
+import {
+  LOCAL_BASH_TASK_TYPE,
+  USER_QUESTION_MAX_OPTIONS,
+  USER_QUESTION_MAX_QUESTIONS,
+  userQuestionPendingInteractionPayloadSchema,
+  type AvailableModel,
+  type BackgroundTaskStatus,
+  type PendingInteractionUserQuestionQuestion,
+  type UserQuestionPendingInteractionPayload,
+  type UserQuestionPendingInteractionResolution,
+} from "@bb/domain";
 import type { DeltaItemShape } from "@bb/provider-bridge-protocol";
 import { basename } from "node:path";
 import {
@@ -30,6 +40,8 @@ import {
 import {
   acpToolKindSchema,
   type AcpContentBlock,
+  type AcpSessionUpdate,
+  type AcpToolCallContent,
   type AcpToolCallUpdateEvent,
   type AcpToolKind,
 } from "./wire.js";
@@ -55,6 +67,86 @@ export interface AcpDialectSteering {
   midTurnPrompts: boolean;
   textOnly?: boolean;
 }
+
+export interface AcpDialectAgent {
+  readonly sessionId: string;
+  request<TResult>(
+    method: string,
+    params: Record<string, unknown>,
+    resultSchema: z.ZodType<TResult>,
+  ): Promise<TResult>;
+}
+
+export interface AcpClientCapabilitiesMetaContext {
+  readonly hasInjectedUserQuestion: boolean;
+}
+
+export type AcpDialectQuestionResolution =
+  | { kind: "answered"; answers: Record<string, string> }
+  | { kind: "cancelled" };
+
+export type AcpDialectQuestionOutcome =
+  | { kind: "resolved"; allowPermission: boolean }
+  | { kind: "unresolved"; detail: string };
+
+export interface AcpDialectQuestionPlan {
+  readonly toolCallId: string;
+  readonly payload: UserQuestionPendingInteractionPayload;
+  mapResolution(
+    resolution: UserQuestionPendingInteractionResolution,
+  ):
+    | { kind: "answered"; answers: Record<string, string> }
+    | { kind: "unmappable"; detail: string };
+  resolve(
+    agent: AcpDialectAgent,
+    outcome: AcpDialectQuestionResolution,
+  ): Promise<AcpDialectQuestionOutcome>;
+}
+
+export type AcpDialectQuestionMatch =
+  | { kind: "question"; plan: AcpDialectQuestionPlan }
+  | {
+      kind: "invalid";
+      toolCallId?: string;
+      detail: string;
+      cancel?(agent: AcpDialectAgent): Promise<void>;
+    };
+
+export interface AcpDialectInterruptionQuestion {
+  fromPermission?(args: {
+    toolCall: AcpToolCallUpdateEvent | undefined;
+    startedToolCall: AcpToolCallUpdateEvent | undefined;
+  }): AcpDialectQuestionMatch | undefined;
+  fromSessionUpdate?(
+    update: AcpSessionUpdate,
+  ): AcpDialectQuestionMatch | undefined;
+}
+
+export type AcpBackgroundTaskEvent =
+  | {
+      kind: "started";
+      familyId: string;
+      taskType: string;
+      description: string;
+      stoppable: boolean;
+      parentToolCallId?: string;
+    }
+  | {
+      kind: "completed";
+      familyId: string;
+      taskStatus: Extract<
+        BackgroundTaskStatus,
+        "completed" | "failed" | "killed" | "stopped"
+      >;
+      summary?: string;
+      error?: string;
+    };
+
+export type AcpStopBackgroundTaskResult =
+  | { outcome: "stopped" }
+  | { outcome: "already_exited" }
+  | { outcome: "not_found" }
+  | { outcome: "failed"; error: string };
 
 export interface AcpDialect {
   readonly id: string;
@@ -85,6 +177,20 @@ export interface AcpDialect {
   readonly modelCatalogUpdateTimeoutMs?: number;
   readonly elicitationDescriptionIsHeading?: boolean;
   readonly nativeQuestion?: AcpNativeQuestion;
+  readonly interruptionQuestion?: AcpDialectInterruptionQuestion;
+  clientCapabilitiesMeta?(
+    context: AcpClientCapabilitiesMetaContext,
+  ): Record<string, unknown> | undefined;
+  backgroundTaskEvent?(
+    update: AcpSessionUpdate,
+  ): AcpBackgroundTaskEvent | undefined;
+  backgroundTaskFromToolCall?(
+    event: AcpToolCallUpdateEvent,
+  ): AcpBackgroundTaskEvent | undefined;
+  stopBackgroundTask?(
+    agent: AcpDialectAgent,
+    familyId: string,
+  ): Promise<AcpStopBackgroundTaskResult>;
   systemPromptParams?(
     instructions: string,
     capabilities: AcpAgentCapabilities,
@@ -1159,6 +1265,577 @@ function codebuddyCompactionOutcome(
   return undefined;
 }
 
+const CODEBUDDY_ASK_USER_QUESTION_TOOL = "AskUserQuestion";
+const CODEBUDDY_RESOLVE_INTERRUPTION_METHOD =
+  "_codebuddy.ai/resolveInterruption";
+const CODEBUDDY_CANCEL_BACKGROUND_TASK_METHOD =
+  "_codebuddy.ai/session/cancelBackgroundTask";
+
+const codebuddyAskOptionSchema = z.union([
+  z.string(),
+  z
+    .object({
+      label: z.string(),
+      description: z.string().optional(),
+    })
+    .passthrough(),
+]);
+
+const codebuddyAskQuestionSchema = z
+  .object({
+    id: z.string().optional(),
+    question: z.string(),
+    header: z.string().optional(),
+    multiSelect: z.boolean().optional(),
+    options: z.array(codebuddyAskOptionSchema).optional(),
+    answers: z.array(codebuddyAskOptionSchema).optional(),
+  })
+  .passthrough();
+
+const codebuddyAskInputSchema = z
+  .object({
+    questions: z.array(codebuddyAskQuestionSchema).min(1),
+  })
+  .passthrough();
+
+const codebuddyResolveInterruptionResultSchema = z
+  .object({
+    resolved: z.boolean(),
+    queued: z.boolean().optional(),
+  })
+  .passthrough();
+
+const codebuddyInterruptionRequestPayloadSchema = z
+  .object({
+    interruptionId: z.string().min(1).optional(),
+    toolCallId: z.string().min(1).optional(),
+    toolName: z.string().min(1).optional(),
+    toolInput: z.unknown().optional(),
+  })
+  .passthrough();
+
+const codebuddySessionInfoInterruptionMetaSchema = z
+  .object({
+    "codebuddy.ai/interruptionRequest":
+      codebuddyInterruptionRequestPayloadSchema,
+  })
+  .passthrough();
+
+function parseCodeBuddyRawInput(rawInput: unknown): unknown {
+  if (typeof rawInput !== "string") {
+    return rawInput;
+  }
+  try {
+    return JSON.parse(rawInput);
+  } catch {
+    return rawInput;
+  }
+}
+
+function normalizeCodeBuddyAskOptions(
+  rawOptions: readonly z.infer<typeof codebuddyAskOptionSchema>[] | undefined,
+): { label: string; description?: string }[] {
+  if (rawOptions === undefined) {
+    return [];
+  }
+  const normalized: { label: string; description?: string }[] = [];
+  for (const option of rawOptions) {
+    if (typeof option === "string") {
+      const label = option.trim();
+      if (label.length > 0) {
+        normalized.push({ label });
+      }
+      continue;
+    }
+    const label = option.label.trim();
+    if (label.length === 0) {
+      continue;
+    }
+    const description = option.description?.trim();
+    normalized.push({
+      label,
+      ...(description !== undefined && description.length > 0
+        ? { description }
+        : {}),
+    });
+  }
+  return normalized;
+}
+
+async function resolveCodeBuddyInterruption(
+  agent: AcpDialectAgent,
+  toolCallId: string,
+  outcome: AcpDialectQuestionResolution,
+): Promise<AcpDialectQuestionOutcome> {
+  const params: Record<string, unknown> =
+    outcome.kind === "answered"
+      ? {
+          sessionId: agent.sessionId,
+          toolCallId,
+          decision: "allow",
+          answers: outcome.answers,
+        }
+      : {
+          sessionId: agent.sessionId,
+          toolCallId,
+          decision: "deny",
+        };
+  try {
+    const result = await agent.request(
+      CODEBUDDY_RESOLVE_INTERRUPTION_METHOD,
+      params,
+      codebuddyResolveInterruptionResultSchema,
+    );
+    if (
+      result.resolved ||
+      (outcome.kind === "cancelled" && result.queued === true)
+    ) {
+      return {
+        kind: "resolved",
+        allowPermission: outcome.kind === "answered",
+      };
+    }
+    return {
+      kind: "unresolved",
+      detail: "CodeBuddy had no active pending question to resolve",
+    };
+  } catch (error) {
+    return {
+      kind: "unresolved",
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function buildCodeBuddyAskUserQuestionPlan(
+  rawToolCallId: string,
+  rawInput: unknown,
+): AcpDialectQuestionMatch {
+  const toolCallId = rawToolCallId.trim();
+  const cancel =
+    toolCallId.length === 0
+      ? undefined
+      : async (agent: AcpDialectAgent): Promise<void> => {
+          await resolveCodeBuddyInterruption(agent, toolCallId, {
+            kind: "cancelled",
+          });
+        };
+  if (toolCallId.length === 0) {
+    return {
+      kind: "invalid",
+      detail: "the AskUserQuestion request is missing toolCallId",
+    };
+  }
+  const parsed = codebuddyAskInputSchema.safeParse(
+    parseCodeBuddyRawInput(rawInput),
+  );
+  if (!parsed.success) {
+    return {
+      kind: "invalid",
+      toolCallId,
+      detail: "the AskUserQuestion input is invalid",
+      ...(cancel === undefined ? {} : { cancel }),
+    };
+  }
+  if (parsed.data.questions.length > USER_QUESTION_MAX_QUESTIONS) {
+    return {
+      kind: "invalid",
+      toolCallId,
+      detail: `bb shows at most ${USER_QUESTION_MAX_QUESTIONS} questions and this request has ${parsed.data.questions.length}`,
+      ...(cancel === undefined ? {} : { cancel }),
+    };
+  }
+
+  const usedIds = new Set<string>();
+  const questions: PendingInteractionUserQuestionQuestion[] = [];
+  for (const [index, rawQuestion] of parsed.data.questions.entries()) {
+    const prompt = rawQuestion.question.trim();
+    if (prompt.length === 0) {
+      return {
+        kind: "invalid",
+        toolCallId,
+        detail: `AskUserQuestion question ${index + 1} is blank`,
+        ...(cancel === undefined ? {} : { cancel }),
+      };
+    }
+    const baseId = rawQuestion.id?.trim() || `q_${index}`;
+    const id = usedIds.has(baseId) ? `q_${index}_${usedIds.size}` : baseId;
+    usedIds.add(id);
+    const shortLabel = rawQuestion.header?.trim();
+    const options = normalizeCodeBuddyAskOptions(
+      rawQuestion.options ?? rawQuestion.answers,
+    );
+    if (options.length > USER_QUESTION_MAX_OPTIONS) {
+      return {
+        kind: "invalid",
+        toolCallId,
+        detail: `bb shows at most ${USER_QUESTION_MAX_OPTIONS} options per question and "${id}" has ${options.length}`,
+        ...(cancel === undefined ? {} : { cancel }),
+      };
+    }
+    questions.push({
+      id,
+      prompt,
+      ...(shortLabel !== undefined && shortLabel.length > 0
+        ? { shortLabel }
+        : {}),
+      multiSelect: rawQuestion.multiSelect === true,
+      ...(options.length > 0
+        ? {
+            options: options.map((option) => ({
+              value: option.label,
+              label: option.label,
+              ...(option.description === undefined
+                ? {}
+                : { description: option.description }),
+            })),
+          }
+        : {}),
+      allowFreeText: true,
+      required: true,
+    });
+  }
+
+  const payload = userQuestionPendingInteractionPayloadSchema.safeParse({
+    kind: "user_question",
+    questions,
+  });
+  if (!payload.success) {
+    return {
+      kind: "invalid",
+      toolCallId,
+      detail:
+        payload.error.issues[0]?.message ??
+        "the AskUserQuestion payload could not be shown",
+      ...(cancel === undefined ? {} : { cancel }),
+    };
+  }
+
+  return {
+    kind: "question",
+    plan: {
+      toolCallId,
+      payload: payload.data,
+      mapResolution(resolution) {
+        const answers: Record<string, string> = {};
+        for (const question of payload.data.questions) {
+          const answer = resolution.answers[question.id];
+          const selected = (answer?.selected ?? [])
+            .map((entry) => entry.trim())
+            .filter((entry) => entry.length > 0);
+          const freeText = answer?.freeText?.trim() || undefined;
+          if (!question.multiSelect && selected.length > 1) {
+            return {
+              kind: "unmappable",
+              detail: `multiple choices were selected for single-select question "${question.id}"`,
+            };
+          }
+          if (selected.length > 0) {
+            const allowed = new Set(
+              (question.options ?? []).map((option) => option.value),
+            );
+            if (!selected.every((value) => allowed.has(value))) {
+              return {
+                kind: "unmappable",
+                detail: `the answer to "${question.id}" does not match an offered option`,
+              };
+            }
+          }
+          const combined = [
+            ...selected,
+            ...(freeText === undefined ? [] : [freeText]),
+          ];
+          if (combined.length === 0) {
+            return {
+              kind: "unmappable",
+              detail: `no answer was provided for "${question.id}"`,
+            };
+          }
+          answers[question.prompt] = combined.join(", ");
+        }
+        return { kind: "answered", answers };
+      },
+      resolve: (agent, outcome) =>
+        resolveCodeBuddyInterruption(agent, toolCallId, outcome),
+    },
+  };
+}
+
+function codebuddyToolNameForEvent(
+  event: AcpToolCallUpdateEvent | undefined,
+): string | undefined {
+  if (event === undefined) {
+    return undefined;
+  }
+  return codebuddyToolMeta(event)?.["codebuddy.ai/toolName"] ?? event.name;
+}
+
+function codebuddyInterruptionToolCallId(
+  data: z.infer<typeof codebuddyInterruptionRequestPayloadSchema>,
+): string {
+  const explicit = data.toolCallId?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const interruptionId = data.interruptionId?.trim();
+  if (!interruptionId) {
+    return "";
+  }
+  return interruptionId.startsWith("ir-")
+    ? interruptionId.slice(3).trim()
+    : interruptionId;
+}
+
+const CODEBUDDY_INTERRUPTION_QUESTION: AcpDialectInterruptionQuestion = {
+  fromPermission({ toolCall, startedToolCall }) {
+    const toolName =
+      codebuddyToolNameForEvent(toolCall) ??
+      codebuddyToolNameForEvent(startedToolCall);
+    if (toolName !== CODEBUDDY_ASK_USER_QUESTION_TOOL) {
+      return undefined;
+    }
+    const toolCallId =
+      toolCall?.toolCallId ?? startedToolCall?.toolCallId ?? "";
+    const rawInput = toolCall?.rawInput ?? startedToolCall?.rawInput;
+    return buildCodeBuddyAskUserQuestionPlan(toolCallId, rawInput);
+  },
+  fromSessionUpdate(update) {
+    if (update.sessionUpdate === "interruption_request") {
+      const parsed =
+        codebuddyInterruptionRequestPayloadSchema.safeParse(update);
+      if (
+        !parsed.success ||
+        parsed.data.toolName !== CODEBUDDY_ASK_USER_QUESTION_TOOL
+      ) {
+        return undefined;
+      }
+      return buildCodeBuddyAskUserQuestionPlan(
+        codebuddyInterruptionToolCallId(parsed.data),
+        parsed.data.toolInput,
+      );
+    }
+    if (update.sessionUpdate === "session_info_update") {
+      const parsedMeta = codebuddySessionInfoInterruptionMetaSchema.safeParse(
+        update["_meta"],
+      );
+      if (!parsedMeta.success) {
+        return undefined;
+      }
+      const req = parsedMeta.data["codebuddy.ai/interruptionRequest"];
+      if (req.toolName !== CODEBUDDY_ASK_USER_QUESTION_TOOL) {
+        return undefined;
+      }
+      return buildCodeBuddyAskUserQuestionPlan(
+        codebuddyInterruptionToolCallId(req),
+        req.toolInput,
+      );
+    }
+    return undefined;
+  },
+};
+
+const codebuddyTerminalExitStatusSchema = z
+  .object({
+    exitCode: z.number().int().nullable().optional(),
+    signal: z.string().nullable().optional(),
+  })
+  .passthrough();
+
+const codebuddyTerminalEndMetaSchema = z
+  .object({
+    reason: z.string().optional(),
+    detail: z.string().optional(),
+  })
+  .passthrough();
+
+const codebuddyTerminalUpdateSchema = z
+  .object({
+    sessionUpdate: z.literal("terminal_update"),
+    terminalId: z.string().min(1),
+    command: z.string().optional(),
+    cwd: z.string().optional(),
+    exitStatus: codebuddyTerminalExitStatusSchema.optional(),
+    _meta: z
+      .object({
+        "codebuddy.ai": z
+          .object({
+            end: codebuddyTerminalEndMetaSchema.optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+const codebuddyCommandInputSchema = z
+  .object({
+    command: z.string().optional(),
+    description: z.string().optional(),
+  })
+  .passthrough();
+
+function codebuddyBackgroundTaskEvent(
+  update: AcpSessionUpdate,
+): AcpBackgroundTaskEvent | undefined {
+  if (update.sessionUpdate !== "terminal_update") {
+    return undefined;
+  }
+  const parsed = codebuddyTerminalUpdateSchema.safeParse(update);
+  if (!parsed.success) {
+    return undefined;
+  }
+  const { terminalId, command, exitStatus, _meta } = parsed.data;
+  const end = _meta?.["codebuddy.ai"]?.end;
+  if (exitStatus !== undefined || end !== undefined) {
+    const reason = end?.reason;
+    const detail = end?.detail?.trim() || undefined;
+    const exitCode = exitStatus?.exitCode ?? null;
+    const signal = exitStatus?.signal ?? null;
+    if (
+      reason === "cancelled-by-user" ||
+      reason === "stopped" ||
+      reason === "interrupted"
+    ) {
+      return {
+        kind: "completed",
+        familyId: terminalId,
+        taskStatus: "stopped",
+      };
+    }
+    if (reason === "output-limit" || reason === "sandbox-denied") {
+      return {
+        kind: "completed",
+        familyId: terminalId,
+        taskStatus: "failed",
+        ...(detail === undefined ? {} : { error: detail }),
+      };
+    }
+    if (exitCode !== null) {
+      return exitCode === 0
+        ? {
+            kind: "completed",
+            familyId: terminalId,
+            taskStatus: "completed",
+          }
+        : {
+            kind: "completed",
+            familyId: terminalId,
+            taskStatus: "failed",
+            error: detail ?? `Command exited with code ${exitCode}`,
+          };
+    }
+    if (signal !== null) {
+      return {
+        kind: "completed",
+        familyId: terminalId,
+        taskStatus: "killed",
+        ...(detail === undefined ? {} : { error: detail }),
+      };
+    }
+    if (detail !== undefined) {
+      return {
+        kind: "completed",
+        familyId: terminalId,
+        taskStatus: "failed",
+        error: detail,
+      };
+    }
+    return {
+      kind: "completed",
+      familyId: terminalId,
+      taskStatus: "completed",
+    };
+  }
+  return {
+    kind: "started",
+    familyId: terminalId,
+    taskType: LOCAL_BASH_TASK_TYPE,
+    description: command?.trim() || "Background command",
+    stoppable: true,
+  };
+}
+
+function codebuddyBackgroundTaskFromToolCall(
+  event: AcpToolCallUpdateEvent,
+): AcpBackgroundTaskEvent | undefined {
+  const terminal = event.content?.find(
+    (entry): entry is Extract<AcpToolCallContent, { type: "terminal" }> =>
+      entry.type === "terminal" && entry.terminalId.trim().length > 0,
+  );
+  if (terminal === undefined) {
+    return undefined;
+  }
+  const toolName = codebuddyToolNameForEvent(event);
+  if (
+    toolName !== "Bash" &&
+    toolName !== "PowerShell" &&
+    event.kind !== "execute"
+  ) {
+    return undefined;
+  }
+  const parsedInput = codebuddyCommandInputSchema.safeParse(event.rawInput);
+  const command = parsedInput.success
+    ? parsedInput.data.command?.trim() || parsedInput.data.description?.trim()
+    : undefined;
+  const rawTitle = event.title?.trim();
+  const title =
+    rawTitle !== undefined &&
+    rawTitle.length >= 2 &&
+    rawTitle.startsWith("`") &&
+    rawTitle.endsWith("`")
+      ? rawTitle.slice(1, -1).trim()
+      : rawTitle;
+  return {
+    kind: "started",
+    familyId: terminal.terminalId.trim(),
+    taskType: LOCAL_BASH_TASK_TYPE,
+    description: command || title || "Background command",
+    stoppable: true,
+    parentToolCallId: event.toolCallId,
+  };
+}
+
+const codebuddyCancelBackgroundTaskResultSchema = z
+  .object({
+    outcome: z.enum([
+      "cancelled",
+      "already_exited",
+      "not_found",
+      "cancel_failed",
+    ]),
+    terminalId: z.string().optional(),
+  })
+  .passthrough();
+
+async function codebuddyStopBackgroundTask(
+  agent: AcpDialectAgent,
+  familyId: string,
+): Promise<AcpStopBackgroundTaskResult> {
+  const result = await agent.request(
+    CODEBUDDY_CANCEL_BACKGROUND_TASK_METHOD,
+    {
+      sessionId: agent.sessionId,
+      terminalId: familyId,
+    },
+    codebuddyCancelBackgroundTaskResultSchema,
+  );
+  switch (result.outcome) {
+    case "cancelled":
+      return { outcome: "stopped" };
+    case "already_exited":
+      return { outcome: "already_exited" };
+    case "not_found":
+      return { outcome: "not_found" };
+    case "cancel_failed":
+      return {
+        outcome: "failed",
+        error: `CodeBuddy failed to cancel background task "${familyId}"`,
+      };
+  }
+}
+
 export const CODEBUDDY_ACP_DIALECT: AcpDialect = {
   id: "codebuddy",
   toolIdentity: codebuddyToolIdentity,
@@ -1168,6 +1845,16 @@ export const CODEBUDDY_ACP_DIALECT: AcpDialect = {
   steering: () => CODEBUDDY_STEERING,
   promptResultError: codebuddyPromptResultError,
   compactionOutcome: codebuddyCompactionOutcome,
+  clientCapabilitiesMeta: ({ hasInjectedUserQuestion }) => ({
+    "codebuddy.ai": {
+      ...(hasInjectedUserQuestion ? {} : { question: true }),
+      terminalOutput: true,
+    },
+  }),
+  interruptionQuestion: CODEBUDDY_INTERRUPTION_QUESTION,
+  backgroundTaskEvent: codebuddyBackgroundTaskEvent,
+  backgroundTaskFromToolCall: codebuddyBackgroundTaskFromToolCall,
+  stopBackgroundTask: codebuddyStopBackgroundTask,
 };
 
 const BUILT_IN_DIALECTS: readonly AcpDialect[] = [

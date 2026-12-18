@@ -25,6 +25,7 @@ export interface AcpAgentDefinition {
   installUrl?: string;
   iconTint?: { light: string; dark: string };
   supportsManualCompaction?: boolean;
+  supportsNativeUserQuestion?: boolean;
   fork?: "none" | "tip" | "checkpoint";
   steeringMode?: "auto" | "interrupt" | "prompt";
   parameterizedModelPicker?: boolean;
@@ -78,6 +79,7 @@ export const customAcpAgentSchema = z
     permissionCli: launchSpecFields.permissionCli,
     fork: z.enum(["none", "tip", "checkpoint"]).optional(),
     supportsManualCompaction: z.boolean().optional(),
+    supportsNativeUserQuestion: z.boolean().optional(),
     providerUsage: z.boolean().optional(),
     permissionModes: z
       .array(z.enum(["accept-edits", "auto", "full"]))
@@ -101,12 +103,16 @@ export const customAcpAgentSchema = z
     supportsServiceTier: z.boolean().optional(),
   })
   .strict()
-  .transform((agent) => ({
-    ...agent,
-    supportsManualCompaction:
-      agent.supportsManualCompaction ??
-      (agent.dialect ?? REGISTRY_AGENT_DIALECTS[agent.id]) === "codebuddy",
-  }));
+  .transform((agent) => {
+    const resolvedDialect = agent.dialect ?? REGISTRY_AGENT_DIALECTS[agent.id];
+    return {
+      ...agent,
+      supportsManualCompaction:
+        agent.supportsManualCompaction ?? resolvedDialect === "codebuddy",
+      supportsNativeUserQuestion:
+        agent.supportsNativeUserQuestion ?? resolvedDialect === "codebuddy",
+    };
+  });
 export type CustomAcpAgent = z.infer<typeof customAcpAgentSchema>;
 
 const CODEBUDDY_DEFAULT_SKILL_ROOTS: NonNullable<
@@ -177,6 +183,7 @@ export function customAcpAgentDefinition(
     supportsServiceTier: agent.supportsServiceTier,
     steeringMode: agent.steeringMode,
     supportsManualCompaction: agent.supportsManualCompaction,
+    supportsNativeUserQuestion: agent.supportsNativeUserQuestion,
   };
 }
 

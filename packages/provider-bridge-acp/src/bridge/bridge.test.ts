@@ -9118,3 +9118,518 @@ describe("acp bridge: live session state", () => {
     expect(threadEventsOfType("thread/extensionState/updated")).toEqual([]);
   });
 });
+
+describe("acp bridge: CodeBuddy native AskUserQuestion", () => {
+  const jsonRecordSchema = z.record(z.string(), z.unknown());
+
+  function readLoggedRequests(requestLog: string): Record<string, unknown>[] {
+    return readFileSync(requestLog, "utf8")
+      .split("\n")
+      .filter((line) => line.trim().length > 0)
+      .map((line) => jsonRecordSchema.parse(JSON.parse(line)));
+  }
+
+  it("advertises CodeBuddy question and terminalOutput capabilities, omitting question when AskUserQuestion is injected", async () => {
+    const nativeLog = join(workspaceDir, "cb-init-native.log");
+    const nativeThread = await startThread({
+      dialectId: "codebuddy",
+      envVars: { FAKE_ACP_REQUEST_LOG: nativeLog },
+    });
+    const nativeInit = readLoggedRequests(nativeLog).find(
+      (entry) => entry["method"] === "initialize",
+    );
+    expect(nativeInit?.["params"]).toMatchObject({
+      clientCapabilities: {
+        _meta: {
+          "codebuddy.ai": {
+            question: true,
+            terminalOutput: true,
+          },
+        },
+      },
+    });
+    await stopThread(nativeThread.providerThreadId);
+
+    const injectedLog = join(workspaceDir, "cb-init-injected.log");
+    const injectedThread = await startThread({
+      dialectId: "codebuddy",
+      envVars: { FAKE_ACP_REQUEST_LOG: injectedLog },
+      dynamicTools: [
+        {
+          name: "AskUserQuestion",
+          description: "Injected fallback question tool",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    });
+    const injectedInit = readLoggedRequests(injectedLog).find(
+      (entry) => entry["method"] === "initialize",
+    );
+    const injectedCaps = z
+      .object({
+        clientCapabilities: z.object({
+          _meta: z.record(z.string(), z.unknown()).optional(),
+        }),
+      })
+      .parse(injectedInit?.["params"]);
+    expect(injectedCaps.clientCapabilities._meta).toEqual({
+      "codebuddy.ai": {
+        terminalOutput: true,
+      },
+    });
+    await stopThread(injectedThread.providerThreadId);
+  });
+
+  it("bridges permission-nested AskUserQuestion via _codebuddy.ai/resolveInterruption even in full permission mode (single, multi-select, free-text)", async () => {
+    const requestLog = join(workspaceDir, "cb-ask-ok.log");
+    const { bbThreadId, providerThreadId } = await startThread({
+      dialectId: "codebuddy",
+      permissionMode: "full",
+      envVars: { FAKE_ACP_REQUEST_LOG: requestLog },
+    });
+
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "ask-codebuddy-question", mentions: [] }],
+      options: executionOptions({ permissionMode: "full" }),
+    });
+    await waitForResponse(turnId);
+
+    const forwarded = await waitFor(
+      () =>
+        output.messages.find(
+          (message) =>
+            message.method === "interaction/request" &&
+            message.id !== undefined,
+        ),
+      "forwarded CodeBuddy AskUserQuestion",
+    );
+    expect(forwarded.params).toMatchObject({
+      threadId: bbThreadId,
+      payload: {
+        kind: "user_question",
+        questions: [
+          {
+            id: "q_0",
+            prompt: "Which database should we use?",
+            shortLabel: "Database",
+            multiSelect: false,
+            allowFreeText: true,
+            options: [
+              {
+                value: "PostgreSQL",
+                label: "PostgreSQL",
+                description: "Relational SQL",
+              },
+              {
+                value: "SQLite",
+                label: "SQLite",
+                description: "Embedded SQL",
+              },
+            ],
+          },
+          {
+            id: "q_1",
+            prompt: "Which checks should run?",
+            shortLabel: "Checks",
+            multiSelect: true,
+            allowFreeText: true,
+            options: [
+              { value: "lint", label: "lint", description: "Static lint" },
+              { value: "test", label: "test", description: "Unit tests" },
+            ],
+          },
+        ],
+      },
+    });
+
+    handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: forwarded.id,
+        result: {
+          kind: "user_answer",
+          answers: {
+            q_0: { selected: [], freeText: "DuckDB" },
+            q_1: { selected: ["lint", "test"] },
+          },
+        },
+      }),
+    );
+
+    await waitForTurnCompleted();
+    expect(agentMessageTexts()).toContain(
+      `codebuddy-question:${JSON.stringify({
+        decision: "allow",
+        answers: {
+          "Which database should we use?": "DuckDB",
+          "Which checks should run?": "lint, test",
+        },
+        permissionOutcome: "allow",
+      })}`,
+    );
+
+    const resolveCall = readLoggedRequests(requestLog).find(
+      (entry) => entry["method"] === "_codebuddy.ai/resolveInterruption",
+    );
+    expect(resolveCall?.["params"]).toEqual({
+      sessionId: providerThreadId,
+      toolCallId: "call-cb-ask",
+      decision: "allow",
+      answers: {
+        "Which database should we use?": "DuckDB",
+        "Which checks should run?": "lint, test",
+      },
+    });
+  });
+
+  it("sends deny via _codebuddy.ai/resolveInterruption and cancels permission when user dismisses/cancels", async () => {
+    const requestLog = join(workspaceDir, "cb-ask-cancel.log");
+    const { providerThreadId } = await startThread({
+      dialectId: "codebuddy",
+      permissionMode: "full",
+      envVars: { FAKE_ACP_REQUEST_LOG: requestLog },
+    });
+
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "ask-codebuddy-question", mentions: [] }],
+      options: executionOptions({ permissionMode: "full" }),
+    });
+    await waitForResponse(turnId);
+
+    const forwarded = await waitFor(
+      () =>
+        output.messages.find(
+          (message) =>
+            message.method === "interaction/request" &&
+            message.id !== undefined,
+        ),
+      "forwarded CodeBuddy AskUserQuestion",
+    );
+
+    handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: forwarded.id,
+        error: { code: -32000, message: "User dismissed question" },
+      }),
+    );
+
+    await waitForTurnCompleted();
+    expect(agentMessageTexts()).toContain(
+      `codebuddy-question:${JSON.stringify({
+        decision: "deny",
+        permissionOutcome: "cancelled",
+      })}`,
+    );
+    expect(threadEventsOfType("provider/warning").at(-1)).toMatchObject({
+      summary: "bb answered the agent without you",
+    });
+  });
+
+  it("cancels permission and warns instead of auto-approving when _codebuddy.ai/resolveInterruption reports unresolved", async () => {
+    const { providerThreadId } = await startThread({
+      dialectId: "codebuddy",
+      permissionMode: "full",
+      envVars: { FAKE_ACP_CODEBUDDY_RESOLVE_OUTCOME: "unresolved" },
+    });
+
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "ask-codebuddy-question", mentions: [] }],
+      options: executionOptions({ permissionMode: "full" }),
+    });
+    await waitForResponse(turnId);
+
+    const forwarded = await waitFor(
+      () =>
+        output.messages.find(
+          (message) =>
+            message.method === "interaction/request" &&
+            message.id !== undefined,
+        ),
+      "forwarded CodeBuddy AskUserQuestion",
+    );
+
+    handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: forwarded.id,
+        result: {
+          kind: "user_answer",
+          answers: {
+            q_0: { selected: ["PostgreSQL"] },
+            q_1: { selected: ["lint"] },
+          },
+        },
+      }),
+    );
+
+    await waitForTurnCompleted();
+    expect(agentMessageTexts()).toContain(
+      `codebuddy-question:${JSON.stringify({
+        decision: "permission-only",
+        permissionOutcome: "cancelled",
+      })}`,
+    );
+    expect(threadEventsOfType("provider/warning").at(-1)).toMatchObject({
+      summary: "bb answered the agent without you",
+    });
+  });
+
+  it("bridges notification-based interruption_request for AskUserQuestion via _codebuddy.ai/resolveInterruption", async () => {
+    const { providerThreadId } = await startThread({
+      dialectId: "codebuddy",
+      permissionMode: "full",
+    });
+
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [
+        {
+          type: "text",
+          text: "ask-codebuddy-question-notification",
+          mentions: [],
+        },
+      ],
+      options: executionOptions({ permissionMode: "full" }),
+    });
+    await waitForResponse(turnId);
+
+    const forwarded = await waitFor(
+      () =>
+        output.messages.find(
+          (message) =>
+            message.method === "interaction/request" &&
+            message.id !== undefined,
+        ),
+      "forwarded interruption_request question",
+    );
+
+    handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: forwarded.id,
+        result: {
+          kind: "user_answer",
+          answers: {
+            q_0: { selected: ["SQLite"] },
+            q_1: { selected: ["test"] },
+          },
+        },
+      }),
+    );
+
+    await waitForTurnCompleted();
+    expect(agentMessageTexts()).toContain(
+      `codebuddy-question:${JSON.stringify({
+        decision: "allow",
+        answers: {
+          "Which database should we use?": "SQLite",
+          "Which checks should run?": "test",
+        },
+        permissionOutcome: "none",
+      })}`,
+    );
+  });
+
+  it("cancels pending CodeBuddy AskUserQuestion cleanly without warning when the thread stops", async () => {
+    const requestLog = join(workspaceDir, "cb-ask-stop.log");
+    const { providerThreadId } = await startThread({
+      dialectId: "codebuddy",
+      permissionMode: "full",
+      envVars: { FAKE_ACP_REQUEST_LOG: requestLog },
+    });
+
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "ask-codebuddy-question", mentions: [] }],
+      options: executionOptions({ permissionMode: "full" }),
+    });
+    await waitForResponse(turnId);
+    await waitFor(
+      () =>
+        output.messages.find(
+          (message) =>
+            message.method === "interaction/request" &&
+            message.id !== undefined,
+        ),
+      "forwarded CodeBuddy AskUserQuestion",
+    );
+
+    await stopThread(providerThreadId);
+    await waitFor(
+      () =>
+        readFileSync(requestLog, "utf8").includes(
+          '{"permissionResult":"cancelled"}',
+        )
+          ? true
+          : undefined,
+      "cancelled permission result reaching agent",
+    );
+    expect(threadEventsOfType("provider/warning")).toEqual([]);
+  });
+});
+
+describe("acp bridge: background task stop", () => {
+  it("opens a stoppable CodeBuddy background task and stops it via _codebuddy.ai/session/cancelBackgroundTask", async () => {
+    const requestLog = join(workspaceDir, "cb-bg-stop.log");
+    const { bbThreadId, providerThreadId } = await startThread({
+      dialectId: "codebuddy",
+      envVars: { FAKE_ACP_REQUEST_LOG: requestLog },
+    });
+
+    await completeTurnWith(
+      providerThreadId,
+      "run-codebuddy-bg-bash",
+      executionOptions({}),
+    );
+
+    const startedTasks = threadEventsOfType("item/started").filter((event) => {
+      const item = event["item"];
+      return (
+        typeof item === "object" &&
+        item !== null &&
+        "type" in item &&
+        item.type === "backgroundTask"
+      );
+    });
+    expect(startedTasks).toHaveLength(1);
+    expect(startedTasks[0]?.["item"]).toMatchObject({
+      type: "backgroundTask",
+      familyId: "term_cb_1",
+      taskType: "local_bash",
+      description: "sleep 60",
+      status: "pending",
+      taskStatus: "running",
+      stoppable: true,
+    });
+
+    const stopId = sendRequest("thread/backgroundTask/stop", {
+      threadId: bbThreadId,
+      providerThreadId,
+      familyId: "term_cb_1",
+    });
+    const stopResponse = await waitForResponse(stopId);
+    expect(stopResponse.error).toBeUndefined();
+    expect(stopResponse.result).toEqual({});
+
+    const completedTasks = threadEventsOfType("item/backgroundTask/completed");
+    expect(completedTasks).toHaveLength(1);
+    expect(completedTasks[0]?.["item"]).toMatchObject({
+      type: "backgroundTask",
+      familyId: "term_cb_1",
+      taskStatus: "stopped",
+      status: "interrupted",
+    });
+
+    const cancelCall = readFileSync(requestLog, "utf8")
+      .split("\n")
+      .filter((line) => line.trim().length > 0)
+      .map((line) => z.record(z.string(), z.unknown()).parse(JSON.parse(line)))
+      .find(
+        (entry) =>
+          entry["method"] === "_codebuddy.ai/session/cancelBackgroundTask",
+      );
+    expect(cancelCall?.["params"]).toEqual({
+      sessionId: providerThreadId,
+      terminalId: "term_cb_1",
+    });
+  });
+
+  it("succeeds and settles when cancelBackgroundTask reports already_exited", async () => {
+    const { bbThreadId, providerThreadId } = await startThread({
+      dialectId: "codebuddy",
+    });
+
+    await completeTurnWith(
+      providerThreadId,
+      "run-codebuddy-bg-bash already-exited",
+      executionOptions({}),
+    );
+
+    const stopId = sendRequest("thread/backgroundTask/stop", {
+      threadId: bbThreadId,
+      providerThreadId,
+      familyId: "term_cb_1",
+    });
+    const stopResponse = await waitForResponse(stopId);
+    expect(stopResponse.error).toBeUndefined();
+    expect(stopResponse.result).toEqual({});
+    expect(threadEventsOfType("item/backgroundTask/completed")).toHaveLength(1);
+  });
+
+  it("returns an error when the background task is not found, cancel fails, or RPC throws", async () => {
+    const { bbThreadId, providerThreadId } = await startThread({
+      dialectId: "codebuddy",
+    });
+    const notFoundResponse = await waitForResponse(
+      sendRequest("thread/backgroundTask/stop", {
+        threadId: bbThreadId,
+        providerThreadId,
+        familyId: "term_missing",
+      }),
+    );
+    expect(notFoundResponse.error?.message).toContain(
+      'could not find background task "term_missing"',
+    );
+    await stopThread(providerThreadId);
+
+    const failedThread = await startThread({
+      dialectId: "codebuddy",
+      envVars: { FAKE_ACP_CODEBUDDY_CANCEL_BG_OUTCOME: "cancel_failed" },
+    });
+    await completeTurnWith(
+      failedThread.providerThreadId,
+      "run-codebuddy-bg-bash",
+      executionOptions({}),
+    );
+    const failedResponse = await waitForResponse(
+      sendRequest("thread/backgroundTask/stop", {
+        threadId: failedThread.bbThreadId,
+        providerThreadId: failedThread.providerThreadId,
+        familyId: "term_cb_1",
+      }),
+    );
+    expect(failedResponse.error?.message).toContain(
+      'failed to cancel background task "term_cb_1"',
+    );
+    await stopThread(failedThread.providerThreadId);
+
+    const errorThread = await startThread({
+      dialectId: "codebuddy",
+      envVars: { FAKE_ACP_CODEBUDDY_CANCEL_BG_ERROR: "1" },
+    });
+    const rpcErrorResponse = await waitForResponse(
+      sendRequest("thread/backgroundTask/stop", {
+        threadId: errorThread.bbThreadId,
+        providerThreadId: errorThread.providerThreadId,
+        familyId: "term_cb_1",
+      }),
+    );
+    expect(rpcErrorResponse.error?.message).toContain(
+      "cancelBackgroundTask RPC error",
+    );
+    await stopThread(errorThread.providerThreadId);
+  });
+
+  it("returns clear errors for unsupported dialects or missing sessions", async () => {
+    const { bbThreadId, providerThreadId } = await startThread();
+    const unsupported = await waitForResponse(
+      sendRequest("thread/backgroundTask/stop", {
+        threadId: bbThreadId,
+        providerThreadId,
+        familyId: "term_1",
+      }),
+    );
+    expect(unsupported.error?.message).toContain(
+      "does not support stopping background tasks",
+    );
+    await stopThread(providerThreadId);
+
+    const noSession = await waitForResponse(
+      sendRequest("thread/backgroundTask/stop", {
+        threadId: "thread-missing",
+        providerThreadId: "sess-missing",
+        familyId: "term_1",
+      }),
+    );
+    expect(noSession.error?.message).toContain("has no running ACP session");
+  });
+});

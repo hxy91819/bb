@@ -709,4 +709,397 @@ describe("CODEBUDDY_ACP_DIALECT", () => {
       }),
     ).toEqual({ status: "completed" });
   });
+
+  it("advertises CodeBuddy question and terminalOutput client capabilities, omitting question when injected", () => {
+    expect(
+      CODEBUDDY_ACP_DIALECT.clientCapabilitiesMeta?.({
+        hasInjectedUserQuestion: false,
+      }),
+    ).toEqual({
+      "codebuddy.ai": {
+        question: true,
+        terminalOutput: true,
+      },
+    });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.clientCapabilitiesMeta?.({
+        hasInjectedUserQuestion: true,
+      }),
+    ).toEqual({
+      "codebuddy.ai": {
+        terminalOutput: true,
+      },
+    });
+  });
+
+  it("builds a user question plan from permission AskUserQuestion and resolves via _codebuddy.ai/resolveInterruption", async () => {
+    const match = CODEBUDDY_ACP_DIALECT.interruptionQuestion?.fromPermission?.({
+      toolCall: toolCall({
+        toolCallId: "ask-1",
+        _meta: { "codebuddy.ai/toolName": "AskUserQuestion" },
+        rawInput: {
+          questions: [
+            {
+              question: "Which database should we use?",
+              header: "Database",
+              multiSelect: false,
+              options: [
+                { label: "PostgreSQL", description: "Relational SQL" },
+                { label: "SQLite", description: "   " },
+              ],
+            },
+            {
+              id: "checks",
+              question: "Which checks should run?",
+              header: "Checks",
+              multiSelect: true,
+              options: ["lint", "test"],
+            },
+          ],
+        },
+      }),
+      startedToolCall: undefined,
+    });
+    expect(match?.kind).toBe("question");
+    if (match?.kind !== "question") return;
+
+    expect(match.plan.toolCallId).toBe("ask-1");
+    expect(match.plan.payload).toEqual({
+      kind: "user_question",
+      questions: [
+        {
+          id: "q_0",
+          prompt: "Which database should we use?",
+          shortLabel: "Database",
+          multiSelect: false,
+          options: [
+            {
+              value: "PostgreSQL",
+              label: "PostgreSQL",
+              description: "Relational SQL",
+            },
+            { value: "SQLite", label: "SQLite" },
+          ],
+          allowFreeText: true,
+          required: true,
+        },
+        {
+          id: "checks",
+          prompt: "Which checks should run?",
+          shortLabel: "Checks",
+          multiSelect: true,
+          options: [
+            { value: "lint", label: "lint" },
+            { value: "test", label: "test" },
+          ],
+          allowFreeText: true,
+          required: true,
+        },
+      ],
+    });
+
+    const mapped = match.plan.mapResolution({
+      kind: "user_answer",
+      answers: {
+        q_0: { selected: [], freeText: "DuckDB" },
+        checks: { selected: ["lint", "test"], freeText: "typecheck" },
+      },
+    });
+    expect(mapped).toEqual({
+      kind: "answered",
+      answers: {
+        "Which database should we use?": "DuckDB",
+        "Which checks should run?": "lint, test, typecheck",
+      },
+    });
+
+    expect(
+      match.plan.mapResolution({
+        kind: "user_answer",
+        answers: {
+          q_0: { selected: ["PostgreSQL", "SQLite"] },
+          checks: { selected: ["lint"] },
+        },
+      }),
+    ).toMatchObject({ kind: "unmappable" });
+
+    expect(
+      match.plan.mapResolution({
+        kind: "user_answer",
+        answers: {
+          q_0: { selected: ["UnknownDB"] },
+          checks: { selected: ["lint"] },
+        },
+      }),
+    ).toMatchObject({ kind: "unmappable" });
+
+    expect(
+      match.plan.mapResolution({
+        kind: "user_answer",
+        answers: {
+          q_0: { selected: ["PostgreSQL"] },
+          checks: { selected: [] },
+        },
+      }),
+    ).toMatchObject({ kind: "unmappable" });
+
+    const request = vi.fn();
+    const agent = { sessionId: "sess-1", request };
+    request.mockResolvedValueOnce({ resolved: true, queued: false });
+    await expect(
+      match.plan.resolve(agent, {
+        kind: "answered",
+        answers: { "Which database should we use?": "DuckDB" },
+      }),
+    ).resolves.toEqual({ kind: "resolved", allowPermission: true });
+    expect(request).toHaveBeenLastCalledWith(
+      "_codebuddy.ai/resolveInterruption",
+      {
+        sessionId: "sess-1",
+        toolCallId: "ask-1",
+        decision: "allow",
+        answers: { "Which database should we use?": "DuckDB" },
+      },
+      expect.anything(),
+    );
+
+    request.mockResolvedValueOnce({ resolved: false, queued: true });
+    await expect(
+      match.plan.resolve(agent, { kind: "cancelled" }),
+    ).resolves.toEqual({ kind: "resolved", allowPermission: false });
+    expect(request).toHaveBeenLastCalledWith(
+      "_codebuddy.ai/resolveInterruption",
+      {
+        sessionId: "sess-1",
+        toolCallId: "ask-1",
+        decision: "deny",
+      },
+      expect.anything(),
+    );
+
+    request.mockResolvedValueOnce({ resolved: false, queued: false });
+    await expect(
+      match.plan.resolve(agent, {
+        kind: "answered",
+        answers: { "Which database should we use?": "DuckDB" },
+      }),
+    ).resolves.toMatchObject({ kind: "unresolved" });
+
+    request.mockRejectedValueOnce(new Error("RPC failed"));
+    await expect(
+      match.plan.resolve(agent, {
+        kind: "answered",
+        answers: { "Which database should we use?": "DuckDB" },
+      }),
+    ).resolves.toEqual({ kind: "unresolved", detail: "RPC failed" });
+  });
+
+  it("ignores non-AskUserQuestion permissions and parses interruption_request notifications", () => {
+    expect(
+      CODEBUDDY_ACP_DIALECT.interruptionQuestion?.fromPermission?.({
+        toolCall: toolCall({
+          toolCallId: "bash-1",
+          _meta: { "codebuddy.ai/toolName": "Bash" },
+          rawInput: { command: "rm -rf /tmp/x" },
+        }),
+        startedToolCall: undefined,
+      }),
+    ).toBeUndefined();
+
+    const fromDirect =
+      CODEBUDDY_ACP_DIALECT.interruptionQuestion?.fromSessionUpdate?.({
+        sessionUpdate: "interruption_request",
+        interruptionId: "ir-ask-2",
+        toolName: "AskUserQuestion",
+        toolInput: {
+          questions: [
+            {
+              question: "Proceed?",
+              options: [{ label: "Yes" }, { label: "No" }],
+            },
+          ],
+        },
+      });
+    expect(fromDirect?.kind).toBe("question");
+    if (fromDirect?.kind === "question") {
+      expect(fromDirect.plan.toolCallId).toBe("ask-2");
+    }
+
+    const fromInfoMeta =
+      CODEBUDDY_ACP_DIALECT.interruptionQuestion?.fromSessionUpdate?.({
+        sessionUpdate: "session_info_update",
+        _meta: {
+          "codebuddy.ai/interruptionRequest": {
+            toolCallId: "ask-3",
+            toolName: "AskUserQuestion",
+            toolInput: {
+              questions: [{ question: "Target branch?" }],
+            },
+          },
+        },
+      });
+    expect(fromInfoMeta?.kind).toBe("question");
+    if (fromInfoMeta?.kind === "question") {
+      expect(fromInfoMeta.plan.toolCallId).toBe("ask-3");
+      expect(fromInfoMeta.plan.payload.questions[0]?.allowFreeText).toBe(true);
+    }
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.interruptionQuestion?.fromSessionUpdate?.({
+        sessionUpdate: "interruption_request",
+        toolCallId: "bash-2",
+        toolName: "Bash",
+        toolInput: { command: "echo hi" },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.interruptionQuestion?.fromPermission?.({
+        toolCall: toolCall({
+          toolCallId: "ask-bad",
+          _meta: { "codebuddy.ai/toolName": "AskUserQuestion" },
+          rawInput: { questions: [] },
+        }),
+        startedToolCall: undefined,
+      }),
+    ).toMatchObject({ kind: "invalid", toolCallId: "ask-bad" });
+  });
+
+  it("maps terminal_update, Bash terminal content, and cancelBackgroundTask outcomes", async () => {
+    expect(
+      CODEBUDDY_ACP_DIALECT.backgroundTaskEvent?.({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_1_abc",
+        command: "npm run dev",
+        cwd: "/workspace",
+      }),
+    ).toEqual({
+      kind: "started",
+      familyId: "term_1_abc",
+      taskType: "local_bash",
+      description: "npm run dev",
+      stoppable: true,
+    });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.backgroundTaskEvent?.({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_1_abc",
+        exitStatus: { exitCode: 0, signal: null },
+        _meta: { "codebuddy.ai": { end: { reason: "exited" } } },
+      }),
+    ).toEqual({
+      kind: "completed",
+      familyId: "term_1_abc",
+      taskStatus: "completed",
+    });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.backgroundTaskEvent?.({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_1_abc",
+        exitStatus: { exitCode: null, signal: "SIGTERM" },
+        _meta: { "codebuddy.ai": { end: { reason: "cancelled-by-user" } } },
+      }),
+    ).toEqual({
+      kind: "completed",
+      familyId: "term_1_abc",
+      taskStatus: "stopped",
+    });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.backgroundTaskEvent?.({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_1_abc",
+        exitStatus: { exitCode: 137, signal: null },
+      }),
+    ).toEqual({
+      kind: "completed",
+      familyId: "term_1_abc",
+      taskStatus: "failed",
+      error: "Command exited with code 137",
+    });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.backgroundTaskFromToolCall?.(
+        toolCall({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-bash-bg",
+          kind: "execute",
+          status: "completed",
+          title: "`sleep 30`",
+          content: [{ type: "terminal", terminalId: "term_2_xyz" }],
+          rawInput: { command: "sleep 30", run_in_background: true },
+          _meta: { "codebuddy.ai/toolName": "Bash" },
+        }),
+      ),
+    ).toEqual({
+      kind: "started",
+      familyId: "term_2_xyz",
+      taskType: "local_bash",
+      description: "sleep 30",
+      stoppable: true,
+      parentToolCallId: "call-bash-bg",
+    });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.backgroundTaskFromToolCall?.(
+        toolCall({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-agent-bg",
+          kind: "other",
+          status: "completed",
+          _meta: {
+            "codebuddy.ai/toolName": "Agent",
+            "codebuddy.ai/isSubagent": true,
+            "codebuddy.ai/isBackground": true,
+          },
+        }),
+      ),
+    ).toBeUndefined();
+
+    const request = vi.fn();
+    const agent = { sessionId: "sess-bg", request };
+
+    request.mockResolvedValueOnce({
+      outcome: "cancelled",
+      terminalId: "term_1_abc",
+    });
+    await expect(
+      CODEBUDDY_ACP_DIALECT.stopBackgroundTask?.(agent, "term_1_abc"),
+    ).resolves.toEqual({ outcome: "stopped" });
+    expect(request).toHaveBeenLastCalledWith(
+      "_codebuddy.ai/session/cancelBackgroundTask",
+      { sessionId: "sess-bg", terminalId: "term_1_abc" },
+      expect.anything(),
+    );
+
+    request.mockResolvedValueOnce({
+      outcome: "already_exited",
+      terminalId: "term_1_abc",
+    });
+    await expect(
+      CODEBUDDY_ACP_DIALECT.stopBackgroundTask?.(agent, "term_1_abc"),
+    ).resolves.toEqual({ outcome: "already_exited" });
+
+    request.mockResolvedValueOnce({
+      outcome: "not_found",
+      terminalId: "term_missing",
+    });
+    await expect(
+      CODEBUDDY_ACP_DIALECT.stopBackgroundTask?.(agent, "term_missing"),
+    ).resolves.toEqual({ outcome: "not_found" });
+
+    request.mockResolvedValueOnce({
+      outcome: "cancel_failed",
+      terminalId: "term_stuck",
+    });
+    await expect(
+      CODEBUDDY_ACP_DIALECT.stopBackgroundTask?.(agent, "term_stuck"),
+    ).resolves.toEqual({
+      outcome: "failed",
+      error: 'CodeBuddy failed to cancel background task "term_stuck"',
+    });
+  });
 });
