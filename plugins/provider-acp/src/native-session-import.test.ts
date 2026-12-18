@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { experimental_runSessionImportConformance } from "@get-bb/plugin-sdk/provider-bridge/testing";
+import acpHostEntry from "./host.js";
 import {
   listAcpSessions,
   listAcpSessionSources,
@@ -66,6 +68,7 @@ describe("acp native session import (cursor & codebuddy)", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -213,6 +216,18 @@ describe("acp native session import (cursor & codebuddy)", () => {
         text: "Fixed the warning.",
       },
     ]);
+
+    vi.stubEnv("CURSOR_CONFIG_DIR", cursorDir);
+    const conformance = await experimental_runSessionImportConformance({
+      hostEntry: acpHostEntry,
+      providerId: "acp-cursor",
+      expectedSessionId: sessionId,
+      storeRootDir: cursorDir,
+    });
+    expect(conformance.results).toEqual(
+      conformance.results.map((entry) => ({ id: entry.id, status: "pass" })),
+    );
+    expect(conformance.passed).toBe(true);
   });
 
   it("lists and reads CodeBuddy CLI JSONL sessions with SHA-256 verified image blobs and branch rewind", async () => {
@@ -338,6 +353,18 @@ describe("acp native session import (cursor & codebuddy)", () => {
         text: "Looks good!",
       },
     ]);
+
+    vi.stubEnv("CODEBUDDY_CONFIG_DIR", codebuddyDir);
+    const conformance = await experimental_runSessionImportConformance({
+      hostEntry: acpHostEntry,
+      providerId: "acp-codebuddy-code",
+      expectedSessionId: sessionId,
+      storeRootDir: codebuddyDir,
+    });
+    expect(conformance.results).toEqual(
+      conformance.results.map((entry) => ({ id: entry.id, status: "pass" })),
+    );
+    expect(conformance.passed).toBe(true);
   });
 
   it("discovers, deduplicates, lists, and reads Antigravity conversations across CLI and App stores", async () => {
@@ -647,5 +674,18 @@ describe("acp native session import (cursor & codebuddy)", () => {
         text: "There is one modified file: src/index.ts.",
       },
     ]);
+
+    vi.stubEnv("GEMINI_DIR", geminiDir);
+    const conformance = await experimental_runSessionImportConformance({
+      hostEntry: acpHostEntry,
+      providerId: "acp-antigravity",
+      expectedSessionId: cliSessionId,
+      expectedSessionIds: [appSessionId, cliSessionId],
+      storeRootDir: geminiDir,
+    });
+    expect(conformance.results).toEqual(
+      conformance.results.map((entry) => ({ id: entry.id, status: "pass" })),
+    );
+    expect(conformance.passed).toBe(true);
   });
 });

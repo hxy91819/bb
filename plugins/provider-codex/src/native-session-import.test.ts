@@ -9,7 +9,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { experimental_runSessionImportConformance } from "@get-bb/plugin-sdk/provider-bridge/testing";
+import codexHostEntry from "./host.js";
 import {
   discoverCodexSessionSources,
   listCodexSessions,
@@ -37,6 +39,7 @@ describe("codex native session import", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -307,5 +310,17 @@ describe("codex native session import", () => {
       exitCode: 0,
       durationMs: 1250,
     });
+
+    vi.stubEnv("CODEX_HOME", codexHome);
+    const conformance = await experimental_runSessionImportConformance({
+      hostEntry: codexHostEntry,
+      providerId: "codex",
+      expectedSessionId: sessionId,
+      storeRootDir: codexHome,
+    });
+    expect(conformance.results).toEqual(
+      conformance.results.map((entry) => ({ id: entry.id, status: "pass" })),
+    );
+    expect(conformance.passed).toBe(true);
   });
 });

@@ -3289,7 +3289,8 @@ framework-agnostic and exports named members only:
 
 - conformance: `experimental_runBridgeConformance`,
   `experimental_formatConformanceReport`,
-  `experimental_checkRecordedCellReplay`;
+  `experimental_checkRecordedCellReplay`,
+  `experimental_runSessionImportConformance`;
 - assembly: `experimental_createDeltaAssembler`,
   `experimental_createBridgeDeltaEventCollector`,
   `experimental_assembleCapturedThreadEvents`;

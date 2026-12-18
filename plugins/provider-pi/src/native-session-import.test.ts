@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { experimental_runSessionImportConformance } from "@get-bb/plugin-sdk/provider-bridge/testing";
+import piHostEntry from "./host.js";
 import {
   listPiSessions,
   listPiSessionSources,
@@ -24,6 +26,7 @@ describe("pi native session import", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -162,5 +165,17 @@ describe("pi native session import", () => {
         text: "Tests are green.",
       },
     ]);
+
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+    const conformance = await experimental_runSessionImportConformance({
+      hostEntry: piHostEntry,
+      providerId: "pi",
+      expectedSessionId: activeId,
+      storeRootDir: agentDir,
+    });
+    expect(conformance.results).toEqual(
+      conformance.results.map((entry) => ({ id: entry.id, status: "pass" })),
+    );
+    expect(conformance.passed).toBe(true);
   });
 });

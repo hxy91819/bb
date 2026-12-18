@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SessionMessage } from "@anthropic-ai/claude-agent-sdk";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { experimental_runSessionImportConformance } from "@get-bb/plugin-sdk/provider-bridge/testing";
+import claudeHostEntry from "./host.js";
 import {
   listClaudeSessions,
   listClaudeSessionSources,
@@ -24,6 +26,7 @@ describe("claude code native session import", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -219,5 +222,17 @@ describe("claude code native session import", () => {
         text: "Hi there!",
       },
     ]);
+
+    vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
+    const conformance = await experimental_runSessionImportConformance({
+      hostEntry: claudeHostEntry,
+      providerId: "claude-code",
+      expectedSessionId: sessionId,
+      storeRootDir: configDir,
+    });
+    expect(conformance.results).toEqual(
+      conformance.results.map((entry) => ({ id: entry.id, status: "pass" })),
+    );
+    expect(conformance.passed).toBe(true);
   });
 });

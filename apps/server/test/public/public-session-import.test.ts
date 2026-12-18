@@ -15,8 +15,12 @@ import { describe, expect, it } from "vitest";
 import { buildPluginProviderRegistration } from "../../src/services/providers/plugin-provider-registration.js";
 import { buildExecutionOptions } from "../../src/services/threads/thread-commands.js";
 import type { JsonValue } from "@bb/domain";
-import type { HostDaemonOnlineRpcResult } from "@bb/host-daemon-contract";
+import type {
+  HostDaemonCommand,
+  HostDaemonOnlineRpcResult,
+} from "@bb/host-daemon-contract";
 import {
+  EMPTY_WORKSPACE_AGENT_CONTEXT,
   registerHostRpcResponder,
   type HostRpcHandlerResult,
 } from "../helpers/host-rpc.js";
@@ -86,6 +90,10 @@ describe("public session import API", () => {
         supportsSessionImport: false,
       });
       const probedProviderIds: string[] = [];
+      const dispatchedTurnSubmits: Extract<
+        HostDaemonCommand,
+        { type: "turn.submit" }
+      >[] = [];
 
       const workspacePath = "/Users/dev/work/demo-repo";
       const sessionA = "019a0000-0000-7000-8000-00000000000a";
@@ -101,6 +109,21 @@ describe("public session import API", () => {
         hostId: host.id,
         sessionId: session.id,
         handle: (request) => {
+          if (request.command.type === "host.read_workspace_agent_context") {
+            return {
+              ok: true,
+              result: EMPTY_WORKSPACE_AGENT_CONTEXT,
+            };
+          }
+          if (request.command.type === "turn.submit") {
+            dispatchedTurnSubmits.push(request.command);
+            return {
+              ok: true,
+              result: {
+                trace: { spans: [] },
+              },
+            };
+          }
           if (request.command.type === "provider.list_models") {
             return {
               ok: true,
@@ -354,6 +377,52 @@ describe("public session import API", () => {
         { threadId: importedB.threadId },
       );
       expect(fallbackExecution.model).toBe("alpha-default");
+
+      const followUpARes = await harness.app.request(
+        `${API}/threads/${importedA.threadId}/send`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            mode: "auto",
+            input: [{ type: "text", text: "Continue from imported history" }],
+          }),
+        },
+      );
+      expect(followUpARes.status, await followUpARes.text()).toBe(200);
+
+      const followUpBRes = await harness.app.request(
+        `${API}/threads/${importedB.threadId}/send`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            mode: "auto",
+            input: [{ type: "text", text: "Continue legacy imported thread" }],
+          }),
+        },
+      );
+      expect(followUpBRes.status).toBe(200);
+
+      expect(dispatchedTurnSubmits).toHaveLength(2);
+      expect(dispatchedTurnSubmits[0]).toMatchObject({
+        type: "turn.submit",
+        threadId: importedA.threadId,
+        options: { model: "alpha-default" },
+        resumeContext: {
+          providerId: "alpha-agent",
+          providerThreadId: sessionA,
+        },
+      });
+      expect(dispatchedTurnSubmits[1]).toMatchObject({
+        type: "turn.submit",
+        threadId: importedB.threadId,
+        options: { model: "alpha-default" },
+        resumeContext: {
+          providerId: "alpha-agent",
+          providerThreadId: sessionB,
+        },
+      });
 
       const listAfterRes = await harness.app.request(
         `${API}/session-import/sessions`,
