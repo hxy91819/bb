@@ -31,6 +31,7 @@ describe("parseCustomAcpAgents", () => {
         args: [],
         env: {},
         supportsManualCompaction: false,
+        supportsNativeUserQuestion: false,
       },
     ]);
   });
@@ -355,6 +356,7 @@ describe("acpProviderDeclaration", () => {
       args: ["codebuddy-lite-wb.mjs", "--serve", "--acp"],
       env: {},
       supportsManualCompaction: false,
+      supportsNativeUserQuestion: false,
     });
     const registryCodebuddy = customAcpAgentDefinition({
       id: "codebuddy-code",
@@ -363,6 +365,7 @@ describe("acpProviderDeclaration", () => {
       args: ["-y", "@tencent-ai/codebuddy-code", "--acp"],
       env: {},
       supportsManualCompaction: false,
+      supportsNativeUserQuestion: false,
     });
 
     expect(workbuddy.dialect).toBe("codebuddy");
@@ -389,7 +392,7 @@ describe("acpProviderDeclaration", () => {
     });
   });
 
-  it("enables manual compaction by default for codebuddy custom agents while honoring explicit false", () => {
+  it("enables manual compaction and native user questions by default for codebuddy custom agents while honoring explicit false", () => {
     const parsed = parseCustomAcpAgents({
       entries: [
         {
@@ -404,6 +407,7 @@ describe("acpProviderDeclaration", () => {
           command: "node",
           dialect: "codebuddy",
           supportsManualCompaction: false,
+          supportsNativeUserQuestion: false,
         },
       ],
       reservedProviderIds: reserved,
@@ -412,7 +416,9 @@ describe("acpProviderDeclaration", () => {
     expect(parsed.problems).toEqual([]);
     const [workbuddy, optOut] = parsed.agents;
     expect(workbuddy?.supportsManualCompaction).toBe(true);
+    expect(workbuddy?.supportsNativeUserQuestion).toBe(true);
     expect(optOut?.supportsManualCompaction).toBe(false);
+    expect(optOut?.supportsNativeUserQuestion).toBe(false);
     if (workbuddy === undefined || optOut === undefined) {
       throw new Error("expected both agents to parse");
     }
@@ -421,8 +427,16 @@ describe("acpProviderDeclaration", () => {
         .supportsManualCompaction,
     ).toBe(true);
     expect(
+      acpProviderDeclaration(customAcpAgentDefinition(workbuddy)).capabilities
+        .supportsNativeUserQuestion,
+    ).toBe(true);
+    expect(
       acpProviderDeclaration(customAcpAgentDefinition(optOut)).capabilities
         .supportsManualCompaction,
+    ).toBe(false);
+    expect(
+      acpProviderDeclaration(customAcpAgentDefinition(optOut)).capabilities
+        .supportsNativeUserQuestion,
     ).toBe(false);
   });
 });

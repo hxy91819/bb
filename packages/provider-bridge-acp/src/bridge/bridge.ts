@@ -86,6 +86,9 @@ import {
   grokContextWindowSizeFromSessionModels,
   resolveAcpDialect,
   type AcpDialect,
+  type AcpDialectAgent,
+  type AcpDialectQuestionMatch,
+  type AcpDialectQuestionPlan,
   type AcpNativeQuestion,
 } from "../dialect.js";
 import {
@@ -149,6 +152,7 @@ import {
   acpWriteTextFileParamsSchema,
   type AcpContentBlock,
   type AcpPermissionOption,
+  type AcpToolCallUpdateEvent,
   type AcpToolKind,
 } from "../wire.js";
 import {
@@ -215,6 +219,12 @@ interface PendingAcpPermission {
   responder: AcpAgentRequestResponder;
   options: AcpPermissionOption[];
   withdrawal: AbortController;
+}
+
+interface PendingDialectQuestion {
+  plan: AcpDialectQuestionPlan;
+  withdrawal: AbortController;
+  permission: PendingAcpPermission | undefined;
 }
 
 type AcpInputDelivery = "steer" | "interrupted" | "queued";
@@ -295,6 +305,7 @@ interface AcpThreadSession {
   stopping: boolean;
   turnSettled: Promise<void> | undefined;
   pendingPermissions: Set<PendingAcpPermission>;
+  pendingDialectQuestions: Map<string, PendingDialectQuestion>;
   sessionGrants: Set<string>;
   pendingElicitations: Map<AcpAgentRequestResponder, AbortController>;
   pendingToolCalls: Set<AbortController>;
@@ -2217,6 +2228,189 @@ function respondPermission(
   pending.responder.result({ outcome: { outcome: "selected", optionId } });
 }
 
+function settleDialectQuestionPermission(
+  permission: PendingAcpPermission | undefined,
+  allow: boolean,
+): void {
+  if (permission === undefined) {
+    return;
+  }
+  if (!allow) {
+    permission.responder.result({ outcome: { outcome: "cancelled" } });
+    return;
+  }
+  const optionId = pickPermissionOptionId(permission.options, "allow_once");
+  if (optionId !== undefined) {
+    permission.responder.result({ outcome: { outcome: "selected", optionId } });
+    return;
+  }
+  permission.responder.result({ outcome: { outcome: "cancelled" } });
+}
+
+function answerDialectQuestionWithoutUser(
+  session: AcpThreadSession,
+  pending: PendingDialectQuestion,
+  cause: UnansweredInteractionCause,
+): void {
+  if (session.stopping || session.connection.exited) {
+    settleDialectQuestionPermission(pending.permission, false);
+    return;
+  }
+  sendThreadDeltas(session.bbThreadId, [
+    unansweredInteractionWarning({
+      cause,
+      answer: { kind: "value", value: "deny" },
+    }),
+  ]);
+  const agent = dialectAgent(session);
+  void pending.plan
+    .resolve(agent, { kind: "cancelled" })
+    .catch(() => undefined)
+    .finally(() => {
+      settleDialectQuestionPermission(pending.permission, false);
+    });
+}
+
+function handleDialectQuestion(
+  session: AcpThreadSession,
+  match: AcpDialectQuestionMatch,
+  permission?: PendingAcpPermission,
+): void {
+  if (session.stopping || session.cancelRequested) {
+    settleDialectQuestionPermission(permission, false);
+    return;
+  }
+  if (session.activePromptKind === "compaction") {
+    if (permission !== undefined) {
+      answerWithoutUser(
+        session,
+        permission.responder,
+        COMPACTION_QUESTION_CAUSE,
+      );
+      return;
+    }
+    sendThreadDeltas(session.bbThreadId, [
+      unansweredInteractionWarning({
+        cause: COMPACTION_QUESTION_CAUSE,
+        answer: { kind: "value", value: "deny" },
+      }),
+    ]);
+    if (match.kind === "question") {
+      void match.plan
+        .resolve(dialectAgent(session), { kind: "cancelled" })
+        .catch(() => undefined);
+    } else if (match.cancel !== undefined) {
+      void match.cancel(dialectAgent(session)).catch(() => undefined);
+    }
+    return;
+  }
+  if (match.kind === "invalid") {
+    const cause: UnansweredInteractionCause = {
+      kind: "unshowable-request",
+      detail: match.detail,
+    };
+    if (permission !== undefined) {
+      answerWithoutUser(session, permission.responder, cause);
+      return;
+    }
+    sendThreadDeltas(session.bbThreadId, [
+      unansweredInteractionWarning({
+        cause,
+        answer: { kind: "value", value: "deny" },
+      }),
+    ]);
+    if (match.cancel !== undefined) {
+      void match.cancel(dialectAgent(session)).catch(() => undefined);
+    }
+    return;
+  }
+
+  const { plan } = match;
+  const existing = session.pendingDialectQuestions.get(plan.toolCallId);
+  if (existing !== undefined) {
+    if (permission !== undefined && existing.permission === undefined) {
+      existing.permission = permission;
+    }
+    return;
+  }
+  if (session.activePromptKind === null) {
+    openAgentTurn(session);
+  }
+  const withdrawal = new AbortController();
+  const pending: PendingDialectQuestion = {
+    plan,
+    withdrawal,
+    permission,
+  };
+  session.pendingDialectQuestions.set(plan.toolCallId, pending);
+  releaseHeldSteerCancel(session);
+  void sendRuntimeRequest(
+    BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
+    {
+      providerThreadId: session.providerThreadId,
+      threadId: session.bbThreadId,
+      turnId: null,
+      payload: plan.payload,
+    },
+    withdrawal.signal,
+  )
+    .then(async (result) => {
+      if (session.pendingDialectQuestions.get(plan.toolCallId) !== pending) {
+        return;
+      }
+      session.pendingDialectQuestions.delete(plan.toolCallId);
+      const resolution =
+        userQuestionPendingInteractionResolutionSchema.safeParse(result);
+      if (!resolution.success) {
+        answerDialectQuestionWithoutUser(session, pending, {
+          kind: "unreadable-resolution",
+        });
+        return;
+      }
+      const mapped = plan.mapResolution(resolution.data);
+      if (mapped.kind === "unmappable") {
+        answerDialectQuestionWithoutUser(session, pending, {
+          kind: "unmappable-answer",
+          detail: mapped.detail,
+        });
+        return;
+      }
+      const outcome = await plan.resolve(dialectAgent(session), {
+        kind: "answered",
+        answers: mapped.answers,
+      });
+      if (session.stopping || session.connection.exited) {
+        settleDialectQuestionPermission(pending.permission, false);
+        return;
+      }
+      if (outcome.kind === "unresolved") {
+        sendThreadDeltas(session.bbThreadId, [
+          unansweredInteractionWarning({
+            cause: { kind: "runtime-error", message: outcome.detail },
+            answer: { kind: "error" },
+          }),
+        ]);
+        settleDialectQuestionPermission(pending.permission, false);
+        return;
+      }
+      settleDialectQuestionPermission(
+        pending.permission,
+        outcome.allowPermission,
+      );
+    })
+    .catch((error: unknown) => {
+      if (session.pendingDialectQuestions.get(plan.toolCallId) !== pending) {
+        return;
+      }
+      session.pendingDialectQuestions.delete(plan.toolCallId);
+      answerDialectQuestionWithoutUser(
+        session,
+        pending,
+        runtimeErrorCause(error),
+      );
+    });
+}
+
 function withdrawPendingQuestions(
   session: AcpThreadSession,
   detail: string,
@@ -2224,8 +2418,10 @@ function withdrawPendingQuestions(
   const cause: UnansweredInteractionCause = { kind: "withdrawn", detail };
   const permissions = [...session.pendingPermissions];
   const elicitations = [...session.pendingElicitations];
+  const dialectQuestions = [...session.pendingDialectQuestions.values()];
   session.pendingPermissions.clear();
   session.pendingElicitations.clear();
+  session.pendingDialectQuestions.clear();
   for (const pending of permissions) {
     answerWithoutUser(session, pending.responder, cause);
     pending.withdrawal.abort();
@@ -2234,13 +2430,19 @@ function withdrawPendingQuestions(
     answerWithoutUser(session, responder, cause);
     withdrawal.abort();
   }
+  for (const pending of dialectQuestions) {
+    pending.withdrawal.abort();
+    answerDialectQuestionWithoutUser(session, pending, cause);
+  }
 }
 
 function cancelPendingPermissions(session: AcpThreadSession): void {
   const permissions = [...session.pendingPermissions];
   const elicitations = [...session.pendingElicitations];
+  const dialectQuestions = [...session.pendingDialectQuestions.values()];
   session.pendingPermissions.clear();
   session.pendingElicitations.clear();
+  session.pendingDialectQuestions.clear();
   for (const pending of permissions) {
     pending.responder.result({ outcome: { outcome: "cancelled" } });
     pending.withdrawal.abort();
@@ -2248,6 +2450,20 @@ function cancelPendingPermissions(session: AcpThreadSession): void {
   for (const [responder, withdrawal] of elicitations) {
     responder.result({ action: "cancel" });
     withdrawal.abort();
+  }
+  for (const pending of dialectQuestions) {
+    pending.withdrawal.abort();
+    if (pending.permission !== undefined) {
+      settleDialectQuestionPermission(pending.permission, false);
+    } else if (
+      !session.stopping &&
+      !session.connection.exited &&
+      session.providerThreadId !== ""
+    ) {
+      void pending.plan
+        .resolve(dialectAgent(session), { kind: "cancelled" })
+        .catch(() => undefined);
+    }
   }
 }
 
@@ -2394,6 +2610,30 @@ function handlePermissionRequest(
     options: parsed.data.options,
     withdrawal: new AbortController(),
   };
+
+  if (
+    !namesSessionBridgeTool(session, toolCall) &&
+    session.dialect.interruptionQuestion?.fromPermission !== undefined
+  ) {
+    const permissionEvent: AcpToolCallUpdateEvent | undefined =
+      toolCall?.toolCallId !== undefined
+        ? {
+            ...toolCall,
+            sessionUpdate: "tool_call",
+            toolCallId: bound?.toolCallId ?? toolCall.toolCallId,
+          }
+        : undefined;
+    const dialectQuestion = session.dialect.interruptionQuestion.fromPermission(
+      {
+        toolCall: permissionEvent,
+        startedToolCall: bound?.event,
+      },
+    );
+    if (dialectQuestion !== undefined) {
+      handleDialectQuestion(session, dialectQuestion, pending);
+      return;
+    }
+  }
 
   if (
     session.policy.permissionMode === "full" ||
@@ -2814,6 +3054,10 @@ async function startAgentSession(
         removeSession(session);
         return;
       }
+      sendThreadDeltas(
+        session.bbThreadId,
+        session.translator.settleBackgroundTasks(session.bbThreadId),
+      );
       if (!connection.exitedCleanlyWhileIdle) {
         emitSessionError(
           session,
@@ -2876,6 +3120,7 @@ async function startAgentSession(
     stopping: false,
     turnSettled: undefined,
     pendingPermissions: new Set(),
+    pendingDialectQuestions: new Map(),
     sessionGrants: new Set(),
     pendingElicitations: new Map(),
     pendingToolCalls: new Set(),
@@ -2885,9 +3130,13 @@ async function startAgentSession(
   sessionsByBbThreadId.set(bbThreadId, session);
 
   try {
+    const hasInjectedUserQuestion = (params.dynamicTools ?? []).some(
+      (tool) => tool.name === "AskUserQuestion",
+    );
     const capabilities = await requestAcpInitialize(connection, {
       fsAccess: true,
       elicitation: true,
+      meta: dialect.clientCapabilitiesMeta?.({ hasInjectedUserQuestion }),
     });
     session.capabilities = capabilities;
     session.steering = capabilities.steering
@@ -3234,6 +3483,10 @@ async function stopSession(
     }
   }
   settleInterruptedPrompt(session);
+  sendThreadDeltas(
+    session.bbThreadId,
+    session.translator.settleBackgroundTasks(session.bbThreadId),
+  );
 
   await session.connection.kill();
   removeSession(session);
@@ -3292,6 +3545,7 @@ function clearAgentTurnQuietTimer(session: AcpThreadSession): void {
 function agentTurnHasOpenWork(session: AcpThreadSession): boolean {
   return (
     session.pendingPermissions.size > 0 ||
+    session.pendingDialectQuestions.size > 0 ||
     session.pendingElicitations.size > 0 ||
     session.pendingToolCalls.size > 0 ||
     session.openAgentCompactionIds.size > 0 ||
@@ -3538,16 +3792,24 @@ async function releaseSession(session: AcpThreadSession): Promise<void> {
     "ACP session released before the steer was sent",
   );
   cancelPendingPermissions(session);
+  sendThreadDeltas(
+    session.bbThreadId,
+    session.translator.settleBackgroundTasks(session.bbThreadId),
+  );
   await session.connection.kill();
   removeSession(session);
 }
 
-function steerAgent(session: AcpThreadSession): AcpSteerAgent {
+function dialectAgent(session: AcpThreadSession): AcpDialectAgent {
   return {
     sessionId: session.providerThreadId,
     request: (method, params, resultSchema) =>
       session.connection.request({ method, params, resultSchema }),
   };
+}
+
+function steerAgent(session: AcpThreadSession): AcpSteerAgent {
+  return dialectAgent(session);
 }
 
 function requestSteerCancel(
@@ -3585,6 +3847,7 @@ function requestSteerCancel(
 function toolCallRunning(session: AcpThreadSession): boolean {
   return (
     session.pendingPermissions.size === 0 &&
+    session.pendingDialectQuestions.size === 0 &&
     session.pendingElicitations.size === 0 &&
     session.translator.hasOpenToolCalls({ threadId: session.bbThreadId })
   );
@@ -3896,6 +4159,7 @@ function drainQueuedInputs(
     ctx.primarySubmitted &&
     (session.steeringInterrupt ||
       session.pendingPermissions.size > 0 ||
+      session.pendingDialectQuestions.size > 0 ||
       toolCallRunning(session)) &&
     session.queuedInputs.some((queued) => queued.interrupt)
   ) {
@@ -4685,6 +4949,14 @@ function handleSessionUpdateNotification(
   if (parsed.data.sessionId !== session.providerThreadId) {
     return;
   }
+  const dialectQuestion =
+    session.dialect.interruptionQuestion?.fromSessionUpdate?.(
+      parsed.data.update,
+    );
+  if (dialectQuestion !== undefined) {
+    handleDialectQuestion(session, dialectQuestion);
+    return;
+  }
   if (parsed.data.update.sessionUpdate === "config_option_update") {
     const configState = acpConfigStateResultSchema.safeParse(
       parsed.data.update,
@@ -5288,6 +5560,73 @@ async function handleRequest(
     case "thread/discard":
       sendResult(request.id, { ok: true });
       return;
+
+    case "thread/backgroundTask/stop": {
+      const { threadId, familyId } = request.params;
+      const session = liveSessionForThread(threadId);
+      if (session === undefined || session.connection.exited) {
+        sendError(
+          request.id,
+          BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+          `Thread ${threadId} has no running ACP session`,
+        );
+        return;
+      }
+      const stopBackgroundTask = session.dialect.stopBackgroundTask;
+      if (stopBackgroundTask === undefined) {
+        sendError(
+          request.id,
+          BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+          `ACP dialect "${session.dialect.id}" does not support stopping background tasks`,
+        );
+        return;
+      }
+      session.translator.beginBackgroundTaskStop(threadId, familyId);
+      try {
+        const result = await stopBackgroundTask(
+          dialectAgent(session),
+          familyId,
+        );
+        switch (result.outcome) {
+          case "stopped":
+          case "already_exited":
+            sendThreadDeltas(
+              threadId,
+              session.translator.settleBackgroundTask(
+                threadId,
+                familyId,
+                "stopped",
+              ),
+            );
+            sendResult(request.id, {});
+            return;
+          case "not_found":
+            session.translator.cancelBackgroundTaskStop(threadId, familyId);
+            sendError(
+              request.id,
+              BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+              `ACP agent could not find background task "${familyId}"`,
+            );
+            return;
+          case "failed":
+            session.translator.cancelBackgroundTaskStop(threadId, familyId);
+            sendError(
+              request.id,
+              BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+              result.error,
+            );
+            return;
+        }
+      } catch (error) {
+        session.translator.cancelBackgroundTaskStop(threadId, familyId);
+        sendError(
+          request.id,
+          BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+          error instanceof Error ? error.message : String(error),
+        );
+        return;
+      }
+    }
 
     case "skills/configure":
       configuredSkillRoots = request.params.roots.map((root) => ({

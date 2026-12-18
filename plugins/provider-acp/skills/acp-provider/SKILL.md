@@ -337,14 +337,19 @@ AGY uses Full access. Run `bb plugin config provider-acp set preferBundledAgy tr
   rejects it, and exits before the agent starts.
   `insertAfterArgs` moves only the `permissionCli` flags; bb puts `modelCli`
   and `reasoningCli` flags before all `args`.
-- `dialect` (`grok`, `opencode`, `omp`, `fx`, or `antigravity`) selects the
-  vendor side channels bb reads; `antigravity` also lists bb tools behind
-  search as above. A custom agent whose command is `agy` gets it by default.
+- `dialect` (`codebuddy`, `grok`, `opencode`, `omp`, `fx`, or `antigravity`)
+  selects the vendor side channels bb reads; `antigravity` also lists bb tools
+  behind search as above. A custom agent whose command is `agy` gets it by
+  default.
 - `nativeSkillRoots` adds native skills to the composer: a `user` list resolved
   from the target host's home directory and a `project` list resolved from the
   thread's folder, each a relative path without dot segments.
-- `supportsManualCompaction` (default `false`) shows `/compact` only for agents
-  that accept an explicit compaction request.
+- `supportsManualCompaction` (default `false`; defaults to `true` for
+  `codebuddy`) shows `/compact` only for agents that accept an explicit
+  compaction request.
+- `supportsNativeUserQuestion` (default `false`; defaults to `true` for
+  `codebuddy`) lets an agent handle structured user questions through its own
+  built-in question tool instead of injecting bb's fallback MCP question tool.
 - Declare supported controls with `permissionModes`, `reasoningLevels` and
   `supportsServiceTier`. Use `providerUsage: true` for usage reporting and
   `dialect: "agy"` for custom AGY wrappers using the local AGY CLI.

@@ -241,6 +241,17 @@ const modelConfigReply = process.env.FAKE_ACP_MODEL_CONFIG_REPLY;
 const grokModels = process.env.FAKE_ACP_GROK_MODELS === "1";
 const requestLog = process.env.FAKE_ACP_REQUEST_LOG;
 
+let lastClientCapabilities = null;
+const pendingCodeBuddyInterruptions = new Map();
+const codeBuddyBgTasks = new Map();
+const codeBuddyCancelBgOutcome =
+  process.env.FAKE_ACP_CODEBUDDY_CANCEL_BG_OUTCOME;
+const codeBuddyCancelBgError =
+  process.env.FAKE_ACP_CODEBUDDY_CANCEL_BG_ERROR === "1";
+const codeBuddyResolveOutcome = process.env.FAKE_ACP_CODEBUDDY_RESOLVE_OUTCOME;
+const codeBuddyResolveError =
+  process.env.FAKE_ACP_CODEBUDDY_RESOLVE_ERROR === "1";
+
 function logPermissionResult(outcome) {
   if (requestLog) {
     appendFileSync(
@@ -1140,6 +1151,168 @@ async function handlePrompt(message) {
       availableCommands,
     });
     notifyUpdate(messageChunk("commands advertised"));
+  } else if (text.includes("ask-codebuddy-question")) {
+    const toolCallId = "call-cb-ask";
+    const questions = [
+      {
+        question: "Which database should we use?",
+        header: "Database",
+        multiSelect: false,
+        options: [
+          { label: "PostgreSQL", description: "Relational SQL" },
+          { label: "SQLite", description: "Embedded SQL" },
+        ],
+      },
+      {
+        question: "Which checks should run?",
+        header: "Checks",
+        multiSelect: true,
+        options: [
+          { label: "lint", description: "Static lint" },
+          { label: "test", description: "Unit tests" },
+        ],
+      },
+    ];
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "AskUserQuestion",
+      kind: "other",
+      status: "in_progress",
+      rawInput: { questions },
+      _meta: { "codebuddy.ai/toolName": "AskUserQuestion" },
+    });
+    let resolveInterruptionWaiter;
+    const interruptionResolved = new Promise((resolveWait) => {
+      resolveInterruptionWaiter = resolveWait;
+    });
+    pendingCodeBuddyInterruptions.set(toolCallId, (payload) => {
+      resolveInterruptionWaiter(payload);
+    });
+    let permissionOutcome = "none";
+    if (text.includes("ask-codebuddy-question-notification")) {
+      notifyUpdate({
+        sessionUpdate: "interruption_request",
+        interruptionId: `ir-${toolCallId}`,
+        toolCallId,
+        toolName: "AskUserQuestion",
+        toolInput: { questions },
+      });
+      const resolved = await interruptionResolved;
+      notifyUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+      });
+      notifyUpdate(
+        messageChunk(
+          `codebuddy-question:${JSON.stringify({ ...resolved, permissionOutcome })}`,
+        ),
+      );
+    } else {
+      const permissionPromise = requestClient("session/request_permission", {
+        sessionId: activeSessionId,
+        toolCall: {
+          toolCallId,
+          rawInput: { questions },
+          _meta: { "codebuddy.ai/toolName": "AskUserQuestion" },
+        },
+        options: [
+          {
+            optionId: "allow_always",
+            name: "Always Allow",
+            kind: "allow_always",
+          },
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      })
+        .then((result) => {
+          const outcome = result?.outcome;
+          permissionOutcome =
+            outcome?.outcome === "selected"
+              ? outcome.optionId
+              : (outcome?.outcome ?? "none");
+          logPermissionResult(permissionOutcome);
+          return { source: "permission", permissionOutcome };
+        })
+        .catch((error) => {
+          permissionOutcome = "error";
+          logPermissionResult("error");
+          return { source: "permission-error", error: String(error) };
+        });
+      const winner = await Promise.race([
+        interruptionResolved.then((resolved) => ({
+          source: "interruption",
+          resolved,
+        })),
+        permissionPromise,
+      ]);
+      if (winner.source === "interruption") {
+        await permissionPromise;
+        notifyUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          status: "completed",
+        });
+        notifyUpdate(
+          messageChunk(
+            `codebuddy-question:${JSON.stringify({ ...winner.resolved, permissionOutcome })}`,
+          ),
+        );
+      } else {
+        pendingCodeBuddyInterruptions.delete(toolCallId);
+        notifyUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          status: "failed",
+        });
+        notifyUpdate(
+          messageChunk(
+            `codebuddy-question:${JSON.stringify({ decision: "permission-only", permissionOutcome })}`,
+          ),
+        );
+      }
+    }
+  } else if (text.includes("run-codebuddy-bg-bash")) {
+    const toolCallId = "call-cb-bg-1";
+    const terminalId = "term_cb_1";
+    const command = "sleep 60";
+    codeBuddyBgTasks.set(terminalId, {
+      sessionId: activeSessionId,
+      status: text.includes("already-exited") ? "completed" : "running",
+      command,
+    });
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: `\`${command}\``,
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command, run_in_background: true },
+      _meta: { "codebuddy.ai/toolName": "Bash" },
+    });
+    if (
+      lastClientCapabilities?._meta?.["codebuddy.ai"]?.terminalOutput === true
+    ) {
+      notifyUpdate({
+        sessionUpdate: "terminal_update",
+        terminalId,
+        command,
+        cwd: process.cwd(),
+      });
+    }
+    notifyUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "completed",
+      content: [{ type: "terminal", terminalId }],
+      rawOutput: {
+        output: `Status: Running in background with task_id: bg_${terminalId}`,
+      },
+      _meta: { "codebuddy.ai/toolName": "Bash" },
+    });
+    notifyUpdate(messageChunk(`bg-started:${terminalId}`));
   } else if (text.includes("ask-grok-question")) {
     const result = await requestClient("_x.ai/ask_user_question", {
       sessionId: activeSessionId,
@@ -1396,6 +1569,7 @@ async function handleMessage(message) {
       if (hangInitialize) {
         return;
       }
+      lastClientCapabilities = message.params?.clientCapabilities ?? null;
       if (grokModels) {
         selectedModel = "default";
       }
@@ -1856,6 +2030,120 @@ async function handleMessage(message) {
       }
       await handlePrompt(message);
       return;
+    case "_codebuddy.ai/resolveInterruption": {
+      if (codeBuddyResolveError) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32603,
+            message: "resolveInterruption internal error",
+          },
+        });
+        return;
+      }
+      if (codeBuddyResolveOutcome === "unresolved") {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { resolved: false, queued: false },
+        });
+        return;
+      }
+      const toolCallId = message.params?.toolCallId;
+      const waiter = pendingCodeBuddyInterruptions.get(toolCallId);
+      if (!waiter) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { resolved: false, queued: false },
+        });
+        return;
+      }
+      pendingCodeBuddyInterruptions.delete(toolCallId);
+      waiter({
+        decision: message.params?.decision,
+        ...(message.params?.answers !== undefined
+          ? { answers: message.params.answers }
+          : {}),
+      });
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: { resolved: true, queued: false },
+      });
+      return;
+    }
+    case "_codebuddy.ai/session/cancelBackgroundTask": {
+      if (codeBuddyCancelBgError) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32603, message: "cancelBackgroundTask RPC error" },
+        });
+        return;
+      }
+      const sessionIdParam = message.params?.sessionId;
+      const terminalId = message.params?.terminalId;
+      if (
+        typeof sessionIdParam !== "string" ||
+        !sessionIdParam.trim() ||
+        typeof terminalId !== "string" ||
+        !terminalId.trim()
+      ) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32602,
+            message: "cancelBackgroundTask requires sessionId and terminalId",
+          },
+        });
+        return;
+      }
+      const task = codeBuddyBgTasks.get(terminalId);
+      if (!task || task.sessionId !== sessionIdParam) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { outcome: "not_found", terminalId },
+        });
+        return;
+      }
+      if (codeBuddyCancelBgOutcome === "cancel_failed") {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { outcome: "cancel_failed", terminalId },
+        });
+        return;
+      }
+      if (task.status !== "running") {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { outcome: "already_exited", terminalId },
+        });
+        return;
+      }
+      task.status = "killed";
+      if (
+        lastClientCapabilities?._meta?.["codebuddy.ai"]?.terminalOutput === true
+      ) {
+        notifyUpdate({
+          sessionUpdate: "terminal_update",
+          terminalId,
+          exitStatus: { exitCode: null, signal: "SIGTERM" },
+          _meta: { "codebuddy.ai": { end: { reason: "cancelled-by-user" } } },
+        });
+      }
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: { outcome: "cancelled", terminalId },
+      });
+      return;
+    }
     case "_x.ai/interject":
       notifyUpdate(messageChunk(`steered:${message.params?.text}`));
       send({

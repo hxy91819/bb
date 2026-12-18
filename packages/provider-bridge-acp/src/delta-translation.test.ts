@@ -19,7 +19,7 @@ import {
   createAcpDeltaTranslator,
   type AcpDeltaTranslator,
 } from "./delta-translation.js";
-import { resolveAcpDialect } from "./dialect.js";
+import { CODEBUDDY_ACP_DIALECT, resolveAcpDialect } from "./dialect.js";
 import type { AcpDialect } from "./dialect.js";
 import { ACP_TOOL_PAYLOAD_MAX_CHARS } from "./tool-classification.js";
 import type { AcpToolCallUpdateEvent } from "./wire.js";
@@ -3902,5 +3902,242 @@ describe("acp dialect tool call event normalization", () => {
     const close = deltas.find((delta) => delta.kind === "item.close");
     expect(close).toMatchObject({ status: "completed" });
     expect(close).not.toHaveProperty("resultText");
+  });
+});
+
+describe("CodeBuddy background task translation", () => {
+  it("tracks terminal_update background commands across turns, deduplicates Bash terminal content, and settles on exit", () => {
+    const translator = createAcpDeltaTranslator({
+      cwd: SESSION_CWD,
+      dialect: CODEBUDDY_ACP_DIALECT,
+    });
+    const ctx = { threadId: THREAD_ID };
+
+    translator.translateAcpEvent(turnStartedEvent(), ctx);
+    translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-bg-1",
+        title: "`sleep 60`",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command: "sleep 60", run_in_background: true },
+        _meta: { "codebuddy.ai/toolName": "Bash" },
+      }),
+      ctx,
+    );
+
+    const started = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_cb_1",
+        command: "sleep 60",
+        cwd: SESSION_CWD,
+      }),
+      ctx,
+    );
+    expect(started).toEqual([
+      expect.objectContaining({
+        kind: "item.open",
+        key: { providerItemId: "background:term_cb_1" },
+        item: {
+          type: "backgroundTask",
+          familyId: "term_cb_1",
+          taskType: "local_bash",
+          description: "sleep 60",
+          status: "pending",
+          taskStatus: "running",
+          skipTranscript: false,
+          stoppable: true,
+        },
+      }),
+    ]);
+
+    const toolUpdate = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-bg-1",
+        status: "completed",
+        content: [{ type: "terminal", terminalId: "term_cb_1" }],
+        rawOutput: {
+          output: "Status: Running in background with task_id: bg1",
+        },
+      }),
+      ctx,
+    );
+    expect(
+      toolUpdate.filter(
+        (delta) =>
+          delta.kind === "item.open" && delta.item.type === "backgroundTask",
+      ),
+    ).toEqual([]);
+
+    translator.translateAcpEvent(turnCompletedEvent("end_turn"), ctx);
+    translator.translateAcpEvent(turnStartedEvent(), ctx);
+
+    const exited = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_cb_1",
+        exitStatus: { exitCode: 0, signal: null },
+        _meta: { "codebuddy.ai": { end: { reason: "exited" } } },
+      }),
+      ctx,
+    );
+    expect(exited).toEqual([
+      expect.objectContaining({
+        kind: "item.close",
+        key: { providerItemId: "background:term_cb_1" },
+        status: "completed",
+        item: {
+          type: "backgroundTask",
+          familyId: "term_cb_1",
+          taskType: "local_bash",
+          description: "sleep 60",
+          status: "completed",
+          taskStatus: "completed",
+          skipTranscript: false,
+        },
+      }),
+    ]);
+
+    expect(
+      translator.translateAcpEvent(
+        updateEvent({
+          sessionUpdate: "terminal_update",
+          terminalId: "term_cb_1",
+          exitStatus: { exitCode: 0, signal: null },
+        }),
+        ctx,
+      ),
+    ).toEqual([]);
+  });
+
+  it("opens from Bash tool_call_update terminal content when terminal_update was absent and settles idempotently on stop", () => {
+    const translator = createAcpDeltaTranslator({
+      cwd: SESSION_CWD,
+      dialect: CODEBUDDY_ACP_DIALECT,
+    });
+    const ctx = { threadId: THREAD_ID };
+
+    translator.translateAcpEvent(turnStartedEvent(), ctx);
+    translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-bg-2",
+        title: "`tail -f app.log`",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command: "tail -f app.log", run_in_background: true },
+        _meta: { "codebuddy.ai/toolName": "Bash" },
+      }),
+      ctx,
+    );
+    const updateDeltas = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-bg-2",
+        status: "completed",
+        content: [{ type: "terminal", terminalId: "term_cb_2" }],
+      }),
+      ctx,
+    );
+    expect(updateDeltas).toContainEqual(
+      expect.objectContaining({
+        kind: "item.open",
+        key: { providerItemId: "background:term_cb_2", parentRef: "call-bg-2" },
+        item: expect.objectContaining({
+          type: "backgroundTask",
+          familyId: "term_cb_2",
+          description: "tail -f app.log",
+          stoppable: true,
+        }),
+      }),
+    );
+
+    expect(translator.beginBackgroundTaskStop(THREAD_ID, "term_cb_2")).toBe(
+      true,
+    );
+    const settled = translator.settleBackgroundTask(
+      THREAD_ID,
+      "term_cb_2",
+      "stopped",
+    );
+    expect(settled).toEqual([
+      expect.objectContaining({
+        kind: "item.close",
+        key: { providerItemId: "background:term_cb_2", parentRef: "call-bg-2" },
+        status: "interrupted",
+        item: expect.objectContaining({
+          type: "backgroundTask",
+          familyId: "term_cb_2",
+          taskStatus: "stopped",
+        }),
+      }),
+    ]);
+
+    expect(
+      translator.translateAcpEvent(
+        updateEvent({
+          sessionUpdate: "terminal_update",
+          terminalId: "term_cb_2",
+          exitStatus: { exitCode: null, signal: "SIGTERM" },
+          _meta: { "codebuddy.ai": { end: { reason: "cancelled-by-user" } } },
+        }),
+        ctx,
+      ),
+    ).toEqual([]);
+  });
+
+  it("does not reopen an already-settled background task when tool_call_update arrives after terminal_update exit", () => {
+    const translator = createAcpDeltaTranslator({
+      cwd: SESSION_CWD,
+      dialect: CODEBUDDY_ACP_DIALECT,
+    });
+    const ctx = { threadId: THREAD_ID };
+
+    translator.translateAcpEvent(turnStartedEvent(), ctx);
+    translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-fast",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command: "echo hi", run_in_background: true },
+        _meta: { "codebuddy.ai/toolName": "Bash" },
+      }),
+      ctx,
+    );
+    translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_fast",
+        command: "echo hi",
+      }),
+      ctx,
+    );
+    translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_fast",
+        exitStatus: { exitCode: 0, signal: null },
+      }),
+      ctx,
+    );
+    const lateUpdate = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-fast",
+        status: "completed",
+        content: [{ type: "terminal", terminalId: "term_fast" }],
+      }),
+      ctx,
+    );
+    expect(
+      lateUpdate.filter(
+        (delta) =>
+          delta.kind === "item.open" && delta.item.type === "backgroundTask",
+      ),
+    ).toEqual([]);
   });
 });
