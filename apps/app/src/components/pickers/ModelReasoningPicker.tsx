@@ -20,6 +20,7 @@ import {
   stripModelBrandPrefix,
   type ProviderPickerOption,
 } from "./model-brand-prefix";
+import { createProviderProfileTintStyle } from "./provider-profile-tabs";
 import { Button } from "@bb/shared-ui/button";
 import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
@@ -325,9 +326,6 @@ export function ModelReasoningPicker({
     }
     return labels;
   }, [isCompactViewport, providerOptions]);
-  const showNamedProviderTabs = [...providerPluginCounts.values()].some(
-    (count) => count > 1,
-  );
   const showSelectedProviderLabel =
     selectedProvider?.pluginId !== undefined &&
     (providerPluginCounts.get(selectedProvider.pluginId) ?? 0) > 1;
@@ -1152,16 +1150,17 @@ export function ModelReasoningPicker({
           <div
             role="group"
             aria-label="Providers"
-            className={cn(
-              "flex shrink-0 items-center gap-0.5 border-b border-border bg-background px-2.5 pt-1",
-              showNamedProviderTabs && "overflow-x-auto overscroll-x-contain",
-            )}
+            className="flex shrink-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-border bg-background px-2.5 pt-1"
           >
             {providerOptions.map((provider) => {
               const TabIcon = provider.icon;
               const showLabel =
+                TabIcon === undefined &&
                 provider.pluginId !== undefined &&
                 (providerPluginCounts.get(provider.pluginId) ?? 0) > 1;
+              const profileTintStyle = createProviderProfileTintStyle(
+                provider.profileHue,
+              );
               const isActive = provider.value === activeProviderId;
               const isHandoffSource =
                 handoffMode &&
@@ -1186,7 +1185,7 @@ export function ModelReasoningPicker({
                     handleProviderSelect(provider.value);
                   }}
                   className={cn(
-                    "flex items-center justify-center border-b-2 focus-visible:outline-none",
+                    "flex shrink-0 items-center justify-center border-b-2 focus-visible:outline-none",
                     LIST_HOVER_TRANSITION,
                     COARSE_POINTER_PROVIDER_TAB_SIZE_CLASS,
                     showLabel && "w-auto min-w-max gap-1.5 px-1.5",
@@ -1197,7 +1196,20 @@ export function ModelReasoningPicker({
                 >
                   <span className="contents" title={tabName}>
                     {TabIcon ? (
-                      <TabIcon className={COARSE_POINTER_ICON_SIZE_CLASS} />
+                      <span
+                        data-provider-profile-hue={
+                          provider.profileHue === undefined
+                            ? undefined
+                            : String(provider.profileHue)
+                        }
+                        className={cn(
+                          "inline-flex min-h-0 min-w-0 shrink-0 items-center justify-center",
+                          profileTintStyle !== undefined && "bb-tint",
+                        )}
+                        style={profileTintStyle}
+                      >
+                        <TabIcon className={COARSE_POINTER_ICON_SIZE_CLASS} />
+                      </span>
                     ) : showLabel ? null : (
                       <span
                         className={cn(

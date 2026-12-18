@@ -15,6 +15,7 @@ it("keeps the SDK review mode, AGY full access and downgrades old AGY to tip", (
   ]);
   expect(cursor.launch.args).toEqual([]);
   expect(cursor.fork).toBe("checkpoint");
+  expect(cursor.signInCommand).toBe("'/runtime/bin/bb-cursor' login");
   expect(
     applyAcpAgentProbe(agy, {
       reachable: true,
@@ -81,6 +82,32 @@ it("offers SDK login on missing credentials without invoking an overridden provi
       loginCommand: "'" + adapter + "' login",
       canInstall: false,
     });
+    const agyAdapter = join(bin, "bb-agy");
+    if (process.platform === "win32") {
+      writeFileSync(agyAdapter + ".cmd", "@exit /b 1\r\n");
+    } else {
+      writeFileSync(agyAdapter, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    }
+    bridge.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "provider/usage",
+        params: {
+          providerId: "acp-agy",
+          providerOptions: {
+            acpLaunchSpec: {
+              command: agyAdapter,
+              args: [],
+              env: {},
+              displayName: "Antigravity (AGY)",
+            },
+          },
+        },
+      }),
+    );
+    await vi.waitFor(() => expect(results).toHaveLength(3));
+    expect(JSON.parse(results[2] ?? "{}").error.message).toContain(" usage.");
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }

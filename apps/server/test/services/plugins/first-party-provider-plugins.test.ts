@@ -54,7 +54,7 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
     supportsThreadRename: false,
     fork: "none",
     supportsManualCompaction: false,
-    supportsUsage: true,
+    supportsUsage: false,
     visibility: "always",
     hasLogo: true,
   },
@@ -69,7 +69,7 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
     supportsManualCompaction: false,
     supportsUsage: false,
     visibility: "installed",
-    hasLogo: false,
+    hasLogo: true,
   },
   {
     builtinName: "provider-acp",

@@ -481,19 +481,56 @@ describe("the ACP plugin's capability probe", () => {
 
     expect(forkOf(host, "acp-opencode")).toBe("tip");
   });
+
+  it("retries probing after a transient host RPC failure", async () => {
+    let attempts = 0;
+    const host = await loadPlugin({
+      probe: () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("host temporarily unreachable");
+        }
+        return { reachable: true, fork: false };
+      },
+    });
+
+    await host.harness.emitThreadEvent(
+      "thread.active",
+      activeThread("acp-opencode"),
+    );
+    await vi.waitFor(() => expect(attempts).toBe(1));
+    expect(forkOf(host, "acp-opencode")).toBe("tip");
+
+    await host.harness.emitThreadEvent(
+      "thread.active",
+      activeThread("acp-opencode"),
+    );
+    await vi.waitFor(() => expect(forkOf(host, "acp-opencode")).toBe("none"));
+    expect(attempts).toBe(2);
+  });
 });
 
 describe("known agent logos", () => {
   it("declares every agent logo in the manifest", () => {
     for (const agent of KNOWN_ACP_AGENTS) {
-      if (agent.icon === undefined) continue;
+      expect(agent.icon, agent.id).toBeDefined();
       expect(agent.icon, agent.id).toMatch(
         new RegExp(`^${PLUGIN_ID}/[a-z0-9][a-z0-9-]*$`, "u"),
       );
       expect(DECLARED_ICON_NAMES, `${agent.id} icon ${agent.icon}`).toContain(
-        agent.icon.slice(PLUGIN_ID.length + 1),
+        agent.icon!.slice(PLUGIN_ID.length + 1),
       );
     }
+    const grokSvg = readFileSync(
+      new URL("./icons/grok-build.svg", import.meta.url),
+      "utf8",
+    );
+    const cursorSvg = readFileSync(
+      new URL("./icons/registry-cursor.svg", import.meta.url),
+      "utf8",
+    );
+    expect(grokSvg).not.toBe(cursorSvg);
+    expect(grokSvg).toContain("Grok Build");
   });
 });
 

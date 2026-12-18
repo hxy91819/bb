@@ -6,7 +6,7 @@
 - Match verification to the change. Once relevant checks pass, broaden or repeat them only for new changes, failures, or unresolved concerns.
 - Commit only task changes and preserve unrelated work. Report any blocked verification or delivery steps.
 - Follow [Contributing](CONTRIBUTING.md) and the [development principles](docs/DEVELOPMENT.md). Start short-lived branches from current main in separate worktrees. Keep the root checkout on main.
-- Use the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/) for ownership and compatibility questions. Keep shared guidance in English.
+- Use the [feature maintenance index](docs/feature-index.md), [glossary](GLOSSARY.md), [architecture decisions](docs/adr/) and [domain review rubric](.bb/skills/domain-review/SKILL.md) to decide whether a capability belongs in core, an official plugin in this repo, or a third-party plugin. Keep shared guidance in English.
 
 ## Code And Contracts
 

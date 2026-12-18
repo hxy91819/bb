@@ -60,8 +60,6 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     signInCommand: "cursor-agent login",
     installUrl: "https://cursor.com/docs/cli/installation",
     dialect: "cursor",
-    providerUsage: true,
-    providerInstallation: true,
     parameterizedModelPicker: true,
     primaryModels: CURSOR_PRIMARY_MODELS,
     reasoningProbePriorityModelIds: ["grok-4.6", "grok-4.5"],
@@ -85,6 +83,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
   {
     id: "acp-dsh",
     displayName: "DeepSeek Harness",
+    icon: declaredIcon("dsh"),
     iconTint: { light: "#4D6BFE", dark: "#4D6BFE" },
     installUrl: "https://github.com/deepseek-ai/deepseek-harness",
     visibility: "installed",

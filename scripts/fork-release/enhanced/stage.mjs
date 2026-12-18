@@ -22,14 +22,14 @@ const source = import.meta.dirname;
 const tmp = mkdtempSync(join(tmpdir(), "bb-enhanced-"));
 const run = (cmd, args, cwd = tmp) =>
   execFileSync(cmd, args, { cwd, stdio: "inherit" });
-function checkout(project, sha) {
+function checkout(owner, project, sha) {
   const path = join(tmp, project);
   mkdirSync(path);
   run("curl", [
     "--retry",
     "3",
     "-fsSL",
-    `https://codeload.github.com/hxy91819/${project}/tar.gz/${sha}`,
+    `https://codeload.github.com/${owner}/${project}/tar.gz/${sha}`,
     "-o",
     project + ".tgz",
   ]);
@@ -62,8 +62,8 @@ try {
   copyFileSync(join(bun, "bin/bun"), join(root, "bun"));
   chmodSync(join(root, "bun"), 0o755);
   rmSync(join(bun, "bin"), { recursive: true });
-  const cursor = checkout("cursor-acp", versions.cursor);
-  const plugins = checkout("bb-plugins", versions.plugins);
+  const cursor = checkout("hxy91819", "cursor-acp", versions.cursor);
+  const plugins = checkout("invclaw", "bb-plugins", versions.plugins);
   const agy = join(root, "agy-launch");
   cpSync(join(plugins, "tools/agy-launch"), agy, { recursive: true });
   const dependency = JSON.parse(readFileSync(join(agy, "package.json")))

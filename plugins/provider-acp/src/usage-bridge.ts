@@ -63,11 +63,12 @@ export function withAgyUsage(
         );
         return;
       }
-      const command = launch.data.env.AGY_BIN || "agy";
+      const env = { ...params.data.envVars, ...launch.data.env };
+      const command = env.AGY_BIN || process.env.AGY_BIN || "agy";
       const options = {
         signal: controller.signal,
         cwd: params.data.cwd ?? launch.data.cwd,
-        env: launch.data.env,
+        env,
       };
       const key = JSON.stringify([command, options.cwd, options.env]);
       let query = pending.get(key);

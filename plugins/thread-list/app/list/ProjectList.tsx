@@ -1,5 +1,6 @@
 import { AutomationThreadsSection } from "./AutomationThreadsSection.js";
 import { useAutomationThreadPartition } from "../model/automation-threads.js";
+import { useSidebarThreadRevealCore } from "./useSidebarThreadReveal.js";
 import { sidebarSeparateAutomationThreadsAtom } from "../preferences/atoms.js";
 import { SidebarDayProvider, AutomationRows } from "../rows/sidebar-day.js";
 import { ThreadListRowContext } from "./ThreadListRowContext.js";
@@ -27,6 +28,7 @@ import { toast } from "sonner";
 import type { SidebarThread } from "../model/sidebar-thread.js";
 import {
   experimental_useProviders,
+  useBbContext,
   useBbNavigate,
   useSdk,
   experimental_useThreadListContributions,
@@ -142,6 +144,7 @@ import {
 export interface ProjectListProps {
   activeThreadId: string | null;
   onProjectSelect?: () => void;
+  revealOnRoute?: boolean;
 }
 
 interface ProjectListShellProps {
@@ -1450,9 +1453,51 @@ function toThreadListStatus(
   return status === "error" ? "unavailable" : status;
 }
 
+function ProjectListThreadReveal({
+  threads,
+  regular,
+  automation,
+  separate,
+  checkingAncestry,
+  threadsReady,
+  preferencesReady,
+  personalProjectId,
+}: {
+  threads: readonly SidebarThread[];
+  regular: readonly SidebarThread[];
+  automation: readonly SidebarThread[];
+  separate: boolean;
+  checkingAncestry: boolean;
+  threadsReady: boolean;
+  preferencesReady: boolean;
+  personalProjectId: string | null;
+}) {
+  const { threadId: routedThreadId } = useBbContext();
+  const automationThreadIds = useMemo(
+    () => new Set(automation.map((thread) => thread.id)),
+    [automation],
+  );
+  const pendingSelectedAncestry =
+    separate &&
+    checkingAncestry &&
+    routedThreadId !== null &&
+    !regular.some((thread) => thread.id === routedThreadId) &&
+    !automationThreadIds.has(routedThreadId);
+  useSidebarThreadRevealCore({
+    selectedThreadId: routedThreadId ?? undefined,
+    threads,
+    automationThreadIds,
+    threadsReady: threadsReady && !pendingSelectedAncestry,
+    preferencesReady,
+    personalProjectId,
+  });
+  return null;
+}
+
 function ProjectListComponent({
   activeThreadId,
   onProjectSelect,
+  revealOnRoute = false,
 }: ProjectListProps) {
   const sdk = useSdk();
   const navigate = useBbNavigate();
@@ -1921,11 +1966,27 @@ function ProjectListComponent({
     </ConfirmDeleteDialog>
   );
 
+  const routeReveal = revealOnRoute ? (
+    <ProjectListThreadReveal
+      threads={loaded}
+      regular={regular}
+      automation={automation}
+      separate={separate}
+      checkingAncestry={checkingAncestry}
+      threadsReady={status === "ready"}
+      preferencesReady={preferencesReady}
+      personalProjectId={personalProjectId}
+    />
+  ) : null;
+
   if (threadListStatus === "loading" || !preferencesReady) {
     return (
-      <ProjectListShell>
-        <ProjectListNavigationLoadingState />
-      </ProjectListShell>
+      <>
+        {routeReveal}
+        <ProjectListShell>
+          <ProjectListNavigationLoadingState />
+        </ProjectListShell>
+      </>
     );
   }
 
@@ -2142,13 +2203,16 @@ function ProjectListComponent({
     </ThreadListRowContext.Provider>
   );
   return (
-    <SidebarDayProvider>
-      <SidebarProjectNamesContext.Provider value={projectNamesById}>
-        <SidebarProvidersContext.Provider value={providers}>
-          {content}
-        </SidebarProvidersContext.Provider>
-      </SidebarProjectNamesContext.Provider>
-    </SidebarDayProvider>
+    <>
+      {routeReveal}
+      <SidebarDayProvider>
+        <SidebarProjectNamesContext.Provider value={projectNamesById}>
+          <SidebarProvidersContext.Provider value={providers}>
+            {content}
+          </SidebarProvidersContext.Provider>
+        </SidebarProjectNamesContext.Provider>
+      </SidebarDayProvider>
+    </>
   );
 }
 
