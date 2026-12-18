@@ -5,6 +5,7 @@ import {
 } from "./decode.js";
 import { createAcpSessionModel } from "./session-model.js";
 import type { AcpSessionEvent } from "./session-types.js";
+import { toThreadSessionOptionsState } from "./thread-state.js";
 
 function model(generation: 1 | 2 = 1) {
   return createAcpSessionModel({ generation });
@@ -707,6 +708,60 @@ describe("configuration", () => {
     expect(events).toMatchObject([
       { type: "configOptions", configOptions: [{ currentValue: "b" }] },
     ]);
+  });
+
+  it("applies current_mode_update to configOptions mode entries and filters managed mode options", () => {
+    const session = model();
+    session.applySessionSetup({
+      configOptions: [
+        {
+          id: "mode",
+          name: "Permission Mode",
+          category: "mode",
+          type: "select",
+          currentValue: "default",
+          options: [
+            { value: "default", name: "Always Ask" },
+            { value: "auto", name: "Auto" },
+            { value: "plan", name: "Plan" },
+          ],
+        },
+        {
+          id: "sandbox",
+          name: "Sandbox",
+          category: "sandbox",
+          type: "select",
+          currentValue: "true",
+          options: [
+            { value: "true", name: "On" },
+            { value: "false", name: "Off" },
+          ],
+        },
+      ],
+    });
+    const events = session.applySessionUpdate({
+      sessionUpdate: "current_mode_update",
+      currentModeId: "plan",
+    });
+    expect(events).toMatchObject([
+      {
+        type: "configOptions",
+        configOptions: [
+          { id: "mode", currentValue: "plan" },
+          { id: "sandbox", currentValue: "true" },
+        ],
+      },
+    ]);
+    expect(
+      toThreadSessionOptionsState(session.snapshot().configOptions).options.map(
+        (option) => option.id,
+      ),
+    ).toEqual(["mode", "sandbox"]);
+    expect(
+      toThreadSessionOptionsState(session.snapshot().configOptions, {
+        managesModeOption: true,
+      }).options.map((option) => option.id),
+    ).toEqual(["sandbox"]);
   });
 });
 

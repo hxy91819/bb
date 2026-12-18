@@ -709,4 +709,69 @@ describe("CODEBUDDY_ACP_DIALECT", () => {
       }),
     ).toEqual({ status: "completed" });
   });
+
+  it("declares native permission and plan session modes and classifies EnterPlanMode/ExitPlanMode", () => {
+    expect(CODEBUDDY_ACP_DIALECT.sessionModes).toEqual({
+      acceptEdits: ["acceptEdits"],
+      auto: ["auto"],
+      full: ["fullAccess", "bypassPermissions"],
+      plan: ["plan"],
+      managesModeOption: true,
+    });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.toolIdentity?.({
+        sessionUpdate: "tool_call",
+        toolCallId: "plan-enter",
+        _meta: { "codebuddy.ai/toolName": "EnterPlanMode" },
+      }),
+    ).toEqual({ name: "EnterPlanMode", kind: "switch_mode" });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.classifyToolCall?.({
+        sessionUpdate: "tool_call",
+        toolCallId: "plan-exit",
+        _meta: { "codebuddy.ai/toolName": "ExitPlanMode" },
+      }),
+    ).toMatchObject({
+      item: { type: "tool", tool: "ExitPlanMode" },
+      presentation: {
+        label: { pending: "Presenting plan", completed: "Presented plan" },
+        icon: { glyph: "FileText" },
+      },
+    });
+  });
+
+  it("extracts plan approval content and file path from ExitPlanMode metadata", () => {
+    expect(
+      CODEBUDDY_ACP_DIALECT.planApproval?.({
+        sessionUpdate: "tool_call",
+        toolCallId: "plan-1",
+        _meta: {
+          "codebuddy.ai/toolName": "ExitPlanMode",
+          "codebuddy.ai/plan": "# Plan\n1. Refactor",
+          "codebuddy.ai/planFilePath": "/workspace/.workbuddy/plans/p.md",
+        },
+      }),
+    ).toEqual({
+      plan: "# Plan\n1. Refactor",
+      planFilePath: "/workspace/.workbuddy/plans/p.md",
+    });
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.planApproval?.({
+        sessionUpdate: "tool_call",
+        toolCallId: "plan-2",
+        _meta: { "codebuddy.ai/toolName": "ExitPlanMode" },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.planApproval?.({
+        sessionUpdate: "tool_call",
+        toolCallId: "bash-1",
+        _meta: { "codebuddy.ai/toolName": "Bash" },
+      }),
+    ).toBeUndefined();
+  });
 });

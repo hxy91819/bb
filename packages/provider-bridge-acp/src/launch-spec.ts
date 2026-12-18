@@ -2,6 +2,7 @@ import {
   acpNativeReasoningSchema,
   acpPermissionCliSchema,
   acpReasoningCliSchema,
+  acpSessionModesSchema,
   normalizeProviderNativeRoots,
   providerNativeRootInputSchema,
   providerNativeRootsSchema,
@@ -52,6 +53,7 @@ export const acpLaunchSpecSchema = z
     nativeReasoning: acpNativeReasoningSchema.optional(),
     nativeSkillRoots: acpNativeSkillRootsSchema.optional(),
     permissionCli: acpPermissionCliSchema.optional(),
+    sessionModes: acpSessionModesSchema.optional(),
   })
   .strict();
 export type AcpLaunchSpec = z.infer<typeof acpLaunchSpecSchema>;
@@ -68,10 +70,17 @@ export function normalizeAcpLaunchSpec(spec: AcpLaunchSpec): AcpLaunchSpec {
     nativeReasoning,
     nativeSkillRoots,
     permissionCli,
+    sessionModes,
   } = spec;
   const permissionCliHasMode =
     permissionCli?.full !== undefined ||
-    permissionCli?.workspaceWrite !== undefined;
+    permissionCli?.workspaceWrite !== undefined ||
+    permissionCli?.auto !== undefined;
+  const sessionModesHasMode =
+    sessionModes?.acceptEdits !== undefined ||
+    sessionModes?.auto !== undefined ||
+    sessionModes?.full !== undefined ||
+    sessionModes?.plan !== undefined;
   return {
     displayName,
     command,
@@ -86,6 +95,9 @@ export function normalizeAcpLaunchSpec(spec: AcpLaunchSpec): AcpLaunchSpec {
     ...(nativeSkillRoots !== undefined ? { nativeSkillRoots } : {}),
     ...(permissionCli !== undefined && permissionCliHasMode
       ? { permissionCli }
+      : {}),
+    ...(sessionModes !== undefined && sessionModesHasMode
+      ? { sessionModes }
       : {}),
   };
 }

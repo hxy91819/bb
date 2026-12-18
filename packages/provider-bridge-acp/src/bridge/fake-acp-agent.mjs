@@ -1,191 +1,5 @@
 #!/usr/bin/env node
 
-/**
- * Scripted fake ACP agent for bridge tests.
- *
- * Speaks just enough of the Agent Client Protocol to exercise the bridge:
- * initialize/session lifecycle, streamed message chunks, permission requests,
- * client fs writes, cancellation, and (env-gated) session/load support.
- *
- * Env knobs (passed by tests through thread/start envVars):
- * - FAKE_ACP_LOAD_SESSION=1  → advertise + accept session/load
- * - FAKE_ACP_FAIL_LOAD=1     → advertise session/load, then fail it
- * - FAKE_ACP_RESUME_SESSION=1 → advertise + accept session/resume
- * - FAKE_ACP_FAIL_RESUME=1   → advertise session/resume, then fail it
- * - FAKE_ACP_FORK_SESSION=1  → advertise + accept session/fork
- * - FAKE_ACP_FORK_LOG        → write the session/fork params as JSON
- * - FAKE_ACP_FORK_REUSE_SOURCE_ID=1
- *                            → return the source session id from session/fork
- * - FAKE_ACP_USAGE_ON_LOAD=1 → report context usage during session/load or session/resume
- * - FAKE_ACP_USAGE_SESSION_ID
- *                            → override the usage notification session id
- * - FAKE_ACP_MODEL_LINES     → stdout for the agent's `--list-models` mode
- * - FAKE_ACP_MODEL_LIST_STDERR
- *                            → make `--list-models` fail with this stderr
- * - FAKE_ACP_MODEL_CONFIG=1  → advertise a model configOptions select
- * - FAKE_ACP_GROUPED_MODEL_CONFIG=1
- *                            → wrap model select options in ACP groups
- * - FAKE_ACP_MODELS_FIELD=1  → advertise legacy ACP models state
- * - FAKE_ACP_THOUGHT_LEVEL_CONFIG=1
- *                            → advertise per-model effort configOptions
- * - FAKE_ACP_INITIAL_FAST    → set the initial Fast mode value
- * - FAKE_ACP_UNMAPPED_REASONING_CONFIG=1
- *                            → advertise unmapped thought_level values
- * - FAKE_ACP_SESSION_OPTIONS=1
- *                            → advertise an "approach" select and a "web"
- *                              boolean; "web" answers its setter with null
- * - FAKE_ACP_SESSION_OPTION_REJECTED_VALUE
- *                            → fail the "approach" setter for this value
- * - FAKE_ACP_ACCEPT_NATIVE_REASONING=1
- *                            → accept reasoning_effort config updates without
- *                              advertising a thought_level config option
- * - FAKE_ACP_SET_CONFIG_MODEL_ERROR=1
- *                            → fail session/set_config_option for model values
- * - FAKE_ACP_SET_CONFIG_MODEL_ERROR_VALUE
- *                            → fail session/set_config_option for one model
- * - FAKE_ACP_SET_CONFIG_FAST_ERROR=1
- *                            → fail session/set_config_option for Fast values
- * - FAKE_ACP_EMPTY_MODEL_RESULT=1
- *                            → answer model setters with an empty result
- * - FAKE_ACP_GROK_MODELS=1    → mirror Grok Build's model, reasoning_effort
- *                              and fast config options, with every model's
- *                              reasoning ladder in session/new `models._meta`
- * - FAKE_ACP_REQUEST_LOG     → append each client request as JSON
- * - FAKE_ACP_MODEL_COUNT=<n> → pad the catalog to n reasoning-capable models
- *                              (exercises large-catalog reasoning discovery)
- * - FAKE_ACP_AUTH_METHODS    → comma-separated auth method ids to advertise;
- *                              session creation requires authenticate first
- * - FAKE_ACP_TERMINAL_AUTH_ARGS
- *                            → also advertise a terminal auth method with
- *                              these space-separated args, only to a client
- *                              that enabled terminal authentication
- * - FAKE_ACP_AUTH_OPTIONAL=1 → advertise the auth methods but never require
- *                              authenticate (a signed-in agent, as Grok Build is)
- * - FAKE_ACP_SESSION_NEW_ERROR
- *                            → reject session/new with this message (-32603)
- * - FAKE_ACP_EXIT_ON_SESSION_NEW=<code>
- *                            → exit with this code when session/new arrives
- * - FAKE_ACP_SESSION_NEW_DELAY_MS=<ms>
- *                            → answer session/new only after this delay
- * - FAKE_ACP_LATE_MODEL      → add this model this long after session/new
- *   FAKE_ACP_LATE_MODEL_DELAY_MS=<ms>
- *                              in place of the second model; announce the
- *                              unchanged list at once and the new list later
- *                              with config_option_update, the way OpenCode
- *                              publishes plugin-loaded providers
- * - FAKE_ACP_UPDATES_WITH_SESSION_RESPONSE=1
- *                            → write a usage_update and a message chunk for
- *                              the new session (plus one for a stale session
- *                              id) in the same chunk as the session/new and
- *                              session/fork responses
- * - FAKE_ACP_IGNORE_CANCEL=1 → never answer a prompt after session/cancel
- * - FAKE_ACP_STEERING=inject → advertise `_meta.steering.supported` and add
- *                              each `_session/steering` message to the running
- *                              prompt as a `steered:<text>` chunk
- * - FAKE_ACP_STEERING=prompt-required
- *                            → advertise steering but answer every
- *                              `_session/steering` with `promptRequired`
- * - FAKE_ACP_STEERING=refuse → advertise steering but fail every
- *                              `_session/steering` request
- * - FAKE_ACP_STEERING=grok   → take Grok Build's `_x.ai/interject`
- * - FAKE_ACP_STEERING=fx     → take fx's `session/prompt` marked
- *                              `_meta.fx.steer`, answered when the running
- *                              prompt ends
- * - FAKE_ACP_READY_FILE      → written once the agent process is up
- * - FAKE_ACP_LINGERING_DESCENDANT_HOLD
- *                            → spawn a descendant that ignores SIGTERM, so
- *                              process-tree cleanup outlasts the agent's exit,
- *                              and run this source in it (a test lifeline)
- * - FAKE_ACP_WRITE_PATH      → target path for the "write-file" prompt
- * - FAKE_ACP_LAUNCH_LOG      → append one line per process launch (used to
- *                              count model-discovery spawns in cache/TTL tests)
- * - FAKE_ACP_PROMPT_LOG      → append one JSON-encoded prompt text per request
- * - FAKE_ACP_PROMPT_ERROR=1  → reject every session/prompt request
- * - FAKE_ACP_LOST_SESSION_ERROR
- *                            → JSON-RPC error object; the first launched
- *                              process rejects every session/prompt with it,
- *                              as an agent that lost its session does
- * - FAKE_ACP_LOST_SESSION_FILE
- *                            → marker that limits the lost session to the
- *                              first launch
- * - FAKE_ACP_GROK_CONTEXT=1  → advertise Grok model _meta.totalContextTokens
- *                              and prompt-result _meta.usage
- * - FAKE_ACP_PROMPT_USAGE=1  → return ACP PromptResponse.usage, counted the
- *                              way Copilot counts it (input includes cache)
- * - FAKE_ACP_PROMPT_FAIL_TEXT=<substring>
- *                            → reject session/prompt requests whose text
- *                              contains it, after FAKE_ACP_PROMPT_FAIL_DELAY_MS
- * - FAKE_ACP_PROMPT_FAIL_DELAY_MS=<ms>
- *                            → delay before the FAKE_ACP_PROMPT_FAIL_TEXT
- *                              rejection is sent (default 0)
- * - FAKE_ACP_COMPACT_STOP_REASON
- *                            → stop reason returned for /compact
- * - FAKE_ACP_COMPACT_UPDATE_STATUS
- *                            → during /compact, send compaction_update
- *                              in_progress, then this status
- * - FAKE_ACP_COMPACT_UPDATE_ERROR
- *                            → error text for that terminal update
- * - FAKE_ACP_COMPACT_EXTENSION=1
- *                            → after answering /compact, report it with
- *                              Devin's _cognition.ai/compaction started and
- *                              completed notifications
- * - FAKE_ACP_RESUME_SESSION=1
- *                            → advertise and serve session/resume
- * - FAKE_ACP_ADDITIONAL_DIRECTORIES=1
- *                            → advertise sessionCapabilities.additionalDirectories
- * - FAKE_ACP_SYSTEM_PROMPT=1
- *                            → advertise sessionCapabilities.systemPrompt
- * - FAKE_ACP_AGENT_META=<json>
- *                            → advertise this object as agentCapabilities._meta
- * - FAKE_ACP_SESSION_BUSY_PROMPTS=<n>
- *                            → reject the first n prompts as session_busy
- *                              (omp's typed -32003 rejection)
- * - FAKE_ACP_DELETE_SESSION=1
- *                            → advertise and serve session/delete
- * - FAKE_ACP_MODEL_LIST_CWD_LOG
- *                            → write the `--list-models` working directory
- * - FAKE_ACP_SESSION_DELETE_LOG
- *                            → append the id passed to `session delete <id>`
- *
- * Prompt texts that script agent-initiated work after the turn has ended:
- * - "then-unprompted-stream"     → message chunks and a finished tool call
- * - "then-unprompted-permission" → a permission request, then its outcome
- * - "then-unprompted-ask-form"   → a form question after the turn ended
- * - "then-unprompted-open-tool"  → a tool call that stays in progress
- * - "then-unprompted-compaction" → a compaction_update in_progress, then
- *                                  completed
- * - "then-unprompted-finished-compaction"
- *                                → a completed update followed by stale progress
- * - "then-extension-compaction:<status>"
- *                                → Devin's _cognition.ai/compaction started,
- *                                  then <status>
- * - "hang-with-open-command"     → start a command, then hang until cancelled
- *                                  without ever closing it
- * - "run-command:<ms>"           → run a command for <ms>, then finish it and
- *                                  the prompt; with "then-hang", hang after the
- *                                  command until cancelled
- * - "stop-reason:<reason>"       → end the turn with that stop reason
- * - "advertise-commands"         → advertise two slash commands, twice
- * - "ask-grok-question"          → ask two questions with Grok Build's
- *                                  `_x.ai/ask_user_question` request
- * - "ask-form"                   → ask a two-field form question
- * - "ask-form-too-large"         → ask a form with more fields than bb shows
- * - FAKE_ACP_MID_TURN_STEERING
- *                            → advertise _meta.midTurnSteering on initialize;
- *                              "1" sends true, "0" sends false, any other value
- *                              is sent verbatim for malformed-metadata tests
- * - FAKE_ACP_CONCURRENT_PROMPTS=1
- *                            → accept overlapping session/prompt requests;
- *                              each settles independently, session/cancel
- *                              settles all of them
- * - FAKE_ACP_BUSY_PROMPT=1   → reject a session/prompt while another is
- *                              in flight with a -32602 busy error
- * - "request-edit-permission:<path>"
- *                                → ask permission to edit one file
- * - "request-permission-reject-only"
- *                                → ask permission offering only reject options
- */
-
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import {
@@ -232,6 +46,16 @@ const sessionOptionRejectedValue =
   process.env.FAKE_ACP_SESSION_OPTION_REJECTED_VALUE;
 let selectedApproach = "build";
 let webSearchEnabled = false;
+const advertisedModes = (process.env.FAKE_ACP_MODES ?? "")
+  .split(",")
+  .map((mode) => mode.trim())
+  .filter(Boolean);
+const modesAsConfig = process.env.FAKE_ACP_MODES_AS_CONFIG === "1";
+const setModeMethodNotFound =
+  process.env.FAKE_ACP_SET_MODE_METHOD_NOT_FOUND === "1";
+const rejectedModeId = process.env.FAKE_ACP_REJECT_MODE;
+let selectedMode = process.env.FAKE_ACP_INITIAL_MODE ?? advertisedModes[0];
+let prePlanMode = selectedMode;
 const setConfigModelError = process.env.FAKE_ACP_SET_CONFIG_MODEL_ERROR;
 const setConfigModelErrorValue =
   process.env.FAKE_ACP_SET_CONFIG_MODEL_ERROR_VALUE;
@@ -296,9 +120,7 @@ const promptFailText = process.env.FAKE_ACP_PROMPT_FAIL_TEXT;
 const promptFailDelayMs = Number(
   process.env.FAKE_ACP_PROMPT_FAIL_DELAY_MS ?? "0",
 );
-// `--list-models` is the agent's own model-list mode: the bridge derives its
-// list command from the launch spec's agent binary plus `modelCli.listArgs`,
-// so a list command can only ever be this binary.
+
 if (process.argv.includes("--list-models")) {
   if (process.env.FAKE_ACP_MODEL_LIST_CWD_LOG) {
     writeFileSync(process.env.FAKE_ACP_MODEL_LIST_CWD_LOG, process.cwd());
@@ -588,6 +410,29 @@ function configOptions() {
   if (sessionOptionsConfig) {
     return sessionOptionConfigOptions();
   }
+  if (modesAsConfig && advertisedModes.length > 0) {
+    return [
+      {
+        id: "mode",
+        name: "Permission Mode",
+        category: "mode",
+        type: "select",
+        currentValue: selectedMode,
+        options: advertisedModes.map((value) => ({ value, name: value })),
+      },
+      {
+        id: "sandbox",
+        name: "Sandbox",
+        category: "sandbox",
+        type: "select",
+        currentValue: "true",
+        options: [
+          { value: "true", name: "Sandbox" },
+          { value: "false", name: "Local" },
+        ],
+      },
+    ];
+  }
   if (!modelConfig) {
     return undefined;
   }
@@ -620,6 +465,12 @@ function configState() {
   if (options !== undefined) {
     state.configOptions = options;
   }
+  if (advertisedModes.length > 0) {
+    state.modes = {
+      currentModeId: selectedMode,
+      availableModes: advertisedModes.map((id) => ({ id, name: id })),
+    };
+  }
   if (grokModels) {
     state.models = {
       currentModelId: selectedModel,
@@ -650,7 +501,7 @@ function requireAuthenticated(message) {
   ) {
     return true;
   }
-  // ACP's reserved auth-required error: code -32000 with this message.
+
   send({
     jsonrpc: "2.0",
     id: message.id,
@@ -659,11 +510,6 @@ function requireAuthenticated(message) {
   return false;
 }
 
-/**
- * A session response, optionally written in one chunk together with the
- * session's first updates (and one update for a session id this agent never
- * owned), the way an agent that starts streaming right away can.
- */
 function sendSessionResponse(message, result) {
   const response = { jsonrpc: "2.0", id: message.id, result };
   if (!updatesWithSessionResponse) {
@@ -832,7 +678,6 @@ async function handlePrompt(message) {
   }
 
   if (text === "/compact") {
-    // OpenCode treats this exact prompt as a provider-local control.
     const compactMessage = process.env.FAKE_ACP_COMPACT_AGENT_MESSAGE;
     if (compactMessage !== undefined) {
       notifyUpdate(messageChunk(compactMessage));
@@ -881,9 +726,6 @@ async function handlePrompt(message) {
       }, UNPROMPTED_DELAY_MS * 4);
     }, UNPROMPTED_DELAY_MS);
   } else if (text.includes("request-external-directory-permission")) {
-    // opencode's external_directory permission: the running edit tool asks
-    // with the generic kind "other", a bare directory title, and
-    // locations = [file, parentDir]. Mirrors get-bb/bb#1719.
     notifyUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "write-tool-1",
@@ -1030,6 +872,88 @@ async function handlePrompt(message) {
     }
     logPermissionResult(outcome);
     notifyUpdate(messageChunk(`permission:${outcome}`));
+  } else if (text.includes("echo-mode")) {
+    notifyUpdate(messageChunk(`mode:${selectedMode ?? "none"}|text:${text}`));
+    if (text.includes("hold")) await sleep(750);
+  } else if (text.includes("request-exit-plan-mode")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "exit-plan-1",
+      title: "ExitPlanMode",
+      kind: "other",
+      status: "pending",
+      _meta: { "codebuddy.ai/toolName": "ExitPlanMode" },
+    });
+    let outcome = "cancelled";
+    try {
+      const result = await requestClient("session/request_permission", {
+        sessionId: activeSessionId,
+        toolCall: {
+          toolCallId: "exit-plan-1",
+          rawInput: {},
+          _meta: {
+            "codebuddy.ai/toolName": "ExitPlanMode",
+            "codebuddy.ai/plan": "# Plan\n1. Ship it",
+            "codebuddy.ai/planFilePath": "/tmp/workbuddy-plan.md",
+          },
+        },
+        options: [
+          {
+            optionId: "allow_always",
+            name: "Always Allow",
+            kind: "allow_always",
+          },
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+          {
+            optionId: "reject_and_exit_plan",
+            name: "Exit plan mode",
+            kind: "reject_once",
+          },
+        ],
+      });
+      outcome =
+        result?.outcome?.outcome === "selected"
+          ? result.outcome.optionId
+          : "cancelled";
+    } catch {
+      outcome = "error";
+    }
+    if (outcome === "allow" && prePlanMode) {
+      selectedMode = prePlanMode;
+      notifyUpdate({
+        sessionUpdate: "current_mode_update",
+        currentModeId: selectedMode,
+      });
+    }
+    notifyUpdate(
+      messageChunk(`exit-plan:${outcome}|mode:${selectedMode ?? "none"}`),
+    );
+    if (text.includes("then-request-command")) {
+      let cmdOutcome = "cancelled";
+      try {
+        const result = await requestClient("session/request_permission", {
+          sessionId: activeSessionId,
+          toolCall: {
+            toolCallId: "post-plan-cmd-1",
+            title: "Run tests",
+            kind: "execute",
+            rawInput: { command: "pnpm test" },
+          },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        });
+        cmdOutcome =
+          result?.outcome?.outcome === "selected"
+            ? result.outcome.optionId
+            : "cancelled";
+      } catch {
+        cmdOutcome = "error";
+      }
+      notifyUpdate(messageChunk(`post-plan-cmd:${cmdOutcome}`));
+    }
   } else if (text.includes("permission-probe")) {
     let wrote = false;
     try {
@@ -1041,7 +965,13 @@ async function handlePrompt(message) {
       wrote = true;
     } catch {}
     notifyUpdate(
-      messageChunk(JSON.stringify({ wrote, args: process.argv.slice(2) })),
+      messageChunk(
+        JSON.stringify({
+          wrote,
+          args: process.argv.slice(2),
+          ...(selectedMode !== undefined ? { mode: selectedMode } : {}),
+        }),
+      ),
     );
     if (text.includes("hold")) await sleep(750);
   } else if (text.includes("write-file")) {
@@ -1254,7 +1184,6 @@ async function handlePrompt(message) {
     });
     return;
   } else if (text.includes("hang")) {
-    // Stay pending until the client sends session/cancel.
     return;
   } else if (text.includes("die")) {
     process.exit(7);
@@ -1284,7 +1213,6 @@ async function handlePrompt(message) {
     );
     notifyUpdate(messageChunk(`env:${JSON.stringify(values)}`));
   } else if (text.includes("echo-argv")) {
-    // Lets bridge tests assert the launch args (e.g. the --model pin).
     notifyUpdate(messageChunk(`argv:${process.argv.slice(2).join(" ")}`));
   } else if (text.includes("self-switch-model")) {
     selectedModel = "fake/strong";
@@ -1672,6 +1600,39 @@ async function handleMessage(message) {
         ...(forkIdOnly ? {} : configState()),
       });
       return;
+    case "session/set_mode": {
+      if (setModeMethodNotFound) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32601, message: "Method not found" },
+        });
+        return;
+      }
+      const modeId = message.params?.modeId;
+      if (
+        typeof modeId !== "string" ||
+        modeId === rejectedModeId ||
+        (advertisedModes.length > 0 && !advertisedModes.includes(modeId))
+      ) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32602, message: `Invalid mode: ${String(modeId)}` },
+        });
+        return;
+      }
+      if (modeId === "plan" && selectedMode && selectedMode !== "plan") {
+        prePlanMode = selectedMode;
+      }
+      selectedMode = modeId;
+      notifyUpdate({
+        sessionUpdate: "current_mode_update",
+        currentModeId: modeId,
+      });
+      send({ jsonrpc: "2.0", id: message.id, result: {} });
+      return;
+    }
     case "session/set_model": {
       const modelId = message.params?.modelId;
       const availableModels = grokModels ? grokModelOptions() : fakeModels;
@@ -1811,6 +1772,26 @@ async function handleMessage(message) {
         send({ jsonrpc: "2.0", id: message.id, result: configState() });
         return;
       }
+      if (configId === "mode" && modesAsConfig && advertisedModes.length > 0) {
+        if (
+          typeof value !== "string" ||
+          value === rejectedModeId ||
+          !advertisedModes.includes(value)
+        ) {
+          send({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32602, message: `Invalid mode: ${String(value)}` },
+          });
+          return;
+        }
+        if (value === "plan" && selectedMode && selectedMode !== "plan") {
+          prePlanMode = selectedMode;
+        }
+        selectedMode = value;
+        send({ jsonrpc: "2.0", id: message.id, result: configState() });
+        return;
+      }
       if (configId === "approach" && sessionOptionsConfig) {
         if (value === sessionOptionRejectedValue) {
           send({
@@ -1856,6 +1837,20 @@ async function handleMessage(message) {
       }
       await handlePrompt(message);
       return;
+    case "session/steer": {
+      const blocks = Array.isArray(message.params?.contentBlocks)
+        ? message.params.contentBlocks
+        : [];
+      const steerText = blocks
+        .filter((block) => block?.type === "text")
+        .map((block) => block.text)
+        .join("\n");
+      notifyUpdate(
+        messageChunk(`steered:${steerText}|mode:${selectedMode ?? "none"}`),
+      );
+      send({ jsonrpc: "2.0", id: message.id, result: { steered: true } });
+      return;
+    }
     case "_x.ai/interject":
       notifyUpdate(messageChunk(`steered:${message.params?.text}`));
       send({
@@ -1893,7 +1888,6 @@ async function handleMessage(message) {
     }
     case "session/cancel":
       if (ignoreCancel) {
-        // An agent that never settles a cancelled prompt.
         return;
       }
       if (activePromptId !== null) {

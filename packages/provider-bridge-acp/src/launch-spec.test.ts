@@ -57,7 +57,7 @@ describe("normalizeAcpLaunchSpec", () => {
   });
 });
 
-describe("acpLaunchSpecSchema permissionCli", () => {
+describe("acpLaunchSpecSchema permissionCli and sessionModes", () => {
   it("rejects a readonly key, because no ACP permission mode reads it", () => {
     const result = acpLaunchSpecSchema.safeParse({
       displayName: "Custom ACP",
@@ -67,5 +67,44 @@ describe("acpLaunchSpecSchema permissionCli", () => {
       permissionCli: { readonly: ["--read-only"] },
     });
     expect(result.success).toBe(false);
+  });
+
+  it("accepts permissionCli.auto alone and preserves it through normalization", () => {
+    const spec = acpLaunchSpecSchema.parse({
+      displayName: "Custom ACP",
+      command: "custom-agent",
+      args: ["acp"],
+      env: {},
+      permissionCli: {
+        auto: ["--permission-mode", "auto"],
+        insertAfterArgs: 1,
+      },
+    });
+    expect(normalizeAcpLaunchSpec(spec)).toEqual(spec);
+  });
+
+  it("accepts sessionModes and rejects an empty sessionModes object", () => {
+    const valid = acpLaunchSpecSchema.parse({
+      displayName: "Custom ACP",
+      command: "custom-agent",
+      args: ["acp"],
+      env: {},
+      sessionModes: {
+        acceptEdits: "acceptEdits",
+        auto: "auto",
+        full: "fullAccess",
+        plan: "plan",
+      },
+    });
+    expect(normalizeAcpLaunchSpec(valid)).toEqual(valid);
+
+    const empty = acpLaunchSpecSchema.safeParse({
+      displayName: "Custom ACP",
+      command: "custom-agent",
+      args: ["acp"],
+      env: {},
+      sessionModes: {},
+    });
+    expect(empty.success).toBe(false);
   });
 });

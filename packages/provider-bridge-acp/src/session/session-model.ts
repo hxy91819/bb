@@ -550,11 +550,27 @@ export function createAcpSessionModel(
         if (currentModeId === undefined) {
           return unhandled("malformed", sessionUpdate, update);
         }
-        if (!legacyMode || legacyMode.type !== "select") {
-          return [];
+        let updated = false;
+        if (legacyMode && legacyMode.type === "select") {
+          legacyMode = { ...legacyMode, currentValue: currentModeId };
+          updated = true;
         }
-        legacyMode = { ...legacyMode, currentValue: currentModeId };
-        return [configOptionsEvent()];
+        if (
+          agentConfigOptions.some(
+            (option) =>
+              option.type === "select" &&
+              (option.category === "mode" || option.id === "mode"),
+          )
+        ) {
+          agentConfigOptions = agentConfigOptions.map((option) =>
+            option.type === "select" &&
+            (option.category === "mode" || option.id === "mode")
+              ? { ...option, currentValue: currentModeId }
+              : option,
+          );
+          updated = true;
+        }
+        return updated ? [configOptionsEvent()] : [];
       }
       case "session_info_update": {
         const next = { ...info };

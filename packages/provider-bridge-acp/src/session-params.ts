@@ -1,6 +1,7 @@
 import type {
   DynamicTool,
   PermissionMode,
+  PromptMode,
   ReasoningLevel,
   ServiceTier,
 } from "@bb/domain";
@@ -12,6 +13,7 @@ import {
   type AcpBridgeNativeReasoning,
   type AcpBridgePermissionCli,
   type AcpBridgeReasoningCli,
+  type AcpBridgeSessionModes,
 } from "./bridge-protocol.js";
 import type { AcpLaunchSpec } from "./launch-spec.js";
 import {
@@ -19,12 +21,13 @@ import {
   planBridgeToolListing,
   type BridgeToolListing,
 } from "./bridge/deferred-tools.js";
-import { resolveAcpDialect } from "./dialect.js";
+import { resolveAcpDialect, type AcpDialect } from "./dialect.js";
 
 export interface AcpSessionExecutionOptions {
   model?: string | undefined;
   serviceTier?: ServiceTier | undefined;
   reasoningLevel?: ReasoningLevel | undefined;
+  promptMode?: PromptMode | undefined;
   instructions?: string | undefined;
   envVars?: Record<string, string> | undefined;
   permissionMode: PermissionMode;
@@ -51,6 +54,7 @@ export interface AcpModelListParams {
   primaryModels: string[];
   reasoningCli?: AcpBridgeReasoningCli;
   nativeReasoning?: AcpBridgeNativeReasoning;
+  sessionModes?: AcpBridgeSessionModes;
 }
 
 type AcpModelSelection =
@@ -80,7 +84,9 @@ export interface AcpSessionParams {
   reasoningCli?: AcpBridgeReasoningCli;
   nativeReasoning?: AcpBridgeNativeReasoning;
   permissionCli?: AcpBridgePermissionCli;
-  permissionMode: "accept-edits" | "full";
+  sessionModes?: AcpBridgeSessionModes;
+  permissionMode: PermissionMode;
+  promptMode?: PromptMode | undefined;
   workspaceWriteRoots: string[];
   additionalDirectories: string[];
   envVars?: Record<string, string>;
@@ -215,6 +221,9 @@ export function buildAcpModelListParams(
     ...(launchSpec.nativeReasoning !== undefined
       ? { nativeReasoning: launchSpec.nativeReasoning }
       : {}),
+    ...(launchSpec.sessionModes !== undefined
+      ? { sessionModes: launchSpec.sessionModes }
+      : {}),
   };
 }
 
@@ -288,15 +297,26 @@ interface BuildAcpSessionParamsArgs {
   threadId: string;
 }
 
+export function acpSupportsAutoPermissionMode(args: {
+  launchSpec: Pick<AcpLaunchSpec, "permissionCli" | "sessionModes">;
+  dialect: Pick<AcpDialect, "sessionModes">;
+}): boolean {
+  return (
+    args.launchSpec.permissionCli?.auto !== undefined ||
+    args.launchSpec.sessionModes?.auto !== undefined ||
+    (args.dialect.sessionModes?.auto?.length ?? 0) > 0
+  );
+}
+
 export function buildAcpSessionParams(
   args: BuildAcpSessionParamsArgs,
 ): AcpSessionParams {
   const { options, launchSpec } = args;
-  const deferBridgeTools =
-    resolveAcpDialect({
-      ...(args.dialectId === undefined ? {} : { dialectId: args.dialectId }),
-      command: launchSpec.command,
-    }).deferBridgeTools === true;
+  const dialect = resolveAcpDialect({
+    ...(args.dialectId === undefined ? {} : { dialectId: args.dialectId }),
+    command: launchSpec.command,
+  });
+  const deferBridgeTools = dialect.deferBridgeTools === true;
   const instructions = buildAcpSessionInstructions(
     options,
     planBridgeToolListing(args.dynamicTools ?? [], deferBridgeTools),
@@ -306,7 +326,10 @@ export function buildAcpSessionParams(
     ...launchSpec.env,
     ...(options.envVars ?? {}),
   };
-  if (options.permissionMode === "auto") {
+  if (
+    options.permissionMode === "auto" &&
+    !acpSupportsAutoPermissionMode({ launchSpec, dialect })
+  ) {
     throw new Error(
       `Provider "${args.providerLabel}" does not support permission mode "auto".`,
     );
@@ -332,7 +355,13 @@ export function buildAcpSessionParams(
     ...(launchSpec.permissionCli !== undefined
       ? { permissionCli: launchSpec.permissionCli }
       : {}),
+    ...(launchSpec.sessionModes !== undefined
+      ? { sessionModes: launchSpec.sessionModes }
+      : {}),
     permissionMode: options.permissionMode,
+    ...(options.promptMode !== undefined
+      ? { promptMode: options.promptMode }
+      : {}),
     workspaceWriteRoots: [cwd, ...args.additionalWorkspaceWriteRoots],
     additionalDirectories: [...args.additionalDirectories],
     ...(Object.keys(envVars).length > 0 ? { envVars } : {}),

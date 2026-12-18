@@ -56,11 +56,21 @@ function selectValues(
 const BRIDGE_MANAGED_OPTION_CATEGORIES = new Set(["model", "thought_level"]);
 const BRIDGE_MANAGED_SERVICE_TIER_OPTION_ID = "fast";
 
+export interface ThreadSessionOptionsFilter {
+  readonly managesModeOption?: boolean | undefined;
+}
+
 export function isUserSelectableSessionOption(
   option: AcpConfigOption,
+  filter?: ThreadSessionOptionsFilter,
 ): option is AcpSelectConfigOption | AcpBooleanConfigOption {
+  const isManagedModeOption =
+    filter?.managesModeOption === true &&
+    (option.category === "mode" ||
+      (option.type === "select" && option.id === "mode"));
   return (
     option.type !== "unsupported" &&
+    !isManagedModeOption &&
     !(
       option.category !== undefined &&
       BRIDGE_MANAGED_OPTION_CATEGORIES.has(option.category)
@@ -74,10 +84,11 @@ export function isUserSelectableSessionOption(
 
 export function toThreadSessionOptionsState(
   options: readonly AcpConfigOption[],
+  filter?: ThreadSessionOptionsFilter,
 ): ThreadSessionOptionsState {
   const sessionOptions: ThreadSessionOption[] = [];
   for (const option of options) {
-    if (!isUserSelectableSessionOption(option)) {
+    if (!isUserSelectableSessionOption(option, filter)) {
       continue;
     }
     const base = {

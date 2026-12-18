@@ -100,13 +100,15 @@ export const acpPermissionCliSchema = z
   .object({
     full: acpPermissionCliArgsSchema.optional(),
     workspaceWrite: acpPermissionCliArgsSchema.optional(),
+    auto: acpPermissionCliArgsSchema.optional(),
     insertAfterArgs: z.number().int().min(0).optional(),
   })
   .strict()
   .superRefine((permissionCli, context) => {
     if (
       permissionCli.full === undefined &&
-      permissionCli.workspaceWrite === undefined
+      permissionCli.workspaceWrite === undefined &&
+      permissionCli.auto === undefined
     ) {
       context.addIssue({
         code: "custom",
@@ -114,3 +116,28 @@ export const acpPermissionCliSchema = z
       });
     }
   });
+
+const acpSessionModeIdSchema = z.string().min(1);
+
+export const acpSessionModesSchema = z
+  .object({
+    acceptEdits: acpSessionModeIdSchema.optional(),
+    auto: acpSessionModeIdSchema.optional(),
+    full: acpSessionModeIdSchema.optional(),
+    plan: acpSessionModeIdSchema.optional(),
+  })
+  .strict()
+  .superRefine((sessionModes, context) => {
+    if (
+      sessionModes.acceptEdits === undefined &&
+      sessionModes.auto === undefined &&
+      sessionModes.full === undefined &&
+      sessionModes.plan === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "sessionModes must configure at least one mode",
+      });
+    }
+  });
+export type AcpSessionModes = z.infer<typeof acpSessionModesSchema>;

@@ -8,6 +8,8 @@ export type {
   AcpClientRequestOutcome,
   AcpDelegationReport,
   AcpDialect,
+  AcpDialectSessionModes,
+  AcpPlanApproval,
   AcpToolIdentity,
 } from "./dialect.js";
 

@@ -2,6 +2,7 @@ import {
   isStandaloneBuiltinCompactCommand,
   pendingInteractionResolutionSchema,
   reasoningEffortsForLevels,
+  removeCommandMentionsFromPromptInput,
   THREAD_PROVIDER_COMMANDS_STATE_KIND,
   THREAD_SESSION_OPTIONS_STATE_KIND,
   userQuestionPendingInteractionResolutionSchema,
@@ -10,7 +11,9 @@ import type {
   AvailableModel,
   ExtensionKind,
   JsonValue,
+  PermissionMode,
   PromptInput,
+  PromptMode,
   ReasoningLevel,
   SessionOptionSelections,
   ThreadEventTokenUsageBreakdown,
@@ -73,6 +76,7 @@ import {
   type AcpBridgeNativeReasoning,
   type AcpBridgePermissionCli,
   type AcpBridgeReasoningCli,
+  type AcpBridgeSessionModes,
   acpBridgeCommandMethodValues,
 } from "../bridge-protocol.js";
 import {
@@ -109,6 +113,7 @@ import {
   acpSessionGrantKey,
 } from "../interactions.js";
 import {
+  acpSupportsAutoPermissionMode,
   buildAcpModelListParams,
   buildAcpModelSelectionParams,
   buildAcpSessionParams,
@@ -177,7 +182,10 @@ import {
   toThreadProviderCommandsState,
   toThreadSessionOptionsState,
 } from "../session/thread-state.js";
-import type { AcpSessionEvent } from "../session/session-types.js";
+import type {
+  AcpSelectConfigOption,
+  AcpSessionEvent,
+} from "../session/session-types.js";
 import {
   buildAgentModelCatalog,
   buildAcpNativeReasoningSupport,
@@ -207,7 +215,7 @@ import {
 } from "./workspace-mcp-servers.js";
 
 interface AcpSessionPolicy {
-  permissionMode: "accept-edits" | "full";
+  permissionMode: PermissionMode;
   workspaceWriteRoots: string[];
 }
 
@@ -268,6 +276,9 @@ interface AcpThreadSession {
   supportsResume: boolean;
   supportsCheckpointFork: boolean;
   policy: AcpSessionPolicy;
+  inPlanMode: boolean;
+  prePlanModeId: string | undefined;
+  managedModeId: string | undefined;
   pendingInstructions: string | undefined;
   activePromptKind: "turn" | "compaction" | "agent" | null;
   compactionAgentMessage: string;
@@ -929,9 +940,25 @@ function permissionCliArgsForMode(
   switch (permissionMode) {
     case "full":
       return permissionCli.full ?? [];
+    case "auto":
+      return permissionCli.auto ?? [];
     case "accept-edits":
       return permissionCli.workspaceWrite ?? [];
   }
+}
+
+function acpManagesModeOption(args: {
+  dialect: Pick<AcpDialect, "sessionModes">;
+  sessionModes: AcpBridgeSessionModes | undefined;
+}): boolean {
+  if (args.dialect.sessionModes?.managesModeOption === true) {
+    return true;
+  }
+  return (
+    args.sessionModes?.acceptEdits !== undefined ||
+    args.sessionModes?.auto !== undefined ||
+    args.sessionModes?.full !== undefined
+  );
 }
 
 function applyPermissionCliArgs(
@@ -1068,13 +1095,17 @@ let cachedDeclaredSessionOptions: {
   fetchedAt: number;
 } | null = null;
 
-function declaredSessionOptionsKey(agent: AcpAgentCommandParam): string {
-  return JSON.stringify({ agent });
+function declaredSessionOptionsKey(
+  agent: AcpAgentCommandParam,
+  managesModeOption = false,
+): string {
+  return JSON.stringify({ agent, managesModeOption });
 }
 
 function rememberDeclaredSessionOptions(
   key: string,
   sessionSetup: unknown,
+  managesModeOption = false,
 ): void {
   const model = createAcpSessionModel({ generation: 1 });
   if (isJsonObject(sessionSetup)) {
@@ -1082,8 +1113,9 @@ function rememberDeclaredSessionOptions(
   }
   cachedDeclaredSessionOptions = {
     key,
-    options: toThreadSessionOptionsState(model.snapshot().configOptions)
-      .options,
+    options: toThreadSessionOptionsState(model.snapshot().configOptions, {
+      managesModeOption,
+    }).options,
     fetchedAt: Date.now(),
   };
 }
@@ -1195,8 +1227,9 @@ function inModelListWorkspace(
 async function loadDeclaredSessionOptions(
   agent: AcpAgentCommandParam,
   dialectId: string,
+  managesModeOption: boolean,
 ): Promise<ThreadSessionOption[]> {
-  const key = declaredSessionOptionsKey(agent);
+  const key = declaredSessionOptionsKey(agent, managesModeOption);
   const cached = freshDeclaredSessionOptions(key);
   if (cached !== null) {
     return cached;
@@ -1210,7 +1243,7 @@ async function loadDeclaredSessionOptions(
     recordThreadId: null,
     onResponse: (method, result) => {
       if (method === "session/new") {
-        rememberDeclaredSessionOptions(key, result);
+        rememberDeclaredSessionOptions(key, result, managesModeOption);
       }
     },
     onNotification: () => {},
@@ -1352,8 +1385,9 @@ async function loadSessionDiscoveredModels(
   agent: AcpAgentCommandParam,
   dialectId: string,
   selectedModel: string | undefined,
+  managesModeOption: boolean,
 ): Promise<AvailableModel[] | null> {
-  const key = declaredSessionOptionsKey(agent);
+  const key = declaredSessionOptionsKey(agent, managesModeOption);
   if (
     selectedModel === undefined &&
     cachedSessionDiscoveredModels?.key === key &&
@@ -1374,10 +1408,7 @@ async function loadSessionDiscoveredModels(
     recordThreadId: null,
     onResponse: (method, result) => {
       if (method === "session/new") {
-        rememberDeclaredSessionOptions(
-          declaredSessionOptionsKey(agent),
-          result,
-        );
+        rememberDeclaredSessionOptions(key, result, managesModeOption);
       }
     },
     onNotification: (method, params) => configUpdates.record(method, params),
@@ -2395,10 +2426,7 @@ function handlePermissionRequest(
     withdrawal: new AbortController(),
   };
 
-  if (
-    session.policy.permissionMode === "full" ||
-    namesSessionBridgeTool(session, toolCall)
-  ) {
+  if (namesSessionBridgeTool(session, toolCall)) {
     respondPermission(session, pending, "allow_once");
     return;
   }
@@ -2408,6 +2436,7 @@ function handlePermissionRequest(
       ? {
           toolCallId: bound.toolCallId,
           ...(toolCall.title !== undefined ? { title: toolCall.title } : {}),
+          ...(toolCall.name !== undefined ? { name: toolCall.name } : {}),
           ...(toolCall.kind !== undefined ? { kind: toolCall.kind } : {}),
           ...(toolCall.rawKind !== undefined
             ? { rawKind: toolCall.rawKind }
@@ -2420,6 +2449,9 @@ function handlePermissionRequest(
             : {}),
           ...(toolCall.locations !== undefined
             ? { locations: toolCall.locations }
+            : {}),
+          ...(toolCall["_meta"] !== undefined
+            ? { _meta: toolCall["_meta"] }
             : {}),
           startedToolCall: bound.event,
           injectedTool: session.translator.getInjectedToolBinding(
@@ -2434,11 +2466,23 @@ function handlePermissionRequest(
     options: parsed.data.options,
     cwd: session.cwd,
     classifyToolCall: session.dialect.classifyToolCall,
+    planApproval: session.dialect.planApproval,
   });
+  const inPlanMode = isSessionInPlanMode(session);
+  const isPlanApproval =
+    payload.kind === "approval" && payload.subject.kind === "plan";
+  if (
+    !inPlanMode &&
+    !isPlanApproval &&
+    session.policy.permissionMode === "full"
+  ) {
+    respondPermission(session, pending, "allow_once");
+    return;
+  }
   const grantKey = acpSessionGrantKey(payload);
   if (
     (grantKey !== null && session.sessionGrants.has(grantKey)) ||
-    acceptsWorkspaceEdit(session, payload)
+    (!inPlanMode && acceptsWorkspaceEdit(session, payload))
   ) {
     respondPermission(session, pending, "allow_once");
     return;
@@ -2477,6 +2521,9 @@ function handlePermissionRequest(
       }
       if (response.decision === "allow_for_session" && grantKey !== null) {
         session.sessionGrants.add(grantKey);
+      }
+      if (isPlanApproval && response.decision === "allow_once") {
+        notePlanApproved(session);
       }
       respondPermission(session, pending, response.decision);
     })
@@ -2589,12 +2636,12 @@ async function handleFsWriteTextFile(
   }
 
   if (
-    session.policy.permissionMode === "accept-edits" &&
+    session.policy.permissionMode !== "full" &&
     !isPathInsideRoots(parsed.data.path, session.policy.workspaceWriteRoots)
   ) {
     responder.error(
       -32000,
-      `File writes outside the thread's folders are denied by BB's accept-edits permission mode: ${parsed.data.path}`,
+      `File writes outside the thread's folders are denied by BB's ${session.policy.permissionMode} permission mode: ${parsed.data.path}`,
     );
     return;
   }
@@ -2849,6 +2896,9 @@ async function startAgentSession(
       permissionMode: params.permissionMode,
       workspaceWriteRoots: params.workspaceWriteRoots,
     },
+    inPlanMode: false,
+    prePlanModeId: undefined,
+    managedModeId: undefined,
     pendingInstructions: params.instructions,
     activePromptKind: null,
     compactionAgentMessage: "",
@@ -3140,6 +3190,10 @@ async function startAgentSession(
         `ACP session for thread "${bbThreadId}" was released during construction`,
       );
     }
+    await reconcileAcpSessionMode(session, sessionId, {
+      permissionMode: params.permissionMode,
+      promptMode: params.promptMode,
+    });
     if (
       dialect.id === "opencode" &&
       openCodeUsesSessionPermissions(capabilities.agentInfo?.version)
@@ -3220,18 +3274,40 @@ async function stopSession(
   );
   cancelPendingPermissions(session);
 
+  let settledBeforeTimeout = true;
   if (session.activePromptKind !== null && !session.connection.exited) {
     session.connection.notify("session/cancel", {
       sessionId: session.providerThreadId,
     });
     if (session.turnSettled) {
-      await Promise.race([
-        session.turnSettled,
-        new Promise<void>((resolveTimeout) =>
-          setTimeout(resolveTimeout, cancelTimeoutMs),
+      settledBeforeTimeout = await Promise.race([
+        session.turnSettled.then(() => true),
+        new Promise<boolean>((resolveTimeout) =>
+          setTimeout(() => resolveTimeout(false), cancelTimeoutMs),
         ),
       ]);
     }
+  }
+  if (
+    settledBeforeTimeout &&
+    isSessionInPlanMode(session) &&
+    session.providerThreadId !== "" &&
+    !session.connection.exited
+  ) {
+    const restoreMode = resolveRestoreModeAfterPlan(
+      session,
+      session.policy.permissionMode,
+    );
+    if (restoreMode !== undefined) {
+      await setAcpSessionMode(
+        session,
+        session.providerThreadId,
+        restoreMode,
+        ACP_PLAN_EXIT_STOP_TIMEOUT_MS,
+      ).catch(() => undefined);
+    }
+    session.inPlanMode = false;
+    session.prePlanModeId = undefined;
   }
   settleInterruptedPrompt(session);
 
@@ -3371,17 +3447,379 @@ function publishThreadState(
   ]);
 }
 
+const ACP_PLAN_EXIT_STOP_TIMEOUT_MS = 500;
+
+function findAcpModeOption(
+  session: AcpThreadSession,
+): AcpSelectConfigOption | undefined {
+  const options = session.model.snapshot().configOptions;
+  return (
+    options.find(
+      (option): option is AcpSelectConfigOption =>
+        option.type === "select" && option.category === "mode",
+    ) ??
+    options.find(
+      (option): option is AcpSelectConfigOption =>
+        option.type === "select" && option.id === "mode",
+    )
+  );
+}
+
+function currentAcpSessionModeId(
+  session: AcpThreadSession,
+): string | undefined {
+  return findAcpModeOption(session)?.currentValue ?? session.managedModeId;
+}
+
+function permissionModeCandidates(
+  session: Pick<AcpThreadSession, "construction" | "dialect">,
+  mode: PermissionMode,
+): readonly string[] {
+  const specModes = session.construction.sessionModes;
+  const dialectModes = session.dialect.sessionModes;
+  switch (mode) {
+    case "accept-edits":
+      return specModes?.acceptEdits !== undefined
+        ? [specModes.acceptEdits]
+        : (dialectModes?.acceptEdits ?? []);
+    case "auto":
+      return specModes?.auto !== undefined
+        ? [specModes.auto]
+        : (dialectModes?.auto ?? []);
+    case "full":
+      return specModes?.full !== undefined
+        ? [specModes.full]
+        : (dialectModes?.full ?? []);
+  }
+}
+
+function planModeCandidates(
+  session: Pick<AcpThreadSession, "construction" | "dialect">,
+): readonly string[] {
+  if (session.construction.sessionModes?.plan !== undefined) {
+    return [session.construction.sessionModes.plan];
+  }
+  const dialectPlan = session.dialect.sessionModes?.plan;
+  if (dialectPlan !== undefined && dialectPlan.length > 0) {
+    return dialectPlan;
+  }
+  return ["plan"];
+}
+
+function hasConfiguredPlanMode(
+  session: Pick<AcpThreadSession, "construction" | "dialect">,
+): boolean {
+  return (
+    session.construction.sessionModes?.plan !== undefined ||
+    (session.dialect.sessionModes?.plan?.length ?? 0) > 0
+  );
+}
+
+function pickModeFromCandidates(
+  modeOption: AcpSelectConfigOption | undefined,
+  candidates: readonly string[],
+): string | undefined {
+  if (candidates.length === 0) {
+    return undefined;
+  }
+  if (modeOption === undefined || modeOption.values.length === 0) {
+    return candidates[0];
+  }
+  const offered = new Set(modeOption.values.map((entry) => entry.value));
+  return candidates.find((candidate) => offered.has(candidate));
+}
+
+function isSessionInPlanMode(session: AcpThreadSession): boolean {
+  if (session.inPlanMode) {
+    return true;
+  }
+  if (!hasConfiguredPlanMode(session)) {
+    return false;
+  }
+  const currentMode = currentAcpSessionModeId(session);
+  return (
+    currentMode !== undefined &&
+    planModeCandidates(session).includes(currentMode)
+  );
+}
+
+function withoutPromptMode(params: AcpSessionParams): AcpSessionParams {
+  if (params.promptMode === undefined) {
+    return params;
+  }
+  const { promptMode: _promptMode, ...rest } = params;
+  return rest;
+}
+
+function resolveBasePermissionModeId(
+  session: AcpThreadSession,
+  permissionMode: PermissionMode,
+  options?: { strict?: boolean },
+): string | undefined {
+  const candidates = permissionModeCandidates(session, permissionMode);
+  if (candidates.length === 0) {
+    return undefined;
+  }
+  const currentMode = currentAcpSessionModeId(session);
+  if (currentMode !== undefined && candidates.includes(currentMode)) {
+    return currentMode;
+  }
+  const modeOption = findAcpModeOption(session);
+  const picked = pickModeFromCandidates(modeOption, candidates);
+  if (picked !== undefined) {
+    return picked;
+  }
+  const hasCli =
+    permissionCliArgsForMode(session.construction.permissionCli, permissionMode)
+      .length > 0;
+  if (options?.strict === true && !hasCli) {
+    throw new Error(
+      `ACP agent "${session.construction.agent.command}" does not advertise a session mode for permission mode "${permissionMode}".`,
+    );
+  }
+  return undefined;
+}
+
+function resolveRestoreModeAfterPlan(
+  session: AcpThreadSession,
+  permissionMode: PermissionMode,
+): string | undefined {
+  const baseMode = resolveBasePermissionModeId(session, permissionMode);
+  if (baseMode !== undefined) {
+    return baseMode;
+  }
+  const planCandidates = planModeCandidates(session);
+  if (
+    session.prePlanModeId !== undefined &&
+    !planCandidates.includes(session.prePlanModeId)
+  ) {
+    return session.prePlanModeId;
+  }
+  const modeOption = findAcpModeOption(session);
+  if (modeOption === undefined || modeOption.values.length === 0) {
+    return undefined;
+  }
+  const preferredFallbacks = ["default", "acceptEdits", "code", "build"];
+  for (const fallback of preferredFallbacks) {
+    if (
+      !planCandidates.includes(fallback) &&
+      modeOption.values.some((entry) => entry.value === fallback)
+    ) {
+      return fallback;
+    }
+  }
+  return modeOption.values.find(
+    (entry) => !planCandidates.includes(entry.value),
+  )?.value;
+}
+
+function notePlanApproved(session: AcpThreadSession): void {
+  const restoreMode = resolveRestoreModeAfterPlan(
+    session,
+    session.policy.permissionMode,
+  );
+  session.inPlanMode = false;
+  session.prePlanModeId = undefined;
+  session.construction = withoutPromptMode(session.construction);
+  if (restoreMode !== undefined) {
+    session.managedModeId = restoreMode;
+    const modeOption = findAcpModeOption(session);
+    if (
+      modeOption !== undefined &&
+      planModeCandidates(session).includes(modeOption.currentValue)
+    ) {
+      publishSessionStateEvents(
+        session,
+        session.model.applyConfigOptionValue(modeOption.id, restoreMode),
+      );
+    }
+  }
+}
+
+async function setAcpSessionMode(
+  session: AcpThreadSession,
+  sessionId: string,
+  modeId: string,
+  timeoutMs = ACP_SESSION_CONFIG_TIMEOUT_MS,
+): Promise<void> {
+  const modeOption = findAcpModeOption(session);
+  let result: unknown;
+  try {
+    result = await session.connection.request({
+      method: "session/set_mode",
+      params: { sessionId, modeId },
+      resultSchema: z.unknown(),
+      timeoutMs,
+    });
+  } catch (error) {
+    if (
+      !(error instanceof AcpAgentResponseError) ||
+      error.code !== -32601 ||
+      modeOption?.setMethod !== "session/set_config_option"
+    ) {
+      throw error;
+    }
+    result = await session.connection.request({
+      method: "session/set_config_option",
+      params: {
+        sessionId,
+        configId: modeOption.id,
+        value: modeId,
+      },
+      resultSchema: z.unknown(),
+      timeoutMs,
+    });
+  }
+  if (isJsonObject(result) && "configOptions" in result) {
+    const events = session.model.applyConfigOptions(result["configOptions"]);
+    publishSessionStateEvents(session, events);
+    const confirmedModeId = findAcpModeOption(session)?.currentValue;
+    if (confirmedModeId !== undefined && confirmedModeId !== modeId) {
+      throw new Error(
+        `ACP agent kept session mode "${confirmedModeId}" after requesting "${modeId}".`,
+      );
+    }
+  } else if (modeOption !== undefined) {
+    const events = session.model.applyConfigOptionValue(modeOption.id, modeId);
+    publishSessionStateEvents(session, events);
+  }
+  session.managedModeId = modeId;
+}
+
+function acpSessionModeNeedsSync(
+  session: AcpThreadSession,
+  desired: {
+    permissionMode: PermissionMode;
+    promptMode: PromptMode | undefined;
+  },
+): boolean {
+  const currentMode = currentAcpSessionModeId(session);
+  if (desired.promptMode === "plan") {
+    if (!session.inPlanMode) {
+      return true;
+    }
+    const planTarget = pickModeFromCandidates(
+      findAcpModeOption(session),
+      planModeCandidates(session),
+    );
+    return planTarget === undefined || currentMode !== planTarget;
+  }
+  if (isSessionInPlanMode(session)) {
+    return true;
+  }
+  const baseCandidates = permissionModeCandidates(
+    session,
+    desired.permissionMode,
+  );
+  if (baseCandidates.length === 0) {
+    return false;
+  }
+  return currentMode === undefined || !baseCandidates.includes(currentMode);
+}
+
+async function reconcileAcpSessionMode(
+  session: AcpThreadSession,
+  sessionId: string,
+  desired: {
+    permissionMode: PermissionMode;
+    promptMode: PromptMode | undefined;
+  },
+): Promise<void> {
+  const modeOption = findAcpModeOption(session);
+  const currentMode = currentAcpSessionModeId(session);
+  const targetBaseMode = resolveBasePermissionModeId(
+    session,
+    desired.permissionMode,
+    { strict: true },
+  );
+
+  if (desired.promptMode === "plan") {
+    const planCandidates = planModeCandidates(session);
+    const targetPlanMode = pickModeFromCandidates(modeOption, planCandidates);
+    if (targetPlanMode === undefined) {
+      throw new Error(
+        `ACP agent "${session.construction.agent.command}" does not advertise Plan mode.`,
+      );
+    }
+    const alreadyInPlan =
+      currentMode !== undefined && planCandidates.includes(currentMode);
+    if (!alreadyInPlan) {
+      if (targetBaseMode !== undefined && currentMode !== targetBaseMode) {
+        await setAcpSessionMode(session, sessionId, targetBaseMode);
+        session.prePlanModeId = targetBaseMode;
+      } else if (currentMode !== undefined) {
+        session.prePlanModeId = currentMode;
+      } else if (targetBaseMode !== undefined) {
+        session.prePlanModeId = targetBaseMode;
+      }
+      await setAcpSessionMode(session, sessionId, targetPlanMode);
+    }
+    session.inPlanMode = true;
+    return;
+  }
+
+  const shouldExitPlan = isSessionInPlanMode(session);
+  const targetMode = shouldExitPlan
+    ? resolveRestoreModeAfterPlan(session, desired.permissionMode)
+    : targetBaseMode;
+  if (targetMode !== undefined && currentMode !== targetMode) {
+    await setAcpSessionMode(session, sessionId, targetMode);
+  }
+  session.inPlanMode = false;
+  session.prePlanModeId = undefined;
+}
+
+async function exitPlanModeAfterTurn(session: AcpThreadSession): Promise<void> {
+  if (
+    !session.inPlanMode ||
+    session.stopping ||
+    session.connection.exited ||
+    session.providerThreadId === ""
+  ) {
+    return;
+  }
+  const restoreMode = resolveRestoreModeAfterPlan(
+    session,
+    session.policy.permissionMode,
+  );
+  if (restoreMode !== undefined) {
+    const currentMode = currentAcpSessionModeId(session);
+    if (currentMode !== restoreMode) {
+      try {
+        await setAcpSessionMode(session, session.providerThreadId, restoreMode);
+      } catch (error) {
+        emitForSession(session, ACP_WARNING_METHOD, {
+          threadId: session.bbThreadId,
+          summary: "Could not restore session mode after Plan mode",
+          details: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+    }
+  }
+  session.inPlanMode = false;
+  session.prePlanModeId = undefined;
+  session.construction = withoutPromptMode(session.construction);
+}
+
 async function applySessionOptionSelections(
   session: AcpThreadSession,
   selections: SessionOptionSelections,
+  options?: { skipModeOption?: boolean },
 ): Promise<void> {
+  const managesModeOption =
+    options?.skipModeOption === true ||
+    acpManagesModeOption({
+      dialect: session.dialect,
+      sessionModes: session.construction.sessionModes,
+    });
   for (const [optionId, value] of Object.entries(selections)) {
     const option = session.model
       .snapshot()
       .configOptions.find((candidate) => candidate.id === optionId);
     if (
       option === undefined ||
-      !isUserSelectableSessionOption(option) ||
+      !isUserSelectableSessionOption(option, { managesModeOption }) ||
       option.currentValue === value
     ) {
       continue;
@@ -3442,7 +3880,12 @@ function publishSessionSnapshot(session: AcpThreadSession): void {
     commands,
     commands.commands.length === 0,
   );
-  const options = toThreadSessionOptionsState(snapshot.configOptions);
+  const options = toThreadSessionOptionsState(snapshot.configOptions, {
+    managesModeOption: acpManagesModeOption({
+      dialect: session.dialect,
+      sessionModes: session.construction.sessionModes,
+    }),
+  });
   publishThreadState(
     session,
     THREAD_SESSION_OPTIONS_STATE_KIND,
@@ -3645,10 +4088,23 @@ function steerInputEligibleForInjection(
   ) {
     return false;
   }
-  if (pending.options.permissionMode === "auto") {
+  if (
+    pending.options.permissionMode === "auto" &&
+    !acpSupportsAutoPermissionMode({
+      launchSpec: decodeLaunchSpec(pending.options.providerOptions) ?? {
+        permissionCli: session.construction.permissionCli,
+        sessionModes: session.construction.sessionModes,
+      },
+      dialect: session.dialect,
+    })
+  ) {
     return false;
   }
-  const construction = executionSettingsForTurn(session, pending.options);
+  const construction = executionSettingsForTurn(
+    session,
+    pending.options,
+    "steer",
+  );
   return (
     isDeepStrictEqual(construction, session.construction) &&
     !acpNativeModelDrifted(session.nativeConfig, construction.modelSelection)
@@ -3724,7 +4180,14 @@ function submitTurnPrompt(
   pending: AcpPendingTurnInput,
   delivery: AcpInputDelivery | undefined,
 ): Promise<z.infer<typeof acpPromptResultSchema>> {
-  const prompt = buildPromptContentBlocks(session, pending.input);
+  const promptInput =
+    pending.options.promptMode === "plan"
+      ? removeCommandMentionsFromPromptInput(pending.input, {
+          trigger: "/",
+          name: "plan",
+        })
+      : pending.input;
+  const prompt = buildPromptContentBlocks(session, promptInput);
   const nativeSteer = delivery === "steer";
   ctx.inFlight += 1;
   let request: Promise<z.infer<typeof acpPromptResultSchema>>;
@@ -4206,6 +4669,7 @@ function runTurn(
       await whenTurnGroupDrained(ctx);
 
       if (ctx.failedMessage !== undefined) {
+        await exitPlanModeAfterTurn(session);
         dropTurnInput(session, pending, "ACP turn failed");
         failTurn(session, ctx);
         return;
@@ -4224,6 +4688,7 @@ function runTurn(
         }
       }
 
+      await exitPlanModeAfterTurn(session);
       if (
         stopReason === "end_turn" &&
         !session.stopping &&
@@ -4245,11 +4710,27 @@ function runTurn(
 function executionSettingsForTurn(
   session: AcpThreadSession,
   options: BridgeExecutionOptions,
+  source: AcpPendingTurnInput["source"] = "turn",
 ): AcpSessionParams {
-  if (options.permissionMode === "auto") {
-    throw new Error('ACP does not support permission mode "auto".');
-  }
   const launchSpec = decodeLaunchSpec(options.providerOptions);
+  const effectiveSessionModes =
+    launchSpec?.sessionModes ?? session.construction.sessionModes;
+  const effectivePermissionCli =
+    launchSpec?.permissionCli ?? session.construction.permissionCli;
+  if (
+    options.permissionMode === "auto" &&
+    !acpSupportsAutoPermissionMode({
+      launchSpec: {
+        permissionCli: effectivePermissionCli,
+        sessionModes: effectiveSessionModes,
+      },
+      dialect: session.dialect,
+    })
+  ) {
+    throw new Error(
+      `Provider "${session.construction.agent.command}" does not support permission mode "auto".`,
+    );
+  }
   const envVars =
     Object.keys(options.envVars ?? {}).length > 0
       ? {
@@ -4272,12 +4753,25 @@ function executionSettingsForTurn(
     launchSpec === null
       ? session.construction
       : buildAcpModelSelectionParams(launchSpec, options);
+  const effectivePromptMode: PromptMode | undefined =
+    options.promptMode ??
+    (source === "steer" && isSessionInPlanMode(session) ? "plan" : undefined);
+  const baseConstruction = withoutPromptMode(session.construction);
   return {
-    ...session.construction,
+    ...baseConstruction,
     modelSelection: modelParams.modelSelection,
     launchReasoningLevel: modelParams.launchReasoningLevel,
+    ...(effectivePermissionCli !== undefined
+      ? { permissionCli: effectivePermissionCli }
+      : {}),
+    ...(effectiveSessionModes !== undefined
+      ? { sessionModes: effectiveSessionModes }
+      : {}),
     envVars,
     permissionMode: options.permissionMode,
+    ...(effectivePromptMode !== undefined
+      ? { promptMode: effectivePromptMode }
+      : {}),
     workspaceWriteRoots,
     additionalDirectories,
   };
@@ -4288,7 +4782,7 @@ function reconcileExecutionSettings(
   options: BridgeExecutionOptions,
   source: AcpPendingTurnInput["source"],
 ): AcpThreadSession | Promise<AcpThreadSession> {
-  const construction = executionSettingsForTurn(session, options);
+  const construction = executionSettingsForTurn(session, options, source);
   const launchModelChanged = !isDeepStrictEqual(
     launchModelSelection(session.construction),
     launchModelSelection(construction),
@@ -4332,31 +4826,40 @@ function reconcileExecutionSettings(
     additionalDirectoriesChanged ||
     (envChanged && source === "turn");
   withdrawPendingQuestions(session, "a new prompt started before you answered");
-  session.policy = {
+  const nextPolicy: AcpSessionPolicy = {
     permissionMode: construction.permissionMode,
     workspaceWriteRoots: construction.workspaceWriteRoots,
   };
   if (restart) {
+    session.policy = nextPolicy;
     return rebuildAgentSession(session, construction);
   }
   const liveConstruction: AcpSessionParams = {
     ...construction,
     envVars: session.construction.envVars,
   };
-  if (
-    isDeepStrictEqual(
+  const modelChanged =
+    !isDeepStrictEqual(
       liveConstruction.modelSelection,
       session.construction.modelSelection,
-    ) &&
-    !acpNativeModelDrifted(
+    ) ||
+    acpNativeModelDrifted(
       session.nativeConfig,
       liveConstruction.modelSelection,
-    )
-  ) {
+    );
+  const modeNeedsSync = acpSessionModeNeedsSync(session, {
+    permissionMode: liveConstruction.permissionMode,
+    promptMode: liveConstruction.promptMode,
+  });
+  if (!modelChanged && !modeNeedsSync) {
+    session.policy = nextPolicy;
     session.construction = liveConstruction;
     return session;
   }
-  return applyNativeModelSelection(session, liveConstruction);
+  return applyLiveSessionSettings(session, liveConstruction, nextPolicy, {
+    modelChanged,
+    modeNeedsSync,
+  });
 }
 
 function launchModelSelection(params: AcpSessionParams): {
@@ -4372,16 +4875,27 @@ function launchModelSelection(params: AcpSessionParams): {
   };
 }
 
-async function applyNativeModelSelection(
+async function applyLiveSessionSettings(
   session: AcpThreadSession,
   construction: AcpSessionParams,
+  nextPolicy: AcpSessionPolicy,
+  changes: { modelChanged: boolean; modeNeedsSync: boolean },
 ): Promise<AcpThreadSession> {
-  await selectAcpNativeModel({
-    session,
-    sessionId: session.providerThreadId,
-    modelSelection: construction.modelSelection,
-    nativeReasoning: construction.nativeReasoning,
-  });
+  if (changes.modelChanged) {
+    await selectAcpNativeModel({
+      session,
+      sessionId: session.providerThreadId,
+      modelSelection: construction.modelSelection,
+      nativeReasoning: construction.nativeReasoning,
+    });
+  }
+  if (changes.modeNeedsSync) {
+    await reconcileAcpSessionMode(session, session.providerThreadId, {
+      permissionMode: construction.permissionMode,
+      promptMode: construction.promptMode,
+    });
+  }
+  session.policy = nextPolicy;
   session.construction = construction;
   return session;
 }
@@ -4886,9 +5400,17 @@ async function handleModelList(
     command: params.optionsAgent?.command ?? params.agent?.command ?? "",
   });
   const resolvedDialectId = dialect.id;
+  const managesModeOption = acpManagesModeOption({
+    dialect,
+    sessionModes: params.sessionModes,
+  });
   const declaredOptions = (): Promise<ThreadSessionOption[]> =>
     params.optionsAgent
-      ? loadDeclaredSessionOptions(params.optionsAgent, resolvedDialectId)
+      ? loadDeclaredSessionOptions(
+          params.optionsAgent,
+          resolvedDialectId,
+          managesModeOption,
+        )
       : Promise.resolve([]);
   function withDeclaredOptions(
     models: readonly AvailableModel[],
@@ -4934,6 +5456,7 @@ async function handleModelList(
         params.agent,
         resolvedDialectId,
         selectedModel,
+        managesModeOption,
       )
     : null;
   if (sessionDiscoveredModels) {
@@ -5209,6 +5732,7 @@ async function handleRequest(
           await applySessionOptionSelections(
             session,
             params.options.sessionOptions,
+            { skipModeOption: params.options.promptMode === "plan" },
           );
         } catch (error) {
           scheduleRebuildIfSessionLost(session, error);

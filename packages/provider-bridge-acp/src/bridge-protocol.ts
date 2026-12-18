@@ -2,6 +2,7 @@ import {
   acpNativeReasoningSchema as acpBridgeNativeReasoningSchema,
   acpPermissionCliSchema as acpBridgePermissionCliSchema,
   acpReasoningCliSchema as acpBridgeReasoningCliSchema,
+  acpSessionModesSchema as acpBridgeSessionModesSchema,
 } from "@bb/domain";
 import {
   initializeParamsSchema,
@@ -32,6 +33,8 @@ export type AcpBridgeNativeReasoning = z.infer<
 export type AcpBridgePermissionCli = z.infer<
   typeof acpBridgePermissionCliSchema
 >;
+
+export type AcpBridgeSessionModes = z.infer<typeof acpBridgeSessionModesSchema>;
 
 const acpModelListParamsSchema = canonicalModelListParamsSchema.extend({
   providerOptions: z.record(z.string(), z.unknown()).optional(),
