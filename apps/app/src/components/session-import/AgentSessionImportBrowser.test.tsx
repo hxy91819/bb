@@ -126,8 +126,15 @@ describe("AgentSessionImportBrowser", () => {
     const folderButton = await screen.findByRole("button", {
       name: /demo-app/i,
     });
+    expect(screen.getByText(/1 \/ 2 imported/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Archived" })).toBeNull();
     fireEvent.click(folderButton);
+
+    expect(await screen.findByText("Already brought over")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide imported" }));
+    expect(screen.queryByText("Already brought over")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show imported" }));
+    expect(screen.getByText("Already brought over")).toBeTruthy();
 
     const checkbox = await screen.findByRole("checkbox", {
       name: "Build dashboard",
@@ -220,24 +227,24 @@ describe("AgentSessionImportBrowser", () => {
     const demoFolder = await screen.findByRole("button", { name: /demo-app/i });
     expect(screen.queryByRole("button", { name: /Agents/i })).toBeNull();
 
-    const folderListSelectAll = screen.getByRole("button", {
-      name: "Select all",
+    const folderListSelectAll = screen.getByRole("checkbox", {
+      name: "Select all conversations",
     });
     fireEvent.click(folderListSelectAll);
     expect(
       screen.getByRole("button", { name: /Import selected \(1\)/i }),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
+    fireEvent.click(folderListSelectAll);
 
     fireEvent.click(demoFolder);
-    const inFolderSelectAll = await screen.findByRole("button", {
-      name: "Select all",
+    const inFolderSelectAll = await screen.findByRole("checkbox", {
+      name: "Select all conversations in this folder",
     });
     fireEvent.click(inFolderSelectAll);
     expect(
       screen.getByRole("button", { name: /Import selected \(1\)/i }),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
+    fireEvent.click(inFolderSelectAll);
     expect(
       (
         screen.getByRole("button", {
