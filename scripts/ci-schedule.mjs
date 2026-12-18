@@ -31,6 +31,23 @@ function save(path, value) {
   renameSync(path + ".tmp", path);
 }
 
+function completed(record) {
+  return (
+    record?.status === "passed" &&
+    record.platform === "linux" &&
+    ["incremental", "full"].includes(record.stage) &&
+    Number.isSafeInteger(record.finished) &&
+    record.finished >= record.started &&
+    /^[a-f0-9]{40}$/u.test(record.sha) &&
+    /^[a-f0-9]{40}$/u.test(record.base)
+  );
+}
+function coveredNight(record, day) {
+  return (
+    completed(record) && record.stage === "full" && record.night?.day === day
+  );
+}
+
 export function batch({ state, git, head, verify, night = null }) {
   mkdirSync(state, { recursive: true });
   const green = join(state, "green.json");
@@ -38,10 +55,7 @@ export function batch({ state, git, head, verify, night = null }) {
   for (;;) {
     const sha = head();
     const prior = load(green);
-    const last =
-      prior?.status === "passed" && prior.platform === "linux" && prior.finished
-        ? prior.sha
-        : null;
+    const last = completed(prior) ? prior.sha : null;
     save(join(state, "poll.json"), { at: Date.now(), sha, last });
     let base = sha;
     let stage = "full";
@@ -53,7 +67,7 @@ export function batch({ state, git, head, verify, night = null }) {
         }
       } catch {}
     }
-    if (night && load(nightly)?.day === night.day) night = null;
+    if (night && coveredNight(load(nightly), night.day)) night = null;
     if (night) stage = "full";
     if (stage === "incremental" && base === sha) {
       console.log("Unchanged", sha);
@@ -92,7 +106,7 @@ export function batch({ state, git, head, verify, night = null }) {
     const success = { ...job, status: "passed", finished: Date.now() };
     save(record, success);
     save(green, success);
-    if (night && !night.manual) save(nightly, { day: night.day, sha, record });
+    if (night && !night.manual) save(nightly, success);
     night = null;
   }
 }
@@ -116,11 +130,33 @@ export function validateReport(plan, report, job) {
     )
   )
     throw new Error("Incomplete or mismatched Local CI report");
+  const passed = new Set(
+    report.results.filter((r) => r.status === "passed").map((r) => r.id),
+  );
+  for (const id of [
+    "version-lockstep",
+    "plugin-sdk-version",
+    "safari",
+    "plan-guards",
+  ])
+    if (!passed.has(id)) throw new Error("Missing mandatory check " + id);
   if (job.stage === "full") {
-    const passed = new Set(
-      report.results.filter((r) => r.status === "passed").map((r) => r.id),
-    );
     for (const id of [
+      "format",
+      "bb-box-static",
+      "sdk-build",
+      "bundle-budget",
+      "query-functions",
+      "mcp-gateway",
+      "test:server (2 shards)",
+      "test:app (8 shards)",
+      "test:plugins-1",
+      "test:plugins-2",
+      "test:packages-host",
+      "test:packages-build",
+      "test:packages-other",
+      "desktop-smoke",
+      "browser-address",
       "build",
       "static-checks",
       "integration",
@@ -211,7 +247,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
       nightly,
       poll,
       missing,
-      nightlyMissing: nightly?.day !== nightlySlot(new Date()).day,
+      nightlyMissing: !coveredNight(nightly, nightlySlot(new Date()).day),
     });
     process.exit(0);
   }

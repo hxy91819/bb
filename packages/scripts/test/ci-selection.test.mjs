@@ -95,6 +95,7 @@ function fixture() {
       }),
     );
     put(`${path}/src/index.ts`, "export const value = 1;\n");
+    put(`${path}/src/index.test.ts`, "export {};\n");
   }
   put(
     "scripts/ci-test-shards.json",
@@ -550,9 +551,6 @@ it.each(["apps/app", "plugins/with-app"])(
   "fast %s targets the sibling test and incremental keeps rendered coverage",
   (dir) => {
     const f = fixture();
-    f.put(dir + "/src/index.test.ts", "export {}");
-    f.git("add", ".");
-    f.git("commit", "-m", "test");
     const standalone = fixture().plan(dir + "/src/index.test.ts", {
       stage: "fast",
     });
@@ -561,7 +559,9 @@ it.each(["apps/app", "plugins/with-app"])(
     ]);
     const source = fixture().plan(dir + "/src/index.ts", { stage: "fast" });
     expect(source.renderInvariants).toBe(false);
-    expect(source.tests.include.length).toBeGreaterThan(0);
+    expect(source.tests.include.map((job) => job.testFiles)).toEqual([
+      ["src/index.test.ts"],
+    ]);
     expect(f.plan(dir + "/src/index.ts").renderInvariants).toBe(true);
   },
   30000,

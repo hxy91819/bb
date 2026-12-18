@@ -161,12 +161,21 @@ await test("touchesBbBox, touchesForkMaintenance, parseCliArgs, and formatMarkdo
 
 await test("full regression installs every fork and exercises real integration", () => {
   const steps = buildCheckSteps({
-    plan: { fullRegression: true, forks: true },
+    plan: { fullRegression: true, forks: true, packaging: true },
     changedFiles: [],
     baseRef: "main",
     baseSha: "abc",
   });
-  assert.ok(steps.some((step) => step.args?.includes("test:integration")));
+  for (const task of [
+    "test:integration",
+    "smoke:browser-address",
+    "smoke:appimage-lifecycle",
+    "@bb/desktop#desktop:build:linux",
+  ])
+    assert.ok(
+      steps.some((step) => step.args?.includes(task)),
+      task,
+    );
   assert.ok(
     !steps
       .find((step) => step.id === "plugin-forks")

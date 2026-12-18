@@ -62,6 +62,14 @@ test("coalesces arrivals, retains last green after failures and interruptions", 
   assert.equal(calls[0].stage, "full");
   run();
   assert.equal(calls.length, 1);
+  const green = join(state, "green.json");
+  writeFileSync(
+    green,
+    JSON.stringify({ ...JSON.parse(readFileSync(green)), stage: "fast" }),
+  );
+  run();
+  assert.equal(calls.length, 2);
+  assert.equal(calls.at(-1).stage, "full");
   commit();
   commit();
   assert.throws(() =>
@@ -105,7 +113,7 @@ test("push covers first push and multiple commits, skips deletions and rejects a
       [join(import.meta.dirname, "safari/push.mjs"), "--dry-run"],
       {
         cwd,
-        input: `refs/heads/topic ${head} refs/heads/topic ${remote}\n`,
+        input: `HEAD ${head} refs/heads/topic ${remote}\n`,
         encoding: "utf8",
       },
     );
@@ -137,6 +145,10 @@ test("nightly runs once per successful slot and retries missed work", (t) => {
     }),
   );
   let count = 0;
+  writeFileSync(
+    join(state, "nightly.json"),
+    JSON.stringify({ day: "2026-12-20" }),
+  );
   run((job) => {
     assert.equal(job.stage, "full");
     assert.equal(job.night.force, true);
@@ -152,13 +164,18 @@ test("rejects a different revision, partial report, skipped work or incomplete f
     headSha: "head",
     baseSha: "base",
     dirty: false,
-    steps: [{ id: "build" }],
+    steps: [
+      "safari",
+      "version-lockstep",
+      "plugin-sdk-version",
+      "plan-guards",
+    ].map((id) => ({ id })),
   };
   const report = {
     ...plan,
     platform: "linux",
     ok: true,
-    results: [{ id: "build", status: "passed" }],
+    results: plan.steps.map(({ id }) => ({ id, status: "passed" })),
   };
   validateReport(plan, report, job);
   for (const patch of [
@@ -237,7 +254,8 @@ test(
  import {writeFileSync} from "node:fs";
  const args=process.argv;
  const full=args.includes("full");
- const ids=full?["build","static-checks","integration","test:integration","render-invariants","plugin-forks","package-smoke","bb-box-tests"]:["safari"];
+ const ids=["version-lockstep","plugin-sdk-version","safari","plan-guards"];
+ if(full) ids.push("build","static-checks","integration","test:integration","render-invariants","plugin-forks","package-smoke","bb-box-tests","bb-box-static","desktop-smoke","browser-address","test:server (2 shards)","test:app (8 shards)","test:plugins-1","test:plugins-2","test:packages-host","test:packages-build","test:packages-other","format","sdk-build","bundle-budget","mcp-gateway","query-functions");
  const meta={headSha:execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),baseSha:args[args.indexOf("--base")+1],dirty:false};
  if(args.includes("--dry-run")) console.log(JSON.stringify({...meta,steps:ids.map(id=>({id}))}));
  else {
@@ -377,3 +395,62 @@ test("Local CI retries only failed checks and returns nonzero on persistent fail
   assert.equal(report.ok, false);
   assert.equal(report.results[1].firstFailure, "version drift");
 });
+
+test(
+  "a refused scope cannot turn green through retries",
+  { skip: process.platform !== "linux" },
+  (t) => {
+    const { cwd, git, commit } = fixture(t);
+    for (const dir of [
+      "scripts",
+      ".github/workflows",
+      "node_modules",
+      "bb-box",
+    ])
+      mkdirSync(join(cwd, dir), { recursive: true });
+    writeFileSync(join(cwd, "scripts/plan-ci.mjs"), 'console.log("{}");');
+    writeFileSync(
+      join(cwd, "scripts/ci-dependencies-changed.mjs"),
+      'console.log("false");',
+    );
+    for (const file of ["check-version-lockstep", "check-plugin-sdk-version"])
+      writeFileSync(join(cwd, ".github/workflows/" + file + ".mjs"), "");
+    writeFileSync(
+      join(cwd, "scripts/run-resource-isolated"),
+      "#!/bin/sh\necho refused >> attempts\nexit 1\n",
+      { mode: 0o755 },
+    );
+    writeFileSync(join(cwd, "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    git("add", ".");
+    const base = commit();
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "local-ci.mjs"),
+        "--stage",
+        "full",
+        "--retry-failed",
+        "--continue-on-error",
+        "--base",
+        base,
+        "--json",
+      ],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          TMPDIR: cwd,
+          PATH: cwd + ":" + process.env.PATH,
+          HOME: cwd,
+        },
+      },
+    );
+    assert.equal(result.status, 1);
+    assert.equal(
+      readFileSync(join(cwd, "bb-box/attempts"), "utf8"),
+      "refused\n",
+    );
+    assert.equal(JSON.parse(result.stdout).results.at(-1).scopeRefused, true);
+  },
+);

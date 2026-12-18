@@ -76,8 +76,8 @@ arriving during a pass. An unchanged green revision skips incremental execution.
 Absent or divergent history requires a full baseline. The first tick after
 02:00 Asia/Shanghai catches up a missed nightly, including after initial setup.
 Sunday slots set TURBO_FORCE=true. Manual full runs leave the nightly slot due.
-A lock prevents concurrent batches. Nice 15, idle I/O and the shared package
-scope give foreground jobs priority. A busy scope fails the attempt and the
+A lock prevents concurrent batches. Nice 15, idle I/O and per-check resource
+scopes let foreground jobs start between checks. A busy scope fails the attempt and the
 next tick retries. Local CI retries a failed check once and records the first
 failure. Incomplete results cannot advance green. To rebuild coverage after
 state loss, run incremental again.

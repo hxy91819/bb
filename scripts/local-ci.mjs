@@ -47,6 +47,7 @@ export function parseCliArgs(argv) {
   });
   if (!["fast", "incremental", "full"].includes(values.stage))
     throw new Error("Unknown stage");
+  if (values.full) values.stage = "full";
   if (values.stage === "fast" && values["post-pr"])
     throw new Error("Fast preview cannot attest PR checks");
   let postPr = null;
@@ -59,7 +60,7 @@ export function parseCliArgs(argv) {
   return {
     base: values.base,
     stage: values.stage,
-    full: values.full || values.stage === "full",
+    full: values.stage === "full",
     dryRun: values["dry-run"],
     json: values.json,
     reportFile: values["report-file"],
@@ -471,6 +472,7 @@ export function buildCheckSteps({
         "turbo",
         "run",
         "bb-app#smoke:tarball",
+        ...(plan.fullRegression ? ["@bb/desktop#desktop:build:linux"] : []),
         "--output-logs=errors-only",
         "--concurrency=1",
       ],
@@ -479,6 +481,30 @@ export function buildCheckSteps({
     });
   }
 
+  if (plan.fullRegression) {
+    for (const [id, task] of [
+      ["desktop-smoke", "smoke:appimage-lifecycle"],
+      ["browser-address", "smoke:browser-address"],
+    ]) {
+      steps.push({
+        id,
+        gate: "Linux regression",
+        command: "xvfb-run",
+        args: [
+          "-a",
+          "pnpm",
+          "exec",
+          "turbo",
+          "run",
+          task,
+          "--filter=@bb/desktop",
+          "--force",
+        ],
+        isolated: true,
+        profile: "package",
+      });
+    }
+  }
   if (touchesForkMaintenance(changedFiles)) {
     steps.push({
       id: "fork-maintenance",
@@ -660,6 +686,10 @@ function runStep({ step, repoRoot, baseEnv, logDir, useIsolated }) {
     args = [
       ...(step.profile ? ["--profile", step.profile] : []),
       "--",
+      "bash",
+      "-c",
+      'echo BB_CHECK_STARTED >&2; exec "$@"',
+      "bb-check",
       step.command,
       ...step.args,
     ];
@@ -673,13 +703,17 @@ function runStep({ step, repoRoot, baseEnv, logDir, useIsolated }) {
   const durationMs = Date.now() - startedAt;
   const output = [child.stdout || "", child.stderr || ""].join("");
   writeFileSync(logPath, output);
-  const ok = child.status === 0;
+  const scopeRefused = Boolean(
+    step.isolated && useIsolated && !output.includes("BB_CHECK_STARTED"),
+  );
+  const ok = child.status === 0 && !scopeRefused;
   return {
     id: step.id,
     gate: step.gate,
     status: ok ? "passed" : "failed",
     exitCode: child.status ?? 1,
     signal: child.signal,
+    scopeRefused,
     cacheSummary: output.match(/Cached:\s+\d+ cached,\s+\d+ total/gu) ?? [],
     durationMs,
     logPath,
@@ -850,6 +884,7 @@ function main() {
     if (
       opts.retryFailed &&
       initial.status === "failed" &&
+      !initial.scopeRefused &&
       !initial.signal &&
       initial.exitCode < 128
     ) {
@@ -881,7 +916,7 @@ function main() {
     }
     if (result.status === "failed") {
       failed = true;
-      if (!opts.continueOnError) break;
+      if (result.scopeRefused || !opts.continueOnError) break;
     }
   }
 

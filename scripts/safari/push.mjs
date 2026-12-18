@@ -10,7 +10,7 @@ const git = (...args) =>
   }).trimEnd();
 const files = new Set();
 for (const line of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
-  const [ref, sha, , remote] = line.split(" ");
+  const [, sha, ref, remote] = line.split(" ");
   if (!ref.startsWith("refs/heads/") || /^0+$/u.test(sha)) continue;
   if (sha !== git("rev-parse", "HEAD"))
     throw new Error("Check out the outgoing branch before pushing");
