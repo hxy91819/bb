@@ -1140,7 +1140,9 @@ export function ModelReasoningPicker({
         autoFocusRef={showSearchInput ? searchInputRef : undefined}
         className={cn(
           "flex min-h-0 flex-col p-0",
-          MODEL_PICKER_MENU_WIDTH_CLASS_NAME,
+          showProviderTabs && showNamedProviderTabs
+            ? "w-max min-w-64 max-w-[min(32rem,calc(100vw-2rem))]"
+            : MODEL_PICKER_MENU_WIDTH_CLASS_NAME,
           isCompactViewport
             ? "flex-1 overflow-y-hidden"
             : "max-h-[min(var(--radix-popover-content-available-height),calc(100dvh-0.5rem))] overflow-hidden",
@@ -1153,8 +1155,10 @@ export function ModelReasoningPicker({
             role="group"
             aria-label="Providers"
             className={cn(
-              "flex shrink-0 items-center gap-0.5 border-b border-border bg-background px-2.5 pt-1",
-              showNamedProviderTabs && "overflow-x-auto overscroll-x-contain",
+              "flex shrink-0 flex-wrap items-center border-b border-border bg-background",
+              showNamedProviderTabs
+                ? "gap-1 px-2 py-1.5"
+                : "gap-0.5 px-2.5 pt-1",
             )}
           >
             {providerOptions.map((provider) => {
@@ -1186,13 +1190,25 @@ export function ModelReasoningPicker({
                     handleProviderSelect(provider.value);
                   }}
                   className={cn(
-                    "flex items-center justify-center border-b-2 focus-visible:outline-none",
+                    "flex items-center justify-center focus-visible:outline-none",
                     LIST_HOVER_TRANSITION,
                     COARSE_POINTER_PROVIDER_TAB_SIZE_CLASS,
-                    showLabel && "w-auto min-w-max gap-1.5 px-1.5",
-                    isActive
-                      ? "border-foreground text-foreground"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
+                    showNamedProviderTabs
+                      ? cn(
+                          "rounded-sm",
+                          showLabel
+                            ? "w-auto min-w-max gap-1.5 px-1.5"
+                            : "w-7 max-md:pointer-coarse:w-9",
+                          isActive
+                            ? "bg-state-active text-foreground"
+                            : "text-muted-foreground hover:bg-state-hover hover:text-foreground",
+                        )
+                      : cn(
+                          "border-b-2",
+                          isActive
+                            ? "border-foreground text-foreground"
+                            : "border-transparent text-muted-foreground hover:text-foreground",
+                        ),
                   )}
                 >
                   <span className="contents" title={tabName}>

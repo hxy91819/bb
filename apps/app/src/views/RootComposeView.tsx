@@ -38,6 +38,7 @@ import {
   ProviderCliBanner,
   providerCliBlockedReason,
 } from "@/components/promptbox/banner/ProviderCliBanner";
+import { ProviderAuthBanner } from "@/components/promptbox/banner/ProviderAuthBanner";
 import { MobileAppUpdateBanner } from "@/components/promptbox/banner/MobileAppUpdateBanner";
 import { getNativeShell } from "@/lib/native-shell";
 import { mobileAppInstall } from "@/lib/native-shell/mobile-app-update";
@@ -1376,11 +1377,34 @@ function RootComposeSurface({
     () => mobileAppInstall(nativeShellHandshake, deviceSignInAvailable),
     [nativeShellHandshake, deviceSignInAvailable],
   );
+  const selectedProviderInfo = useMemo(
+    () =>
+      systemProviders?.find((provider) => provider.id === selectedProviderId) ??
+      null,
+    [selectedProviderId, systemProviders],
+  );
   const promptBanner = useMemo(() => {
     if (blockingProviderCliStatus === null) {
-      return mobileApp?.updateNeeded === true ? (
-        <MobileAppUpdateBanner install={mobileApp} />
-      ) : null;
+      if (mobileApp?.updateNeeded === true) {
+        return <MobileAppUpdateBanner install={mobileApp} />;
+      }
+      if (
+        selectedProviderInfo?.family === "acp" &&
+        selectedProviderInfo.maintenance.health &&
+        rootProjectHostId !== null
+      ) {
+        return (
+          <ProviderAuthBanner
+            providerId={selectedProviderInfo.id}
+            displayName={selectedProviderInfo.displayName}
+            pluginId={selectedProviderInfo.pluginId}
+            family={selectedProviderInfo.family}
+            supportsHealth={selectedProviderInfo.maintenance.health}
+            hostId={rootProjectHostId}
+          />
+        );
+      }
+      return null;
     }
     return (
       <ProviderCliBanner
@@ -1411,6 +1435,7 @@ function RootComposeSurface({
     runningJobKey,
     selectedProviderCliIssue,
     selectedProviderId,
+    selectedProviderInfo,
   ]);
 
   if (!projects && sidebarNavigationError) {

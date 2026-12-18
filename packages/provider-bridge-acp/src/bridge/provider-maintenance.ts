@@ -20,6 +20,7 @@ import {
 import { z } from "zod";
 import { readOpenCodeGoUsage } from "./opencode-usage.js";
 import { readAntigravityUsage } from "./antigravity-usage.js";
+import { readCodeBuddyAccount } from "../auth.js";
 
 const GROK_CLI_TIMEOUT_MS = 15_000;
 const GROK_ARGUMENT_ERROR_EXIT_CODE = 2;
@@ -28,12 +29,14 @@ const GROK_INSTALL_POWERSHELL_URL = "https://x.ai/cli/install.ps1";
 
 export interface AcpMaintenanceContext {
   command: string;
+  args?: readonly string[];
+  cwd?: string;
   env: NodeJS.ProcessEnv;
 }
 
 export interface AcpMaintenanceDialect {
-  loginCommand: string;
-  installer(): ProviderInstallationCommand;
+  loginCommand: string | null;
+  installer?(): ProviderInstallationCommand;
   checkForUpdate?(
     context: AcpMaintenanceContext,
   ): Promise<{ latestVersion: string; updateAvailable: boolean } | null>;
@@ -41,7 +44,7 @@ export interface AcpMaintenanceDialect {
   readAccount(
     context: AcpMaintenanceContext,
   ): Promise<{ email: string | null } | null>;
-  readUsage(context: AcpMaintenanceContext): Promise<ProviderUsageResult>;
+  readUsage?(context: AcpMaintenanceContext): Promise<ProviderUsageResult>;
 }
 
 function healthResult(args: {
@@ -51,7 +54,6 @@ function healthResult(args: {
   installedVersion?: string | null;
   statusMessage?: string | null;
 }): ProviderHealthResult {
-  const maintained = args.maintenance !== undefined;
   return {
     supported: true,
     health: {
@@ -61,8 +63,10 @@ function healthResult(args: {
       planLabel: null,
       installedVersion: args.installedVersion ?? null,
       minimumSupportedVersion: null,
-      canInstall: maintained,
-      canUpdate: maintained && args.status !== "not_installed",
+      canInstall: args.maintenance?.installer !== undefined,
+      canUpdate:
+        args.maintenance?.updater !== undefined &&
+        args.status !== "not_installed",
       loginCommand: args.maintenance?.loginCommand ?? null,
     },
   };
@@ -71,6 +75,8 @@ function healthResult(args: {
 export async function getAcpProviderHealth(args: {
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
+  args?: readonly string[];
+  cwd?: string;
   env: NodeJS.ProcessEnv;
 }): Promise<ProviderHealthResult> {
   const maintenance = args.maintenance;
@@ -95,6 +101,8 @@ export async function getAcpProviderHealth(args: {
   try {
     const account = await maintenance.readAccount({
       command: args.command,
+      ...(args.args === undefined ? {} : { args: args.args }),
+      ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
       env: args.env,
     });
     return healthResult({
@@ -142,7 +150,7 @@ export async function getAcpProviderInstallationStatus(args: {
   const installAction =
     maintenance === undefined
       ? null
-      : !installed
+      : !installed && maintenance.installer !== undefined
         ? {
             kind: "install" as const,
             label: "Install" as const,
@@ -200,6 +208,9 @@ function buildAcpProviderInstallationRun(
     return unavailable;
   }
   if (args.action === "install") {
+    if (maintenance.installer === undefined) {
+      return unavailable;
+    }
     return {
       available: true,
       command: maintenance.installer(),
@@ -230,14 +241,15 @@ export async function getAcpProviderUsage(args: {
   env: NodeJS.ProcessEnv;
 }): Promise<ProviderUsageResult> {
   const maintenance = args.maintenance;
+  const readMaintenanceUsage = maintenance?.readUsage;
   const readUsage =
     args.dialectId === "opencode"
       ? () => readOpenCodeGoUsage(args.env)
       : args.dialectId === "antigravity"
         ? readAntigravityUsage
-        : maintenance === undefined
+        : readMaintenanceUsage === undefined
           ? undefined
-          : (context: AcpMaintenanceContext) => maintenance.readUsage(context);
+          : (context: AcpMaintenanceContext) => readMaintenanceUsage(context);
   if (readUsage === undefined) return { supported: false };
   if (
     args.command === null ||
@@ -477,6 +489,11 @@ export const GROK_ACP_MAINTENANCE: AcpMaintenanceDialect = {
   }),
   readAccount: readGrokAccount,
   readUsage: readGrokUsage,
+};
+
+export const CODEBUDDY_ACP_MAINTENANCE: AcpMaintenanceDialect = {
+  loginCommand: null,
+  readAccount: readCodeBuddyAccount,
 };
 
 export const __testing = {
