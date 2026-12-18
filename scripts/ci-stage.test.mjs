@@ -454,3 +454,25 @@ test(
     assert.equal(JSON.parse(result.stdout).results.at(-1).scopeRefused, true);
   },
 );
+
+test("an edited selector test cannot narrow a push that changes the planner", (t) => {
+  const { cwd, git, commit } = fixture(t);
+  mkdirSync(join(cwd, "scripts"));
+  mkdirSync(join(cwd, "packages/scripts/test"), { recursive: true });
+  writeFileSync(
+    join(cwd, "packages/scripts/package.json"),
+    JSON.stringify({ name: "@bb/scripts", scripts: { test: "vitest run" } }),
+  );
+  git("add", ".");
+  const base = commit();
+  commit("packages/scripts/test/ci-selection.test.mjs");
+  const sha = commit("scripts/plan-ci.mjs");
+  const result = execFileSync(
+    process.execPath,
+    [join(import.meta.dirname, "safari/push.mjs"), "--dry-run"],
+    { cwd, input: `HEAD ${sha} refs/heads/topic ${base}\n` },
+  );
+  assert.deepEqual(JSON.parse(result).commands, [
+    ["test", "--filter=@bb/scripts"],
+  ]);
+});

@@ -39,7 +39,7 @@ function owner(dir) {
     const manifest = JSON.parse(
       readFileSync(join(dir, "package.json"), "utf8"),
     );
-    owners.set(dir, { manifest, paths: [] });
+    owners.set(dir, { manifest, paths: [], allTests: false });
   }
   return owners.get(dir);
 }
@@ -56,15 +56,15 @@ for (const file of files) {
       "src/__tests__/provider-bridge-scheduled-removals.test.ts",
     );
   if (/^(?:scripts\/|\.github\/workflows\/|turbo\.json$)/u.test(file))
-    owner("packages/scripts");
+    owner("packages/scripts").allTests = true;
   const match = /^((?:apps|packages|plugins|tests)\/[^/]+)\/(.+)$/u.exec(file);
   if (!match || !existsSync(match[1] + "/package.json")) continue;
   const [, dir, path] = match;
   owner(dir).paths.push(path);
 }
 const types = [];
-for (const [dir, { manifest, paths }] of owners) {
-  const tests = relatedTests(dir, paths);
+for (const [dir, { manifest, paths, allTests }] of owners) {
+  const tests = allTests ? [] : relatedTests(dir, paths);
   const filter = "--filter=" + manifest.name;
   if (manifest.scripts?.typecheck) types.push(filter);
   if (manifest.scripts?.test)
