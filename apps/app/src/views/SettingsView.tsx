@@ -59,6 +59,7 @@ import {
   PluginSlotChoiceRows,
 } from "@/components/settings/PluginChoiceSettings";
 import { SplitDimmingSetting } from "@/components/settings/SplitDimmingSetting";
+import { ProviderIconColorSetting } from "@/components/settings/ProviderIconColorSetting";
 import { useSettingsNavState } from "@/components/settings/settings-nav";
 import {
   SettingsPage,
@@ -955,6 +956,8 @@ export function AppearanceSettingsSection({
             faviconColor={faviconColor}
             onFaviconColorChange={onFaviconColorChange}
           />
+
+          <ProviderIconColorSetting />
         </div>
       </SettingsSection>
       <SettingsSection title="Interface">

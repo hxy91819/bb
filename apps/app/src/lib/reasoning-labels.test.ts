@@ -18,7 +18,8 @@ describe("declared provider labels", () => {
 
   it("paints the declared icon tint per theme and refuses non-colour values", () => {
     expect(getProviderIconTintStyle(declared)).toEqual({
-      color: "light-dark(#111827, #F5F5F5)",
+      "--bb-tint-light": "#111827",
+      "--bb-tint-dark": "#F5F5F5",
     });
     expect(getProviderIconTintStyle({ strings: undefined })).toBeUndefined();
     expect(

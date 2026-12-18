@@ -7,6 +7,7 @@ import {
 } from "../../ui/disclosure.js";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { hasThemeTintStyle } from "@/lib/theme-tint";
 import { PluginCompactIconMask } from "../../plugin/PluginIcon.js";
 
 export type TimelineRowHorizontalPadding = "default" | "flush";
@@ -34,11 +35,12 @@ export function TimelineLeadingIcon({
   iconUrl,
   style,
 }: TimelineLeadingIconProps) {
+  const tintClassName = hasThemeTintStyle(style) ? "bb-tint" : undefined;
   if (iconUrl !== undefined) {
     return (
       <PluginCompactIconMask
         url={iconUrl}
-        className="size-3.5 text-muted-foreground"
+        className={cn("size-3.5 text-muted-foreground", tintClassName)}
         style={style}
       />
     );
@@ -48,7 +50,7 @@ export function TimelineLeadingIcon({
       <Icon
         name={icon}
         fallback={fallback}
-        className="size-3.5 shrink-0 text-muted-foreground"
+        className={cn("size-3.5 shrink-0 text-muted-foreground", tintClassName)}
         style={style}
         aria-hidden
       />

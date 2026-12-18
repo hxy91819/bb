@@ -37,9 +37,12 @@ export function machineOsMarkTitle(mark: MachineOsMark): string {
   return MACHINE_OS_MARK_GLYPHS[mark].title;
 }
 
-export function machineOsMarkColor(mark: MachineOsMark): string {
+export function machineOsMarkTintStyle(mark: MachineOsMark): CSSProperties {
   const glyph = MACHINE_OS_MARK_GLYPHS[mark];
-  return `light-dark(${glyph.light}, ${glyph.dark})`;
+  return {
+    "--bb-tint-light": glyph.light,
+    "--bb-tint-dark": glyph.dark,
+  } as CSSProperties;
 }
 
 type MarkPaths = Readonly<Record<MachineOsMark, string>>;
@@ -157,7 +160,8 @@ export function MachineKindIcon({
             <path
               d={paths[osMark.mark]}
               transform={`translate(${MARK_CENTER} ${MARK_CENTER}) scale(${(MARK_WIDTH * osMark.glyph.scale) / VIEWBOX_SIZE}) translate(-12 -12)`}
-              style={{ fill: machineOsMarkColor(osMark.mark) }}
+              className="bb-tint-fill"
+              style={machineOsMarkTintStyle(osMark.mark)}
               data-machine-os-mark=""
             />
           )}

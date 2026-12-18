@@ -203,9 +203,10 @@ describe("ThreadPendingInteractionBanner tool-use approval", () => {
     expect(ask.textContent).toContain("get-bb/bb#42");
     expect(ask.textContent).toContain("Tool: mcp__github__create_issue");
     expect(ask.querySelector("strong")?.textContent).toBe("bug");
-    expect(ask.querySelector("svg")?.getAttribute("style")).toMatch(
-      /light-dark\(rgb\(18, 52, 86\), rgb\(171, 205, 239\)\)/,
-    );
+    const icon = ask.querySelector("svg");
+    expect(icon?.getAttribute("class")).toContain("bb-tint");
+    expect(icon?.style.getPropertyValue("--bb-tint-light")).toBe("#123456");
+    expect(icon?.style.getPropertyValue("--bb-tint-dark")).toBe("#abcdef");
     fireEvent.click(screen.getByRole("button", { name: "Allow for session" }));
     expect(mocks.resolveMutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({

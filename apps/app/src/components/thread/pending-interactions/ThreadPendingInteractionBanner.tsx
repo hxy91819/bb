@@ -465,6 +465,8 @@ function ApprovalDetailList({
 
 function ToolUseAskCard({ ask }: { ask: PendingInteractionToolUseAsk }) {
   const iconUrl = usePluginIconUrl(ask.icon.glyph);
+  const tintStyle = presentationTintStyle(ask);
+  const tintClassName = tintStyle !== undefined ? "bb-tint" : undefined;
   return (
     <div
       className="min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card px-3 py-2"
@@ -474,15 +476,15 @@ function ToolUseAskCard({ ask }: { ask: PendingInteractionToolUseAsk }) {
         {iconUrl !== undefined ? (
           <PluginCompactIconMask
             url={iconUrl}
-            className="size-3.5"
-            style={presentationTintStyle(ask)}
+            className={cn("size-3.5", tintClassName)}
+            style={tintStyle}
           />
         ) : (
           <Icon
             name={presentationIconName(ask) ?? "Terminal"}
             fallback="Terminal"
-            className="size-3.5 shrink-0"
-            style={presentationTintStyle(ask)}
+            className={cn("size-3.5 shrink-0", tintClassName)}
+            style={tintStyle}
           />
         )}
         <span className="min-w-0 truncate font-mono">

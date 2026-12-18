@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { getDefaultStore } from "jotai";
 import { Icon } from "@bb/shared-ui/icon";
+import { providerIconColorAtom } from "@/lib/provider-icon-color-preference";
 import { collectPluginAppRegistrations } from "@get-bb/plugin-sdk/internal/plugin-app-collector";
 import type { PluginAppBuilder } from "@get-bb/plugin-sdk/app";
 import {
@@ -28,6 +30,8 @@ function register(setup: (app: PluginAppBuilder) => void) {
 afterEach(() => {
   cleanup();
   resetPluginSlotStoreForTest();
+  getDefaultStore().set(providerIconColorAtom, "color");
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -230,9 +234,11 @@ it("escapes asset URLs and applies only valid theme tints", () => {
     "[data-provider-logo]",
   );
   expect(mask?.style.maskImage).toContain('\\"');
-  expect(view.getByRole("img").style.color).toBe(
-    "light-dark(rgb(18, 52, 86), rgb(171, 205, 239))",
-  );
+  const icon = view.getByRole("img");
+  expect(icon.className).toContain("bb-provider-tint");
+  expect(icon.style.getPropertyValue("--bb-tint-light")).toBe("#123456");
+  expect(icon.style.getPropertyValue("--bb-tint-dark")).toBe("#abcdef");
+  expect(icon.dataset.providerIconColor).toBe("color");
   view.rerender(
     <ProviderIcon
       providerKind="agent"
@@ -243,7 +249,38 @@ it("escapes asset URLs and applies only valid theme tints", () => {
       aria-label="Acme"
     />,
   );
-  expect(view.getByRole("img").style.color).toBe("");
+  expect(view.getByRole("img").className).not.toContain("bb-provider-tint");
+  expect(view.getByRole("img").style.getPropertyValue("--bb-tint-light")).toBe(
+    "",
+  );
+});
+
+it("drops brand tints when provider icon color is set to monochrome", () => {
+  const view = render(
+    <ProviderIcon
+      providerKind="agent"
+      provider={{
+        id: "claude-code",
+        logoUrl: "/claude.svg",
+        strings: { iconTint: { light: "#D97757", dark: "#D97757" } },
+      }}
+      aria-label="Claude Code"
+    />,
+  );
+  expect(view.getByRole("img").className).toContain("bb-provider-tint");
+  act(() => {
+    getDefaultStore().set(providerIconColorAtom, "monochrome");
+  });
+  expect(view.getByRole("img").dataset.providerIconColor).toBe("monochrome");
+  expect(view.getByRole("img").className).not.toContain("bb-provider-tint");
+  expect(view.getByRole("img").style.getPropertyValue("--bb-tint-light")).toBe(
+    "",
+  );
+  act(() => {
+    getDefaultStore().set(providerIconColorAtom, "color");
+  });
+  expect(view.getByRole("img").dataset.providerIconColor).toBe("color");
+  expect(view.getByRole("img").className).toContain("bb-provider-tint");
 });
 
 it("allows a provider override to render another kind with the same id", () => {

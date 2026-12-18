@@ -13,6 +13,7 @@ export function enhancedAgents(bin: string): AcpAgentDefinition[] {
       id: "acp-agy",
       displayName: "Antigravity (AGY)",
       icon: "provider-acp/registry-antigravity-acp",
+      iconTint: { light: "#3186FF", dark: "#60A5FA" },
       signInCommand: "agy login",
       installUrl: "https://antigravity.google/docs/cli",
       visibility: "installed",
