@@ -217,9 +217,33 @@ describe("AgentSessionImportBrowser", () => {
     );
 
     expect(await screen.findByText("Alpha CLI")).toBeTruthy();
-    expect(
-      await screen.findByRole("button", { name: /demo-app/i }),
-    ).toBeTruthy();
+    const demoFolder = await screen.findByRole("button", { name: /demo-app/i });
     expect(screen.queryByRole("button", { name: /Agents/i })).toBeNull();
+
+    const folderListSelectAll = screen.getByRole("button", {
+      name: "Select all",
+    });
+    fireEvent.click(folderListSelectAll);
+    expect(
+      screen.getByRole("button", { name: /Import selected \(1\)/i }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
+
+    fireEvent.click(demoFolder);
+    const inFolderSelectAll = await screen.findByRole("button", {
+      name: "Select all",
+    });
+    fireEvent.click(inFolderSelectAll);
+    expect(
+      screen.getByRole("button", { name: /Import selected \(1\)/i }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Import selected",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
   });
 });

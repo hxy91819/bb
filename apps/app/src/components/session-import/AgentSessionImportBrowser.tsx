@@ -245,16 +245,68 @@ export function AgentSessionImportBrowser({
     });
   };
 
-  const selectFolderSessions = () => {
-    const candidates = visibleSessions.filter((entry) => !entry.imported);
+  const selectableAcrossFolders = useMemo(
+    () =>
+      filteredFolders.flatMap((folder) =>
+        folder.sessions.filter((entry) => !entry.imported),
+      ),
+    [filteredFolders],
+  );
+  const selectableInFolderEntries = useMemo(
+    () => visibleSessions.filter((entry) => !entry.imported),
+    [visibleSessions],
+  );
+
+  const selectedAcrossFoldersCount = useMemo(
+    () =>
+      selectableAcrossFolders.filter((entry) =>
+        selectedSessions.has(entry.sessionId),
+      ).length,
+    [selectableAcrossFolders, selectedSessions],
+  );
+  const selectedInFolderCount = useMemo(
+    () =>
+      selectableInFolderEntries.filter((entry) =>
+        selectedSessions.has(entry.sessionId),
+      ).length,
+    [selectableInFolderEntries, selectedSessions],
+  );
+
+  const allAcrossFoldersSelected =
+    selectableAcrossFolders.length > 0 &&
+    selectedAcrossFoldersCount ===
+      Math.min(selectableAcrossFolders.length, MAX_SESSION_IMPORT_BATCH);
+  const allInFolderSelected =
+    selectableInFolderEntries.length > 0 &&
+    selectedInFolderCount ===
+      Math.min(selectableInFolderEntries.length, MAX_SESSION_IMPORT_BATCH);
+
+  const toggleSelectBatch = (
+    candidates: readonly SessionImportListEntry[],
+    currentlyAllSelected: boolean,
+  ) => {
     setSelectedSessions((current) => {
       const next = new Map(current);
+      if (currentlyAllSelected) {
+        for (const entry of candidates) {
+          next.delete(entry.sessionId);
+        }
+        return next;
+      }
       for (const entry of candidates) {
         if (next.size >= MAX_SESSION_IMPORT_BATCH) break;
         next.set(entry.sessionId, entry);
       }
       return next;
     });
+  };
+
+  const toggleSelectAllAcrossFolders = () => {
+    toggleSelectBatch(selectableAcrossFolders, allAcrossFoldersSelected);
+  };
+
+  const toggleSelectAllInFolder = () => {
+    toggleSelectBatch(selectableInFolderEntries, allInFolderSelected);
   };
 
   const clearSelection = () => {
@@ -344,9 +396,6 @@ export function AgentSessionImportBrowser({
     providersQuery.isFetching ||
     (activeProvider !== null && sessionsQuery.isFetching);
   const atBatchCap = selectedSessions.size >= MAX_SESSION_IMPORT_BATCH;
-  const selectableInFolder = visibleSessions.filter(
-    (entry) => !entry.imported,
-  ).length;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -711,6 +760,49 @@ export function AgentSessionImportBrowser({
           </div>
         ) : activeFolder === null ? (
           <div>
+            {filteredFolders.length > 0 ? (
+              <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-recessed px-4 py-2 text-xs">
+                <label
+                  className={cn(
+                    "flex min-w-0 items-center gap-3",
+                    selectableAcrossFolders.length === 0 ||
+                      (!allAcrossFoldersSelected && atBatchCap)
+                      ? "cursor-default text-muted-foreground"
+                      : "cursor-pointer text-foreground",
+                  )}
+                >
+                  <Checkbox
+                    checked={allAcrossFoldersSelected}
+                    disabled={
+                      selectableAcrossFolders.length === 0 ||
+                      (!allAcrossFoldersSelected && atBatchCap)
+                    }
+                    onCheckedChange={toggleSelectAllAcrossFolders}
+                    aria-label="Select all conversations"
+                  />
+                  <span className="font-medium">
+                    {allAcrossFoldersSelected
+                      ? "All selected"
+                      : `Select all (${selectableAcrossFolders.length})`}
+                  </span>
+                </label>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2.5 text-xs"
+                    disabled={
+                      selectableAcrossFolders.length === 0 ||
+                      (!allAcrossFoldersSelected && atBatchCap)
+                    }
+                    onClick={toggleSelectAllAcrossFolders}
+                  >
+                    {allAcrossFoldersSelected ? "Deselect all" : "Select all"}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             {filteredFolders.length === 0 ? (
               <div className="px-6 py-10 text-center text-sm text-muted-foreground">
                 No folders match &ldquo;{search}&rdquo;.
@@ -791,20 +883,47 @@ export function AgentSessionImportBrowser({
           </div>
         ) : (
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-recessed px-4 py-2 text-xs text-muted-foreground">
-              <span className="min-w-0 truncate font-mono">
-                {activeFolder.path}
-              </span>
+            <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-recessed px-4 py-2 text-xs">
+              <label
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-3",
+                  selectableInFolderEntries.length === 0 ||
+                    (!allInFolderSelected && atBatchCap)
+                    ? "cursor-default text-muted-foreground"
+                    : "cursor-pointer text-foreground",
+                )}
+              >
+                <Checkbox
+                  checked={allInFolderSelected}
+                  disabled={
+                    selectableInFolderEntries.length === 0 ||
+                    (!allInFolderSelected && atBatchCap)
+                  }
+                  onCheckedChange={toggleSelectAllInFolder}
+                  aria-label="Select all conversations in this folder"
+                />
+                <span className="shrink-0 font-medium">
+                  {allInFolderSelected
+                    ? "All selected"
+                    : `Select all (${selectableInFolderEntries.length})`}
+                </span>
+                <span className="min-w-0 truncate font-mono text-muted-foreground">
+                  {activeFolder.path}
+                </span>
+              </label>
               <div className="flex shrink-0 items-center gap-2">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  className="h-7 px-2 text-xs"
-                  disabled={selectableInFolder === 0 || atBatchCap}
-                  onClick={selectFolderSessions}
+                  className="h-7 px-2.5 text-xs"
+                  disabled={
+                    selectableInFolderEntries.length === 0 ||
+                    (!allInFolderSelected && atBatchCap)
+                  }
+                  onClick={toggleSelectAllInFolder}
                 >
-                  Select this folder
+                  {allInFolderSelected ? "Deselect all" : "Select all"}
                 </Button>
                 {selectedSessions.size > 0 ? (
                   <Button
@@ -814,7 +933,7 @@ export function AgentSessionImportBrowser({
                     className="h-7 px-2 text-xs"
                     onClick={clearSelection}
                   >
-                    Clear selection
+                    Clear
                   </Button>
                 ) : null}
               </div>
