@@ -109,6 +109,23 @@ case "${profile}" in
 esac
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+queue_token=""
+queue_owned=0
+release_queue() {
+  if (( queue_owned == 1 )); then
+    node "${here}/ci-queue.mjs" release --token "${queue_token}" || true
+  fi
+}
+trap release_queue EXIT
+if [[ -z "${BB_CI_RESERVATION:-}" && "${BB_CI_QUEUE:-1}" != '0' && -z "${CI:-}" ]]; then
+  queue_profile='heavy'
+  [[ "${profile}" == 'package' ]] && queue_profile='package'
+  queue_token="$(node "${here}/ci-queue.mjs" acquire     --profile "${queue_profile}"     --label "$(basename "$PWD")"     --timeout "${BB_CI_QUEUE_TIMEOUT_MS:-7200000}")" || exit 1
+  [[ -n "${queue_token}" ]] || exit 1
+  queue_owned=1
+  export BB_CI_RESERVATION="${queue_token}"
+fi
+
 budget_tool="${here}/resource-runtime.mjs"
 export BB_RESOURCE_BUDGET="$(node "${budget_tool}" select "${profile}")"
 [[ -n "${BB_RESOURCE_BUDGET}" ]] || exit 1
@@ -152,7 +169,7 @@ if [[ "$profile" == package ]]; then
   if (( inherited_nice > nice_level )); then nice_level="$inherited_nice"; fi
 fi
 
-exec systemd-run --user --scope --collect --quiet "${slice_args[@]}" \
+systemd-run --user --scope --collect --quiet "${slice_args[@]}" \
   --unit="${unit_name}" \
   --description='BB local verification resource boundary' \
   --nice="$nice_level" \

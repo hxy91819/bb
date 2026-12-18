@@ -63,19 +63,19 @@ jobs:
       matrix:
         include:
           - name: lint and typecheck
-            run: pnpm format:check && pnpm lint && pnpm typecheck
+            check: static
           - name: platform tests
             build: true
             browser: true
-            run: pnpm --filter @bb-box/platform --filter @bb-box/app-kit --filter @bb-box/starter --filter @bb-box/ui test
+            check: platform
           - name: Machines tests
             build: true
             browser: true
-            run: pnpm --filter @bb-box/machine-link --filter @bb-box/machine-daemon --filter @bb-box/machines test
+            check: machines
           - name: package
             build: true
             browser: true
-            run: node package/check.ts
+            check: package
 
     steps:
       - name: Confirm scope check completed
@@ -147,7 +147,8 @@ jobs:
 
       - name: ${{ matrix.name }}
         if: needs.scope.outputs.unchanged != 'true'
-        run: ${{ matrix.run }}
+        working-directory: .
+        run: node scripts/ci-check-runner.mjs --check "bb-box-${{ matrix.check }}" --force
 
   required:
     name: bb box

@@ -16,3 +16,57 @@ Choose **Actions → CI → Run workflow** on the branch to verify, or run `gh w
 Record the head SHA, run URL and attempt for each workflow on a representative PR. Use `gh run view RUN_ID --json createdAt,startedAt,updatedAt,jobs` and the job step timestamps. Report queue delay separately. Sum job execution durations for runner-minutes. For feedback time, follow the longest dependency chain of required jobs and sum execution durations, excluding waits for runners. Count jobs that install dependencies, compile, package or run suites, excluding no-op contexts. Keep retries and canceled work separate.
 
 The primary CI run for [#78](https://github.com/invclaw/bb/actions/runs/49962631429) took 53 minutes including waits and 184 successful runner-minutes. The new targets exclude queues. Aim for 1–2 heavy jobs in 1–3 minutes for prose, 2–4 in 3–5 minutes for maintenance, and 4–8 in 5–10 minutes for a localized change. Local plans predict selected jobs only. Report hosted timings separately and investigate misses before changing coverage.
+
+## Local CI parity and adaptive scheduling
+
+Local CI and GitHub Actions share one logical check definition in
+`scripts/lib/ci-checks.mjs`. Local execution resolves it directly; workflows run
+it through `scripts/ci-check-runner.mjs` after their own checkout, setup, cache,
+artifact and matrix steps. `scripts/ci-parity.mjs --verify` runs in CI and fails
+when a workflow omits a check, invokes an unknown one, or removes a job from the
+required aggregation. Platform-only and host-only definitions stay explicit and
+are reported as unverified locally instead of silently skipped.
+
+Preview scope and scheduling before a long run:
+
+```sh
+node scripts/local-ci.mjs --base origin/main --dry-run
+node scripts/local-ci.mjs --base origin/main --dry-run --json
+```
+
+The preview shows selection reasons, Docker mode and image identity, the
+effective CPU/memory budget, queue position and reusable receipts. It never
+acquires a queue slot or starts a container.
+
+Docker is the default Linux execution mode. It uses the digest-pinned image from
+`docker/local-ci/`, a clean non-root user and HOME, a controlled environment,
+bounded CPU/memory/swap/PIDs and isolated outputs, while sharing pnpm and Turbo
+caches. `--native-diagnostics` runs on the host for investigation and is
+reported separately; it is not equivalent coverage. `docker/local-ci/README.md`
+documents the reproducible build and shared-digest update process.
+
+Heavy runs reserve capacity through `scripts/ci-queue.mjs`, a host-wide queue
+shared by all worktrees. A capable host starts with up to two heavy
+verification jobs; a small host starts with one. Package scopes remain serialized
+as a single host-wide job. Lightweight checks may use remaining capacity, package
+scopes remain serialized, and an older request that cannot fit is bypassed at
+most twice before the next fitting slot is reserved for it. Capacity comes from
+effective CPU, memory and ancestor limits and never treats an unknown limit as
+unlimited. Cancellation and crashed owners release reservations; a surviving
+container keeps its reservation until it exits. `node scripts/ci-queue.mjs
+status` shows the queue and measured reservations.
+
+Retries reuse validated stage receipts for non-Turbo work (fork checks, MCP
+gateway conformance, plugin forks and similar stages). Receipts
+bind the revision, base, tree, lockfile, image, execution mode, check definition,
+effective worker configuration and declared outputs. Turbo remains the first
+recovery mechanism for its own tasks; receipts do not duplicate it. A dirty
+checkout cannot produce reusable clean evidence, and changed inputs or missing or
+modified outputs invalidate the receipt. `--no-resume` forces execution.
+
+Report selection reasons, execution mode, image identity, revisions, logical
+coverage, queue and run durations, measured resource peaks when the container
+cgroup exposes them, and reused stages. A local
+Docker pass does not establish that GitHub-hosted execution passed; record real
+Actions runs separately when they are available. Tune concurrency from measured
+queue wait and peak usage, not from a fixed assumption about the host.
