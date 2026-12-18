@@ -105,6 +105,7 @@ function isStandaloneMaintenancePath(path) {
       "scripts/local-release.test.mjs",
       "scripts/fork-cutover.mjs",
       "scripts/run-resource-isolated",
+      ".github/PULL_REQUEST_TEMPLATE.md",
       ".github/workflows/fork-release.yml",
       ".github/workflows/fork-maintenance.yml",
       ".github/workflows/safari-compat.yml",
@@ -112,6 +113,7 @@ function isStandaloneMaintenancePath(path) {
       ".github/workflows/deploy-telemetry.yml",
       ".github/workflows/deploy-telemetry-db.yml",
     ].includes(path) ||
+    /^\.github\/ISSUE_TEMPLATE\/[^/]+\.(?:ya?ml|md)$/u.test(path) ||
     /^(?:scripts\/(?:safari|fork-release)\/|\.bb\/skills\/)/u.test(path)
   );
 }
