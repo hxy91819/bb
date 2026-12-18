@@ -91,6 +91,7 @@ describe("resolveCreateThreadExecutionDefaults", () => {
       "acp-hermes-agent",
       "acp-antigravity",
       "acp-fx",
+      "acp-codebuddy-code",
     ]);
     expect(
       resolveCreateThreadExecutionDefaults(userRegistry, {
@@ -137,6 +138,7 @@ describe("resolveCreateThreadExecutionDefaults", () => {
       "acp-hermes-agent",
       "acp-antigravity",
       "acp-fx",
+      "acp-codebuddy-code",
     ]);
   });
 
@@ -196,6 +198,7 @@ describe("resolveCreateThreadExecutionDefaults", () => {
         "acp-hermes-agent",
         "acp-antigravity",
         "acp-fx",
+        "acp-codebuddy-code",
       ],
     });
   });

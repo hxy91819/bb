@@ -1,8 +1,8 @@
 import type {
-  NativeSessionSource,
-  NativeSessionSummary,
-  NativeSessionTranscript,
-} from "./native-session-import-contract.js";
+  ExperimentalNativeSessionSource as NativeSessionSource,
+  ExperimentalNativeSessionSummary as NativeSessionSummary,
+  ExperimentalNativeSessionTranscript as NativeSessionTranscript,
+} from "@get-bb/plugin-sdk/host";
 import {
   listCodeBuddySessions,
   listCodeBuddySessionSources,

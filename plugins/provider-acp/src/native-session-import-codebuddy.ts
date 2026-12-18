@@ -3,13 +3,13 @@ import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {
-  NativeSessionItem,
-  NativeSessionSource,
-  NativeSessionSummary,
-  NativeSessionTranscript,
-  NativeSessionTurn,
-  NativeSessionUserContent,
-} from "./native-session-import-contract.js";
+  ExperimentalNativeSessionItem as NativeSessionItem,
+  ExperimentalNativeSessionSource as NativeSessionSource,
+  ExperimentalNativeSessionSummary as NativeSessionSummary,
+  ExperimentalNativeSessionTranscript as NativeSessionTranscript,
+  ExperimentalNativeSessionTurn as NativeSessionTurn,
+  ExperimentalNativeSessionUserContent as NativeSessionUserContent,
+} from "@get-bb/plugin-sdk/host";
 
 const IDENTITY_RE = /^[a-f0-9-]{32,64}$/u;
 const SHA256_RE = /^[a-f0-9]{64}$/u;

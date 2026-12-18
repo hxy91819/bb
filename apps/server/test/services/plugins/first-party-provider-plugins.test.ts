@@ -149,6 +149,19 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
     visibility: "installed",
     hasLogo: true,
   },
+  {
+    builtinName: "provider-acp",
+    pluginId: "provider-acp",
+    providerId: "acp-codebuddy-code",
+    displayName: "CodeBuddy CLI",
+    supportsThreadArchive: false,
+    supportsThreadRename: false,
+    fork: "none",
+    supportsManualCompaction: false,
+    supportsUsage: false,
+    visibility: "installed",
+    hasLogo: true,
+  },
 ] as const;
 
 const PROVIDER_IDS = FIRST_PARTY_PROVIDER_DECLARATIONS.map(
@@ -298,6 +311,7 @@ describe("first-party provider plugins", () => {
             permissionModes: ["accept-edits", "auto", "full"],
             supportsFork: true,
             supportsSessionRewind: true,
+            supportsSessionImport: true,
             modelCatalogScope: "host",
           },
           composerActions: [skills, explicitSkills, plan, goal],
@@ -319,6 +333,7 @@ describe("first-party provider plugins", () => {
             permissionModes: ["accept-edits", "auto", "full"],
             supportsFork: true,
             supportsSessionRewind: true,
+            supportsSessionImport: true,
             modelCatalogScope: "host",
           },
           composerActions: [skills, explicitSkills, plan],
@@ -337,6 +352,7 @@ describe("first-party provider plugins", () => {
             permissionModes: ["full"],
             supportsFork: true,
             supportsSessionRewind: true,
+            supportsSessionImport: true,
             modelCatalogScope: "workspace",
           },
           composerActions: [skills, explicitSkills],
@@ -355,6 +371,7 @@ describe("first-party provider plugins", () => {
             permissionModes: ["accept-edits", "full"],
             supportsFork: false,
             supportsSessionRewind: false,
+            supportsSessionImport: false,
             modelCatalogScope: "host",
           },
           composerActions: [skills, explicitSkills],
@@ -405,6 +422,7 @@ describe("first-party provider plugins", () => {
           "acp-hermes-agent",
           "acp-antigravity",
           "acp-fx",
+          "acp-codebuddy-code",
         ]);
         const remainingInfos = await listSystemProviderInfos(harness.deps, {});
         expect(remainingInfos.find((info) => info.id === "pi")).toBeUndefined();

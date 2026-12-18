@@ -6,15 +6,15 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { createZstdDecompress } from "node:zlib";
 import type {
-  NativeSessionItem,
-  NativeSessionItemStatus,
-  NativeSessionProject,
-  NativeSessionSource,
-  NativeSessionSummary,
-  NativeSessionTranscript,
-  NativeSessionTurn,
-  NativeSessionUserContent,
-} from "./native-session-import-contract.js";
+  ExperimentalNativeSessionItem as NativeSessionItem,
+  ExperimentalNativeSessionItemStatus as NativeSessionItemStatus,
+  ExperimentalNativeSessionProject as NativeSessionProject,
+  ExperimentalNativeSessionSource as NativeSessionSource,
+  ExperimentalNativeSessionSummary as NativeSessionSummary,
+  ExperimentalNativeSessionTranscript as NativeSessionTranscript,
+  ExperimentalNativeSessionTurn as NativeSessionTurn,
+  ExperimentalNativeSessionUserContent as NativeSessionUserContent,
+} from "@get-bb/plugin-sdk/host";
 
 const UUID_PATTERN =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;

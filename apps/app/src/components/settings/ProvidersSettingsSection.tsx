@@ -20,12 +20,6 @@ import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { Switch } from "@bb/shared-ui/switch";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@bb/shared-ui/tooltip";
-import {
   SettingsBadge,
   SettingsRow,
   SettingsRowList,
@@ -34,7 +28,6 @@ import {
 } from "@bb/shared-ui/settings-section";
 import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { useSetProviderEnabled } from "@/hooks/mutations/provider-mutations";
-import { useSessionImportProviders } from "@/hooks/queries/session-import-queries";
 import { useSystemProviders } from "@/hooks/queries/system-queries";
 import { useSystemProviderCatalog } from "@/hooks/queries/system-settings-queries";
 import { openSessionImportDialog } from "@/lib/session-import-dialog-store";
@@ -178,17 +171,9 @@ function ProviderActionsMenu({
   );
 }
 
-type ProviderImportState =
-  | "loading"
-  | "offline"
-  | "error"
-  | "supported"
-  | "unsupported";
-
 interface SortableProviderRowProps {
   disabled: boolean;
   generalSettings: AppSettings;
-  importState: ProviderImportState;
   index: number;
   onGeneralSettingsChange: ProvidersSettingsSectionProps["onGeneralSettingsChange"];
   onImport: () => void;
@@ -199,7 +184,6 @@ interface SortableProviderRowProps {
 function SortableProviderRow({
   disabled,
   generalSettings,
-  importState,
   index,
   onGeneralSettingsChange,
   onImport,
@@ -224,17 +208,7 @@ function SortableProviderRow({
       hiddenProviders,
     });
   };
-  const importDisabled = disabled || importState !== "supported";
-  const importTooltip =
-    importState === "supported"
-      ? `Import local ${provider.displayName} conversations`
-      : importState === "loading"
-        ? `Checking ${provider.displayName} import support…`
-        : importState === "offline"
-          ? `Connect a machine to import ${provider.displayName} conversations`
-          : importState === "error"
-            ? `Could not check ${provider.displayName} import support`
-            : `${provider.displayName} does not support conversation import yet`;
+  const supportsImport = provider.capabilities.supportsSessionImport === true;
 
   return (
     <SettingsRow
@@ -255,25 +229,20 @@ function SortableProviderRow({
       ) : isDefault ? (
         <SettingsBadge>Default</SettingsBadge>
       ) : null}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="inline-flex">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1.5 px-2.5 text-xs"
-              aria-label={`Import ${provider.displayName} conversations`}
-              disabled={importDisabled}
-              onClick={onImport}
-            >
-              <Icon name="Download" className="size-3.5" aria-hidden />
-              Import
-            </Button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>{importTooltip}</TooltipContent>
-      </Tooltip>
+      {supportsImport ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1.5 px-2.5 text-xs"
+          aria-label={`Import ${provider.displayName} conversations`}
+          disabled={disabled}
+          onClick={onImport}
+        >
+          <Icon name="Download" className="size-3.5" aria-hidden />
+          Import
+        </Button>
+      ) : null}
       <ProviderActionsMenu
         provider={provider}
         enabled
@@ -359,7 +328,6 @@ export function ProvidersSettingsSection({
 }: ProvidersSettingsSectionProps) {
   const providersQuery = useSystemProviders();
   const catalogQuery = useSystemProviderCatalog();
-  const sessionImportQuery = useSessionImportProviders({ enabled: true });
   const setEnabled = useSetProviderEnabled();
   const catalog = catalogQuery.data ?? [];
   const disabledProviders = catalog.filter(
@@ -370,12 +338,6 @@ export function ProvidersSettingsSection({
   const [optimisticOrder, setOptimisticOrder] = useState<string[] | null>(null);
   const providers = applyProviderOrder(serverProviders, optimisticOrder);
   const ids = providers.map((provider) => provider.id);
-  const importHostId = sessionImportQuery.data?.hostId ?? null;
-  const importableProviderIds = new Set(
-    (sessionImportQuery.data?.providers ?? [])
-      .filter((entry) => entry.supported)
-      .map((entry) => entry.providerId),
-  );
 
   const handleReorder = (activeId: string, overId: string): void => {
     const next = reorderProviderIds(ids, activeId, overId);
@@ -396,7 +358,7 @@ export function ProvidersSettingsSection({
   };
 
   return (
-    <TooltipProvider delayDuration={250}>
+    <>
       <SettingsSection
         title="Providers"
         description="Choose which agents you use in BB. Drag to reorder them in provider pickers. Hidden providers stay listed here so you can restore them."
@@ -414,41 +376,28 @@ export function ProvidersSettingsSection({
             disabled={disabled}
             onReorder={handleReorder}
           >
-            {providers.map((provider, index) => {
-              const importState: ProviderImportState =
-                sessionImportQuery.isPending
-                  ? "loading"
-                  : sessionImportQuery.isError
-                    ? "error"
-                    : importHostId === null
-                      ? "offline"
-                      : importableProviderIds.has(provider.id)
-                        ? "supported"
-                        : "unsupported";
-              return (
-                <SortableProviderRow
-                  key={provider.id}
-                  disabled={controlsDisabled}
-                  importState={importState}
-                  onImport={() =>
-                    openSessionImportDialog({
-                      hostId: importHostId,
-                      providerId: provider.id,
-                    })
-                  }
-                  onDisable={() =>
-                    setEnabled.mutate({
-                      providerId: provider.id,
-                      enabled: false,
-                    })
-                  }
-                  generalSettings={generalSettings}
-                  index={index}
-                  onGeneralSettingsChange={onGeneralSettingsChange}
-                  provider={provider}
-                />
-              );
-            })}
+            {providers.map((provider, index) => (
+              <SortableProviderRow
+                key={provider.id}
+                disabled={controlsDisabled}
+                onImport={() =>
+                  openSessionImportDialog({
+                    hostId: null,
+                    providerId: provider.id,
+                  })
+                }
+                onDisable={() =>
+                  setEnabled.mutate({
+                    providerId: provider.id,
+                    enabled: false,
+                  })
+                }
+                generalSettings={generalSettings}
+                index={index}
+                onGeneralSettingsChange={onGeneralSettingsChange}
+                provider={provider}
+              />
+            ))}
             {disabledProviders.map((provider) => (
               <SettingsRow key={provider.id} className="text-muted-foreground">
                 <span className="-ml-2 w-7 shrink-0" aria-hidden="true" />
@@ -576,6 +525,6 @@ export function ProvidersSettingsSection({
           </div>
         )}
       </SettingsSection>
-    </TooltipProvider>
+    </>
   );
 }

@@ -15,11 +15,8 @@ import {
   type ThreadEventItem,
 } from "@bb/domain";
 import {
-  nativeSessionImportListHostInputSchema,
   nativeSessionImportListHostOutputSchema,
-  nativeSessionImportReadHostInputSchema,
   nativeSessionImportReadHostOutputSchema,
-  nativeSessionImportSourcesHostInputSchema,
   nativeSessionImportSourcesHostOutputSchema,
   type NativeSessionItem,
   type NativeSessionTranscript,
@@ -33,7 +30,7 @@ import {
   type SessionImportSessionsRequest,
   type SessionImportSessionsResponse,
 } from "@bb/server-contract";
-import { defineRpcContract } from "@get-bb/plugin-sdk";
+import { experimental_sessionImportHostContract } from "@get-bb/plugin-sdk/host";
 import { ApiError } from "../errors.js";
 import type { AppDeps } from "../types.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "./environments/environment-provider-ids.js";
@@ -45,24 +42,6 @@ import type { ProviderRegistration } from "./providers/provider-registry.js";
 const SOURCES_TIMEOUT_MS = 10_000;
 const LIST_TIMEOUT_MS = 20_000;
 const READ_TIMEOUT_MS = 30_000;
-
-const nativeSessionImportHostContract = defineRpcContract({
-  "nativeSessionImport.sources": {
-    input: nativeSessionImportSourcesHostInputSchema,
-    output: nativeSessionImportSourcesHostOutputSchema,
-    experimental_retryable: true,
-  },
-  "nativeSessionImport.list": {
-    input: nativeSessionImportListHostInputSchema,
-    output: nativeSessionImportListHostOutputSchema,
-    experimental_retryable: true,
-  },
-  "nativeSessionImport.read": {
-    input: nativeSessionImportReadHostInputSchema,
-    output: nativeSessionImportReadHostOutputSchema,
-    experimental_retryable: true,
-  },
-});
 
 interface OnlineTargetHost {
   id: string;
@@ -132,6 +111,13 @@ function requireImportableProvider(deps: AppDeps, providerId: string) {
       `Provider "${providerId}" is not available.`,
     );
   }
+  if (registration.info.capabilities.supportsSessionImport !== true) {
+    throw new ApiError(
+      409,
+      "provider_session_import_unsupported",
+      `Provider "${registration.info.displayName}" does not support conversation import.`,
+    );
+  }
   const artifact = deps.pluginHostArtifacts.get(registration.pluginId);
   if (artifact === undefined) {
     throw new ApiError(
@@ -191,7 +177,11 @@ export async function listSessionImportProviders(
   const disabled = deps.providerRegistry.disabledProviderIds();
   const candidates = deps.providerRegistry
     .list()
-    .filter((registration) => !disabled.has(registration.info.id));
+    .filter(
+      (registration) =>
+        !disabled.has(registration.info.id) &&
+        registration.info.capabilities.supportsSessionImport === true,
+    );
 
   const results = await Promise.all(
     candidates.map(async (registration) => {
@@ -201,7 +191,7 @@ export async function listSessionImportProviders(
       try {
         const raw = await callPluginHostRpc(deps, {
           pluginId: registration.pluginId,
-          contract: nativeSessionImportHostContract,
+          contract: experimental_sessionImportHostContract,
           method: "nativeSessionImport.sources",
           input: {
             providerId: registration.info.id,
@@ -256,7 +246,7 @@ export async function listSessionImportSessions(
   try {
     raw = await callPluginHostRpc(deps, {
       pluginId: registration.pluginId,
-      contract: nativeSessionImportHostContract,
+      contract: experimental_sessionImportHostContract,
       method: "nativeSessionImport.list",
       input: {
         providerId: registration.info.id,
@@ -550,7 +540,7 @@ export async function commitSessionImport(
     try {
       const raw = await callPluginHostRpc(deps, {
         pluginId: registration.pluginId,
-        contract: nativeSessionImportHostContract,
+        contract: experimental_sessionImportHostContract,
         method: "nativeSessionImport.read",
         input: {
           providerId: registration.info.id,

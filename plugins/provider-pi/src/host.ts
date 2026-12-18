@@ -3,9 +3,9 @@ import { defineRpcContract } from "@get-bb/plugin-sdk";
 import {
   experimental_defineHostEntry,
   experimental_nativeRootsHostContract,
+  experimental_sessionImportHostContract,
 } from "@get-bb/plugin-sdk/host";
 import { resolvePiNativeRoots } from "./native-roots.js";
-import { nativeSessionImportHostContract } from "./native-session-import-contract.js";
 import {
   listPiSessions,
   listPiSessionSources,
@@ -16,7 +16,7 @@ export { experimental_providerBridge } from "./bridge/bridge.js";
 
 const piHostContract = defineRpcContract({
   ...experimental_nativeRootsHostContract,
-  ...nativeSessionImportHostContract,
+  ...experimental_sessionImportHostContract,
 });
 
 export default experimental_defineHostEntry({

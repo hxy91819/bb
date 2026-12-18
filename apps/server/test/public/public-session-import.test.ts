@@ -28,6 +28,7 @@ function registerTestProvider(
   harness: TestAppHarness,
   providerId: string,
   displayName: string,
+  options: { supportsSessionImport?: boolean } = {},
 ): void {
   const artifact = harness.deps.pluginHostArtifacts.get("provider-acp");
   if (artifact === undefined) {
@@ -56,6 +57,9 @@ function registerTestProvider(
           supportsManualCompaction: false,
           supportsThreadArchive: false,
           supportsThreadRename: false,
+          ...(options.supportsSessionImport === true
+            ? { experimental_supportsSessionImport: true }
+            : {}),
           permissionModes: ["full"],
           reasoningLevels: ["medium"],
         },
@@ -73,8 +77,13 @@ describe("public session import API", () => {
   it("discovers importable providers, lists sessions, imports with auto-project creation, handles idempotency and partial failures", async () => {
     await withTestHarness(async (harness) => {
       const { host, session } = seedHostSession(harness);
-      registerTestProvider(harness, "alpha-agent", "Alpha Agent");
-      registerTestProvider(harness, "unsupported-agent", "Unsupported Agent");
+      registerTestProvider(harness, "alpha-agent", "Alpha Agent", {
+        supportsSessionImport: true,
+      });
+      registerTestProvider(harness, "unsupported-agent", "Unsupported Agent", {
+        supportsSessionImport: false,
+      });
+      const probedProviderIds: string[] = [];
 
       const workspacePath = "/Users/dev/work/demo-repo";
       const sessionA = "019a0000-0000-7000-8000-00000000000a";
@@ -100,6 +109,7 @@ describe("public session import API", () => {
           const { method, input } = request.command;
           const payload = input as Record<string, unknown>;
           if (method === "nativeSessionImport.sources") {
+            probedProviderIds.push(String(payload.providerId));
             if (payload.providerId === "alpha-agent") {
               return okOutput({
                 supported: true,
@@ -212,6 +222,20 @@ describe("public session import API", () => {
       expect(providersBody.providers.map((p) => p.providerId)).toEqual([
         "alpha-agent",
       ]);
+      expect(probedProviderIds).not.toContain("unsupported-agent");
+
+      const unsupportedRes = await harness.app.request(
+        `${API}/session-import/sessions`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            hostId: host.id,
+            providerId: "unsupported-agent",
+          }),
+        },
+      );
+      expect(unsupportedRes.status).toBe(409);
 
       const listBeforeRes = await harness.app.request(
         `${API}/session-import/sessions`,

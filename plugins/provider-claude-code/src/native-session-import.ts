@@ -8,13 +8,13 @@ import {
   type SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
-  NativeSessionItem,
-  NativeSessionSource,
-  NativeSessionSummary,
-  NativeSessionTranscript,
-  NativeSessionTurn,
-  NativeSessionUserContent,
-} from "./native-session-import-contract.js";
+  ExperimentalNativeSessionItem as NativeSessionItem,
+  ExperimentalNativeSessionSource as NativeSessionSource,
+  ExperimentalNativeSessionSummary as NativeSessionSummary,
+  ExperimentalNativeSessionTranscript as NativeSessionTranscript,
+  ExperimentalNativeSessionTurn as NativeSessionTurn,
+  ExperimentalNativeSessionUserContent as NativeSessionUserContent,
+} from "@get-bb/plugin-sdk/host";
 
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/u;
 const PAGE_SIZE = 200;

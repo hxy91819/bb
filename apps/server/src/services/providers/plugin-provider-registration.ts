@@ -212,6 +212,7 @@ export function buildPluginProviderRegistration(args: {
       permissionModes: [...permissionModes],
       supportsFork: capabilities.fork !== "none",
       supportsSessionRewind: capabilities.fork === "checkpoint",
+      supportsSessionImport: capabilities.experimental_supportsSessionImport,
       modelCatalogScope: declaration.models.scope,
     },
     composerActions,

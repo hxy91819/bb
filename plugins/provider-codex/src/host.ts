@@ -7,6 +7,7 @@ import { defineRpcContract } from "@get-bb/plugin-sdk";
 import {
   experimental_defineHostEntry,
   experimental_nativeRootsHostContract,
+  experimental_sessionImportHostContract,
   type ExperimentalNativeRootsResolveAnswer,
 } from "@get-bb/plugin-sdk/host";
 import {
@@ -22,7 +23,6 @@ import {
   type CodexAiTextResult,
 } from "./ai/host-contract.js";
 import { resolveCodexNativeRoots } from "./native-roots.js";
-import { nativeSessionImportHostContract } from "./native-session-import-contract.js";
 import {
   discoverCodexSessionSources,
   listCodexSessions,
@@ -36,7 +36,7 @@ export { experimental_providerBridge } from "./bridge/bridge.js";
 const codexHostContract = defineRpcContract({
   ...codexAiHostContract,
   ...experimental_nativeRootsHostContract,
-  ...nativeSessionImportHostContract,
+  ...experimental_sessionImportHostContract,
 });
 
 async function textResult(work: Promise<string>): Promise<CodexAiTextResult> {

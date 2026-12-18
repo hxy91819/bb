@@ -7,9 +7,9 @@ import {
 import {
   experimental_defineHostEntry,
   experimental_nativeRootsHostContract,
+  experimental_sessionImportHostContract,
 } from "@get-bb/plugin-sdk/host";
 import { resolveClaudeNativeRoots } from "./native-roots.js";
-import { nativeSessionImportHostContract } from "./native-session-import-contract.js";
 import {
   listClaudeSessions,
   listClaudeSessionSources,
@@ -20,7 +20,7 @@ export { experimental_providerBridge } from "./bridge/bridge.js";
 
 const claudeHostContract = defineRpcContract({
   ...experimental_nativeRootsHostContract,
-  ...nativeSessionImportHostContract,
+  ...experimental_sessionImportHostContract,
 });
 
 export default experimental_defineHostEntry({
