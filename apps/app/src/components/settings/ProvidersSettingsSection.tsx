@@ -232,15 +232,15 @@ function SortableProviderRow({
       {supportsImport ? (
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="h-7 gap-1.5 px-2.5 text-xs"
+          className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
           aria-label={`Import ${provider.displayName} conversations`}
           disabled={disabled}
           onClick={onImport}
         >
-          <Icon name="Download" className="size-3.5" aria-hidden />
-          Import
+          <Icon name="MessageSquarePlus" className="size-3.5" aria-hidden />
+          Import chats
         </Button>
       ) : null}
       <ProviderActionsMenu

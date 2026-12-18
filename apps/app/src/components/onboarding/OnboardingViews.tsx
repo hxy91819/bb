@@ -441,12 +441,6 @@ function AgentRow({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2">
-          {state.status === "ready" ? (
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Icon name="CircleCheck" aria-hidden className="size-3.5" />
-              Ready
-            </span>
-          ) : null}
           {agent.supportsImport === true &&
           onImport !== undefined &&
           state.status !== "install" &&
@@ -455,14 +449,20 @@ function AgentRow({
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              className="h-7 gap-1.5 px-2.5 text-xs"
+              variant="ghost"
+              className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
               aria-label={`Import ${agent.name} conversations`}
               onClick={() => onImport(agent.id)}
             >
-              <Icon name="Download" className="size-3.5" aria-hidden />
-              Import
+              <Icon name="MessageSquarePlus" className="size-3.5" aria-hidden />
+              Import chats
             </Button>
+          ) : null}
+          {state.status === "ready" ? (
+            <span className="flex items-center gap-1.5 text-xs font-medium text-success">
+              <Icon name="CircleCheck" aria-hidden className="size-3.5" />
+              Ready
+            </span>
           ) : null}
           {state.status === "signIn" && state.canSignIn ? (
             <Button
