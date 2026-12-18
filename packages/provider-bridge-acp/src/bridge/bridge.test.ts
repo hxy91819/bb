@@ -9117,4 +9117,343 @@ describe("acp bridge: live session state", () => {
     await completeTurnWith(providerThreadId, "hello", executionOptions({}));
     expect(threadEventsOfType("thread/extensionState/updated")).toEqual([]);
   });
+
+  it("forks a live CodeBuddy session at tip and at a turn checkpoint via _codebuddy.ai/conversations/fork", async () => {
+    const requestLog = join(workspaceDir, "codebuddy-live-fork.jsonl");
+    const envVars = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_CODEBUDDY_FORK: "1",
+      FAKE_ACP_CODEBUDDY_PROMPT_META: "result",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+    };
+    const source = await startThread({ dialectId: "codebuddy", envVars });
+    await completeTurnWith(
+      source.providerThreadId,
+      "turn one",
+      executionOptions({}),
+    );
+    expect(threadEventsOfType("turn/completed").at(-1)).toMatchObject({
+      providerCheckpointId: "cb-conv-req-1",
+    });
+
+    const tipForkThreadId = "thread-codebuddy-tip-fork";
+    const tipForkId = sendRequest("thread/fork", {
+      threadId: tipForkThreadId,
+      cwd: workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        providerOptions: {
+          acpDialect: "codebuddy",
+          acpLaunchSpec: acpLaunchSpec({ envVars }),
+        },
+      }),
+      sourceProviderThreadId: source.providerThreadId,
+    });
+    const tipResponse = await waitForResponse(tipForkId);
+    expect(tipResponse.error).toBeUndefined();
+    const tipProviderThreadId = providerThreadIdOf(tipResponse);
+    expect(tipProviderThreadId).toMatch(/^fake-cb-fork-/u);
+    bbThreadIdByProviderThreadId.set(tipProviderThreadId, tipForkThreadId);
+    await expect(
+      completeTurnWith(
+        tipProviderThreadId,
+        "after tip fork",
+        executionOptions({}),
+      ),
+    ).resolves.toBe("echo:after tip fork");
+
+    const cpForkThreadId = "thread-codebuddy-checkpoint-fork";
+    const cpForkId = sendRequest("thread/fork", {
+      threadId: cpForkThreadId,
+      cwd: workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        providerOptions: {
+          acpDialect: "codebuddy",
+          acpLaunchSpec: acpLaunchSpec({ envVars }),
+        },
+      }),
+      sourceProviderThreadId: source.providerThreadId,
+      sourceProviderCheckpointId: "cb-conv-req-1",
+    });
+    const cpResponse = await waitForResponse(cpForkId);
+    expect(cpResponse.error).toBeUndefined();
+    const cpProviderThreadId = providerThreadIdOf(cpResponse);
+    expect(cpProviderThreadId).toMatch(/^fake-cb-fork-/u);
+
+    const requests = loggedAcpRequests(requestLog);
+    const forkCalls = requests.filter(
+      (request) => request.method === "_codebuddy.ai/conversations/fork",
+    );
+    expect(forkCalls).toHaveLength(2);
+    expect(forkCalls[0]?.params).toMatchObject({
+      sessionId: source.providerThreadId,
+      forkDeadline: expect.any(Number),
+    });
+    expect(forkCalls[0]?.params).not.toHaveProperty("requestId");
+    expect(forkCalls[1]?.params).toMatchObject({
+      sessionId: source.providerThreadId,
+      requestId: "cb-conv-req-1",
+      forkDeadline: expect.any(Number),
+    });
+    expect(
+      requests.filter((request) => request.method === "session/close"),
+    ).toEqual([]);
+    const loadCalls = requests.filter(
+      (request) => request.method === "session/load",
+    );
+    expect(loadCalls.map((call) => call.params?.sessionId)).toEqual([
+      tipProviderThreadId,
+      cpProviderThreadId,
+    ]);
+  });
+
+  it("falls back to root-turn session/update metadata for CodeBuddy checkpoints and ignores subagent updates", async () => {
+    const envVars = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_CODEBUDDY_FORK: "1",
+      FAKE_ACP_CODEBUDDY_PROMPT_META: "update-only",
+    };
+    const source = await startThread({ dialectId: "codebuddy", envVars });
+    await expect(
+      completeTurnWith(
+        source.providerThreadId,
+        "update fallback",
+        executionOptions({}),
+      ),
+    ).resolves.toBe("echo:update fallback");
+    expect(threadEventsOfType("turn/completed").at(-1)).toMatchObject({
+      providerCheckpointId: "cb-update-req-1",
+    });
+  });
+
+  it("loads an offline CodeBuddy source session temporarily with suppressReplay before forking", async () => {
+    const requestLog = join(workspaceDir, "codebuddy-offline-fork.jsonl");
+    const envVars = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_CODEBUDDY_FORK: "1",
+      FAKE_ACP_REQUEST_LOG: requestLog,
+    };
+    const source = await startThread({ dialectId: "codebuddy", envVars });
+    await stopThread(source.providerThreadId);
+
+    const forkThreadId = "thread-codebuddy-offline-fork";
+    const forkId = sendRequest("thread/fork", {
+      threadId: forkThreadId,
+      cwd: workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        providerOptions: {
+          acpDialect: "codebuddy",
+          acpLaunchSpec: acpLaunchSpec({ envVars }),
+        },
+      }),
+      sourceProviderThreadId: source.providerThreadId,
+      sourceProviderCheckpointId: "cb-offline-req-1",
+    });
+    const response = await waitForResponse(forkId);
+    expect(response.error).toBeUndefined();
+    const forkedProviderThreadId = providerThreadIdOf(response);
+    expect(forkedProviderThreadId).toMatch(/^fake-cb-fork-/u);
+
+    const requests = loggedAcpRequests(requestLog);
+    const sourceLoadIndex = requests.findIndex(
+      (request) =>
+        request.method === "session/load" &&
+        request.params?.sessionId === source.providerThreadId,
+    );
+    const forkIndex = requests.findIndex(
+      (request) => request.method === "_codebuddy.ai/conversations/fork",
+    );
+    const targetLoadIndex = requests.findIndex(
+      (request) =>
+        request.method === "session/load" &&
+        request.params?.sessionId === forkedProviderThreadId,
+    );
+    expect(sourceLoadIndex).toBeGreaterThan(-1);
+    expect(forkIndex).toBeGreaterThan(sourceLoadIndex);
+    expect(targetLoadIndex).toBeGreaterThan(forkIndex);
+    expect(requests[sourceLoadIndex]?.params).toMatchObject({
+      sessionId: source.providerThreadId,
+      mcpServers: [],
+      _meta: { "codebuddy.ai/suppressReplay": true },
+    });
+    expect(requests[forkIndex]?.params).toMatchObject({
+      sessionId: source.providerThreadId,
+      requestId: "cb-offline-req-1",
+    });
+  });
+
+  it("discards a newly forked CodeBuddy session when loading it on the target connection fails (live and offline)", async () => {
+    const liveDiscardLog = join(workspaceDir, "codebuddy-live-discard.jsonl");
+    const liveEnvVars = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_CODEBUDDY_FORK: "1",
+      FAKE_ACP_FAIL_LOAD_PREFIX: "fake-cb-fork-",
+      FAKE_ACP_FORK_DISCARD_LOG: liveDiscardLog,
+    };
+    const liveSource = await startThread({
+      dialectId: "codebuddy",
+      envVars: liveEnvVars,
+    });
+    const liveForkId = sendRequest("thread/fork", {
+      threadId: "thread-codebuddy-live-load-fail",
+      cwd: workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        providerOptions: {
+          acpDialect: "codebuddy",
+          acpLaunchSpec: acpLaunchSpec({ envVars: liveEnvVars }),
+        },
+      }),
+      sourceProviderThreadId: liveSource.providerThreadId,
+    });
+    const liveResponse = await waitForResponse(liveForkId);
+    expect(liveResponse.error?.message).toMatch(/session\/load failed/u);
+    const liveDiscards = readFileSync(liveDiscardLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(liveDiscards).toEqual([
+      {
+        sessionId: liveSource.providerThreadId,
+        discardSessionId: expect.stringMatching(/^fake-cb-fork-/u),
+      },
+    ]);
+
+    const offlineDiscardLog = join(
+      workspaceDir,
+      "codebuddy-offline-discard.jsonl",
+    );
+    const offlineEnvVars = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_CODEBUDDY_FORK: "1",
+      FAKE_ACP_FAIL_LOAD_PREFIX: "fake-cb-fork-",
+      FAKE_ACP_FORK_DISCARD_LOG: offlineDiscardLog,
+    };
+    await stopThread(liveSource.providerThreadId);
+    const offlineForkId = sendRequest("thread/fork", {
+      threadId: "thread-codebuddy-offline-load-fail",
+      cwd: workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        providerOptions: {
+          acpDialect: "codebuddy",
+          acpLaunchSpec: acpLaunchSpec({ envVars: offlineEnvVars }),
+        },
+      }),
+      sourceProviderThreadId: liveSource.providerThreadId,
+    });
+    const offlineResponse = await waitForResponse(offlineForkId);
+    expect(offlineResponse.error?.message).toMatch(/session\/load failed/u);
+    const offlineDiscards = readFileSync(offlineDiscardLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(offlineDiscards).toEqual([
+      {
+        sessionId: liveSource.providerThreadId,
+        discardSessionId: expect.stringMatching(/^fake-cb-fork-/u),
+      },
+    ]);
+  });
+
+  it("releases a staged CodeBuddy fork and invokes discardSessionId on thread/discard while the source is live", async () => {
+    const discardLog = join(workspaceDir, "codebuddy-staged-discard.jsonl");
+    const envVars = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_CODEBUDDY_FORK: "1",
+      FAKE_ACP_FORK_DISCARD_LOG: discardLog,
+    };
+    const source = await startThread({ dialectId: "codebuddy", envVars });
+    const stagedThreadId = "thread-codebuddy-staged:rewind:lease-1";
+    const forkId = sendRequest("thread/fork", {
+      threadId: stagedThreadId,
+      cwd: workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        providerOptions: {
+          acpDialect: "codebuddy",
+          acpLaunchSpec: acpLaunchSpec({ envVars }),
+        },
+      }),
+      sourceProviderThreadId: source.providerThreadId,
+      sourceProviderCheckpointId: "cb-req-staged",
+    });
+    const stagedProviderThreadId = providerThreadIdOf(
+      await waitForResponse(forkId),
+    );
+
+    const discardId = sendRequest("thread/discard", {
+      threadId: stagedThreadId,
+      providerThreadId: stagedProviderThreadId,
+    });
+    expect((await waitForResponse(discardId)).error).toBeUndefined();
+
+    const discards = readFileSync(discardLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(discards).toEqual([
+      {
+        sessionId: source.providerThreadId,
+        discardSessionId: stagedProviderThreadId,
+      },
+    ]);
+  });
+
+  it("rejects CodeBuddy fork cleanly when loadSession is absent or the live source session is busy", async () => {
+    const noLoadForkId = sendRequest("thread/fork", {
+      threadId: "thread-codebuddy-no-load",
+      cwd: workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        providerOptions: {
+          acpDialect: "codebuddy",
+          acpLaunchSpec: acpLaunchSpec({
+            envVars: { FAKE_ACP_CODEBUDDY_FORK: "1" },
+          }),
+        },
+      }),
+      sourceProviderThreadId: "source-no-load",
+    });
+    const noLoadResponse = await waitForResponse(noLoadForkId);
+    expect(noLoadResponse.error?.message).toMatch(
+      /does not advertise session\/fork support/u,
+    );
+
+    const envVars = {
+      FAKE_ACP_LOAD_SESSION: "1",
+      FAKE_ACP_CODEBUDDY_FORK: "1",
+    };
+    const source = await startThread({ dialectId: "codebuddy", envVars });
+    await waitForResponse(
+      sendTurnRequest("turn/start", source.providerThreadId, {
+        input: [{ type: "text", text: "hang-with-open-command", mentions: [] }],
+      }),
+    );
+    await waitFor(
+      () => (threadEventsOfType("item/started").length > 0 ? true : undefined),
+      "busy source command started",
+    );
+
+    const busyForkId = sendRequest("thread/fork", {
+      threadId: "thread-codebuddy-busy-fork",
+      cwd: workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        providerOptions: {
+          acpDialect: "codebuddy",
+          acpLaunchSpec: acpLaunchSpec({ envVars }),
+        },
+      }),
+      sourceProviderThreadId: source.providerThreadId,
+    });
+    const busyResponse = await waitForResponse(busyForkId);
+    expect(busyResponse.error?.message).toMatch(
+      /Wait for the source conversation to finish/u,
+    );
+
+    await stopThread(source.providerThreadId);
+  });
 });

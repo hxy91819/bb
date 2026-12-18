@@ -28,6 +28,9 @@ export default experimental_defineHostEntry({
         args: input.args,
         env: input.env,
         cwd: input.cwd ?? context.experimental_paths.tempDir,
+        ...(input.dialectId === undefined
+          ? {}
+          : { dialectId: input.dialectId }),
       }),
     inspectAgentAuth: async (input, context) =>
       experimental_inspectAcpAgentAuth({
