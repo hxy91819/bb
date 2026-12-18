@@ -67,6 +67,52 @@ describe("AGY maintenance alongside standard ACP", () => {
     });
     expect(forwarded.map((line) => JSON.parse(line).id)).toEqual([4, 5]);
   });
+
+  it("merges host envVars and falls back to host AGY_BIN", async () => {
+    const output: any[] = [];
+    const reads: any[] = [];
+    const bridge = withAgyUsage(
+      { experimental_apiVersion: 1, handleLine() {} },
+      async (command, options) => {
+        reads.push({ command, cwd: options.cwd, env: options.env });
+        return usageError("fixture");
+      },
+      (line) => output.push(JSON.parse(line)),
+    );
+    bridge.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "provider/usage",
+        params: {
+          providerId: "acp-agy",
+          envVars: { AGY_BIN: "/host/agy", HTTPS_PROXY: "http://proxy:8080" },
+          providerOptions: {
+            acpDialect: "agy",
+            acpLaunchSpec: {
+              displayName: "AGY",
+              command: "adapter",
+              args: [],
+              env: { CUSTOM_FLAG: "1" },
+            },
+          },
+        },
+      }),
+    );
+    await tick();
+    expect(reads).toEqual([
+      {
+        command: "/host/agy",
+        cwd: undefined,
+        env: {
+          AGY_BIN: "/host/agy",
+          HTTPS_PROXY: "http://proxy:8080",
+          CUSTOM_FLAG: "1",
+        },
+      },
+    ]);
+    expect(output).toHaveLength(1);
+  });
   it("waits for a cancelled quota subprocess before delegating shutdown", async () => {
     const events: string[] = [];
     const bridge = withAgyUsage(

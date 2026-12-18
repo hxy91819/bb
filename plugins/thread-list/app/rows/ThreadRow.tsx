@@ -9,6 +9,7 @@ import {
   formatThreadCompactDate,
   getThreadDateTimestamp,
 } from "./thread-date.js";
+import { builtInOrganizationModeSchema } from "../../shared/preferences.js";
 import { ThreadListRowContext } from "../list/ThreadListRowContext.js";
 import {
   memo,
@@ -404,12 +405,17 @@ function ThreadRowComponent({
   const rowProjectId = groupingKey ? thread.projectId : crossProjectId;
   const automation = useContext(AutomationRows);
   const mode = useAtomValue(sidebarOrganizationModeAtom);
+  const effectiveMode =
+    !builtInOrganizationModeSchema.safeParse(mode).success &&
+    groupingKey === null
+      ? "chronological"
+      : mode;
   const now = useContext(SidebarDay);
   const sort = useAtomValue(sidebarChronologicalSortAtom);
   const stamp = automation ? getThreadDateTimestamp(thread, sort) : null;
   const date = stamp === null ? null : formatThreadCompactDate(stamp, now);
   const badge = useSidebarProjectName(
-    (automation || mode === "chronological") &&
+    (automation || effectiveMode === "chronological") &&
       (options.depth === 0 || !thread.parentThreadId || crossProjectId)
       ? thread.projectId
       : null,
@@ -469,8 +475,19 @@ function ThreadRowComponent({
   const decorations = experimental_useThreadRowDecorations(thread, {
     groupingKey,
   });
+  const quickActionKeys = (
+    thread.archivedAt !== null ? ARCHIVED_ROW_ACTION_KEYS : rowActionKeys
+  ).filter(
+    (key) =>
+      !(
+        thread.archivedAt === null &&
+        options.kind === "parent" &&
+        options.childCount > 0 &&
+        key === "bb--core/archive"
+      ),
+  );
   const quickActions = experimental_useThreadActions(thread, {
-    keys: thread.archivedAt !== null ? ARCHIVED_ROW_ACTION_KEYS : rowActionKeys,
+    keys: quickActionKeys,
     requestRename: () => {
       startEditing();
     },
@@ -820,7 +837,7 @@ function ThreadRowComponent({
                 className={cn(
                   "bb-thread-title",
                   (crossProjectLabel !== null ||
-                    badge !== null ||
+                    badge !== undefined ||
                     date !== null) &&
                     "min-w-0 truncate",
                 )}

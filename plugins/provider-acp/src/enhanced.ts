@@ -33,7 +33,8 @@ export function enhancedAgents(bin: string): AcpAgentDefinition[] {
       id: "acp-cursor-sdk",
       displayName: "Cursor SDK",
       icon: "provider-acp/registry-cursor",
-      signInCommand: "bb-cursor login",
+      signInCommand:
+        "'" + join(bin, "bb-cursor").replaceAll("'", "'\\''") + "' login",
       installUrl: "https://cursor.com/docs/sdk/typescript",
       visibility: "installed",
       fork: "checkpoint",

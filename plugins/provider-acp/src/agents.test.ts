@@ -300,6 +300,49 @@ describe("custom agents that report usage", () => {
     expect(scopeOf(custom("grok"))).toBe("host");
     expect(scopeOf(custom(undefined))).toBe("host");
   });
+
+  it("preserves shipped icon and iconTint when customAgents overrides a known agent without custom icon", () => {
+    const shippedDsh = KNOWN_ACP_AGENTS.find((agent) => agent.id === "acp-dsh");
+    const shippedFx = KNOWN_ACP_AGENTS.find((agent) => agent.id === "acp-fx");
+    expect(shippedDsh).toBeDefined();
+    expect(shippedFx).toBeDefined();
+
+    const overriddenDsh = customAcpAgentDefinition(
+      parse({
+        id: "dsh",
+        displayName: "DSH Custom",
+        command: "dsh",
+        args: ["--profile", "acp"],
+      }),
+      shippedDsh,
+    );
+    expect(overriddenDsh.icon).toBe("provider-acp/dsh");
+    expect(overriddenDsh.iconTint).toEqual(shippedDsh!.iconTint);
+
+    const overriddenFx = customAcpAgentDefinition(
+      parse({
+        id: "fx",
+        displayName: "FX Custom",
+        command: "fx",
+        args: ["acp"],
+      }),
+      shippedFx,
+    );
+    expect(overriddenFx.icon).toBe("provider-acp/fx");
+
+    const customIconOverride = customAcpAgentDefinition(
+      parse({
+        id: "dsh",
+        displayName: "DSH Custom",
+        command: "dsh",
+        args: ["--profile", "acp"],
+        icon: "Sparkles",
+      }),
+      shippedDsh,
+    );
+    expect(customIconOverride.icon).toBe("Sparkles");
+    expect(customIconOverride.iconTint).toBeUndefined();
+  });
 });
 
 describe("acpProviderDeclaration", () => {
@@ -342,6 +385,12 @@ describe("acpProviderDeclaration", () => {
     expect(
       byId.get("acp-opencode")?.capabilities.supportsManualCompaction,
     ).toBe(true);
+    expect(byId.get("acp-cursor")?.maintenance).toEqual({
+      health: true,
+      usage: false,
+      installation: false,
+    });
+    expect(byId.get("acp-dsh")?.icon).toBe("provider-acp/dsh");
     expect(byId.get("acp-fx")?.capabilities.supportsManualCompaction).toBe(
       false,
     );

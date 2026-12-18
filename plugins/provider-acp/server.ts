@@ -276,6 +276,7 @@ export default async function acpProvidersPlugin(
         { hostId, signal },
       );
     } catch (error) {
+      if (byLaunch.get(key) === null) byLaunch.delete(key);
       bb.log.debug(
         `Could not probe ${agent.id} on host ${hostId}: ${String(error)}`,
       );

@@ -26,6 +26,15 @@ export function withEnhancedMaintenance(
 ): ProviderBridgeEntry {
   if (!bin) return delegate;
   const io = createBridgeIo({ write });
+  const controller = new AbortController();
+  const pending = new Set<Promise<void>>();
+  let closing = false;
+  const close = (handler = delegate.onClose) => {
+    if (closing) return;
+    closing = true;
+    controller.abort();
+    void Promise.allSettled(pending).then(() => handler?.());
+  };
   return experimental_defineProviderBridge({
     ...delegate,
     handleLine(line) {
@@ -56,13 +65,14 @@ export function withEnhancedMaintenance(
       );
       if (!launch.success || launch.data.command !== command)
         return delegate.handleLine(line);
-      void (async () => {
+      const task = (async () => {
         try {
           const { stdout } = await experimental_execHostFile(
             command,
             [usage ? "usage" : "status"],
             {
               timeout: 25000,
+              signal: controller.signal,
               env: withoutBridgeRuntimeEnv({
                 ...process.env,
                 ...params.data.envVars,
@@ -94,15 +104,31 @@ export function withEnhancedMaintenance(
             }),
           );
         } catch {
+          if (closing) return;
           io.sendError(
             id,
             -32000,
-            "Could not read enhanced provider status. Run " +
-              command +
-              " status.",
+            usage
+              ? "Could not read enhanced provider usage. Run " +
+                  command +
+                  " usage."
+              : "Could not read enhanced provider status. Run " +
+                  command +
+                  " status.",
           );
         }
       })();
+      pending.add(task);
+      void task.finally(() => pending.delete(task));
+    },
+    onClose() {
+      close();
+    },
+    onSigterm() {
+      close(delegate.onSigterm ?? delegate.onClose);
+    },
+    onSigint() {
+      close(delegate.onSigint ?? delegate.onClose);
     },
   });
 }
