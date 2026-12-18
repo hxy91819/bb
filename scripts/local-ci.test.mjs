@@ -158,3 +158,18 @@ await test("touchesBbBox, touchesForkMaintenance, parseCliArgs, and formatMarkdo
   assert.match(md, /Unverified Platform Coverage/);
   assert.match(md, /> AGENT GENERATED\s*$/);
 });
+
+await test("full regression installs every fork and exercises real integration", () => {
+  const steps = buildCheckSteps({
+    plan: { fullRegression: true, forks: true },
+    changedFiles: [],
+    baseRef: "main",
+    baseSha: "abc",
+  });
+  assert.ok(steps.some((step) => step.args?.includes("test:integration")));
+  assert.ok(
+    !steps
+      .find((step) => step.id === "plugin-forks")
+      .args.some((arg) => arg.startsWith("--changed-from")),
+  );
+});

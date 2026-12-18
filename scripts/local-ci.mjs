@@ -31,6 +31,7 @@ export function parseCliArgs(argv) {
     args: argv,
     options: {
       base: { type: "string", default: "origin/main" },
+      stage: { type: "string", default: "incremental" },
       full: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -38,11 +39,16 @@ export function parseCliArgs(argv) {
       "post-pr": { type: "string" },
       repo: { type: "string", default: "invclaw/bb" },
       "skip-dirty-check": { type: "boolean", default: false },
+      "retry-failed": { type: "boolean", default: false },
       "continue-on-error": { type: "boolean", default: false },
     },
     strict: true,
     allowPositionals: false,
   });
+  if (!["fast", "incremental", "full"].includes(values.stage))
+    throw new Error("Unknown stage");
+  if (values.stage === "fast" && values["post-pr"])
+    throw new Error("Fast preview cannot attest PR checks");
   let postPr = null;
   if (values["post-pr"] !== undefined) {
     if (!/^[1-9]\d*$/u.test(values["post-pr"])) {
@@ -52,13 +58,15 @@ export function parseCliArgs(argv) {
   }
   return {
     base: values.base,
-    full: values.full,
+    stage: values.stage,
+    full: values.full || values.stage === "full",
     dryRun: values["dry-run"],
     json: values.json,
     reportFile: values["report-file"],
     postPr,
     repo: values.repo,
     skipDirtyCheck: values["skip-dirty-check"],
+    retryFailed: values["retry-failed"],
     continueOnError: values["continue-on-error"],
   };
 }
@@ -93,6 +101,7 @@ export function dedupeTestShards(entries) {
     grouped.set(key, {
       filter: key,
       shards: [entry.shard],
+      testFiles: entry.testFiles,
       mobile: Boolean(entry.mobile),
     });
   }
@@ -103,6 +112,7 @@ export function dedupeTestShards(entries) {
         : `${item.shards[0].replace(/-\d+$/u, "")} (${item.shards.length} shards)`;
     return {
       label,
+      testFiles: item.testFiles,
       filterArgs: splitFilterArgs(item.filter),
       mobile: item.mobile,
       includesDesktop: item.filter.includes("@bb/desktop"),
@@ -124,13 +134,15 @@ export function detectUnverifiedPlatforms({ plan, changedFiles, hasXvfb }) {
   const gaps = [];
   if (
     (plan["windows-tests"]?.include?.length ?? 0) > 0 ||
-    plan.windowsPackaging
+    plan.windowsPackaging ||
+    plan.fullRegression
   ) {
     gaps.push(
       "Windows native tests / desktop packaging cannot run on a Linux host",
     );
   }
   if (
+    plan.fullRegression ||
     plan.packagingMacos ||
     changedFiles.some((file) =>
       /^(?:apps\/desktop\/|scripts\/fork-release\/macos-|\.github\/workflows\/macos-desktop\.yml$)/u.test(
@@ -196,7 +208,7 @@ export function buildCheckSteps({
     isolated: false,
   });
 
-  if (touchesBbBox(changedFiles)) {
+  if (plan.fullRegression || touchesBbBox(changedFiles)) {
     steps.push({
       id: "bb-box-static",
       gate: "bb box",
@@ -238,7 +250,7 @@ export function buildCheckSteps({
         `node scripts/check-repo-rules.mjs --base ${shellQuote(baseRef)}`,
         "node scripts/check-test-process-identity.mjs",
         "node scripts/check-branch-ref-owner.mjs",
-        "node --test scripts/upstream-review.test.mjs .bb/skills/local-aggregate-deploy/scripts/verify-package-source.test.mjs scripts/daily-security.test.mjs scripts/ci-status.test.mjs scripts/local-ci.test.mjs scripts/local-release.test.mjs",
+        "node --test scripts/upstream-review.test.mjs .bb/skills/local-aggregate-deploy/scripts/verify-package-source.test.mjs scripts/daily-security.test.mjs scripts/ci-status.test.mjs scripts/local-ci.test.mjs scripts/ci-stage.test.mjs scripts/local-release.test.mjs",
       ].join(" && "),
     ],
     isolated: false,
@@ -355,6 +367,7 @@ export function buildCheckSteps({
       ...group.filterArgs,
       "--output-logs=errors-only",
       "--concurrency=4",
+      ...(group.testFiles ? ["--", ...group.testFiles] : []),
     ];
     if (group.includesDesktop && hasXvfb) {
       steps.push({
@@ -391,6 +404,21 @@ export function buildCheckSteps({
     });
   }
 
+  if (plan.fullRegression)
+    steps.push({
+      id: "integration",
+      gate: "Linux regression",
+      command: "pnpm",
+      args: [
+        "exec",
+        "turbo",
+        "run",
+        "test:integration",
+        "--filter=@bb/integration-tests",
+        "--concurrency=2",
+      ],
+      isolated: true,
+    });
   if (plan.forks) {
     steps.push({
       id: "plugin-forks",
@@ -398,7 +426,7 @@ export function buildCheckSteps({
       command: process.execPath,
       args: [
         "scripts/check-plugin-forks.mjs",
-        `--changed-from=${baseSha}`,
+        ...(plan.fullRegression ? [] : [`--changed-from=${baseSha}`]),
         "--concurrency=4",
       ],
       isolated: true,
@@ -517,7 +545,7 @@ export function formatMarkdownReport(report) {
     const statusText =
       entry.status === "skipped"
         ? `skipped (${entry.skipReason})`
-        : entry.status;
+        : entry.status + (entry.firstFailure !== undefined ? " (retried)" : "");
     lines.push(
       `| \`${entry.id}\` | ${entry.gate} | ${statusText} | ${formatDuration(entry.durationMs)} |`,
     );
@@ -549,7 +577,7 @@ function commandExists(name) {
   return probe.status === 0;
 }
 
-function computeCiPlan({ repoRoot, baseSha, full, tempDir, env }) {
+function computeCiPlan({ repoRoot, baseSha, full, stage, tempDir, env }) {
   if (full) {
     const raw = execFileSync(
       process.execPath,
@@ -563,6 +591,7 @@ function computeCiPlan({ repoRoot, baseSha, full, tempDir, env }) {
     const parsed = JSON.parse(raw);
     return {
       ...parsed,
+      fullRegression: true,
       "windows-tests": { include: [] },
       foundation: false,
       windowsPackaging: false,
@@ -589,7 +618,15 @@ function computeCiPlan({ repoRoot, baseSha, full, tempDir, env }) {
   writeFileSync(affectedPath, query.stdout);
   const raw = execFileSync(
     process.execPath,
-    ["scripts/plan-ci.mjs", "--base", baseSha, "--affected", affectedPath],
+    [
+      "scripts/plan-ci.mjs",
+      "--stage",
+      stage,
+      "--base",
+      baseSha,
+      "--affected",
+      affectedPath,
+    ],
     {
       cwd: repoRoot,
       env,
@@ -642,6 +679,8 @@ function runStep({ step, repoRoot, baseEnv, logDir, useIsolated }) {
     gate: step.gate,
     status: ok ? "passed" : "failed",
     exitCode: child.status ?? 1,
+    signal: child.signal,
+    cacheSummary: output.match(/Cached:\s+\d+ cached,\s+\d+ total/gu) ?? [],
     durationMs,
     logPath,
     tail: ok ? null : output.split("\n").slice(-40).join("\n").trim(),
@@ -680,6 +719,7 @@ function postPrComment({ repo, prNumber, headSha, markdown }) {
 }
 
 function main() {
+  const planningStarted = Date.now();
   const opts = parseCliArgs(process.argv.slice(2));
   const repoRoot = git(["rev-parse", "--show-toplevel"], process.cwd());
   if (!existsSync(join(repoRoot, "node_modules"))) {
@@ -716,6 +756,7 @@ function main() {
     repoRoot,
     baseSha,
     full: opts.full,
+    stage: opts.stage,
     tempDir: logDir,
     env,
   });
@@ -755,7 +796,8 @@ function main() {
       dirty,
       changedFiles,
       depsChanged,
-      planReason: plan.reason,
+      planReason:
+        opts.stage === "fast" ? "Fast preview / " + plan.reason : plan.reason,
       steps: steps.map((step) => ({
         id: step.id,
         gate: step.gate,
@@ -795,13 +837,30 @@ function main() {
   const results = [];
   let failed = false;
   for (const step of steps) {
-    const result = runStep({
-      step,
-      repoRoot,
-      baseEnv: env,
-      logDir,
-      useIsolated,
-    });
+    const execute = () =>
+      runStep({
+        step,
+        repoRoot,
+        baseEnv: env,
+        logDir,
+        useIsolated,
+      });
+    const initial = execute();
+    let result = initial;
+    if (
+      opts.retryFailed &&
+      initial.status === "failed" &&
+      !initial.signal &&
+      initial.exitCode < 128
+    ) {
+      process.stderr.write("Retrying failed check " + step.id + "\n");
+      const retry = execute();
+      result = {
+        ...retry,
+        firstFailure: initial.tail,
+        durationMs: initial.durationMs + retry.durationMs,
+      };
+    }
     results.push(result);
     if (!opts.json) {
       const tag =
@@ -832,7 +891,10 @@ function main() {
     baseRef: opts.base,
     baseSha,
     dirty,
-    planReason: plan.reason,
+    planReason:
+      opts.stage === "fast" ? "Fast preview / " + plan.reason : plan.reason,
+    planningMs: startedAt - planningStarted,
+    queueMs: 0,
     durationMs: Date.now() - startedAt,
     nodeVersion: process.version,
     platform: process.platform,

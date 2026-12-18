@@ -707,6 +707,14 @@
         "UPDATE_TRANSCRIPT_EXPECTATIONS"
       ]
     },
+    "@bb/domain#test": {
+      "dependsOn": ["//#ensure-native-modules", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vitest*.ts",
+        "$TURBO_ROOT$/docs/lifecycle-diagrams.md"
+      ]
+    },
     "@bb/scripts#test": {
       "dependsOn": ["//#ensure-native-modules", "@bb/cli#build", "topo"],
       "inputs": [
@@ -720,6 +728,9 @@
         "$TURBO_ROOT$/.github/workflows/ci-cache-maintenance.yml",
         "$TURBO_ROOT$/scripts/lib/**",
         "$TURBO_ROOT$/scripts/forkable-plugins.json",
+        "$TURBO_ROOT$/scripts/ci-run-mode.sh",
+        "$TURBO_ROOT$/scripts/ci-test-shards.json",
+        "$TURBO_ROOT$/scripts/safari/related.mjs",
         "$TURBO_ROOT$/.github/workflows/bb-box.yml",
         "$TURBO_ROOT$/.github/workflows/version-lockstep.yml",
         "$TURBO_ROOT$/.github/workflows/safari-compat.yml",
@@ -831,6 +842,7 @@
         "$TURBO_ROOT$/scripts/resource-profile.mjs",
         "$TURBO_ROOT$/plugins/*/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/*.log",
         "!$TURBO_ROOT$/plugins/*/dist/**",
         "$TURBO_ROOT$/tests/scripted-echo-provider/host.ts",
         "$TURBO_ROOT$/tests/scripted-echo-provider/src/**",
@@ -926,6 +938,7 @@
         "$TURBO_ROOT$/plugins/environment-personal-workspace/**",
         "$TURBO_ROOT$/plugins/environment-project-checkout/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/*.log",
         "!$TURBO_ROOT$/plugins/*/dist/**",
         "!$TURBO_ROOT$/plugins/*/.bundled-runtime/**",
         "$TURBO_ROOT$/packages/environment-provider-host/package.json",
@@ -959,6 +972,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/plugins/provider-codex/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/*.log",
         "!$TURBO_ROOT$/plugins/*/dist/**",
         "!$TURBO_ROOT$/plugins/*/.bundled-runtime/**",
         "$TURBO_ROOT$/tests/scripted-echo-provider/src/**",
@@ -981,6 +995,7 @@
         "$TURBO_ROOT$/plugins/provider-codex/**",
         "$TURBO_ROOT$/plugins/provider-pi/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/*.log",
         "!$TURBO_ROOT$/plugins/*/dist/**",
         "!$TURBO_ROOT$/plugins/*/.bundled-runtime/**",
         "$TURBO_ROOT$/vitest*.ts"
@@ -1021,6 +1036,7 @@
         "$TURBO_ROOT$/packages/templates/src/**",
         "$TURBO_ROOT$/plugins/*/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/*.log",
         "!$TURBO_ROOT$/plugins/*/dist/**",
         "!$TURBO_ROOT$/plugins/*/.bundled-runtime/**",
         "$TURBO_ROOT$/tests/scripted-echo-provider/host.ts",
@@ -1064,6 +1080,7 @@
         "$TURBO_ROOT$/apps/server/src/**",
         "$TURBO_ROOT$/plugins/*/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/*.log",
         "!$TURBO_ROOT$/plugins/*/dist/**",
         "!$TURBO_ROOT$/plugins/*/.bundled-runtime/**",
         "$TURBO_ROOT$/tests/integration/global-setup.ts",
@@ -1114,6 +1131,7 @@
         "$TURBO_ROOT$/packages/templates/src/**",
         "$TURBO_ROOT$/plugins/*/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/*.log",
         "!$TURBO_ROOT$/plugins/*/dist/**",
         "!$TURBO_ROOT$/plugins/*/.bundled-runtime/**",
         "$TURBO_ROOT$/vitest*.ts"
@@ -1156,6 +1174,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vitest*.ts",
         "$TURBO_ROOT$/docs/api_to_audit.md",
+        "$TURBO_ROOT$/docs/provider-plugin-api.md",
         "$TURBO_ROOT$/plugins/plugin-api-docs/src/surfaces.ts"
       ]
     },

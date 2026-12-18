@@ -1,0 +1,379 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { batch, nightlySlot, validateReport } from "./ci-schedule.mjs";
+
+function fixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), "bb-stage-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "ci@example.test");
+  git("config", "user.name", "CI");
+  git("config", "commit.gpgsign", "false");
+  let revision = 0;
+  const commit = (file = "README.md") => {
+    mkdirSync(join(cwd, "docs"), { recursive: true });
+    writeFileSync(join(cwd, file), String(++revision));
+    git("add", file);
+    git("commit", "-qm", "change (#99)");
+    return git("rev-parse", "HEAD");
+  };
+  return { cwd, git, commit };
+}
+
+test("Shanghai night starts at 02:00 and Sundays bypass cache", () => {
+  assert.deepEqual(nightlySlot(new Date("2026-12-19T17:59:59Z")), {
+    day: "2026-12-19",
+    force: false,
+  });
+  assert.deepEqual(nightlySlot(new Date("2026-12-19T18:00:00Z")), {
+    day: "2026-12-20",
+    force: true,
+  });
+});
+
+test("coalesces arrivals, retains last green after failures and interruptions", (t) => {
+  const { cwd, git, commit } = fixture(t);
+  const state = join(cwd, "state");
+  const first = commit();
+  const calls = [];
+  const run = (verify) =>
+    batch({
+      state,
+      git,
+      head: () => git("rev-parse", "HEAD"),
+      verify: (job) => {
+        calls.push(job);
+        verify?.(job);
+      },
+    });
+  run();
+  assert.equal(calls[0].stage, "full");
+  run();
+  assert.equal(calls.length, 1);
+  commit();
+  commit();
+  assert.throws(() =>
+    run(() => {
+      throw new Error("failed");
+    }),
+  );
+  assert.equal(calls.at(-1).base, first);
+  assert.equal(calls.at(-1).stage, "incremental");
+  let arrival;
+  run(() => {
+    if (!arrival) arrival = commit();
+  });
+  assert.equal(calls.at(-2).base, first);
+  assert.equal(calls.at(-1).sha, arrival);
+  assert.equal(
+    JSON.parse(readFileSync(join(state, "green.json"))).sha,
+    arrival,
+  );
+  writeFileSync(
+    join(state, "green.json"),
+    '{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}',
+  );
+  run();
+  assert.equal(calls.at(-1).stage, "full");
+  writeFileSync(join(state, "green.json"), "{");
+  run();
+  assert.equal(calls.at(-1).stage, "full");
+});
+
+test("push covers first push and multiple commits, skips deletions and rejects an unknown base", (t) => {
+  const { cwd, git, commit } = fixture(t);
+  const base = commit();
+  git("update-ref", "refs/remotes/origin/main", base);
+  commit("docs/ROADMAP.md");
+  const sha = commit();
+  const zero = "0".repeat(40);
+  const push = (head, remote) =>
+    spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "safari/push.mjs"), "--dry-run"],
+      {
+        cwd,
+        input: `refs/heads/topic ${head} refs/heads/topic ${remote}\n`,
+        encoding: "utf8",
+      },
+    );
+  for (const remote of [zero, base]) {
+    const result = push(sha, remote);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /docs\/ROADMAP.md/u);
+    assert.match(result.stdout, /README.md/u);
+  }
+  assert.equal(push(zero, sha).status, 0);
+  assert.notEqual(push(sha, "c".repeat(40)).status, 0);
+});
+
+test("nightly runs once per successful slot and retries missed work", (t) => {
+  const { cwd, git, commit } = fixture(t);
+  const sha = commit();
+  const state = join(cwd, "state");
+  const run = (verify) =>
+    batch({
+      state,
+      git,
+      head: () => sha,
+      verify,
+      night: { day: "2026-12-20", force: true },
+    });
+  assert.throws(() =>
+    run(() => {
+      throw new Error("interrupted");
+    }),
+  );
+  let count = 0;
+  run((job) => {
+    assert.equal(job.stage, "full");
+    assert.equal(job.night.force, true);
+    count++;
+  });
+  run(() => count++);
+  assert.equal(count, 1);
+});
+
+test("rejects a different revision, partial report, skipped work or incomplete full plan", () => {
+  const job = { sha: "head", base: "base", stage: "incremental" };
+  const plan = {
+    headSha: "head",
+    baseSha: "base",
+    dirty: false,
+    steps: [{ id: "build" }],
+  };
+  const report = {
+    ...plan,
+    platform: "linux",
+    ok: true,
+    results: [{ id: "build", status: "passed" }],
+  };
+  validateReport(plan, report, job);
+  for (const patch of [
+    { headSha: "other" },
+    { results: [] },
+    { results: [{ id: "build", status: "skipped" }] },
+    { platform: "win32" },
+    { dirty: true },
+    { ok: false },
+  ])
+    assert.throws(() => validateReport(plan, { ...report, ...patch }, job));
+  assert.throws(() => validateReport(plan, report, { ...job, stage: "full" }));
+});
+
+test(
+  "installed pre-push runs owner types and a sibling test, propagating failure",
+  { skip: process.platform !== "linux" },
+  (t) => {
+    const { cwd, git, commit } = fixture(t);
+    const script = join(import.meta.dirname, "safari");
+    mkdirSync(join(cwd, "scripts/safari"), { recursive: true });
+    writeFileSync(
+      join(cwd, "scripts/safari/push.mjs"),
+      readFileSync(join(script, "push.mjs")),
+    );
+    writeFileSync(
+      join(cwd, "scripts/safari/related.mjs"),
+      readFileSync(join(script, "related.mjs")),
+    );
+    mkdirSync(join(cwd, "packages/value/src"), { recursive: true });
+    writeFileSync(
+      join(cwd, "packages/value/package.json"),
+      JSON.stringify({
+        name: "@bb/value",
+        scripts: { test: "vitest run", typecheck: "tsrs" },
+      }),
+    );
+    writeFileSync(join(cwd, "packages/value/src/value.test.ts"), "");
+    writeFileSync(
+      join(cwd, "scripts/run-resource-isolated"),
+      '#!/bin/sh\necho "$@"\ncase "$*" in *"run test"*) exit 3;; esac\n',
+      { mode: 0o755 },
+    );
+    git("add", ".");
+    const base = commit();
+    const sha = commit("packages/value/src/value.ts");
+    execFileSync(process.execPath, [join(script, "install.mjs")], {
+      cwd,
+      env: { ...process.env, CI: "" },
+    });
+    const result = spawnSync(".git/hooks/pre-push", [], {
+      cwd,
+      input: `refs/heads/main ${sha} refs/heads/main ${base}\n`,
+      encoding: "utf8",
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /run typecheck --filter=@bb\/value/u);
+    assert.match(
+      result.stdout,
+      /run test --filter=@bb\/value -- src\/value.test.ts/u,
+    );
+  },
+);
+
+test(
+  "a pinned checkout supplies both plans and reports, failed retries leave the previous range pending",
+  { skip: process.platform !== "linux" },
+  (t) => {
+    const { cwd, git, commit } = fixture(t);
+    const state = join(cwd, "state");
+    mkdirSync(join(cwd, "scripts"));
+    writeFileSync(
+      join(cwd, "scripts/local-ci.mjs"),
+      `
+ import {execFileSync} from "node:child_process";
+ import {writeFileSync} from "node:fs";
+ const args=process.argv;
+ const full=args.includes("full");
+ const ids=full?["build","static-checks","integration","test:integration","render-invariants","plugin-forks","package-smoke","bb-box-tests"]:["safari"];
+ const meta={headSha:execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),baseSha:args[args.indexOf("--base")+1],dirty:false};
+ if(args.includes("--dry-run")) console.log(JSON.stringify({...meta,steps:ids.map(id=>({id}))}));
+ else {
+ if(!args.includes("--retry-failed"))process.exit(1);
+ writeFileSync(args[args.indexOf("--report-file")+1],JSON.stringify({...meta,platform:"linux",ok:true,results:ids.map(id=>({id,status:"passed"}))}));
+ if(process.env.FAIL_BATCH)process.exit(1);
+ }
+ `,
+    );
+    writeFileSync(join(cwd, "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    git("add", ".");
+    const first = commit();
+    git("remote", "add", "origin", cwd);
+    const run = (fail = "") =>
+      spawnSync(
+        process.execPath,
+        [join(import.meta.dirname, "ci-schedule.mjs"), state, "incremental"],
+        {
+          cwd,
+          env: {
+            ...process.env,
+            PATH: cwd + ":" + process.env.PATH,
+            FAIL_BATCH: fail,
+          },
+          encoding: "utf8",
+        },
+      );
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    const green = () => JSON.parse(readFileSync(join(state, "green.json")));
+    assert.equal(green().sha, first);
+    const second = commit();
+    assert.notEqual(run("yes").status, 0);
+    assert.equal(green().sha, first);
+    assert.equal(run().status, 0);
+    assert.equal(green().base, first);
+    assert.equal(green().sha, second);
+    assert.match(green().candidates, /#99/u);
+  },
+);
+
+test("the blocking policy independently retains high-risk and ambiguous changes", (t) => {
+  const { cwd, commit } = fixture(t);
+  const base = commit();
+  mkdirSync(join(cwd, "scripts"));
+  writeFileSync(
+    join(cwd, "scripts/ci-test-shards.json"),
+    readFileSync(join(import.meta.dirname, "ci-test-shards.json")),
+  );
+  writeFileSync(
+    join(cwd, "affected.json"),
+    JSON.stringify({
+      data: {
+        affectedTasks: {
+          items: [{ name: "test", package: { name: "@bb/app" } }],
+        },
+      },
+    }),
+  );
+  const policy = () =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          join(import.meta.dirname, "plan-ci.mjs"),
+          "--stage",
+          "incremental",
+          "--base",
+          base,
+          "--affected",
+          "affected.json",
+        ],
+        { cwd, stdio: "pipe" },
+      ),
+    );
+  commit("docs/ROADMAP.md");
+  assert.equal(policy().tests.include.length, 0);
+  commit("scripts/plan-ci.mjs");
+  const plan = policy();
+  assert.ok(
+    plan.buildNeeded &&
+      plan.packaging &&
+      plan.staticNeeded &&
+      plan.forks &&
+      plan.renderInvariants,
+  );
+  for (const id of [
+    "server-1",
+    "app-1",
+    "integration",
+    "packages-other",
+    "plugins-1",
+  ])
+    assert.ok(
+      plan.tests.include.some((job) => job.shard === id),
+      id,
+    );
+  writeFileSync(join(cwd, "affected.json"), "{}");
+  assert.ok(policy().packaging);
+});
+
+test("Local CI retries only failed checks and returns nonzero on persistent failure", (t) => {
+  const { cwd, git, commit } = fixture(t);
+  for (const dir of ["scripts", ".github/workflows", "node_modules"])
+    mkdirSync(join(cwd, dir), { recursive: true });
+  writeFileSync(join(cwd, "scripts/plan-ci.mjs"), 'console.log("{}");');
+  writeFileSync(
+    join(cwd, "scripts/ci-dependencies-changed.mjs"),
+    'console.log("false");',
+  );
+  writeFileSync(
+    join(cwd, ".github/workflows/check-version-lockstep.mjs"),
+    'import {appendFileSync} from "node:fs";appendFileSync("attempts","a");',
+  );
+  writeFileSync(
+    join(cwd, ".github/workflows/check-plugin-sdk-version.mjs"),
+    'import {appendFileSync} from "node:fs";appendFileSync("attempts","b"); console.error("version drift");process.exit(1);',
+  );
+  git("add", ".");
+  const base = commit();
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(import.meta.dirname, "local-ci.mjs"),
+      "--stage",
+      "full",
+      "--retry-failed",
+      "--base",
+      base,
+      "--json",
+    ],
+    { cwd, encoding: "utf8", env: { ...process.env, TMPDIR: cwd } },
+  );
+  assert.equal(result.status, 1);
+  assert.equal(readFileSync(join(cwd, "attempts"), "utf8"), "abb");
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.ok, false);
+  assert.equal(report.results[1].firstFailure, "version drift");
+});
