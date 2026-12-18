@@ -272,6 +272,7 @@ it.each([
   "scripts/fork-release/smoke-webkit16.mjs",
   ".github/workflows/fork-release.yml",
   "scripts/ci-status.mjs",
+  "scripts/local-ci.mjs",
   "scripts/run-resource-isolated",
 ])(
   "routes standalone maintenance or tooling file %s to lightweight CI",
