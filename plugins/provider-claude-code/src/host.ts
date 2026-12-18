@@ -6,6 +6,7 @@ import {
 } from "./execution-context.js";
 import {
   experimental_defineHostEntry,
+  experimental_fitNativeSessionTranscript,
   experimental_nativeRootsHostContract,
   experimental_sessionImportHostContract,
 } from "@get-bb/plugin-sdk/host";
@@ -53,15 +54,17 @@ export default experimental_defineHostEntry({
         cursor: input.cursor,
         archived: input.archived,
       }),
-    "nativeSessionImport.read": (input) =>
-      readClaudeSessionTranscript({
-        env: claudeExecutionEnv(
-          resolveClaudeExecution(input.providerOptions),
-          process.env,
-        ),
-        homeDir: os.homedir(),
-        sessionId: input.sessionId,
-        cwd: input.cwd,
-      }),
+    "nativeSessionImport.read": async (input) =>
+      experimental_fitNativeSessionTranscript(
+        await readClaudeSessionTranscript({
+          env: claudeExecutionEnv(
+            resolveClaudeExecution(input.providerOptions),
+            process.env,
+          ),
+          homeDir: os.homedir(),
+          sessionId: input.sessionId,
+          cwd: input.cwd,
+        }),
+      ),
   },
 });

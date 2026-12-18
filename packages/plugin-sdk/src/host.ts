@@ -27,6 +27,8 @@ export {
   type ExperimentalNativeRootsResolveOutput,
 } from "./native-roots-contract.js";
 export {
+  EXPERIMENTAL_SESSION_IMPORT_MAX_HOST_BYTES,
+  experimental_fitNativeSessionTranscript,
   experimental_nativeSessionImportListInputSchema,
   experimental_nativeSessionImportListOutputSchema,
   experimental_nativeSessionImportReadInputSchema,

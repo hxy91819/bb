@@ -1752,10 +1752,12 @@ reported by `nativeSessionImport.sources` / `list`.
 ## `experimental_sessionImportHostContract` (`@get-bb/plugin-sdk/host`)
 
 The three-method host RPC contract (`nativeSessionImport.sources`,
-`nativeSessionImport.list`, `nativeSessionImport.read`) plus its Zod schemas
-and inferred TypeScript types. Read-only against native agent session stores.
-Used by first-party provider plugins (`provider-codex`, `provider-claude-code`,
-`provider-pi`, `provider-acp`) and `apps/server/src/services/session-import.ts`.
+`nativeSessionImport.list`, `nativeSessionImport.read`) plus its Zod schemas,
+inferred TypeScript types, and the `experimental_fitNativeSessionTranscript` /
+`EXPERIMENTAL_SESSION_IMPORT_MAX_HOST_BYTES` size-budget helper. Read-only
+against native agent session stores. Used by first-party provider plugins
+(`provider-codex`, `provider-claude-code`, `provider-pi`, `provider-acp`) and
+`apps/server/src/services/session-import.ts`.
 
 **Audit before stabilizing.** Confirm the transcript item union covers
 third-party agent session formats cleanly and decide whether `read` should

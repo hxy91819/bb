@@ -6,6 +6,7 @@ import {
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import {
   experimental_defineHostEntry,
+  experimental_fitNativeSessionTranscript,
   experimental_nativeRootsHostContract,
   experimental_sessionImportHostContract,
   type ExperimentalNativeRootsResolveAnswer,
@@ -123,11 +124,13 @@ export default experimental_defineHostEntry({
         sourceId: input.sourceId,
         discoveryRoot: os.homedir(),
       });
-      return readCodexSessionHistory({
-        home,
-        sessionId: input.sessionId,
-        cwd: input.cwd,
-      });
+      return experimental_fitNativeSessionTranscript(
+        await readCodexSessionHistory({
+          home,
+          sessionId: input.sessionId,
+          cwd: input.cwd,
+        }),
+      );
     },
   },
 });

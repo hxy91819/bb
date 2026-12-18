@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import {
   experimental_defineHostEntry,
+  experimental_fitNativeSessionTranscript,
   experimental_nativeRootsHostContract,
   experimental_sessionImportHostContract,
 } from "@get-bb/plugin-sdk/host";
@@ -33,12 +34,14 @@ export default experimental_defineHostEntry({
         cursor: input.cursor,
         archived: input.archived,
       }),
-    "nativeSessionImport.read": (input) =>
-      readPiSessionTranscript({
-        env: process.env,
-        homeDir: homedir(),
-        sessionId: input.sessionId,
-        cwd: input.cwd,
-      }),
+    "nativeSessionImport.read": async (input) =>
+      experimental_fitNativeSessionTranscript(
+        await readPiSessionTranscript({
+          env: process.env,
+          homeDir: homedir(),
+          sessionId: input.sessionId,
+          cwd: input.cwd,
+        }),
+      ),
   },
 });

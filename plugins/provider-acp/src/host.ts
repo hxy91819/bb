@@ -1,6 +1,9 @@
 import { withAgyUsage } from "./usage-bridge.js";
 import os from "node:os";
-import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
+import {
+  experimental_defineHostEntry,
+  experimental_fitNativeSessionTranscript,
+} from "@get-bb/plugin-sdk/host";
 import { experimental_probeAcpAgent } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { acpHostContract } from "./contract.js";
 import { resolveAcpNativeRoots } from "./native-roots/index.js";
@@ -50,13 +53,15 @@ export default experimental_defineHostEntry({
         cursor: input.cursor,
         archived: input.archived,
       }),
-    "nativeSessionImport.read": (input) =>
-      readAcpSessionTranscript({
-        providerId: input.providerId,
-        env: process.env,
-        homeDir: os.homedir(),
-        sessionId: input.sessionId,
-        cwd: input.cwd,
-      }),
+    "nativeSessionImport.read": async (input) =>
+      experimental_fitNativeSessionTranscript(
+        await readAcpSessionTranscript({
+          providerId: input.providerId,
+          env: process.env,
+          homeDir: os.homedir(),
+          sessionId: input.sessionId,
+          cwd: input.cwd,
+        }),
+      ),
   },
 });

@@ -1053,44 +1053,60 @@ export function AgentSessionImportBrowser({
       ) : null}
 
       {lastOutcome ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-recessed px-3 py-2 text-xs">
-          <div className="flex min-w-0 items-center gap-2">
-            <Icon
-              name={
-                lastOutcome.failed.length > 0 ? "AlertCircle" : "CircleCheck"
-              }
-              className={cn(
-                "size-4 shrink-0",
-                lastOutcome.failed.length > 0
-                  ? "text-destructive"
-                  : "text-success",
-              )}
-              aria-hidden
-            />
-            <span className="text-foreground">
-              {lastOutcome.importedCount > 0
-                ? `Imported ${lastOutcome.importedCount} ${lastOutcome.importedCount === 1 ? "conversation" : "conversations"}`
-                : lastOutcome.alreadyImportedCount > 0
-                  ? `${lastOutcome.alreadyImportedCount} already imported`
-                  : "No new conversations imported"}
-              {lastOutcome.projectsCreatedCount > 0
-                ? ` · created ${lastOutcome.projectsCreatedCount} ${lastOutcome.projectsCreatedCount === 1 ? "project" : "projects"}`
-                : ""}
-              {lastOutcome.failed.length > 0
-                ? ` · ${lastOutcome.failed.length} failed (kept selected for retry)`
-                : ""}
-            </span>
+        <div className="flex flex-col gap-2 rounded-md border border-border bg-surface-recessed px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Icon
+                name={
+                  lastOutcome.failed.length > 0 ? "AlertCircle" : "CircleCheck"
+                }
+                className={cn(
+                  "size-4 shrink-0",
+                  lastOutcome.failed.length > 0
+                    ? "text-destructive"
+                    : "text-success",
+                )}
+                aria-hidden
+              />
+              <span className="text-foreground">
+                {lastOutcome.importedCount > 0
+                  ? `Imported ${lastOutcome.importedCount} ${lastOutcome.importedCount === 1 ? "conversation" : "conversations"}`
+                  : lastOutcome.alreadyImportedCount > 0
+                    ? `${lastOutcome.alreadyImportedCount} already imported`
+                    : "No new conversations imported"}
+                {lastOutcome.projectsCreatedCount > 0
+                  ? ` · created ${lastOutcome.projectsCreatedCount} ${lastOutcome.projectsCreatedCount === 1 ? "project" : "projects"}`
+                  : ""}
+                {lastOutcome.failed.length > 0
+                  ? ` · ${lastOutcome.failed.length} failed (kept selected for retry)`
+                  : ""}
+              </span>
+            </div>
+            {onOpenThread && lastOutcome.firstThreadId ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => onOpenThread(lastOutcome.firstThreadId!)}
+              >
+                Open conversation
+              </Button>
+            ) : null}
           </div>
-          {onOpenThread && lastOutcome.firstThreadId ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs"
-              onClick={() => onOpenThread(lastOutcome.firstThreadId!)}
-            >
-              Open conversation
-            </Button>
+          {lastOutcome.failed.length > 0 ? (
+            <ul className="space-y-1 border-t border-border/70 pt-1.5 text-destructive">
+              {lastOutcome.failed.slice(0, 5).map((item) => (
+                <li key={item.sessionId} className="truncate font-mono">
+                  {item.sessionId}: {item.error}
+                </li>
+              ))}
+              {lastOutcome.failed.length > 5 ? (
+                <li className="text-muted-foreground">
+                  …and {lastOutcome.failed.length - 5} more
+                </li>
+              ) : null}
+            </ul>
           ) : null}
         </div>
       ) : null}
