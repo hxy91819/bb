@@ -458,58 +458,60 @@ function AgentRow({
               Import chats
             </Button>
           ) : null}
-          {state.status === "ready" ? (
-            <span className="flex items-center gap-1.5 text-xs font-medium text-success">
-              <Icon name="CircleCheck" aria-hidden className="size-3.5" />
-              Ready
-            </span>
-          ) : null}
-          {state.status === "signIn" && state.canSignIn ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onSignIn(agent.id)}
-            >
-              <ProviderIcon
-                providerKind="agent"
-                provider={agent.provider}
-                className="size-4"
+          <div className="flex min-w-25 shrink-0 items-center justify-end">
+            {state.status === "ready" ? (
+              <span className="flex items-center gap-1.5 text-xs font-medium text-success">
+                <Icon name="CircleCheck" aria-hidden className="size-3.5" />
+                Ready
+              </span>
+            ) : null}
+            {state.status === "signIn" && state.canSignIn ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onSignIn(agent.id)}
+              >
+                <ProviderIcon
+                  providerKind="agent"
+                  provider={agent.provider}
+                  className="size-4"
+                />
+                Sign in
+              </Button>
+            ) : null}
+            {state.status === "installing" ||
+            ((state.status === "install" ||
+              state.status === "update" ||
+              state.status === "installFailed") &&
+              state.canInstall) ? (
+              <AgentActionButton
+                agent={agent}
+                label={installActionLabel(state)}
+                busyLabel={
+                  agent.installQueued === true
+                    ? "Waiting…"
+                    : state.status === "installing" && state.update
+                      ? "Updating…"
+                      : "Installing…"
+                }
+                busy={state.status === "installing"}
+                onClick={() => onInstall(agent.id)}
               />
-              Sign in
-            </Button>
-          ) : null}
-          {state.status === "installing" ||
-          ((state.status === "install" ||
-            state.status === "update" ||
-            state.status === "installFailed") &&
-            state.canInstall) ? (
-            <AgentActionButton
-              agent={agent}
-              label={installActionLabel(state)}
-              busyLabel={
-                agent.installQueued === true
-                  ? "Waiting…"
-                  : state.status === "installing" && state.update
-                    ? "Updating…"
-                    : "Installing…"
-              }
-              busy={state.status === "installing"}
-              onClick={() => onInstall(agent.id)}
-            />
-          ) : null}
-          {state.status === "checkFailed" ? (
-            <RetryButton
-              retrying={state.retrying}
-              onClick={() => onRetryCheck(agent.id)}
-            />
-          ) : null}
-          {state.status === "signingIn" ? (
-            <RowDismissButton
-              label={`Cancel signing in to ${agent.name}`}
-              tooltip="Cancel"
-              onClick={() => onCancelSignIn(agent.id)}
-            />
-          ) : null}
+            ) : null}
+            {state.status === "checkFailed" ? (
+              <RetryButton
+                retrying={state.retrying}
+                onClick={() => onRetryCheck(agent.id)}
+              />
+            ) : null}
+            {state.status === "signingIn" ? (
+              <RowDismissButton
+                label={`Cancel signing in to ${agent.name}`}
+                tooltip="Cancel"
+                onClick={() => onCancelSignIn(agent.id)}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
       {agent.expanded}
