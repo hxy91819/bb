@@ -23,3 +23,29 @@ reviewed revision, rules, evidence and conclusion under their own identity on th
 findings after updates. No second human approval is required. Squash routine
 changes and use merge commits for migrations and upstream releases. Merging
 does not publish a release.
+
+## When to include a performance report
+
+Include a before-and-after report under **How you verified** in the PR or link
+it there when you claim a performance improvement or change any of the following:
+
+- Startup work, initial bundle loading, or dependencies loaded by default.
+- Work on frequent interactions such as typing, scrolling, searching, rendering
+  thread lists, or processing streamed updates.
+- Queries, I/O, subscriptions, polling, or other repeated work whose cost grows
+  with workspace size or event rate.
+
+Documentation, tests, and copy-only edits can skip the report unless they
+change runtime behavior or make a performance claim.
+
+Measure the affected path. Reuse an existing benchmark where possible, such as
+the [sidebar benchmark](apps/app/src/components/sidebar/sidebar.bench.test.tsx)
+(enabled with `BB_SIDEBAR_BENCH=1`). Otherwise describe a repeatable scenario.
+Compare the PR base and head on the same machine with the same build settings
+and representative data. For a new feature, compare the existing path with the
+feature off and report the cost of enabling it separately when possible.
+
+Record both commit SHAs, environment, workload, command or steps, and metrics
+with units. For timings, repeat the run and give the sample count, median and
+spread. Show the change from baseline, explain any regressions or inconclusive
+results, and note any gaps in coverage.

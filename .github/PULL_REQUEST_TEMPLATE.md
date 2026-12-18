@@ -17,6 +17,7 @@
 ## How you verified
 
 <!-- Tests added (they fail before, pass after), commands run (turbo typecheck/test filters), manual checks. -->
+<!-- For performance claims or changes to startup, hot paths or work that scales with data or events, include or link the before-and-after report required by CONTRIBUTING.md. -->
 
 <!-- For new features and architecture, link the prior issue discussion. Routine fixes need no issue. -->
 <!-- For plugin changes, include versions, compatibility evidence and migration steps. -->
