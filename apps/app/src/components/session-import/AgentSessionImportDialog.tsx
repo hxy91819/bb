@@ -52,9 +52,11 @@ export function AgentSessionImportDialog({
         </DialogHeader>
         {open ? (
           <AgentSessionImportBrowser
+            key={`${initialHostId ?? ""}:${initialProviderId ?? ""}`}
             active={open}
             initialHostId={initialHostId}
             initialProviderId={initialProviderId}
+            singleProviderMode={initialProviderId !== null}
             onImported={onImported}
             onOpenThread={handleOpenThread}
           />

@@ -10,7 +10,10 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SystemProviderCatalogEntry } from "@bb/server-contract";
+import type {
+  SessionImportProvidersResponse,
+  SystemProviderCatalogEntry,
+} from "@bb/server-contract";
 import type { ProviderInfo } from "@bb/domain";
 import { defaultAppSettings } from "@bb/domain";
 import { makeProviderInfo } from "@bb/test-helpers/domain-fixtures";
@@ -23,6 +26,14 @@ const mocks = vi.hoisted(() => ({
   providers: [] as ProviderInfo[],
   catalog: [] as SystemProviderCatalogEntry[],
   setEnabled: vi.fn(),
+  sessionImportProviders: {
+    hostId: "host_local",
+    hostName: "Local",
+    providers: [],
+  } as SessionImportProvidersResponse,
+  sessionImportPending: false,
+  sessionImportError: false,
+  openSessionImportDialog: vi.fn(),
 }));
 
 vi.mock("@/hooks/queries/system-queries", () => ({
@@ -31,6 +42,18 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 
 vi.mock("@/hooks/queries/system-settings-queries", () => ({
   useSystemProviderCatalog: () => ({ data: mocks.catalog, isPending: false }),
+}));
+
+vi.mock("@/hooks/queries/session-import-queries", () => ({
+  useSessionImportProviders: () => ({
+    data: mocks.sessionImportProviders,
+    isPending: mocks.sessionImportPending,
+    isError: mocks.sessionImportError,
+  }),
+}));
+
+vi.mock("@/lib/session-import-dialog-store", () => ({
+  openSessionImportDialog: mocks.openSessionImportDialog,
 }));
 
 vi.mock("@/hooks/mutations/provider-mutations", () => ({
@@ -70,6 +93,14 @@ afterEach(() => {
   cleanup();
   mocks.catalog = [];
   mocks.setEnabled.mockClear();
+  mocks.sessionImportProviders = {
+    hostId: "host_local",
+    hostName: "Local",
+    providers: [],
+  };
+  mocks.sessionImportPending = false;
+  mocks.sessionImportError = false;
+  mocks.openSessionImportDialog.mockClear();
 });
 
 describe("ProvidersSettingsSection", () => {
@@ -242,6 +273,61 @@ describe("ProvidersSettingsSection", () => {
     expect(mocks.setEnabled).toHaveBeenCalledWith({
       providerId: "codex",
       enabled: false,
+    });
+  });
+
+  it("places a per-provider import button in the Providers list and disables unsupported providers", () => {
+    mocks.providers = [provider("alpha", "Alpha"), provider("beta", "Beta")];
+    mocks.sessionImportProviders = {
+      hostId: "host_local",
+      hostName: "Local",
+      providers: [
+        {
+          providerId: "alpha",
+          displayName: "Alpha",
+          icon: null,
+          logoUrl: null,
+          iconTint: null,
+          pluginId: "provider-alpha",
+          supported: true,
+          sources: [
+            {
+              id: "default",
+              path: "/Users/dev/.alpha",
+              configured: true,
+              hasNames: true,
+            },
+          ],
+        },
+      ],
+    };
+
+    render(
+      <ProvidersSettingsSection
+        disabled={false}
+        generalSettings={defaultAppSettings}
+        onGeneralSettingsChange={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("heading", { name: "Import conversations" }),
+    ).toBeNull();
+
+    const alphaImport = screen.getByRole("button", {
+      name: "Import Alpha conversations",
+    });
+    const betaImport = screen.getByRole("button", {
+      name: "Import Beta conversations",
+    });
+
+    expect((alphaImport as HTMLButtonElement).disabled).toBe(false);
+    expect((betaImport as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(alphaImport);
+    expect(mocks.openSessionImportDialog).toHaveBeenCalledWith({
+      hostId: "host_local",
+      providerId: "alpha",
     });
   });
 

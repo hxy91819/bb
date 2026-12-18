@@ -160,4 +160,65 @@ describe("AgentSessionImportBrowser", () => {
       await screen.findByText(/Imported 1 conversation · created 1 project/i),
     ).toBeTruthy();
   });
+
+  it("opens directly into a single provider without showing the Agents back button", async () => {
+    vi.spyOn(sessionImportApi, "fetchSessionImportProviders").mockResolvedValue(
+      {
+        hostId: "host_local",
+        hostName: "MacBook Pro",
+        providers: [
+          {
+            providerId: "alpha-agent",
+            displayName: "Alpha CLI",
+            icon: null,
+            logoUrl: null,
+            iconTint: null,
+            pluginId: "provider-alpha",
+            supported: true,
+            sources: [
+              {
+                id: "default",
+                path: "/Users/dev/.alpha",
+                configured: true,
+                hasNames: true,
+              },
+            ],
+          },
+        ],
+      },
+    );
+
+    vi.spyOn(sessionImportApi, "fetchSessionImportSessions").mockResolvedValue({
+      available: true,
+      supportsArchived: false,
+      nextCursor: null,
+      sessions: [
+        {
+          sessionId: "sess-1",
+          cwd: "/Users/dev/work/demo-app",
+          title: "Direct provider thread",
+          updatedAt: "2026-04-02T12:00:00.000Z",
+          createdAt: "2026-04-02T11:00:00.000Z",
+          nativeProject: null,
+          imported: false,
+          importedThreadId: null,
+        },
+      ],
+    });
+
+    renderWithQueryClient(
+      <AgentSessionImportBrowser
+        active
+        initialHostId="host_local"
+        initialProviderId="alpha-agent"
+        singleProviderMode
+      />,
+    );
+
+    expect(await screen.findByText("Alpha CLI")).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: /demo-app/i }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Agents/i })).toBeNull();
+  });
 });

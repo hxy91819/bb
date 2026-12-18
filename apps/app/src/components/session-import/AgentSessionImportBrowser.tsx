@@ -37,6 +37,7 @@ export interface AgentSessionImportBrowserProps {
   active: boolean;
   initialHostId?: string | null;
   initialProviderId?: string | null;
+  singleProviderMode?: boolean;
   onImported?: (result: SessionImportCommitResponse) => void;
   onOpenThread?: (threadId: string) => void;
 }
@@ -64,6 +65,7 @@ export function AgentSessionImportBrowser({
   active,
   initialHostId = null,
   initialProviderId = null,
+  singleProviderMode = false,
   onImported,
   onOpenThread,
 }: AgentSessionImportBrowserProps) {
@@ -207,7 +209,9 @@ export function AgentSessionImportBrowser({
 
   const handleHostChange = (hostId: string) => {
     setSelectedHostOverride(hostId);
-    setSelectedProviderId(null);
+    if (!singleProviderMode) {
+      setSelectedProviderId(null);
+    }
     setSelectedSourceId(null);
     setArchived(false);
     resetScopeState();
@@ -362,25 +366,38 @@ export function AgentSessionImportBrowser({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
         <div className="flex min-w-0 items-center gap-1.5 text-sm">
           {activeProvider === null ? (
-            <span className="font-medium text-foreground">Local agents</span>
+            <span className="font-medium text-foreground">
+              {singleProviderMode && selectedProviderId !== null
+                ? "Loading agent…"
+                : "Local agents"}
+            </span>
           ) : (
             <>
-              <button
-                type="button"
-                onClick={handleBackToAgents}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="ArrowLeft" className="size-3.5" aria-hidden />
-                Agents
-              </button>
-              <Icon
-                name="ChevronRight"
-                className="size-3.5 text-muted-foreground"
-                aria-hidden
-              />
+              {!singleProviderMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleBackToAgents}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                  >
+                    <Icon name="ArrowLeft" className="size-3.5" aria-hidden />
+                    Agents
+                  </button>
+                  <Icon
+                    name="ChevronRight"
+                    className="size-3.5 text-muted-foreground"
+                    aria-hidden
+                  />
+                </>
+              ) : null}
               {activeFolder === null ? (
-                <span className="truncate font-medium text-foreground">
-                  {activeProvider.displayName}
+                <span className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
+                  <ProviderIcon
+                    providerKind="agent"
+                    provider={providerIconSpec(activeProvider)}
+                    className="size-4"
+                  />
+                  <span className="truncate">{activeProvider.displayName}</span>
                 </span>
               ) : (
                 <>
@@ -390,9 +407,16 @@ export function AgentSessionImportBrowser({
                       setSelectedFolderId(null);
                       setSearch("");
                     }}
-                    className="truncate rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                    className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
                   >
-                    {activeProvider.displayName}
+                    <ProviderIcon
+                      providerKind="agent"
+                      provider={providerIconSpec(activeProvider)}
+                      className="size-3.5"
+                    />
+                    <span className="truncate">
+                      {activeProvider.displayName}
+                    </span>
                   </button>
                   <Icon
                     name="ChevronRight"
@@ -559,7 +583,9 @@ export function AgentSessionImportBrowser({
                 iconClassName="size-4"
                 aria-hidden
               />
-              Scanning local agent stores…
+              {singleProviderMode
+                ? "Loading agent conversations…"
+                : "Scanning local agent stores…"}
             </div>
           ) : providersQuery.isError ? (
             <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
@@ -594,6 +620,21 @@ export function AgentSessionImportBrowser({
               </p>
               <p className="text-xs text-muted-foreground">
                 Connect your machine to browse local agent conversations.
+              </p>
+            </div>
+          ) : singleProviderMode ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+              <Icon
+                name="MessageSquare"
+                className="size-6 text-muted-foreground"
+                aria-hidden
+              />
+              <p className="text-sm font-medium text-foreground">
+                Conversation import is not available for this agent
+              </p>
+              <p className="text-xs text-muted-foreground">
+                This agent does not expose a local conversation store on the
+                selected machine.
               </p>
             </div>
           ) : providers.length === 0 ? (
