@@ -555,6 +555,7 @@ function AgentStepContainer({
   const [awaitingInstallInfoIds, setAwaitingInstallInfoIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
+  const [importProviderId, setImportProviderId] = useState<string | null>(null);
 
   const startInstall = async (providerId: string) => {
     if (hostId === null) return;
@@ -598,6 +599,11 @@ function AgentStepContainer({
             };
           }
           const health = row.state;
+          const providerInfo = providersQuery.data?.find(
+            (provider) => provider.id === health.providerId,
+          );
+          const supportsImport =
+            providerInfo?.capabilities.supportsSessionImport === true;
           const jobKey = providerCliJobKey(hostId, health.providerId);
           const signIn = signIns.signIns.get(health.providerId) ?? null;
           const starting = signIns.startingProviderIds.has(health.providerId);
@@ -611,6 +617,7 @@ function AgentStepContainer({
             id: health.providerId,
             name: health.displayName,
             provider: providerIcon(health.providerId),
+            supportsImport,
             setup: agentRowSetup({
               connect: connectFlow !== null,
               awaitingSession: starting && signIn === null,
@@ -682,6 +689,7 @@ function AgentStepContainer({
         onInstall={(providerId) => void startInstall(providerId)}
         onCancelSignIn={(providerId) => signIns.end(providerId)}
         onRetryCheck={(providerId) => recheck([providerId])}
+        onImport={(providerId) => setImportProviderId(providerId)}
         onRecheck={() => {
           statesLoad.restart();
           if (checks.length === 0) {
@@ -690,6 +698,17 @@ function AgentStepContainer({
           }
           recheck(failedAgentProviderIds(rows, checks));
         }}
+      />
+      <LazyAgentSessionImportDialog
+        open={importProviderId !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setImportProviderId(null);
+          }
+        }}
+        initialHostId={hostId}
+        initialProviderId={importProviderId}
+        allowNavigateToThread={false}
       />
     </OnboardingLayout>
   );

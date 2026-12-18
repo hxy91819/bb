@@ -216,6 +216,7 @@ export interface OnboardingAgent {
   name: string;
   provider: ExperimentalProviderIconProps["provider"];
   state: AgentSetupState;
+  supportsImport?: boolean;
   setup?: "signIn" | "connect";
   installQueued?: boolean;
   installLog?: string;
@@ -344,6 +345,7 @@ interface AgentRowHandlers {
   onInstall: (id: string) => void;
   onCancelSignIn: (id: string) => void;
   onRetryCheck: (id: string) => void;
+  onImport?: (id: string) => void;
 }
 
 function RetryButton({
@@ -374,6 +376,7 @@ function AgentRow({
   onInstall,
   onCancelSignIn,
   onRetryCheck,
+  onImport,
 }: AgentRowHandlers & { agent: OnboardingAgent }) {
   const { state } = agent;
   const setup = agent.setup ?? "signIn";
@@ -443,6 +446,23 @@ function AgentRow({
               <Icon name="CircleCheck" aria-hidden className="size-3.5" />
               Ready
             </span>
+          ) : null}
+          {agent.supportsImport === true &&
+          onImport !== undefined &&
+          state.status !== "install" &&
+          state.status !== "installing" &&
+          state.status !== "signingIn" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 px-2.5 text-xs"
+              aria-label={`Import ${agent.name} conversations`}
+              onClick={() => onImport(agent.id)}
+            >
+              <Icon name="Download" className="size-3.5" aria-hidden />
+              Import
+            </Button>
           ) : null}
           {state.status === "signIn" && state.canSignIn ? (
             <Button
