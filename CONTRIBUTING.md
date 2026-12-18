@@ -23,11 +23,3 @@ reviewed revision, rules, evidence and conclusion under their own identity on th
 findings after updates. No second human approval is required. Squash routine
 changes and use merge commits for migrations and upstream releases. Merging
 does not publish a release.
-
-## Local feedback
-
-Run `pnpm install --frozen-lockfile` to install [Git hooks](scripts/safari/README.md).
-The commit hook checks staged formatting, lint, repository rules and Safari.
-The push hook checks the outgoing packages' types and related tests. Run broader
-tests when the change needs them. See [staged CI](docs/ci-performance.md#staged-verification-and-rollout)
-for the fast preview, required incremental coverage and opt-in Linux regression.
