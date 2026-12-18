@@ -252,6 +252,12 @@ export function planAllocation({
   if (!["heavy", "light", "package"].includes(profile)) {
     throw new QueueError(`Unknown queue profile ${profile}`);
   }
+  if (capacity.nativeScopeActive)
+    return {
+      admitted: false,
+      reason:
+        "waiting for bb-local-verification.scope to finish (including work started outside this queue)",
+    };
   const activeHeavy = reservations.filter(
     (entry) => entry.profile === "heavy" || entry.profile === "package",
   );
@@ -542,6 +548,18 @@ export function evaluateWaiters({
   return { admitted: false, position: position + 1, reason: "queued" };
 }
 
+function nativeScopeBusy() {
+  if (process.platform !== "linux") return false;
+  const uid = process.getuid();
+  const events = `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/app.slice/bb-local-verification.scope/cgroup.events`;
+  try {
+    return /^populated 1$/mu.test(readFileSync(events, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 export class QueueStore {
   constructor({
     dir = defaultQueueDir(),
@@ -550,6 +568,7 @@ export class QueueStore {
     now = Date.now,
     isAlive = isProcessAlive,
     containerRunning = probeContainerRunning,
+    scopeBusy = dir === defaultQueueDir({}) ? nativeScopeBusy : () => false,
   } = {}) {
     this.dir = dir;
     this.env = env;
@@ -557,10 +576,14 @@ export class QueueStore {
     this.now = now;
     this.isAlive = isAlive;
     this.containerRunning = containerRunning;
+    this.scopeBusy = scopeBusy;
   }
 
   capacityValue() {
-    return this.capacity ?? detectQueueCapacity({ env: this.env });
+    return {
+      ...(this.capacity ?? detectQueueCapacity({ env: this.env })),
+      nativeScopeActive: this.scopeBusy(),
+    };
   }
 
   withLock(callback) {
@@ -774,7 +797,7 @@ function probeContainerRunning(name) {
     const output = execFileSync(
       "docker",
       ["inspect", "--format", "{{.State.Running}}", name],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000 },
     ).trim();
     return output === "true";
   } catch (error) {
@@ -788,6 +811,10 @@ function printStatus(status) {
   process.stdout.write(
     `CI queue ${status.dir}: ${status.active.length} active, ${status.waiters.length} waiting (${status.capacity.heavySlots} heavy slots, ${formatGiB(status.usage.memoryBytes)} GiB reserved)\n`,
   );
+  if (status.capacity.nativeScopeActive)
+    process.stdout.write(
+      "  busy: bb-local-verification.scope owns the native verification slot\n",
+    );
   for (const entry of status.active) {
     process.stdout.write(
       `  active ${entry.profile}${entry.exclusive ? " exclusive" : ""} ${entry.label || entry.token.slice(0, 8)} pid=${entry.pid} cpu=${entry.cpuQuotaPercent}% mem=${formatGiB(entry.memoryMaxBytes)}GiB${entry.orphaned ? " (orphaned container; capacity held)" : ""}\n`,
@@ -826,6 +853,7 @@ async function main() {
       dir: { type: "string" },
       "container-name": { type: "string" },
       exclusive: { type: "boolean", default: false },
+      "owner-pid": { type: "string" },
     },
   });
   const store = new QueueStore({
@@ -848,7 +876,14 @@ async function main() {
   }
   if (command === "acquire") {
     if (!values.profile) throw new QueueError("acquire requires --profile");
+    const owner = positiveInteger(
+      values["owner-pid"],
+      "--owner-pid",
+      process.ppid,
+    );
     const result = store.acquire({
+      pid: owner,
+      startTime: processStartTime(owner),
       profile: values.profile,
       label: values.label,
       timeoutMs: positiveInteger(values.timeout, "--timeout", undefined),

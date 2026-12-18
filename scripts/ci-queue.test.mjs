@@ -382,6 +382,33 @@ await test("a read-only status preview does not persist crash recovery", () => {
   }
 });
 
+await test("Docker admission observes an older native job even without a queue entry", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-legacy-"));
+  let busy = true;
+  try {
+    const store = new QueueStore({
+      dir,
+      capacity: capacity(),
+      scopeBusy: () => busy,
+    });
+    const reasons = [];
+    const { reservation } = store.acquire({
+      profile: "heavy",
+      pollMs: 1,
+      timeoutMs: 1000,
+      onWait: ({ reason }) => {
+        reasons.push(reason);
+        busy = false;
+      },
+    });
+    assert.match(reasons[0], /bb-local-verification\.scope/u);
+    store.release(reservation.token);
+    assert.equal(store.status().active.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 await test("QueueStore admits, waits, recovers and releases without leaving waiters", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci-queue-"));
   let now = 1000;

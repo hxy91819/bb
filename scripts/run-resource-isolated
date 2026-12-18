@@ -162,7 +162,9 @@ if (( nested_scope == 0 )); then
   if [[ -z "${BB_CI_RESERVATION:-}" && "${BB_CI_QUEUE:-1}" != '0' && -z "${CI:-}" ]]; then
     queue_profile='heavy'
     [[ "${profile}" == 'package' ]] && queue_profile='package'
-    queue_json="$(node "${here}/ci-queue.mjs" acquire     --json     --profile "${queue_profile}"     --exclusive     --label "$(basename "$PWD")"     --timeout "${BB_CI_QUEUE_TIMEOUT_MS:-7200000}")" || exit 1
+    queue_json="$(node "${here}/ci-queue.mjs" acquire --json --owner-pid "$$" \
+      --profile "${queue_profile}" --exclusive --label "$(basename "$PWD")" \
+      --timeout "${BB_CI_QUEUE_TIMEOUT_MS:-7200000}")" || exit 1
     queue_token="$(printf '%s' "${queue_json}" | node -e 'let s=""; process.stdin.on("data", (d) => { s += d; }); process.stdin.on("end", () => process.stdout.write(JSON.parse(s).reservation.token));')" || exit 1
     export BB_RESOURCE_BUDGET="$(printf '%s' "${queue_json}" | node -e 'let s=""; process.stdin.on("data", (d) => { s += d; }); process.stdin.on("end", () => process.stdout.write(JSON.stringify(JSON.parse(s).budget)));')" || exit 1
     queue_owned=1
