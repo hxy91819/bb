@@ -29,12 +29,15 @@ defaults:
 
 jobs:
   scope:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     permissions:
       contents: read
     outputs:
       unchanged: ${{ steps.diff.outputs.unchanged }}
     steps:
+      - name: Reset leftover sparse checkout
+        working-directory: .
+        run: if [ -f .git/info/sparse-checkout ] || git config --get remote.origin.promisor >/dev/null 2>&1; then find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'pull_request'
         with:
@@ -56,8 +59,8 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.unchanged != 'true' }}
     name: bb box (${{ matrix.name }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -153,7 +156,7 @@ jobs:
     name: bb box
     needs: [scope, check]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 5
     steps:
       - name: Verify bb box check gate
@@ -190,8 +193,8 @@ jobs:
     name: bb box (publish main's package)
     needs: check
     if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
+    timeout-minutes: 20
     permissions:
       contents: write
     # One at a time: two that replace the same files at once could leave one's package beside

@@ -16,18 +16,17 @@ permissions:
 jobs:
   check:
     name: Check bb-app and desktop versions
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
+    timeout-minutes: 15
 
     steps:
+      - name: Reset leftover sparse checkout
+        run: if [ -f .git/info/sparse-checkout ] || git config --get remote.origin.promisor >/dev/null 2>&1; then find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: |
-            /.github/workflows/check-version-lockstep.mjs
-            /packages/bb-app/package.json
-            /apps/desktop/package.json
-          sparse-checkout-cone-mode: false
+          fetch-depth: 1
 
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -39,16 +38,17 @@ jobs:
 
   plugin-sdk:
     name: Check plugin SDK version bump
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
+    timeout-minutes: 15
 
     steps:
+      - name: Reset leftover sparse checkout
+        run: if [ -f .git/info/sparse-checkout ] || git config --get remote.origin.promisor >/dev/null 2>&1; then find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-          sparse-checkout: /.github/workflows/check-plugin-sdk-version.mjs
-          sparse-checkout-cone-mode: false
 
       - name: Resolve pull request comparison base
         if: github.event_name == 'pull_request'

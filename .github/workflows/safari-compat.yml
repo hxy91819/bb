@@ -11,8 +11,10 @@ permissions:
   contents: read
 jobs:
   safari:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     steps:
+      - name: Reset leftover sparse checkout
+        run: if [ -f .git/info/sparse-checkout ] || git config --get remote.origin.promisor >/dev/null 2>&1; then find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
