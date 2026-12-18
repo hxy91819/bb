@@ -5,6 +5,7 @@ import { it, expect, vi } from "vitest";
 import { TabVisibleContext } from "@/components/secondary-panel/tab-visibility";
 import { sdk } from "@/lib/sdk";
 import ConversationSearch from "./ConversationSearch";
+import { SearchButton } from "./thread-search";
 import { TimelineViewportProvider } from "@/lib/timeline-viewport";
 import { SelectableMessageProse } from "@/components/thread/timeline/SelectableMessageProse";
 
@@ -43,7 +44,11 @@ it("wraps backwards to the last page, shows message time and reveals the exact s
     const field = view.getByRole("searchbox");
     expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: "cafe" } });
-    expect((await view.findByText("café")).tagName).toBe("MARK");
+    const mark = await view.findByText("café");
+    expect(mark.tagName).toBe("MARK");
+    expect(mark.className).toContain("bg-primary/20");
+    expect(mark.className).toContain("text-foreground");
+    expect(view.getByText("1–25 of 26")).toBeTruthy();
     expect(view.container.querySelector("time")?.dateTime).toBe(
       "1970-01-01T00:00:01.000Z",
     );
@@ -120,5 +125,39 @@ it("highlights inline markdown in older messages as they mount and clears on clo
     client.clear();
     search.mockRestore();
     vi.unstubAllGlobals();
+  }
+});
+
+it("renders SearchButton using shared header icon button chrome tokens", () => {
+  const openTab = vi.fn(() => true);
+  const view = render(
+    <SearchButton
+      threadId="thr_a"
+      panel={{
+        openTab,
+        selectTab: vi.fn(() => true),
+        toggleTab: vi.fn(() => true),
+        closeTab: vi.fn(() => true),
+        close: vi.fn(() => true),
+        getTabs: vi.fn(() => ({ open: false, selectedKey: null, tabs: [] })),
+      }}
+    />,
+  );
+  try {
+    const button = view.getByRole("button", { name: "Find in conversation" });
+    expect(button.className).toContain("h-[28px]");
+    expect(button.className).toContain("max-md:pointer-coarse:h-[36px]");
+    expect(button.className).toContain("[&_[data-icon-root]]:size-[16px]");
+    expect(button.className).toContain(
+      "max-md:pointer-coarse:[&_[data-icon-root]]:size-[20px]",
+    );
+    expect(button.className).toContain("text-subtle-foreground/75");
+    const icon = button.querySelector("[data-icon-root]");
+    expect(icon?.getAttribute("class")).toContain("size-4");
+    expect(icon?.getAttribute("class")).toContain(
+      "max-md:pointer-coarse:size-5",
+    );
+  } finally {
+    view.unmount();
   }
 });

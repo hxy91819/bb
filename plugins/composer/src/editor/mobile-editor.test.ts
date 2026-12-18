@@ -17,7 +17,9 @@ it("removes only the tapped quote and returns focus to the editor", () => {
       'button[aria-label="Remove quote"]',
     );
     expect(remove).toBeTruthy();
-    remove?.click();
+    const icon = remove?.querySelector("svg");
+    expect(icon).toBeTruthy();
+    icon?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(editor.getHTML()).toBe(
       "<p>body</p><blockquote><p>second</p></blockquote><p>end</p>",
     );

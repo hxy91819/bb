@@ -56,7 +56,9 @@ describe("repo rules scan", () => {
     put(
       "apps/app/src/A.tsx",
       [
-        '<p className="text-[11px] text-sm" />',
+        '<p className="text-[11px] text-sm text-ui-xs hover:bg-surface-hover" />',
+        '<button type="button" className="size-7"><Icon name="Search" /></button>',
+        '<button type="button" className="size-7"><Icon name="Search" className="size-4" /></button>',
         "const c = 'oklch(0.5 0 0 / 0.4)';",
         "const ok = 'oklch(0.5 0.02 250)';",
         'import * as d from "@radix-ui/react-dialog";',
@@ -85,6 +87,12 @@ describe("repo rules scan", () => {
     });
     expect(counts["no-achromatic-oklch"]).toEqual({ "apps/app/src/A.tsx": 1 });
     expect(counts["no-direct-modal-primitive"]).toEqual({
+      "apps/app/src/A.tsx": 1,
+    });
+    expect(counts["no-undefined-theme-utility"]).toEqual({
+      "apps/app/src/A.tsx": 2,
+    });
+    expect(counts["no-raw-button-unsized-icon"]).toEqual({
       "apps/app/src/A.tsx": 1,
     });
     expect(counts["no-css-scope"]).toEqual({

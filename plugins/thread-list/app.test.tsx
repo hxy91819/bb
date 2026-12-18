@@ -942,3 +942,41 @@ it("reserves a heading row only for the first offscreen thread of each date", as
     vi.unstubAllGlobals();
   }
 });
+
+it("renders date group headings with compact sidebar tokens aligned to pl-2", async () => {
+  const today = new Date().setHours(12, 0, 0, 0);
+  renderList(
+    { organizationMode: "chronological", dateGrouping: true },
+    {
+      sidebarThreads: {
+        projects: PROJECTS,
+        sections: [],
+        threads: [today, today - 86400000].map((latestAttentionAt, index) =>
+          makeSidebarThread({
+            id: "thr_heading_" + index,
+            projectId: "proj_app",
+            latestAttentionAt,
+          }),
+        ),
+      },
+    },
+  );
+  const headings = await waitFor(() => {
+    const found = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        "[data-sidebar-date-group-heading]",
+      ),
+    );
+    expect(found).toHaveLength(2);
+    return found;
+  });
+  expect(headings[0]?.textContent).toBe("Today");
+  expect(headings[0]?.className).toContain("pl-2");
+  expect(headings[0]?.className).toContain("text-2xs");
+  expect(headings[0]?.className).toContain("uppercase");
+  expect(headings[0]?.className).not.toContain("px-4");
+  expect(headings[0]?.className).not.toContain("text-ui-xs");
+  expect(headings[0]?.className).not.toContain("mt-3");
+  expect(headings[1]?.textContent).toBe("Yesterday");
+  expect(headings[1]?.className).toContain("mt-3");
+});

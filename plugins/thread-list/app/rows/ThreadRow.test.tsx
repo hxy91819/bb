@@ -40,7 +40,10 @@ import {
   makeSidebarThread,
   makePluginProject,
 } from "../model/fixtures.js";
-import { sidebarShowRowMetadataAtom } from "../preferences/atoms.js";
+import {
+  sidebarOrganizationModeAtom,
+  sidebarShowRowMetadataAtom,
+} from "../preferences/atoms.js";
 import { SidebarProjectNamesContext } from "../model/use-sidebar-data.js";
 import type { ThreadRowOptions } from "./ThreadRow.js";
 import {
@@ -1176,5 +1179,130 @@ it("shows a collapsed child's unread side chat independently of the parent's rea
     draft.unmount();
   } finally {
     store.set(sideChatsAtom, []);
+  }
+});
+
+it("renders compact right-aligned project badges consistently on parent and plain rows", () => {
+  const store = getDefaultStore();
+  const prevMode = store.get(sidebarOrganizationModeAtom);
+  store.set(sidebarOrganizationModeAtom, "chronological");
+  const projects = [
+    makePluginProject({ id: "proj_test", name: "SaiensCreditSystemRails" }),
+  ];
+  try {
+    const parentSlot = renderThreadRow({
+      thread: createThread({ id: "thr_parent", projectId: "proj_test" }),
+      projects,
+      options: {
+        kind: "parent",
+        depth: 0,
+        isCompact: false,
+        isCollapsed: true,
+        childCount: 1,
+        hiddenThreads: [
+          createThread({
+            id: "thr_child",
+            parentThreadId: "thr_parent",
+            projectId: "proj_test",
+          }),
+        ],
+        onToggleCollapsed: vi.fn(),
+      },
+    });
+    const parentBadge = parentSlot.container.querySelector<HTMLElement>(
+      "[data-sidebar-thread-project-name]",
+    );
+    expect(parentBadge?.textContent).toBe("SaiensCreditSystemRails");
+    expect(parentBadge?.className).toContain("text-2xs");
+    expect(parentBadge?.className).toContain("leading-none");
+    expect(parentBadge?.className).toContain("ml-auto");
+    expect(parentBadge?.className).toContain("max-w-24");
+    expect(
+      parentSlot.container.querySelector(".bb-sidebar-hover-actions-inset"),
+    ).toBeTruthy();
+    parentSlot.unmount();
+
+    const compactSlot = renderThreadRow({
+      thread: createThread({ id: "thr_plain", projectId: "proj_test" }),
+      projects,
+      isCompactViewport: true,
+    });
+    const compactBadge = compactSlot.container.querySelector<HTMLElement>(
+      "[data-sidebar-thread-project-name]",
+    );
+    expect(compactBadge?.className).toContain("max-w-20");
+    compactSlot.unmount();
+  } finally {
+    store.set(sidebarOrganizationModeAtom, prevMode);
+  }
+});
+
+it("aligns provider icon sizing with coarse-pointer mobile nav and styles child working indicator", () => {
+  const slot = renderThreadRow({
+    thread: createThread({
+      id: "thr_align",
+      providerId: "codex",
+      isUnread: false,
+    }),
+    providers: [
+      {
+        id: "codex",
+        pluginId: "provider-codex",
+        displayName: "Codex",
+        composerActions: [],
+        completedTurnDisplay: "collapse",
+        logoUrl: "/codex.svg",
+        available: true,
+        maintenance: { health: false, usage: false, installation: false },
+        capabilities: {
+          supportsThreadArchive: true,
+          supportsThreadRename: true,
+          supportsServiceTier: false,
+          supportsNativeUserQuestion: false,
+          supportsFork: true,
+          supportsSessionRewind: false,
+          modelCatalogScope: "workspace",
+          permissionModes: ["full"],
+        },
+      },
+    ],
+    options: {
+      kind: "parent",
+      depth: 0,
+      isCompact: false,
+      isCollapsed: true,
+      childCount: 1,
+      hiddenThreads: [
+        createThread({
+          id: "thr_child_run",
+          parentThreadId: "thr_align",
+          runtimeStatus: "active",
+        }),
+      ],
+      onToggleCollapsed: vi.fn(),
+    },
+  });
+  try {
+    const providerWrap = slot.container.querySelector<HTMLElement>(
+      '[data-sidebar-thread-provider="codex"]',
+    );
+    expect(providerWrap?.className).toContain("size-4");
+    expect(providerWrap?.className).toContain("max-md:pointer-coarse:size-5");
+    const providerInner = providerWrap?.firstElementChild;
+    expect(providerInner?.getAttribute("class")).toContain("size-3.5");
+    expect(providerInner?.getAttribute("class")).toContain(
+      "max-md:pointer-coarse:size-4.5",
+    );
+    const childIndicator = slot.container.querySelector<HTMLElement>(
+      '[role="img"][aria-label="Child threads working"]',
+    );
+    expect(childIndicator?.className).toContain("inline-flex");
+    expect(childIndicator?.className).toContain("size-4");
+    const motionEl = childIndicator?.querySelector<HTMLElement>(
+      "[data-motion='shine']",
+    );
+    expect(motionEl?.className).toContain("text-muted-foreground/50");
+  } finally {
+    slot.unmount();
   }
 });

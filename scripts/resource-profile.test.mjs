@@ -8,6 +8,7 @@ await test("large and small hosts retain reserve and use effective capacity", ()
   assert.equal(large.cpuQuotaPercent, 1600);
   assert.equal(large.workers, 4);
   assert.equal(large.memoryMaxBytes, 31 * G);
+  assert.equal(large.memoryHighBytes, 27.875 * G);
   const small = selectResources({
     effectiveCpus: 2,
     totalBytes: 4 * G,
@@ -16,6 +17,7 @@ await test("large and small hosts retain reserve and use effective capacity", ()
   assert.equal(small.cpuQuotaPercent, 100);
   assert.equal(small.workers, 1);
   assert.equal(small.memoryMaxBytes, G);
+  assert.equal(small.memoryHighBytes, 0.875 * G);
   assert.throws(
     () => selectResources({ ...host, availableBytes: G }),
     /memory/,
