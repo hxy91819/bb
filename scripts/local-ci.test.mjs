@@ -317,6 +317,7 @@ await test(
         [
           "--base",
           "HEAD",
+          "--full",
           "--dry-run",
           "--json",
           "--skip-dirty-check",
@@ -334,6 +335,7 @@ await test(
         [
           "--base",
           "HEAD",
+          "--full",
           "--skip-dirty-check",
           "--native-diagnostics",
           "--no-resume",

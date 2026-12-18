@@ -806,9 +806,6 @@ async function main() {
     cleanup();
     process.exit(signal === "SIGINT" ? 130 : 143);
   };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
-
   let budget = provisional;
   try {
     const needsQueue =
@@ -875,6 +872,8 @@ async function main() {
     } else {
       Object.assign(env, frozenEnv(budget));
     }
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
     ctx.budget = budget;
     ctx.imageId = imageId;
 
