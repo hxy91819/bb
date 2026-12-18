@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  budgetFromAllocation,
   buildStepEnv,
   formatDuration,
+  frozenEnv,
   formatMarkdownReport,
   parseCliArgs,
 } from "./local-ci.mjs";
 import { dedupeTestShards } from "./lib/ci-checks.mjs";
+import { QueueStore } from "./ci-queue.mjs";
 
 function cli(args, env = {}) {
   return new Promise((resolvePromise) => {
@@ -85,10 +88,35 @@ await test("parseCliArgs keeps the existing contract and validates new isolation
     /mutually exclusive/u,
   );
   assert.throws(
+    () => parseCliArgs(["--docker", "--native-diagnostics"]),
+    /mutually exclusive/u,
+  );
+  assert.throws(
     () => parseCliArgs(["--queue-timeout", "0"]),
     /positive integer/u,
   );
   assert.equal(parseCliArgs(["--native-diagnostics"]).executionMode, "native");
+});
+
+await test("queue allocations freeze the same budget for nested native execution", async () => {
+  const allocation = {
+    cpuQuotaPercent: 800,
+    memoryMaxBytes: 8 * 1024 ** 3,
+    memoryHighBytes: 7 * 1024 ** 3,
+    workers: 2,
+    tasksMax: 1024,
+    memorySwapMaxBytes: 0,
+    reserveBytes: 2 * 1024 ** 3,
+  };
+  const budget = budgetFromAllocation(allocation, "verification");
+  const env = frozenEnv(budget);
+  assert.equal(env.BB_RESOURCE_CPU_QUOTA_PERCENT, "800");
+  const { resourceBudget } = await import("./resource-runtime.mjs");
+  const inherited = resourceBudget("verification", env.BB_RESOURCE_BUDGET);
+  assert.equal(inherited.selected.memoryMaxBytes, 8 * 1024 ** 3);
+  assert.equal(inherited.selected.memoryHighBytes, 7 * 1024 ** 3);
+  assert.equal(inherited.selected.cpuQuotaPercent, 800);
+  assert.equal(inherited.vitestWorkers, 2);
 });
 
 await test("buildStepEnv keeps the pinned node ahead of host-local bins", () => {
@@ -180,6 +208,18 @@ await test("formatMarkdownReport distinguishes passed, skipped, reused and unver
   assert.match(md, /skipped \(no bb-box inputs changed\)/u);
   assert.match(md, /unverified \(Windows native tests/u);
   assert.match(md, /> AGENT GENERATED\s*$/u);
+
+  const incomplete = formatMarkdownReport({
+    ok: true,
+    outcome: "passed",
+    headSha: "abcdef0123456789abcdef0123456789abcdef01",
+    coverage: {
+      passed: [],
+      skipped: [],
+      unverified: [{ id: "test:server", reason: "no xvfb" }],
+    },
+  });
+  assert.match(incomplete, /Local Equivalent CI \(INCOMPLETE\)/u);
 });
 
 await test(
@@ -222,8 +262,101 @@ await test(
   },
 );
 
+await test(
+  "dry-run surfaces queue state errors instead of embedding an error result",
+  {
+    skip: existsSync("node_modules")
+      ? false
+      : "workspace dependencies are not installed",
+  },
+  async () => {
+    const queueDir = mkdtempSync(join(tmpdir(), "bb-ci-preview-error-"));
+    try {
+      writeFileSync(join(queueDir, "state.json"), "{not-json\n");
+      const result = await cli(
+        [
+          "--base",
+          "HEAD",
+          "--dry-run",
+          "--json",
+          "--skip-dirty-check",
+          "--native-diagnostics",
+          "--only",
+          "version-lockstep",
+        ],
+        { BB_CI_QUEUE_DIR: queueDir },
+      );
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Corrupt CI queue state/u);
+      assert.equal(result.stdout, "");
+    } finally {
+      rmSync(queueDir, { recursive: true, force: true });
+    }
+  },
+);
+
+await test(
+  "--no-resume still acquires the queue instead of bypassing it",
+  {
+    skip: existsSync("node_modules")
+      ? false
+      : "workspace dependencies are not installed",
+  },
+  async () => {
+    const queueDir = mkdtempSync(join(tmpdir(), "bb-ci-no-resume-"));
+    const store = new QueueStore({ dir: queueDir });
+    const held = store.acquire({
+      profile: "heavy",
+      exclusive: true,
+      label: "held-by-test",
+      timeoutMs: 10_000,
+      pollMs: 10,
+    });
+    try {
+      const result = await cli(
+        [
+          "--base",
+          "HEAD",
+          "--dry-run",
+          "--json",
+          "--skip-dirty-check",
+          "--native-diagnostics",
+          "--no-resume",
+          "--only",
+          "test:packages-other",
+          "--queue-timeout",
+          "100",
+        ],
+        { BB_CI_QUEUE_DIR: queueDir },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const run = await cli(
+        [
+          "--base",
+          "HEAD",
+          "--skip-dirty-check",
+          "--native-diagnostics",
+          "--no-resume",
+          "--only",
+          "test:packages-other",
+          "--queue-timeout",
+          "100",
+        ],
+        { BB_CI_QUEUE_DIR: queueDir },
+      );
+      assert.notEqual(run.status, 0);
+      assert.match(run.stderr, /Timed out|queue|waiting/u);
+    } finally {
+      store.release(held.reservation.token);
+      rmSync(queueDir, { recursive: true, force: true });
+    }
+  },
+);
+
 await test("formatDuration rounds long stages without losing seconds", () => {
   assert.equal(formatDuration(500), "500ms");
   assert.equal(formatDuration(1500), "1.5s");
   assert.equal(formatDuration(65_000), "1m05s");
+  assert.equal(formatDuration(3_599_600), "1h00m00s");
+  assert.equal(formatDuration(3_600_000), "1h00m00s");
 });

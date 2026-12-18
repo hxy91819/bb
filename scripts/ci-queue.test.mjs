@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -98,6 +98,41 @@ await test("a capable host admits a second heavy job only when both shares fit t
   });
   assert.equal(third.admitted, false);
   assert.match(third.reason, /heavy slot/u);
+});
+
+await test("the fixed native scope is exclusive and blocks both heavy and light work", () => {
+  const large = capacity();
+  const exclusive = planAllocation({
+    profile: "heavy",
+    capacity: large,
+    reservations: [],
+    exclusive: true,
+  });
+  assert.equal(exclusive.admitted, true);
+  assert.equal(exclusive.allocation.exclusive, true);
+  assert.ok(exclusive.allocation.memoryMaxBytes > 4 * GiB);
+  const activeExclusive = reservation({
+    ...exclusive.allocation,
+    token: "native",
+  });
+  for (const profile of ["heavy", "light"]) {
+    const blocked = planAllocation({
+      profile,
+      capacity: large,
+      reservations: [activeExclusive],
+    });
+    assert.equal(blocked.admitted, false);
+    assert.match(blocked.reason, /exclusive native/u);
+  }
+  const normal = reservation();
+  const native = planAllocation({
+    profile: "heavy",
+    capacity: large,
+    reservations: [normal],
+    exclusive: true,
+  });
+  assert.equal(native.admitted, false);
+  assert.match(native.reason, /fixed scope/u);
 });
 
 await test("package scopes are serialized and block other heavy work", () => {
@@ -242,6 +277,65 @@ await test("stale owners are recovered but surviving containers keep their capac
   );
 });
 
+await test("an unknown Docker state keeps the capacity held instead of overselling", () => {
+  const state = {
+    version: 1,
+    waiters: [],
+    reservations: [
+      reservation({
+        token: "unknown",
+        pid: 21,
+        startTime: "x",
+        containerName: "unknown",
+      }),
+    ],
+  };
+  const result = reconcileState({
+    state,
+    now: 100,
+    isAlive: () => false,
+    containerRunning: () => null,
+  });
+  assert.equal(result.recovered.length, 0);
+  assert.equal(result.state.reservations.length, 1);
+  assert.equal(result.state.reservations[0].orphaned, true);
+  assert.match(result.state.reservations[0].orphanedReason, /unknown/u);
+});
+
+await test("a read-only status preview does not persist crash recovery", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-queue-preview-"));
+  try {
+    const state = {
+      version: 1,
+      waiters: [],
+      reservations: [
+        reservation({ token: "dead", pid: 31, startTime: "dead" }),
+      ],
+    };
+    writeFileSync(join(dir, "state.json"), JSON.stringify(state));
+    const store = new QueueStore({
+      dir,
+      capacity: capacity({ heavySlots: 1 }),
+      isAlive: () => false,
+      containerRunning: () => false,
+    });
+    const preview = store.status({ writeRecovered: false });
+    assert.equal(preview.recovered.length, 1);
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(dir, "state.json"), "utf8")),
+      state,
+    );
+    const persisted = store.status();
+    assert.equal(persisted.recovered.length, 1);
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).reservations,
+      [],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 await test("QueueStore admits, waits, recovers and releases without leaving waiters", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci-queue-"));
   let now = 1000;
@@ -362,6 +456,24 @@ await test("concurrent CLI processes are admitted atomically and a busy host ret
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+await test("a smaller Docker VM clamps host queue capacity", () => {
+  const detected = detectQueueCapacity({
+    detect: () => ({
+      effectiveCpus: 16,
+      totalBytes: 64 * GiB,
+      availableBytes: 40 * GiB,
+    }),
+    dockerInfo: () => ({
+      effectiveCpus: 4,
+      totalBytes: 8 * GiB,
+      availableBytes: 8 * GiB,
+    }),
+  });
+  assert.equal(detected.effectiveCpus, 4);
+  assert.equal(detected.detected.totalBytes, 8 * GiB);
+  assert.ok(detected.memoryBudgetBytes < 8 * GiB);
 });
 
 await test("unknown or unsafe capacity is refused instead of treated as unlimited", () => {

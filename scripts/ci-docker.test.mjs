@@ -15,7 +15,9 @@ import test from "node:test";
 import {
   checkDiskHeadroom,
   cleanEnvironment,
+  cleanupStaleContainers,
   cleanupWorkspace,
+  containerIdentity,
   createDockerRun,
   dockerLimits,
   planDockerInvocation,
@@ -70,17 +72,18 @@ if (dockerAvailable) {
 }
 
 await test("limits, clean environment and container arguments enforce the boundary", () => {
+  const identity = containerIdentity();
   const limits = dockerLimits({
     cpuQuotaPercent: 250,
     memoryMaxBytes: 3 * GiB,
     tasksMax: 512,
   });
   assert.deepEqual(limits, {
-    user: "1000:1000",
+    user: `${identity.uid}:${identity.gid}`,
     cpus: "2.50",
     memoryBytes: 3 * GiB,
     memorySwapBytes: 3 * GiB,
-    pidsLimit: 4096,
+    pidsLimit: 512,
   });
   const env = cleanEnvironment({
     PATH: "/host/path",
@@ -110,7 +113,7 @@ await test("limits, clean environment and container arguments enforce the bounda
   });
   for (const expected of [
     "--user",
-    "1000:1000",
+    `${identity.uid}:${identity.gid}`,
     "--cpus",
     "2.50",
     "--memory",
@@ -118,7 +121,7 @@ await test("limits, clean environment and container arguments enforce the bounda
     "--memory-swap",
     String(3 * GiB),
     "--pids-limit",
-    "4096",
+    "512",
     "--cap-drop",
     "ALL",
     "no-new-privileges",
@@ -168,12 +171,42 @@ await test("bounded cache cleanup removes old entries and enforces a size cap", 
       dir: root,
       maxBytes: 32,
       maxAgeMs: 365 * 24 * 60 * 60_000,
+      minAgeMs: 0,
     });
     assert.ok(capped.removed >= 1);
     assert.ok(capped.freedBytes > 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+await test("stale created containers are cleaned without touching live or foreign runs", () => {
+  const calls = [];
+  const execute = (command, args) => {
+    calls.push([command, ...args]);
+    if (args[0] === "ps") return { status: 0, stdout: "one\ntwo\nthree\n" };
+    if (args[0] === "inspect") {
+      const id = args.at(-1);
+      return {
+        status: 0,
+        stdout:
+          id === "one"
+            ? "/workspace|false|2026-01-01T00:00:00Z"
+            : id === "two"
+              ? "/workspace|true|2026-01-01T00:00:00Z"
+              : "/other|false|2026-01-01T00:00:00Z",
+      };
+    }
+    return { status: 0, stdout: "" };
+  };
+  const removed = cleanupStaleContainers({
+    repoRoot: "/workspace",
+    run: execute,
+    now: Date.parse("2026-01-02T00:00:00Z"),
+  });
+  assert.deepEqual(removed, ["one"]);
+  assert.ok(calls.some((call) => call.includes("rm") && call.includes("one")));
+  assert.ok(!calls.some((call) => call.includes("rm") && call.includes("two")));
 });
 
 await test("insufficient disk headroom refuses before launching work", () => {
@@ -202,6 +235,7 @@ await test(
         : "Local CI image is not built",
   },
   () => {
+    const identity = containerIdentity();
     const repo = repository();
     const linkedRoot = join(repo.root, "linked-worktree");
     git(repo.root, "worktree", "add", "--detach", linkedRoot, repo.headSha);
@@ -247,12 +281,12 @@ await test(
       });
       assert.equal(result.exitCode, 0);
       const output = readFileSync(logPath, "utf8");
-      assert.match(output, /^uid=1000$/mu);
+      assert.equal(Number(output.match(/^uid=(\d+)$/mu)?.[1]), identity.uid);
       assert.match(output, /^home=\/home\/node$/mu);
       assert.match(output, /^codex=unset$/mu);
       assert.match(output, new RegExp(`^head=${repo.headSha}$`, "mu"));
       assert.match(output, /^writable=yes$/mu);
-      assert.match(output, /^pids=4096$/mu);
+      assert.match(output, /^pids=256$/mu);
       assert.match(output, /^safe=\/workspace$/mu);
       assert.match(output, /^bun=\/opt\/bun\/bin\/bun$/mu);
     } finally {

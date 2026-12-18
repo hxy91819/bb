@@ -46,10 +46,11 @@ reported separately; it is not equivalent coverage. `docker/local-ci/README.md`
 documents the reproducible build and shared-digest update process.
 
 Heavy runs reserve capacity through `scripts/ci-queue.mjs`, a host-wide queue
-shared by all worktrees. A capable host starts with up to two heavy
-verification jobs; a small host starts with one. Package scopes remain serialized
-as a single host-wide job. Lightweight checks may use remaining capacity, package
-scopes remain serialized, and an older request that cannot fit is bypassed at
+shared by all worktrees. A capable host may admit up to two Docker verification
+jobs; native verification owns the single fixed `bb-local-verification` scope and
+is exclusive. A small host starts with one heavy slot in either mode. Package
+scopes remain serialized as a single host-wide job. Lightweight checks may use
+remaining capacity, and an older request that cannot fit is bypassed at
 most twice before the next fitting slot is reserved for it. Capacity comes from
 effective CPU, memory and ancestor limits and never treats an unknown limit as
 unlimited. Cancellation and crashed owners release reservations; a surviving

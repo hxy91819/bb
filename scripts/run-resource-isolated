@@ -117,20 +117,34 @@ release_queue() {
   fi
 }
 trap release_queue EXIT
+command -v systemd-run >/dev/null 2>&1 || {
+  printf '%s\n' 'systemd-run is required for resource-isolated execution' >&2
+  exit 1
+}
+
+user_manager_env
+release_idle_scope
+
 if [[ -z "${BB_CI_RESERVATION:-}" && "${BB_CI_QUEUE:-1}" != '0' && -z "${CI:-}" ]]; then
   queue_profile='heavy'
   [[ "${profile}" == 'package' ]] && queue_profile='package'
-  queue_token="$(node "${here}/ci-queue.mjs" acquire     --profile "${queue_profile}"     --label "$(basename "$PWD")"     --timeout "${BB_CI_QUEUE_TIMEOUT_MS:-7200000}")" || exit 1
-  [[ -n "${queue_token}" ]] || exit 1
+  queue_json="$(node "${here}/ci-queue.mjs" acquire     --json     --profile "${queue_profile}"     --exclusive     --label "$(basename "$PWD")"     --timeout "${BB_CI_QUEUE_TIMEOUT_MS:-7200000}")" || exit 1
+  queue_token="$(printf '%s' "${queue_json}" | node -e 'let s=""; process.stdin.on("data", (d) => { s += d; }); process.stdin.on("end", () => process.stdout.write(JSON.parse(s).reservation.token));')" || exit 1
+  export BB_RESOURCE_BUDGET="$(printf '%s' "${queue_json}" | node -e 'let s=""; process.stdin.on("data", (d) => { s += d; }); process.stdin.on("end", () => process.stdout.write(JSON.stringify(JSON.parse(s).budget)));')" || exit 1
   queue_owned=1
   export BB_CI_RESERVATION="${queue_token}"
 fi
 
 budget_tool="${here}/resource-runtime.mjs"
-export BB_RESOURCE_BUDGET="$(node "${budget_tool}" select "${profile}")"
+if [[ -z "${BB_RESOURCE_BUDGET:-}" ]]; then
+  export BB_RESOURCE_BUDGET="$(node "${budget_tool}" select "${profile}")"
+fi
 [[ -n "${BB_RESOURCE_BUDGET}" ]] || exit 1
 fields="$(node "${budget_tool}" fields "${profile}")"
 read -r memory_high memory_max cpu_quota workers tasks_max vitest_workers <<< "${fields}"
+export BB_RESOURCE_CPU_QUOTA_PERCENT="${cpu_quota}"
+export BB_RESOURCE_MEMORY_MAX_BYTES="${memory_max}"
+export BB_RESOURCE_MEMORY_HIGH_BYTES="${memory_high}"
 export BB_RESOURCE_VITEST_WORKERS="${workers}"
 export VITEST_MAX_WORKERS="${vitest_workers}"
 
@@ -147,14 +161,6 @@ case "${cgroup}" in
     exec "$@"
     ;;
 esac
-
-command -v systemd-run >/dev/null 2>&1 || {
-  printf '%s\n' 'systemd-run is required for resource-isolated execution' >&2
-  exit 1
-}
-
-user_manager_env
-release_idle_scope
 
 export TURBO_CACHE_DIR="${TURBO_CACHE_DIR:-${HOME}/.cache/bb-turbo}"
 

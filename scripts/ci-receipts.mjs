@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const SCHEMA_VERSION = 1;
+const DEFAULT_MUTABLE_RECEIPT_TTL_MS = 24 * 60 * 60_000;
 
 export function defaultReceiptDir(env = process.env) {
   return resolve(
@@ -146,7 +147,20 @@ export function computeReceiptInputs({
     profile: check.profile,
     effective: receiptConfiguration(check, ctx.budget),
     dirty: Boolean(ctx.dirty),
-    ttlMs: check.receiptTtlMs ?? null,
+    ttlMs:
+      check.receiptTtlMs ??
+      ((check.outputs ?? []).length === 0
+        ? DEFAULT_MUTABLE_RECEIPT_TTL_MS
+        : null),
+    declaredOutputs: [...(check.outputs ?? [])],
+    externalInputs: {
+      node: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      ...(typeof check.receiptExternalInputs === "function"
+        ? check.receiptExternalInputs(ctx)
+        : {}),
+    },
     createdAt: now,
     status: "passed",
     durationMs: 0,
@@ -180,6 +194,12 @@ function inputsMatch(receipt, expected) {
       return `changed effective ${field}`;
     }
   }
+  if (
+    stable(receipt.externalInputs ?? null) !==
+    stable(expected.externalInputs ?? null)
+  ) {
+    return "changed external inputs";
+  }
   return null;
 }
 
@@ -197,6 +217,12 @@ export function evaluateReceipt(
       valid: false,
       reason: "dirty checkout cannot be reused as clean evidence",
     };
+  if (expected.mode === "docker" && !expected.imageId) {
+    return {
+      valid: false,
+      reason: "Docker image identity is not available for receipt reuse",
+    };
+  }
   const mismatch = inputsMatch(receipt, expected);
   if (mismatch) return { valid: false, reason: mismatch };
   if (
@@ -209,14 +235,32 @@ export function evaluateReceipt(
       reason: "receipt expired; mutable external inputs must be revalidated",
     };
   }
+  const recorded = new Map(
+    (receipt.outputs ?? []).map((output) => [output.path, output]),
+  );
+  for (const declared of expected.declaredOutputs ?? []) {
+    if (!recorded.has(declared)) {
+      return {
+        valid: false,
+        reason: `receipt does not record declared output ${declared}`,
+      };
+    }
+  }
   for (const output of receipt.outputs ?? []) {
     const path = resolve(cwd, output.path);
     if (!existsSync(path))
       return { valid: false, reason: `missing output ${output.path}` };
-    const stat = statSync(path);
-    const actual = stat.isDirectory() ? hashDirectory(path) : hashFile(path);
-    if (actual !== output.sha256) {
-      return { valid: false, reason: `changed output ${output.path}` };
+    try {
+      const stat = statSync(path);
+      const actual = stat.isDirectory() ? hashDirectory(path) : hashFile(path);
+      if (actual !== output.sha256) {
+        return { valid: false, reason: `changed output ${output.path}` };
+      }
+    } catch (error) {
+      return {
+        valid: false,
+        reason: `unreadable output ${output.path}: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
   }
   return {

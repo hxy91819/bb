@@ -139,6 +139,112 @@ await test("a dirty checkout can never reuse a receipt as clean evidence", () =>
   }
 });
 
+await test("Docker receipts without an image identity are never reused", () => {
+  const ws = workspace();
+  try {
+    const target = check();
+    const receipt = computeReceiptInputs({
+      check: target,
+      ctx: ctx(ws.root),
+      imageId: null,
+    });
+    receipt.outputs = snapshotOutputs(target.outputs, { cwd: ws.root });
+    const expected = computeReceiptInputs({
+      check: target,
+      ctx: ctx(ws.root),
+      imageId: null,
+    });
+    const result = evaluateReceipt(receipt, expected);
+    assert.equal(result.valid, false);
+    assert.match(result.reason, /image identity/u);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+await test("a receipt without every declared output is rejected before reuse", () => {
+  const ws = workspace();
+  try {
+    const target = check();
+    const receipt = computeReceiptInputs({
+      check: target,
+      ctx: ctx(ws.root),
+      imageId: "sha256:image",
+    });
+    const store = new ReceiptStore({ dir: join(ws.root, ".receipts") });
+    store.write(receipt);
+    const expected = computeReceiptInputs({
+      check: target,
+      ctx: ctx(ws.root),
+      imageId: "sha256:image",
+    });
+    const result = store.evaluate(target, expected);
+    assert.equal(result.valid, false);
+    assert.match(result.reason, /does not record declared output/u);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+await test("receipts bind declared external inputs", () => {
+  const ws = workspace();
+  try {
+    const target = check({
+      receiptExternalInputs: () => ({ pluginRef: "sha256:first" }),
+    });
+    const receipt = computeReceiptInputs({
+      check: target,
+      ctx: ctx(ws.root),
+      imageId: "sha256:image",
+    });
+    receipt.outputs = snapshotOutputs(target.outputs, { cwd: ws.root });
+    const store = new ReceiptStore({ dir: join(ws.root, ".receipts") });
+    store.write(receipt);
+    const expected = computeReceiptInputs({
+      check: check({
+        receiptExternalInputs: () => ({ pluginRef: "sha256:second" }),
+      }),
+      ctx: ctx(ws.root),
+      imageId: "sha256:image",
+    });
+    const result = store.evaluate(target, expected);
+    assert.equal(result.valid, false);
+    assert.match(result.reason, /external inputs/u);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+await test("checks without outputs expire by default so external state is revalidated", () => {
+  const ws = workspace();
+  try {
+    const target = check({ outputs: [], resumable: true });
+    const receipt = computeReceiptInputs({
+      check: target,
+      ctx: ctx(ws.root),
+      imageId: "sha256:image",
+    });
+    assert.equal(
+      receipt.ttlMs,
+      24 * 60 * 60_000,
+      "a no-output reusable check must have a bounded TTL",
+    );
+    const expected = computeReceiptInputs({
+      check: target,
+      ctx: ctx(ws.root),
+      imageId: "sha256:image",
+      now: receipt.createdAt + 25 * 60 * 60_000,
+    });
+    const result = evaluateReceipt(receipt, expected, {
+      now: receipt.createdAt + 25 * 60 * 60_000,
+    });
+    assert.equal(result.valid, false);
+    assert.match(result.reason, /expired|external inputs/u);
+  } finally {
+    ws.cleanup();
+  }
+});
+
 await test("receipts for mutable external inputs expire", () => {
   const ws = workspace();
   try {

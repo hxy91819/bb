@@ -70,7 +70,7 @@ export function dockerLimits(selected) {
     cpus: (cpuQuotaPercent / 100).toFixed(2).replace(/\.00$/u, ""),
     memoryBytes: memoryMaxBytes,
     memorySwapBytes: memoryMaxBytes,
-    pidsLimit: Math.max(4096, selected.tasksMax ?? 0),
+    pidsLimit: selected.tasksMax ?? 4096,
   };
 }
 
@@ -514,6 +514,7 @@ export function pruneCacheDir({
   dir,
   maxAgeMs = 14 * 24 * 60 * 60_000,
   maxBytes = 4 * GiB,
+  minAgeMs = 60 * 60_000,
   now = Date.now(),
 } = {}) {
   if (!dir || !existsSync(dir)) return { removed: 0, freedBytes: 0 };
@@ -544,10 +545,72 @@ export function pruneCacheDir({
   let total = keep.reduce((sum, file) => sum + file.size, 0);
   for (const file of keep.sort((left, right) => left.mtimeMs - right.mtimeMs)) {
     if (total <= maxBytes) break;
+    if (now - file.mtimeMs < minAgeMs) continue;
     remove(file);
     total -= file.size;
   }
   return { removed, freedBytes };
+}
+
+function pruneDockerCaches(cache) {
+  mkdirSync(cache, { recursive: true });
+  const lock = join(cache, ".cache-prune.lock");
+  try {
+    mkdirSync(lock);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > 10 * 60_000) {
+        rmSync(lock, { recursive: true, force: true });
+        return pruneDockerCaches(cache);
+      }
+    } catch {}
+    return false;
+  }
+  try {
+    pruneCacheDir({ dir: join(cache, "turbo"), maxBytes: 4 * GiB });
+    pruneCacheDir({
+      dir: join(cache, "pnpm-store"),
+      maxAgeMs: 30 * 24 * 60 * 60_000,
+      maxBytes: 20 * GiB,
+    });
+    return true;
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+export function cleanupStaleContainers({
+  repoRoot,
+  run: execute = (command, args) => run(command, args),
+  maxAgeMs = 10 * 60_000,
+  now = Date.now(),
+} = {}) {
+  if (!repoRoot) return [];
+  const listed = execute("docker", [
+    "ps",
+    "-aq",
+    "--filter",
+    "label=bb.ci.worktree",
+  ]);
+  if (listed.status !== 0) return [];
+  const removed = [];
+  for (const id of listed.stdout.trim().split(/\s+/u).filter(Boolean)) {
+    const inspected = execute("docker", [
+      "inspect",
+      "--format",
+      '{{index .Config.Labels "bb.ci.worktree"}}|{{.State.Running}}|{{.Created}}',
+      id,
+    ]);
+    if (inspected.status !== 0) continue;
+    const [label, running, created] = inspected.stdout.trim().split("|");
+    if (label !== repoRoot || running === "true") continue;
+    const createdAt = Date.parse(created);
+    if (!Number.isFinite(createdAt) || now - createdAt < maxAgeMs) continue;
+    const removal = execute("docker", ["rm", "--force", id]);
+    if (removal.status === 0) removed.push(id);
+  }
+  return removed;
 }
 
 export function prepareDockerRun({
@@ -559,13 +622,9 @@ export function prepareDockerRun({
   keepWorkspace = false,
 }) {
   const cache = cacheRoot(env);
+  cleanupStaleContainers({ repoRoot });
   pruneStaleWorkspaces({ root: join(cache, "workspaces") });
-  pruneCacheDir({ dir: join(cache, "turbo"), maxBytes: 4 * GiB });
-  pruneCacheDir({
-    dir: join(cache, "pnpm-store"),
-    maxAgeMs: 30 * 24 * 60 * 60_000,
-    maxBytes: 20 * GiB,
-  });
+  pruneDockerCaches(cache);
   checkDiskHeadroom({
     paths: [join(cache, "workspaces"), cache],
     env,

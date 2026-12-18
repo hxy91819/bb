@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { detectResources, selectResources } from "./resource-profile.mjs";
+import { buildResourceBudget } from "./resource-runtime.mjs";
 
 const GiB = 1024 ** 3;
 const STATE_VERSION = 1;
@@ -155,6 +156,7 @@ export function detectQueueCapacity({
     const raw = execFileSync("docker", ["info", "--format", "{{json .}}"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
     });
     const info = JSON.parse(raw);
     return {
@@ -167,6 +169,25 @@ export function detectQueueCapacity({
   let detected;
   if (process.platform === "linux") {
     detected = detect();
+    try {
+      const docker = dockerInfo();
+      if (
+        Number.isFinite(docker?.effectiveCpus) &&
+        docker.effectiveCpus > 0 &&
+        Number.isFinite(docker?.totalBytes) &&
+        docker.totalBytes > 0
+      ) {
+        detected = {
+          ...detected,
+          effectiveCpus: Math.min(detected.effectiveCpus, docker.effectiveCpus),
+          totalBytes: Math.min(detected.totalBytes, docker.totalBytes),
+          availableBytes: Math.min(
+            detected.availableBytes,
+            docker.availableBytes ?? docker.totalBytes,
+          ),
+        };
+      }
+    } catch {}
   } else {
     detected = dockerInfo();
   }
@@ -223,6 +244,7 @@ export function planAllocation({
   capacity,
   reservations,
   env = process.env,
+  exclusive = false,
 }) {
   if (!["heavy", "light", "package"].includes(profile)) {
     throw new QueueError(`Unknown queue profile ${profile}`);
@@ -248,6 +270,18 @@ export function planAllocation({
       reason: "waiting for the active package job to finish",
     };
   }
+  if (profile !== "package" && reservations.some((entry) => entry.exclusive)) {
+    return {
+      admitted: false,
+      reason: "waiting for the exclusive native verification scope to finish",
+    };
+  }
+  if (exclusive && reservations.length > 0) {
+    return {
+      admitted: false,
+      reason: `waiting for ${reservations.length} active reservation(s) to finish (native verification owns the fixed scope)`,
+    };
+  }
   if (profile === "light") {
     const used = usage(reservations);
     if (
@@ -267,6 +301,9 @@ export function planAllocation({
         memoryHighBytes: (7 * GiB) / 8,
         workers: 1,
         tasksMax: 1024,
+        memorySwapMaxBytes: 0,
+        reserveBytes: capacity.reserveBytes ?? 0,
+        exclusive,
       },
     };
   }
@@ -294,7 +331,7 @@ export function planAllocation({
       reason: `this machine cannot fit a verification budget: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  const divisor = profile === "package" ? 1 : capacity.heavySlots;
+  const divisor = profile === "package" || exclusive ? 1 : capacity.heavySlots;
   const cpuShare = Math.max(
     100,
     Math.min(
@@ -330,6 +367,10 @@ export function planAllocation({
       memoryHighBytes:
         Math.floor((memoryShare * 0.9) / (64 * 1024 ** 2)) * 64 * 1024 ** 2,
       workers: selected.workers,
+      tasksMax: 1024,
+      memorySwapMaxBytes: 0,
+      reserveBytes: capacity.reserveBytes ?? 0,
+      exclusive,
     },
   };
 }
@@ -381,7 +422,20 @@ export function reconcileState({
       ? containerRunning(entry.containerName)
       : false;
     if (running === true) {
-      reservations.push({ ...entry, orphaned: true });
+      reservations.push({
+        ...entry,
+        orphaned: true,
+        orphanedReason: "owner process exited; container still running",
+      });
+      continue;
+    }
+    if (running === null) {
+      reservations.push({
+        ...entry,
+        orphaned: true,
+        orphanedReason:
+          "owner process exited; Docker container state is unknown",
+      });
       continue;
     }
     recovered.push({
@@ -421,6 +475,8 @@ export function evaluateWaiters({
         capacity,
         reservations: state.reservations,
         env,
+        exclusive: state.waiters.find((entry) => entry.token === token)
+          ?.exclusive,
       });
       if (allocation.permanent) {
         return { admitted: false, permanent: true, reason: allocation.reason };
@@ -445,6 +501,7 @@ export function evaluateWaiters({
       capacity,
       reservations: state.reservations,
       env,
+      exclusive: waiter.exclusive,
     });
     if (allocation.admitted) {
       return {
@@ -455,6 +512,15 @@ export function evaluateWaiters({
       };
     }
     if (allocation.permanent) continue;
+    if (waiter.exclusive) {
+      return {
+        admitted: false,
+        position: position + 1,
+        reason:
+          "reserving the fixed native verification scope for an older request",
+        waiterIncrements: increments,
+      };
+    }
     if ((waiter.bypasses ?? 0) >= MAX_BYPASS) {
       return {
         admitted: false,
@@ -502,7 +568,7 @@ export class QueueStore {
     return readState(this.dir);
   }
 
-  status() {
+  status({ writeRecovered = true } = {}) {
     return this.withLock(() => {
       const rawCapacity = this.capacityValue();
       const raw = readState(this.dir);
@@ -516,7 +582,9 @@ export class QueueStore {
         rawCapacity,
         state.reservations,
       );
-      if (recovered.length > 0) writeState(this.dir, state);
+      if (recovered.length > 0 && writeRecovered) {
+        writeState(this.dir, state);
+      }
       return {
         dir: this.dir,
         capacity,
@@ -535,6 +603,7 @@ export class QueueStore {
     timeoutMs = 15 * 60_000,
     pollMs = 250,
     containerName = null,
+    exclusive = false,
     pid = process.pid,
     startTime = processStartTime(process.pid),
     onWait = () => {},
@@ -573,6 +642,7 @@ export class QueueStore {
             cwd,
             createdAt,
             bypasses: 0,
+            exclusive,
           };
           state.waiters.push(waiter);
         }
@@ -611,6 +681,7 @@ export class QueueStore {
             createdAt,
             admittedAt: this.now(),
             containerName,
+            exclusive: Boolean(exclusive),
             ...decision.allocation,
           };
           state.reservations.push(reservation);
@@ -697,8 +768,10 @@ function probeContainerRunning(name) {
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
     ).trim();
     return output === "true";
-  } catch {
-    return false;
+  } catch (error) {
+    const detail = `${error?.stderr ?? ""} ${error?.message ?? ""}`;
+    if (/No such (?:object|container)/iu.test(detail)) return false;
+    return null;
   }
 }
 
@@ -708,7 +781,7 @@ function printStatus(status) {
   );
   for (const entry of status.active) {
     process.stdout.write(
-      `  active ${entry.profile} ${entry.label || entry.token.slice(0, 8)} pid=${entry.pid} cpu=${entry.cpuQuotaPercent}% mem=${formatGiB(entry.memoryMaxBytes)}GiB${entry.orphaned ? " (orphaned container; capacity held)" : ""}\n`,
+      `  active ${entry.profile}${entry.exclusive ? " exclusive" : ""} ${entry.label || entry.token.slice(0, 8)} pid=${entry.pid} cpu=${entry.cpuQuotaPercent}% mem=${formatGiB(entry.memoryMaxBytes)}GiB${entry.orphaned ? " (orphaned container; capacity held)" : ""}\n`,
     );
   }
   for (const entry of status.waiters) {
@@ -743,6 +816,7 @@ async function main() {
       json: { type: "boolean", default: false },
       dir: { type: "string" },
       "container-name": { type: "string" },
+      exclusive: { type: "boolean", default: false },
     },
   });
   const store = new QueueStore({
@@ -771,9 +845,24 @@ async function main() {
       timeoutMs: positiveInteger(values.timeout, "--timeout", undefined),
       pollMs: positiveInteger(values.poll, "--poll", undefined),
       containerName: values["container-name"] ?? null,
+      exclusive: values.exclusive,
     });
     if (values.json) {
-      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      const reservation = result.reservation;
+      let budget;
+      try {
+        budget = buildResourceBudget(
+          reservation.profile === "package" ? "package" : "verification",
+          reservation,
+          reservation.workers,
+        );
+      } catch (error) {
+        store.release(reservation.token);
+        throw error;
+      }
+      process.stdout.write(
+        `${JSON.stringify({ ...result, budget }, null, 2)}\n`,
+      );
     } else {
       process.stdout.write(`${result.reservation.token}\n`);
     }
@@ -788,6 +877,7 @@ async function main() {
       profile: values.profile,
       label: values.label,
       timeoutMs: positiveInteger(values.timeout, "--timeout", undefined),
+      exclusive: values.exclusive,
     });
     const token = result.reservation.token;
     const cleanup = () => store.release(token);

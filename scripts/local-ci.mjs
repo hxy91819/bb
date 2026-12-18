@@ -40,6 +40,7 @@ import {
   shellJoin,
 } from "./ci-docker.mjs";
 import { detectResources, selectResources } from "./resource-profile.mjs";
+import { buildResourceBudget } from "./resource-runtime.mjs";
 
 export {
   dedupeTestShards,
@@ -87,8 +88,8 @@ export function parseCliArgs(argv) {
     }
     postPr = Number(values["post-pr"]);
   }
-  if (values.docker && values.native) {
-    throw new Error("--docker and --native are mutually exclusive");
+  if (values.docker && (values.native || values["native-diagnostics"])) {
+    throw new Error("--docker and native diagnostics are mutually exclusive");
   }
   let queueTimeoutMs = 2 * 60 * 60_000;
   if (values["queue-timeout"] !== undefined) {
@@ -153,10 +154,17 @@ export function buildStepEnv(baseEnv = process.env, extra = {}) {
 export function formatDuration(ms) {
   if (ms < 1000) return `${ms}ms`;
   const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)}s`;
-  const mins = Math.floor(seconds / 60);
-  const rem = (seconds % 60).toFixed(0).padStart(2, "0");
-  return `${mins}m${rem}s`;
+  if (seconds < 60) {
+    const rounded = seconds.toFixed(1);
+    if (Number(rounded) < 60) return `${rounded}s`;
+  }
+  const totalSeconds = Math.round(seconds);
+  const hours = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const rem = String(totalSeconds % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}h${String(mins).padStart(2, "0")}m${rem}s`
+    : `${mins}m${rem}s`;
 }
 
 function formatGiB(bytes) {
@@ -164,8 +172,11 @@ function formatGiB(bytes) {
 }
 
 function statusBadge(report) {
-  if (report.ok) return "PASS";
-  return report.outcome === "incomplete" ? "INCOMPLETE" : "FAIL";
+  if (!report.ok) {
+    return report.outcome === "incomplete" ? "INCOMPLETE" : "FAIL";
+  }
+  if ((report.coverage?.unverified ?? []).length > 0) return "INCOMPLETE";
+  return "PASS";
 }
 
 export function formatMarkdownReport(report) {
@@ -337,7 +348,7 @@ function provisionalBudget() {
   };
 }
 
-function budgetFromAllocation(allocation) {
+export function budgetFromAllocation(allocation, profile) {
   const memoryHighBytes =
     allocation.memoryHighBytes ??
     Math.floor((allocation.memoryMaxBytes * 0.9) / (64 * 1024 ** 2)) *
@@ -350,7 +361,7 @@ function budgetFromAllocation(allocation) {
       Math.floor(memoryHighBytes / (2 * GiB)),
     ),
   );
-  return {
+  const budget = {
     selected: allocation,
     turboConcurrency: Math.max(
       1,
@@ -361,15 +372,28 @@ function budgetFromAllocation(allocation) {
     memoryHighBytes,
     workers,
   };
+  budget.resourceBudget = buildResourceBudget(
+    profile === "package" ? "package" : "verification",
+    {
+      ...allocation,
+      memoryHighBytes,
+      workers,
+    },
+    workers,
+  );
+  return budget;
 }
 
-function frozenEnv(budget) {
+export function frozenEnv(budget) {
   return {
     BB_RESOURCE_CPU_QUOTA_PERCENT: String(budget.cpuQuotaPercent),
     BB_RESOURCE_MEMORY_MAX_BYTES: String(budget.memoryMaxBytes),
     BB_RESOURCE_MEMORY_HIGH_BYTES: String(budget.memoryHighBytes),
     BB_RESOURCE_VITEST_WORKERS: String(budget.workers),
     VITEST_MAX_WORKERS: String(budget.vitestWorkers),
+    ...(budget.resourceBudget
+      ? { BB_RESOURCE_BUDGET: JSON.stringify(budget.resourceBudget) }
+      : {}),
   };
 }
 
@@ -447,53 +471,54 @@ function describeImage(repoRoot) {
   }
 }
 
-function previewQueue({ opts, profile, checks, receipts, ctx, imageId }) {
+function previewQueue({
+  opts,
+  profile,
+  checks,
+  receipts,
+  ctx,
+  imageId,
+  exclusive,
+}) {
   if (!opts.queueEnabled)
     return { enabled: false, reason: "queue disabled by --no-queue" };
-  let store;
-  try {
-    store = new QueueStore({
-      dir: opts.queueDir ?? defaultQueueDir(),
-    });
-    const status = store.status();
-    const allocation = planAllocation({
-      profile,
-      capacity: status.capacity,
-      reservations: status.active,
-      env: process.env,
-    });
-    const ahead = status.waiters.filter(
-      (entry) => entry.profile === profile,
-    ).length;
-    return {
-      enabled: true,
-      dir: status.dir,
-      profile,
-      active: status.active.map((entry) => ({
-        profile: entry.profile,
-        label: entry.label,
-        cpuQuotaPercent: entry.cpuQuotaPercent,
-        memoryMaxBytes: entry.memoryMaxBytes,
-      })),
-      waiters: status.waiters.length,
-      position: allocation.admitted ? ahead + 1 : ahead + 2,
-      admittedNow: allocation.admitted,
-      reason: allocation.admitted
-        ? "capacity is available; a run would acquire a slot"
-        : allocation.reason,
-      allocation: allocation.allocation ?? null,
-      capacity: {
-        effectiveCpus: status.capacity.effectiveCpus,
-        heavySlots: status.capacity.heavySlots,
-        memoryBudgetBytes: status.capacity.memoryBudgetBytes,
-      },
-    };
-  } catch (error) {
-    return {
-      enabled: true,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
+  const store = new QueueStore({
+    dir: opts.queueDir ?? defaultQueueDir(),
+  });
+  const status = store.status({ writeRecovered: false });
+  const allocation = planAllocation({
+    profile,
+    capacity: status.capacity,
+    reservations: status.active,
+    env: process.env,
+    exclusive,
+  });
+  const ahead = status.waiters.filter(
+    (entry) => entry.profile === profile,
+  ).length;
+  return {
+    enabled: true,
+    dir: status.dir,
+    profile,
+    active: status.active.map((entry) => ({
+      profile: entry.profile,
+      label: entry.label,
+      cpuQuotaPercent: entry.cpuQuotaPercent,
+      memoryMaxBytes: entry.memoryMaxBytes,
+    })),
+    waiters: status.waiters.length,
+    position: allocation.admitted ? ahead + 1 : ahead + 2,
+    admittedNow: allocation.admitted,
+    reason: allocation.admitted
+      ? "capacity is available; a run would acquire a slot"
+      : allocation.reason,
+    allocation: allocation.allocation ?? null,
+    capacity: {
+      effectiveCpus: status.capacity.effectiveCpus,
+      heavySlots: status.capacity.heavySlots,
+      memoryBudgetBytes: status.capacity.memoryBudgetBytes,
+    },
+  };
 }
 
 function receiptEvaluation({ receipts, check, ctx, imageId }) {
@@ -536,13 +561,17 @@ async function main() {
   let executionMode = opts.executionMode;
   if (executionMode === "auto") {
     if (!dockerUsable) {
-      throw new Error(
-        "Docker is not available. Install/start Docker or pass --native-diagnostics for explicit native diagnostics (not Docker-equivalent coverage).",
-      );
+      if (!opts.dryRun) {
+        throw new Error(
+          "Docker is not available. Install/start Docker or pass --native-diagnostics for explicit native diagnostics (not Docker-equivalent coverage).",
+        );
+      }
+      executionMode = "native";
+    } else {
+      executionMode = "docker";
     }
-    executionMode = "docker";
   }
-  if (executionMode === "docker" && !dockerUsable) {
+  if (executionMode === "docker" && !dockerUsable && !opts.dryRun) {
     throw new Error(
       "Docker is not available. Install/start Docker or pass --native-diagnostics for explicit native diagnostics (not Docker-equivalent coverage).",
     );
@@ -571,13 +600,29 @@ async function main() {
     executionMode === "docker"
       ? "/outputs/query-functions"
       : join(logDir, "query-functions");
-  const plan = computeCiPlan({
-    repoRoot,
-    baseSha,
-    full: opts.full,
-    tempDir: logDir,
-    env,
-  });
+  let plan;
+  let selectionFallback = null;
+  try {
+    plan = computeCiPlan({
+      repoRoot,
+      baseSha,
+      full: opts.full,
+      tempDir: logDir,
+      env,
+    });
+  } catch (error) {
+    if (opts.full) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    selectionFallback = `Affected selection failed (${reason}); fell back to forced full Linux coverage.`;
+    plan = computeCiPlan({
+      repoRoot,
+      baseSha,
+      full: true,
+      tempDir: logDir,
+      env,
+    });
+    plan.reason = selectionFallback;
+  }
   const depsChanged =
     execFileSync(
       process.execPath,
@@ -621,7 +666,7 @@ async function main() {
   }
   const receiptStore = new ReceiptStore({ cwd: repoRoot });
   let image = executionMode === "docker" ? describeImage(repoRoot) : null;
-  const imageId = image?.id ?? null;
+  let imageId = image?.id ?? null;
   const ctx = {
     repoRoot,
     headSha,
@@ -633,6 +678,7 @@ async function main() {
     imageId,
   };
   const profile = queueProfile(selected.checks);
+  const exclusive = executionMode === "native" && profile === "heavy";
   const queuePreview = previewQueue({
     opts,
     profile,
@@ -640,6 +686,7 @@ async function main() {
     receipts: receiptStore,
     ctx,
     imageId,
+    exclusive,
   });
   if (opts.listChecks) {
     for (const check of selected.checks) {
@@ -659,6 +706,7 @@ async function main() {
       changedFiles,
       depsChanged,
       planReason: plan.reason,
+      selectionFallback,
       executionMode,
       diagnostics: executionMode === "native",
       image,
@@ -732,9 +780,14 @@ async function main() {
   let queueInfo = null;
   let workspaceRun = null;
   let cleaned = false;
+  const activeContainers = new Set();
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    for (const name of activeContainers) {
+      spawnSync("docker", ["rm", "--force", name], { stdio: "ignore" });
+    }
+    activeContainers.clear();
     if (reservation && queueStore) queueStore.release(reservation.token);
     if (workspaceRun) workspaceRun.cleanup();
   };
@@ -754,12 +807,18 @@ async function main() {
       opts.queueEnabled &&
       process.env.BB_CI_QUEUE !== "0" &&
       selected.checks.length > 0 &&
-      !selected.checks.every(
-        (check) =>
-          check.resumable &&
-          receiptEvaluation({ receipts: receiptStore, check, ctx, imageId })
-            .valid,
-      );
+      (opts.resume
+        ? !selected.checks.every(
+            (check) =>
+              check.resumable &&
+              receiptEvaluation({
+                receipts: receiptStore,
+                check,
+                ctx,
+                imageId,
+              }).valid,
+          )
+        : true);
     if (needsQueue) {
       queueStore = new QueueStore({ dir: opts.queueDir ?? defaultQueueDir() });
       const startedWaiting = Date.now();
@@ -769,6 +828,7 @@ async function main() {
         label: `${repoRoot.split("/").at(-1)}@${headSha.slice(0, 8)}`,
         cwd: repoRoot,
         timeoutMs: opts.queueTimeoutMs,
+        exclusive: executionMode === "native" && profile === "heavy",
         onWait: (decision) => {
           const text = `queue position ${decision.position}: ${decision.reason}`;
           if (text !== lastWait) {
@@ -778,7 +838,7 @@ async function main() {
         },
       });
       reservation = acquisition.reservation;
-      budget = budgetFromAllocation(reservation);
+      budget = budgetFromAllocation(reservation, profile);
       queueInfo = {
         profile,
         waitedMs: Date.now() - startedWaiting,
@@ -840,7 +900,9 @@ async function main() {
       const logPath = join(logDir, `${safeId}.log`);
       if (executionMode === "docker") {
         if (!workspaceRun) {
-          image = resolveImage({ repoRoot, build: opts.buildImage });
+          image ??= resolveImage({ repoRoot, build: opts.buildImage });
+          imageId = image.id;
+          ctx.imageId = imageId;
           const selectedBudget = budget;
           workspaceRun = prepareDockerRun({
             repoRoot,
@@ -851,6 +913,9 @@ async function main() {
             keepWorkspace: opts.keepWorkspace,
           });
           workspaceRun.image = image;
+          if (queueStore && reservation) {
+            queueStore.attachContainer(reservation.token, workspaceRun.name);
+          }
           mkdirSync(join(workspaceRun.paths.outputsDir, "query-functions"), {
             recursive: true,
           });
@@ -893,12 +958,14 @@ async function main() {
             timeoutMs: 45 * 60_000,
             logPath,
             append: check.commands.indexOf(command) > 0,
-            onCreate:
-              queueStore && reservation
-                ? (containerName) =>
-                    queueStore.attachContainer(reservation.token, containerName)
-                : () => {},
+            onCreate: (containerName) => {
+              activeContainers.add(containerName);
+              if (queueStore && reservation) {
+                queueStore.attachContainer(reservation.token, containerName);
+              }
+            },
           });
+          activeContainers.delete(result.container);
           lastPeaks = {
             memoryPeakBytes:
               result.peaks?.memoryPeakBytes ??
@@ -1000,6 +1067,24 @@ async function main() {
       return { status: "passed", durationMs: Date.now() - startedAt, logPath };
     };
 
+    if (
+      executionMode === "docker" &&
+      selected.checks.some(
+        (check) =>
+          !opts.resume ||
+          !check.resumable ||
+          !receiptEvaluation({
+            receipts: receiptStore,
+            check,
+            ctx,
+            imageId,
+          }).valid,
+      )
+    ) {
+      image = resolveImage({ repoRoot, build: opts.buildImage });
+      imageId = image.id;
+      ctx.imageId = imageId;
+    }
     mkdirSync(join(logDir, "query-functions"), { recursive: true });
     const startedAt = Date.now();
     const execution = await executeChecks({
@@ -1088,6 +1173,7 @@ async function main() {
       },
       unverifiedPlatforms,
       gaps: [
+        ...(selectionFallback ? [selectionFallback] : []),
         ...unverifiedPlatforms,
         ...(executionMode === "native"
           ? [
