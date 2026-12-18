@@ -4,6 +4,11 @@ import type {
   ExperimentalNativeSessionTranscript as NativeSessionTranscript,
 } from "@get-bb/plugin-sdk/host";
 import {
+  listAntigravitySessions,
+  listAntigravitySessionSources,
+  readAntigravitySessionTranscript,
+} from "./native-session-import-antigravity.js";
+import {
   listCodeBuddySessions,
   listCodeBuddySessionSources,
   readCodeBuddySessionTranscript,
@@ -16,6 +21,7 @@ import {
 
 const CURSOR_PROVIDER_IDS = new Set(["acp-cursor", "acp-cursor-sdk"]);
 const CODEBUDDY_PROVIDER_IDS = new Set(["acp-codebuddy-code", "acp-codebuddy"]);
+const ANTIGRAVITY_PROVIDER_IDS = new Set(["acp-antigravity", "acp-agy"]);
 
 export async function listAcpSessionSources(args: {
   providerId: string;
@@ -27,6 +33,9 @@ export async function listAcpSessionSources(args: {
   }
   if (CODEBUDDY_PROVIDER_IDS.has(args.providerId)) {
     return listCodeBuddySessionSources(args);
+  }
+  if (ANTIGRAVITY_PROVIDER_IDS.has(args.providerId)) {
+    return listAntigravitySessionSources(args);
   }
   return { supported: false, sources: [] };
 }
@@ -49,6 +58,9 @@ export async function listAcpSessions(args: {
   if (CODEBUDDY_PROVIDER_IDS.has(args.providerId)) {
     return listCodeBuddySessions(args);
   }
+  if (ANTIGRAVITY_PROVIDER_IDS.has(args.providerId)) {
+    return listAntigravitySessions(args);
+  }
   return {
     available: false,
     supportsArchived: false,
@@ -69,6 +81,9 @@ export async function readAcpSessionTranscript(args: {
   }
   if (CODEBUDDY_PROVIDER_IDS.has(args.providerId)) {
     return readCodeBuddySessionTranscript(args);
+  }
+  if (ANTIGRAVITY_PROVIDER_IDS.has(args.providerId)) {
+    return readAntigravitySessionTranscript(args);
   }
   throw new Error(
     `Native session import is not supported for provider "${args.providerId}".`,

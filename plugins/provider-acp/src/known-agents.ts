@@ -235,6 +235,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     visibility: "installed",
     dialect: "antigravity",
     providerUsage: true,
+    supportsSessionImport: true,
     supportsManualCompaction: true,
     fork: "tip",
     reasoningLevels: ["low", "medium", "high", "xhigh"],

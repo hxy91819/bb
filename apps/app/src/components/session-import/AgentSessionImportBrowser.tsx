@@ -83,7 +83,6 @@ export function AgentSessionImportBrowser({
   );
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
-  const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SessionImportSort>("updated");
   const [selectedSessions, setSelectedSessions] = useState<
@@ -145,7 +144,6 @@ export function AgentSessionImportBrowser({
     hostId: resolvedHostId,
     providerId: activeProvider?.providerId ?? null,
     sourceId: effectiveSourceId,
-    archived,
     enabled: active && activeProvider !== null && resolvedHostId !== null,
   });
 
@@ -162,8 +160,6 @@ export function AgentSessionImportBrowser({
     return [...byId.values()];
   }, [sessionsQuery.data]);
 
-  const supportsArchived =
-    sessionsQuery.data?.pages[0]?.supportsArchived ?? false;
   const sessionsAvailable = sessionsQuery.data?.pages[0]?.available ?? true;
 
   const folders = useMemo(
@@ -213,32 +209,23 @@ export function AgentSessionImportBrowser({
       setSelectedProviderId(null);
     }
     setSelectedSourceId(null);
-    setArchived(false);
     resetScopeState();
   };
 
   const handleSelectProvider = (providerId: string) => {
     setSelectedProviderId(providerId);
     setSelectedSourceId(null);
-    setArchived(false);
     resetScopeState();
   };
 
   const handleBackToAgents = () => {
     setSelectedProviderId(null);
     setSelectedSourceId(null);
-    setArchived(false);
     resetScopeState();
   };
 
   const handleSourceChange = (sourceId: string) => {
     setSelectedSourceId(sourceId);
-    setArchived(false);
-    resetScopeState();
-  };
-
-  const handleArchivedChange = (nextArchived: boolean) => {
-    setArchived(nextArchived);
     resetScopeState();
   };
 
@@ -524,35 +511,6 @@ export function AgentSessionImportBrowser({
             </Select>
           ) : null}
 
-          {supportsArchived ? (
-            <div className="inline-flex rounded-md border border-border bg-surface-recessed p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => handleArchivedChange(false)}
-                className={cn(
-                  "rounded-sm px-2.5 py-1 transition-colors",
-                  !archived
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                Active
-              </button>
-              <button
-                type="button"
-                onClick={() => handleArchivedChange(true)}
-                className={cn(
-                  "rounded-sm px-2.5 py-1 transition-colors",
-                  archived
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                Archived
-              </button>
-            </div>
-          ) : null}
-
           {activeFolder !== null ? (
             <Select
               value={sort}
@@ -744,11 +702,11 @@ export function AgentSessionImportBrowser({
               aria-hidden
             />
             <p className="text-sm font-medium text-foreground">
-              No {archived ? "archived " : ""}conversations found
+              No conversations found
             </p>
             <p className="text-xs text-muted-foreground">
-              {activeProvider.displayName} has no importable{" "}
-              {archived ? "archived " : ""}history in this store.
+              {activeProvider.displayName} has no importable history in this
+              store.
             </p>
           </div>
         ) : activeFolder === null ? (

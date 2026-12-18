@@ -374,10 +374,13 @@ async function readCodexProjectGroups(
 interface CodexCursor {
   at: number;
   id: string;
-  archived: boolean;
+  archived: boolean | null;
 }
 
-function parseCodexCursor(cursor: string, archived: boolean): CodexCursor {
+function parseCodexCursor(
+  cursor: string,
+  archived: boolean | null,
+): CodexCursor {
   const decoded = asRecord(
     JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
   );
@@ -405,7 +408,7 @@ export async function listCodexSessions(args: {
   sessions: NativeSessionSummary[];
   nextCursor: string | null;
 }> {
-  const archived = args.archived === true;
+  const archived = args.archived ?? null;
   const sqlitePath = await findLatestStateSqlite(args.home);
   if (sqlitePath === null) {
     return {
@@ -453,7 +456,7 @@ export async function listCodexSessions(args: {
       ? parseCodexCursor(args.cursor, archived)
       : undefined;
     const conditions: string[] = [
-      "archived = ?",
+      ...(archived !== null ? ["archived = ?"] : []),
       ...(columns.has("source")
         ? [
             "(CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') ELSE NULL END) IS NULL AND COALESCE(source, '') NOT IN ('subagent', 'memory_consolidation')",
@@ -463,16 +466,19 @@ export async function listCodexSessions(args: {
         ? ["attached_thread_parent_id IS NULL"]
         : []),
     ];
-    const queryArgs: (string | number)[] = [archived ? 1 : 0];
+    const queryArgs: (string | number)[] =
+      archived !== null ? [archived ? 1 : 0] : [];
     if (boundary !== undefined) {
       conditions.push(
         `(${updatedExpr} < ? OR (${updatedExpr} = ? AND id < ?))`,
       );
       queryArgs.push(boundary.at, boundary.at, boundary.id);
     }
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = db
       .prepare(
-        `SELECT id, cwd, ${columns.has("name") ? "name" : "NULL"} AS native_name, ${titleExpr} AS label, ${updatedExpr} AS updated, ${createdExpr} AS created FROM threads WHERE ${conditions.join(" AND ")} ORDER BY ${updatedExpr} DESC, id DESC LIMIT 201`,
+        `SELECT id, cwd, ${columns.has("name") ? "name" : "NULL"} AS native_name, ${titleExpr} AS label, ${updatedExpr} AS updated, ${createdExpr} AS created FROM threads ${whereClause} ORDER BY ${updatedExpr} DESC, id DESC LIMIT 201`,
       )
       .all(...queryArgs) as {
       id: string;
@@ -514,7 +520,7 @@ export async function listCodexSessions(args: {
         : null;
     return {
       available: true,
-      supportsArchived: true,
+      supportsArchived: false,
       sessions,
       nextCursor,
     };

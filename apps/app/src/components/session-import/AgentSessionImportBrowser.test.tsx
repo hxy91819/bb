@@ -126,6 +126,7 @@ describe("AgentSessionImportBrowser", () => {
     const folderButton = await screen.findByRole("button", {
       name: /demo-app/i,
     });
+    expect(screen.queryByRole("button", { name: "Archived" })).toBeNull();
     fireEvent.click(folderButton);
 
     const checkbox = await screen.findByRole("checkbox", {
