@@ -22,7 +22,7 @@ jobs:
   audit:
     name: Query plan audit (ubuntu-latest, Node 22.x)
     if: ${{ github.event_name != 'schedule' || github.repository == 'get-bb/bb' }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 30
 
     steps:
@@ -61,7 +61,7 @@ jobs:
       - name: Run db and server tests in report mode
         env:
           BB_QUERY_PLAN_REPORT: ${{ runner.temp }}/query-plans-${{ github.run_id }}-${{ github.run_attempt }}.jsonl
-          VITEST_MAX_WORKERS: "4"
+          VITEST_MAX_WORKERS: "1"
         run: pnpm exec turbo run test --filter=@bb/db --filter=@bb/server --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=1
 
       - name: Check the query plan report
@@ -73,7 +73,7 @@ jobs:
   costs:
     name: Query costs on long threads and long turns (ubuntu-latest, Node 22.x)
     if: ${{ github.event_name != 'schedule' || github.repository == 'get-bb/bb' }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 15
 
     steps:

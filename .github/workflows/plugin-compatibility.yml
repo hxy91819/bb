@@ -9,7 +9,7 @@ permissions:
 jobs:
   compatibility:
     name: Plugin compatibility
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 30
     # Report failures on the check while keeping the workflow advisory.
     continue-on-error: true
@@ -35,9 +35,9 @@ jobs:
           node --test scripts/plugin-compat/*.test.mjs | tee evidence/controls.log
         shell: bash
       - name: Build candidate host and SDK
-        run: pnpm exec turbo run build build:types --filter=bb-app --filter=@get-bb/plugin-sdk --concurrency=3
+        run: pnpm exec turbo run build build:types --filter=bb-app --filter=@get-bb/plugin-sdk --concurrency=2
       - name: Compare packages and exercise isolated hosts
-        run: node --max-old-space-size=6500 scripts/plugin-compat/run.mjs evidence "$RUNNER_TEMP/collection"
+        run: node --max-old-space-size=4096 scripts/plugin-compat/run.mjs evidence "$RUNNER_TEMP/collection"
       - name: Record incomplete runs
         if: always()
         run: |

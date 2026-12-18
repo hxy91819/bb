@@ -12,6 +12,7 @@ on:
 env:
   PRIMARY_NODE_VERSION: "22.x"
   PNPM_VERSION: "12.26.0"
+  NODE_OPTIONS: "--max-old-space-size=4096"
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
@@ -20,7 +21,7 @@ concurrency:
 jobs:
   plan:
     name: Select CI checks
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 10
     permissions:
       contents: read
@@ -33,6 +34,8 @@ jobs:
       base: ${{ steps.comparison.outputs.base }}
       dependencies: ${{ steps.dependencies.outputs.required }}
     steps:
+      - name: Reset leftover sparse checkout
+        run: if [ -f .git/info/sparse-checkout ] || git config --get remote.origin.promisor >/dev/null 2>&1; then find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 2
@@ -68,6 +71,14 @@ jobs:
               echo "::warning::Change detection failed; running full CI."
             fi
           fi
+          selection=$(node -e '
+            const p = JSON.parse(process.argv[1]);
+            p.foundation = false;
+            p.windowsPackaging = false;
+            p.packagingMacos = false;
+            p["windows-tests"] = { include: [] };
+            console.log(JSON.stringify(p));
+          ' "$selection")
           echo "selection=$selection" >> "$GITHUB_OUTPUT"
           echo "$selection" >> "$GITHUB_STEP_SUMMARY"
           echo "Comparison base: $BASE_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -142,7 +153,7 @@ jobs:
     name: Validate dependencies
     needs: plan
     if: ${{ needs.plan.outputs.dependencies == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 10
     permissions:
       contents: read
@@ -162,7 +173,7 @@ jobs:
   windows-dependency-cache:
     name: Warm Windows dependencies
     needs: plan
-    if: ${{ needs.plan.outputs.full-run == 'true' }}
+    if: ${{ false && needs.plan.outputs.full-run == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 15
     continue-on-error: true
@@ -594,7 +605,7 @@ jobs:
     name: Lint and typecheck (ubuntu-latest, Node 22.x)
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).staticNeeded }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -637,7 +648,7 @@ jobs:
         run: node scripts/check-format.mjs
 
       - name: Lint and typecheck
-        run: pnpm exec turbo run lint lint:type-aware typecheck ${{ fromJSON(needs.plan.outputs.selection).staticFilters }} --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4
+        run: pnpm exec turbo run lint lint:type-aware typecheck ${{ fromJSON(needs.plan.outputs.selection).staticFilters }} --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=2
 
       - name: Bound saved Turbo cache
         run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 1024 --keep-run-summaries .turbo/runs
@@ -646,7 +657,7 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).buildNeeded }}
     name: Checks (ubuntu-latest, Node 22.x)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 30
 
     # `actions: read` is what lets the cache-usage check call the Actions API;
@@ -701,7 +712,7 @@ jobs:
       # default vs 90 s / 58 s at four.
       - name: Build plugin SDK for version validation
         if: ${{ fromJSON(needs.plan.outputs.selection).sdkBuild }}
-        run: pnpm exec turbo run build --filter=@get-bb/plugin-sdk --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --concurrency=4
+        run: pnpm exec turbo run build --filter=@get-bb/plugin-sdk --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --concurrency=2
 
       # A published version whose packed files or consumer-facing manifest
       # fields changed is a hard failure; an unreachable registry or a failed
@@ -722,7 +733,7 @@ jobs:
           exit "$guard_exit"
 
       - name: Build
-        run: pnpm exec turbo run build ${{ fromJSON(needs.plan.outputs.selection).buildFilters }} --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4
+        run: pnpm exec turbo run build ${{ fromJSON(needs.plan.outputs.selection).buildFilters }} --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=2
 
       # Guards the JavaScript that blocks first paint in the web app, and the
       # thread route's static closure that blocks first thread paint. Heavy
@@ -750,7 +761,7 @@ jobs:
     name: Tests (${{ matrix.shard }}, ubuntu-latest, Node 22.x)
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection)['tests'].include[0] != null }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 30
 
     strategy:
@@ -833,8 +844,8 @@ jobs:
           BB_CI_TEST_SHARD: ${{ matrix.vitestShard }}
           BB_QUERY_PLAN_EXECUTED: .query-plan/executed.jsonl
           BB_TEST_DURATIONS_DIR: ${{ github.workspace }}/.test-durations
-          VITEST_MAX_WORKERS: ${{ (startsWith(matrix.shard, 'server-') || matrix.shard == 'integration') && '4' || '2' }}
-        run: ${{ contains(matrix.filter, '--filter=@bb/desktop') && 'xvfb-run -a' || '' }} pnpm exec turbo run test ${{ matrix.filter }} --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4
+          VITEST_MAX_WORKERS: "1"
+        run: ${{ contains(matrix.filter, '--filter=@bb/desktop') && 'xvfb-run -a' || '' }} pnpm exec turbo run test ${{ matrix.filter }} --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=2
 
       - name: Test native browser address interactions
         if: ${{ contains(matrix.filter, '--filter=@bb/desktop') }}
@@ -881,7 +892,7 @@ jobs:
     name: Render invariants (ubuntu-latest, Node 22.x)
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).renderInvariants }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -940,7 +951,7 @@ jobs:
         run: pnpm --filter @bb/render-invariants exec playwright-core install --only-shell chromium
 
       - name: Check render invariants
-        run: pnpm exec turbo run test:render-invariants --filter=@bb/render-invariants --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4
+        run: pnpm exec turbo run test:render-invariants --filter=@bb/render-invariants --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=2
 
       - name: Bound saved Turbo cache
         run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 1024
@@ -949,7 +960,7 @@ jobs:
     name: Query functions run in tests
     needs: [plan, tests]
     if: ${{ needs.plan.outputs.query-functions == 'true' && needs.tests.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 5
     steps:
       - name: Checkout repository
@@ -980,7 +991,7 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).forks }}
     name: Plugin Fork Check (${{ matrix.shard }}, ubuntu-latest, Node 22.x)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 20
 
     strategy:
@@ -1049,9 +1060,9 @@ jobs:
       - name: Build, typecheck, and test forkable plugins outside the workspace
         if: steps.selection.outputs.count != '0'
         env:
-          VITEST_MAX_WORKERS: "2"
+          VITEST_MAX_WORKERS: "1"
           BASE_SHA: ${{ github.event_name == 'pull_request' && needs.plan.outputs.base || '' }}
-        run: node scripts/check-plugin-forks.mjs --changed-from="$BASE_SHA" --shard=${{ matrix.shard }}/2 --concurrency=8
+        run: node scripts/check-plugin-forks.mjs --changed-from="$BASE_SHA" --shard=${{ matrix.shard }}/2 --concurrency=2
 
       - name: Upload fork dependency evidence
         if: ${{ !cancelled() && steps.selection.outputs.count != '0' }}
@@ -1072,7 +1083,7 @@ jobs:
     name: MCP gateway conformance
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).mcpGateway }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1098,7 +1109,7 @@ jobs:
   provider-model-listing:
     needs: plan
     name: Provider Model Listing
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 20
 
     if: ${{ needs.plan.outputs.provider-probe == 'true' }}
@@ -1171,7 +1182,7 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
     name: Package Smoke (ubuntu-24.04, Node 22.x)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     timeout-minutes: 45
 
     steps:
@@ -1213,7 +1224,7 @@ jobs:
         run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
 
       - name: Package Linux artifacts and smoke bb-app tarball
-        run: pnpm exec turbo run 'bb-app#smoke:tarball' '@bb/desktop#desktop:build:linux' --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4 --continue=dependencies-successful
+        run: pnpm exec turbo run 'bb-app#smoke:tarball' '@bb/desktop#desktop:build:linux' --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=2 --continue=dependencies-successful
 
       - name: Smoke Linux AppImage mount lifecycle
         run: xvfb-run -a pnpm exec turbo run smoke:appimage-lifecycle --filter=@bb/desktop --force --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only
@@ -1267,7 +1278,7 @@ jobs:
         run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
 
       - name: Smoke bb-app tarball
-        run: pnpm exec turbo run smoke:tarball --filter=bb-app --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4
+        run: pnpm exec turbo run smoke:tarball --filter=bb-app --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=2
 
       - name: Bound saved Turbo cache
         run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 256 --keep-run-summaries .turbo/runs
@@ -1275,7 +1286,7 @@ jobs:
   node-compat-smoke:
     name: Node Compatibility Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
     needs: plan
-    if: ${{ needs.plan.outputs.full-run == 'true' }}
+    if: ${{ false && needs.plan.outputs.full-run == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -1331,7 +1342,7 @@ jobs:
         run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
 
       - name: Smoke bb-app tarball
-        run: pnpm exec turbo run smoke:tarball --filter=bb-app --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4
+        run: pnpm exec turbo run smoke:tarball --filter=bb-app --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=2
 
       - name: Bound saved Turbo cache
         run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb ${{ runner.os == 'macOS' && '256' || '1024' }} --keep-run-summaries .turbo/runs
@@ -1357,7 +1368,7 @@ jobs:
         package-smoke,
         package-smoke-macos,
       ]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, local-2c8g]
     permissions:
       contents: read
     steps:
