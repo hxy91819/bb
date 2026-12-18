@@ -38,17 +38,21 @@ The preview shows selection reasons, Docker mode and image identity, the
 effective CPU/memory budget, queue position and reusable receipts. It never
 acquires a queue slot or starts a container.
 
-Docker is the default Linux execution mode. It uses the digest-pinned image from
-`docker/local-ci/`, a clean non-root user and HOME, a controlled environment,
-bounded CPU/memory/swap/PIDs and isolated outputs, while sharing pnpm and Turbo
-caches. `--native-diagnostics` runs on the host for investigation and is
+Docker is the default Linux execution mode. It uses the image built from the
+shared `docker/local-ci/Dockerfile` and its digest-pinned base, runs as the host
+non-root UID/GID (`1000:1000` on a root host) with a clean HOME, a controlled
+environment, bounded CPU/memory/swap/PIDs and isolated outputs, while sharing
+pnpm and Turbo caches. Local builds are fully identical only when
+`docker/local-ci/image.json` records a published image digest; without one they
+share the Dockerfile and base digest, and receipts bind the locally built image
+ID. `--native-diagnostics` runs on the host for investigation and is
 reported separately; it is not equivalent coverage. `docker/local-ci/README.md`
 documents the reproducible build and shared-digest update process.
 
 Heavy runs reserve capacity through `scripts/ci-queue.mjs`, a host-wide queue
 shared by all worktrees. A capable host may admit up to two Docker verification
-jobs; native verification owns the single fixed `bb-local-verification` scope and
-is exclusive. A small host starts with one heavy slot in either mode. Package
+jobs; native verification owns the single fixed `bb-local-verification` scope,
+waits for any current owner instead of interrupting it, and is exclusive. A small host starts with one heavy slot in either mode. Package
 scopes remain serialized as a single host-wide job. Lightweight checks may use
 remaining capacity, and an older request that cannot fit is bypassed at
 most twice before the next fitting slot is reserved for it. Capacity comes from
@@ -57,8 +61,8 @@ unlimited. Cancellation and crashed owners release reservations; a surviving
 container keeps its reservation until it exits. `node scripts/ci-queue.mjs
 status` shows the queue and measured reservations.
 
-Retries reuse validated stage receipts for non-Turbo work (fork checks, MCP
-gateway conformance, plugin forks and similar stages). Receipts
+Retries reuse validated stage receipts only for checks marked resumable
+(for example fork checks and MCP gateway conformance). Receipts
 bind the revision, base, tree, lockfile, image, execution mode, check definition,
 effective worker configuration and declared outputs. Turbo remains the first
 recovery mechanism for its own tasks; receipts do not duplicate it. A dirty

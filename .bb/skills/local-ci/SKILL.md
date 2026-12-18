@@ -26,10 +26,10 @@ Local CI executes the logical checks defined once in `scripts/lib/ci-checks.mjs`
    ```sh
    node scripts/local-ci.mjs --base origin/main
    ```
-   - Docker is the default on Linux when available and always runs as UID/GID 1000 with `HOME=/home/node`, a controlled environment (host `CODEX_HOME` and provider credentials do not enter), bounded CPU/memory/swap/process count, isolated outputs and shared pnpm/Turbo caches.
+   - Docker is the default on Linux when available and runs as the host non-root UID/GID (`1000:1000` on a root host) with `HOME=/home/node`, a controlled environment (host `CODEX_HOME` and provider credentials do not enter), bounded CPU/memory/swap/process count, isolated outputs and shared pnpm/Turbo caches.
    - A clean checkout is required. Use `--native-diagnostics` only to investigate on a host without Docker (or for the host-only fork-maintenance scope); it does not claim Docker-equivalent coverage.
-   - Heavy runs acquire a host-wide reservation shared by every worktree. Watch queue output or inspect it with `node scripts/ci-queue.mjs status`. Cancel with Ctrl-C; reservations are released on exit and stale owners are recovered before capacity is reassigned.
-   - Valid receipts for non-Turbo stages are reused automatically. `--no-resume` forces execution. Receipts are bound to the revision, base, tree, lockfile, image, mode, definition, effective worker configuration and declared outputs.
+   - Heavy runs acquire a host-wide reservation shared by every worktree. A native run waits for the existing fixed `bb-local-verification` scope instead of interrupting its owner. Watch queue output or inspect it with `node scripts/ci-queue.mjs status`. Cancel with Ctrl-C; reservations are released on exit and stale owners are recovered before capacity is reassigned.
+   - Valid receipts are reused only for checks marked resumable. `--no-resume` forces execution. Receipts are bound to the revision, base, tree, lockfile, image, mode, definition, effective worker configuration and declared outputs.
    - When a check fails, fix the issue in the branch, commit, and rerun the same command until every check passes on the exact `HEAD` commit.
    - Pass `--full` only when verifying a release candidate or overriding affected-only selection.
    - Write evidence with `--report-file report.md` (or `.json`). The report separates passed, skipped, reused and unverified work and records the revision, image, budget, queue wait and coverage gaps.
@@ -52,6 +52,6 @@ Local CI executes the logical checks defined once in `scripts/lib/ci-checks.mjs`
 
 ## Image and queue operations
 
-- Build or inspect the pinned image: `node scripts/ci-image.mjs build` / `node scripts/ci-image.mjs show`. Update `docker/local-ci/image.json` and the Dockerfile together; `node scripts/ci-image.mjs verify-lock` rejects a floating base or a digest mismatch.
+- Build or inspect the pinned image: `node scripts/ci-image.mjs build` / `node scripts/ci-image.mjs show`. Update `docker/local-ci/image.json` and the Dockerfile together; `node scripts/ci-image.mjs verify-lock` rejects a floating base or a digest mismatch. Images are fully identical across machines only when `image.json` records a published digest; otherwise builds share the Dockerfile and base digest and receipts bind the local image ID.
 - `node scripts/ci-queue.mjs status` shows host-wide active reservations and waiters. `--queue-timeout <ms>`, `--queue-dir <path>` and `--no-queue` exist for diagnosis; do not delete another worktree's active reservation.
 - `node scripts/ci-receipts.mjs --status` shows local receipts; `--prune` removes expired ones.
