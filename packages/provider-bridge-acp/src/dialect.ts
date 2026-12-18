@@ -56,12 +56,27 @@ export interface AcpDialectSteering {
   textOnly?: boolean;
 }
 
+export interface AcpDialectSessionModes {
+  readonly acceptEdits?: readonly string[];
+  readonly auto?: readonly string[];
+  readonly full?: readonly string[];
+  readonly plan?: readonly string[];
+  readonly managesModeOption?: boolean;
+}
+
+export interface AcpPlanApproval {
+  readonly plan: string;
+  readonly planFilePath: string | null;
+}
+
 export interface AcpDialect {
   readonly id: string;
   toolIdentity?(event: AcpToolCallUpdateEvent): AcpToolIdentity | undefined;
   classifyToolCall?(
     event: AcpToolCallUpdateEvent,
   ): AcpClassifiedToolCall | undefined;
+  planApproval?(event: AcpToolCallUpdateEvent): AcpPlanApproval | undefined;
+  readonly sessionModes?: AcpDialectSessionModes;
   commandResult?(event: AcpToolCallUpdateEvent): AcpCommandResult | undefined;
   normalizeCommandEvent?(
     event: AcpToolCallUpdateEvent,
@@ -949,6 +964,16 @@ const codebuddyToolMetaSchema = z
     "codebuddy.ai/isBackground": z.boolean().optional(),
     "codebuddy.ai/memberName": z.string().min(1).nullish(),
     "codebuddy.ai/description": z.string().nullish(),
+    "codebuddy.ai/plan": z.string().nullish(),
+    "codebuddy.ai/planContent": z.string().nullish(),
+    "codebuddy.ai/planFilePath": z.string().nullish(),
+  })
+  .passthrough();
+
+const codebuddyExitPlanInputSchema = z
+  .object({
+    plan: z.string().optional(),
+    planFilePath: z.string().optional(),
   })
   .passthrough();
 
@@ -969,6 +994,8 @@ const CODEBUDDY_TOOL_KINDS: Readonly<Record<string, AcpToolKind>> = {
   WebSearch: "search",
   WebFetch: "fetch",
   TodoWrite: "think",
+  EnterPlanMode: "switch_mode",
+  ExitPlanMode: "switch_mode",
 };
 
 function codebuddyToolMeta(event: AcpToolCallUpdateEvent) {
@@ -1085,7 +1112,50 @@ function codebuddyClassifyToolCall(
     }
   }
 
+  if (name === "EnterPlanMode") {
+    return acpToolItem(event, "EnterPlanMode", {
+      label: { pending: "Entering plan mode", completed: "Entered plan mode" },
+      icon: { glyph: "ListTodo" },
+    });
+  }
+
+  if (name === "ExitPlanMode") {
+    return acpToolItem(event, "ExitPlanMode", {
+      label: { pending: "Presenting plan", completed: "Presented plan" },
+      icon: { glyph: "FileText" },
+    });
+  }
+
   return undefined;
+}
+
+function codebuddyPlanApproval(
+  event: AcpToolCallUpdateEvent,
+): AcpPlanApproval | undefined {
+  const meta = codebuddyToolMeta(event);
+  const name = meta?.["codebuddy.ai/toolName"] ?? event.name;
+  if (name !== "ExitPlanMode") {
+    return undefined;
+  }
+  const parsedInput = codebuddyExitPlanInputSchema.safeParse(event.rawInput);
+  const input = parsedInput.success ? parsedInput.data : undefined;
+  const plan = [
+    meta?.["codebuddy.ai/plan"],
+    meta?.["codebuddy.ai/planContent"],
+    input?.plan,
+  ].find(
+    (candidate): candidate is string =>
+      typeof candidate === "string" && candidate.trim().length > 0,
+  );
+  if (plan === undefined) {
+    return undefined;
+  }
+  const planFilePath =
+    [meta?.["codebuddy.ai/planFilePath"], input?.planFilePath].find(
+      (candidate): candidate is string =>
+        typeof candidate === "string" && candidate.trim().length > 0,
+    ) ?? null;
+  return { plan, planFilePath };
 }
 
 const codebuddySteerResultSchema = z
@@ -1163,6 +1233,14 @@ export const CODEBUDDY_ACP_DIALECT: AcpDialect = {
   id: "codebuddy",
   toolIdentity: codebuddyToolIdentity,
   classifyToolCall: codebuddyClassifyToolCall,
+  planApproval: codebuddyPlanApproval,
+  sessionModes: {
+    acceptEdits: ["acceptEdits"],
+    auto: ["auto"],
+    full: ["fullAccess", "bypassPermissions"],
+    plan: ["plan"],
+    managesModeOption: true,
+  },
   maintenance: CODEBUDDY_ACP_MAINTENANCE,
   modelSupportFromSessionModels: codebuddyModelSupportFromSessionModels,
   steering: () => CODEBUDDY_STEERING,

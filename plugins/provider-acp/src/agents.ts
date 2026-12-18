@@ -31,6 +31,8 @@ export interface AcpAgentDefinition {
   primaryModels?: readonly string[];
   reasoningProbePriorityModelIds?: readonly string[];
   permissionModes?: readonly ("accept-edits" | "auto" | "full")[];
+  composerActions?: readonly "plan"[];
+  planModeCopy?: string;
   supportsServiceTier?: boolean;
   enhanced?: "agy" | "cursor";
   reasoningLevels?: readonly PluginProviderReasoningLevel[];
@@ -76,13 +78,34 @@ export const customAcpAgentSchema = z
     nativeReasoning: launchSpecFields.nativeReasoning,
     nativeSkillRoots: launchSpecFields.nativeSkillRoots,
     permissionCli: launchSpecFields.permissionCli,
+    sessionModes: launchSpecFields.sessionModes,
     fork: z.enum(["none", "tip", "checkpoint"]).optional(),
     supportsManualCompaction: z.boolean().optional(),
     providerUsage: z.boolean().optional(),
     permissionModes: z
       .array(z.enum(["accept-edits", "auto", "full"]))
       .min(1)
+      .superRefine((modes, context) => {
+        if (new Set(modes).size !== modes.length) {
+          context.addIssue({
+            code: "custom",
+            message: "permissionModes must not contain duplicates",
+          });
+        }
+      })
       .optional(),
+    composerActions: z
+      .array(z.literal("plan"))
+      .superRefine((actions, context) => {
+        if (new Set(actions).size !== actions.length) {
+          context.addIssue({
+            code: "custom",
+            message: "composerActions must not contain duplicates",
+          });
+        }
+      })
+      .optional(),
+    planModeCopy: z.string().trim().min(1).optional(),
     reasoningLevels: z
       .array(
         z.enum([
@@ -101,6 +124,21 @@ export const customAcpAgentSchema = z
     supportsServiceTier: z.boolean().optional(),
   })
   .strict()
+  .superRefine((agent, context) => {
+    const dialect = agent.dialect ?? REGISTRY_AGENT_DIALECTS[agent.id];
+    const supportsPlan =
+      agent.composerActions !== undefined
+        ? agent.composerActions.includes("plan")
+        : dialect === "codebuddy" || agent.sessionModes?.plan !== undefined;
+    if (agent.planModeCopy !== undefined && !supportsPlan) {
+      context.addIssue({
+        code: "custom",
+        path: ["planModeCopy"],
+        message:
+          'planModeCopy requires "plan" to be enabled in composerActions',
+      });
+    }
+  })
   .transform((agent) => ({
     ...agent,
     supportsManualCompaction:
@@ -131,13 +169,29 @@ export function customAcpAgentDefinition(
 ): AcpAgentDefinition {
   const providerId = formatCustomAcpProviderId(agent.id);
   const dialect = agent.dialect ?? REGISTRY_AGENT_DIALECTS[agent.id];
+  const isCodeBuddy = dialect === "codebuddy";
   const nativeSkillRoots =
     agent.nativeSkillRoots ??
     shipped?.launch.nativeSkillRoots ??
-    (dialect === "codebuddy" ? CODEBUDDY_DEFAULT_SKILL_ROOTS : undefined);
+    (isCodeBuddy ? CODEBUDDY_DEFAULT_SKILL_ROOTS : undefined);
   const nativeRootsResolver =
     shipped?.nativeRootsResolver ??
     CODEBUDDY_NATIVE_ROOTS_RESOLVERS[providerId];
+  const permissionModes =
+    agent.permissionModes ??
+    shipped?.permissionModes ??
+    (isCodeBuddy ||
+    agent.permissionCli?.auto !== undefined ||
+    agent.sessionModes?.auto !== undefined
+      ? (["accept-edits", "auto", "full"] as const)
+      : undefined);
+  const composerActions =
+    agent.composerActions ??
+    shipped?.composerActions ??
+    (isCodeBuddy || agent.sessionModes?.plan !== undefined
+      ? (["plan"] as const)
+      : undefined);
+  const planModeCopy = agent.planModeCopy ?? shipped?.planModeCopy;
   return {
     id: providerId,
     displayName: agent.displayName,
@@ -161,6 +215,9 @@ export function customAcpAgentDefinition(
       ...(agent.permissionCli === undefined
         ? {}
         : { permissionCli: agent.permissionCli }),
+      ...(agent.sessionModes === undefined
+        ? {}
+        : { sessionModes: agent.sessionModes }),
     },
     ...(agent.providerUsage ? { providerUsage: true } : {}),
     ...(dialect === undefined ? {} : { dialect }),
@@ -172,7 +229,9 @@ export function customAcpAgentDefinition(
     visibility: "always",
     fork: agent.fork,
     iconTint: agent.iconTint,
-    permissionModes: agent.permissionModes,
+    permissionModes,
+    ...(composerActions === undefined ? {} : { composerActions }),
+    ...(planModeCopy === undefined ? {} : { planModeCopy }),
     reasoningLevels: agent.reasoningLevels,
     supportsServiceTier: agent.supportsServiceTier,
     steeringMode: agent.steeringMode,

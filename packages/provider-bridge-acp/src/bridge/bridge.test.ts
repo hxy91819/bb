@@ -32,9 +32,16 @@ import {
 import { z } from "zod";
 import {
   availableModelSchema,
+  createBuiltinPlanCommandTextInput,
   createStandaloneBuiltinCompactCommandInput,
+  THREAD_SESSION_OPTIONS_STATE_KIND,
 } from "@bb/domain";
-import type { DynamicTool, ReasoningLevel } from "@bb/domain";
+import type {
+  DynamicTool,
+  PermissionMode,
+  PromptMode,
+  ReasoningLevel,
+} from "@bb/domain";
 import type { BridgeMcpServer } from "@bb/provider-bridge-protocol";
 import {
   BRIDGE_JSON_RPC_ERRORS,
@@ -197,8 +204,9 @@ function bbThreadIdFor(providerThreadId: string): string {
 const CLIENT_REQUEST_ID = "creq_abcdefghjk";
 
 function executionOptions(args: {
-  permissionMode?: "accept-edits" | "full";
+  permissionMode?: PermissionMode;
   permissionEscalation?: "ask" | "deny" | null;
+  promptMode?: PromptMode;
   envVars?: Record<string, string>;
   instructions?: string;
   model?: string;
@@ -215,12 +223,20 @@ function executionOptions(args: {
           approvalReviewer: null,
           permissionEscalation: null,
         }
-      : {
-          permissionMode: "accept-edits",
-          permissionScope: "workspace",
-          approvalReviewer: "user",
-          permissionEscalation: args.permissionEscalation ?? "ask",
-        }),
+      : permissionMode === "auto"
+        ? {
+            permissionMode: "auto",
+            permissionScope: "workspace",
+            approvalReviewer: "automatic",
+            permissionEscalation: args.permissionEscalation ?? "ask",
+          }
+        : {
+            permissionMode: "accept-edits",
+            permissionScope: "workspace",
+            approvalReviewer: "user",
+            permissionEscalation: args.permissionEscalation ?? "ask",
+          }),
+    ...(args.promptMode ? { promptMode: args.promptMode } : {}),
     ...(args.envVars ? { envVars: args.envVars } : {}),
     ...(args.instructions ? { instructions: args.instructions } : {}),
     ...(args.model ? { model: args.model } : {}),
@@ -253,7 +269,14 @@ interface AgentLaunchArgs {
   permissionCli?: {
     full?: string[];
     workspaceWrite?: string[];
+    auto?: string[];
     insertAfterArgs?: number;
+  };
+  sessionModes?: {
+    acceptEdits?: string;
+    auto?: string;
+    full?: string;
+    plan?: string;
   };
 }
 
@@ -279,6 +302,7 @@ function acpLaunchSpec(args: AgentLaunchArgs): Record<string, unknown> {
     ...(args.reasoningCli ? { reasoningCli: args.reasoningCli } : {}),
     ...(args.nativeReasoning ? { nativeReasoning: args.nativeReasoning } : {}),
     ...(args.permissionCli ? { permissionCli: args.permissionCli } : {}),
+    ...(args.sessionModes ? { sessionModes: args.sessionModes } : {}),
   };
 }
 
@@ -290,8 +314,9 @@ function launchProviderOptions(args: AgentLaunchArgs): Record<string, unknown> {
 }
 
 interface StartThreadArgs extends AgentLaunchArgs {
-  permissionMode?: "accept-edits" | "full";
+  permissionMode?: PermissionMode;
   permissionEscalation?: "ask" | "deny" | null;
+  promptMode?: PromptMode;
   instructions?: string;
   dynamicTools?: DynamicTool[];
   mcpServers?: BridgeMcpServer[];
@@ -9116,5 +9141,717 @@ describe("acp bridge: live session state", () => {
     const { providerThreadId } = await startThread();
     await completeTurnWith(providerThreadId, "hello", executionOptions({}));
     expect(threadEventsOfType("thread/extensionState/updated")).toEqual([]);
+  });
+
+  describe("auto permission mode and /plan prompt mode", () => {
+    const CODEBUDDY_MODES =
+      "default,acceptEdits,plan,auto,dontAsk,bypassPermissions,fullAccess";
+
+    function loggedRequests(logPath: string): {
+      method?: string;
+      params?: Record<string, unknown>;
+    }[] {
+      if (!existsSync(logPath)) {
+        return [];
+      }
+      return readFileSync(logPath, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              method?: string;
+              params?: Record<string, unknown>;
+            },
+        );
+    }
+
+    it.each(permissionChangeCases(["accept-edits", "auto", "full"]))(
+      "reconciles $before -> $after on $method with permissionCli.auto",
+      async (scenario) => {
+        const outsideDir = mkdtempSync(
+          join(tmpdir(), "bb-acp-auto-cli-probe-"),
+        );
+        const targetPath = join(outsideDir, "probe.txt");
+        let providerThreadId = "";
+        let messageCount = 0;
+        let completionCount = 0;
+        const probes = () =>
+          notifications(THREAD_DELTA_NOTIFICATION_METHOD).flatMap((message) => {
+            const parsed = z
+              .object({
+                deltas: z.array(
+                  z.looseObject({
+                    kind: z.string(),
+                    text: z.string().optional(),
+                  }),
+                ),
+              })
+              .parse(message.params);
+            return parsed.deltas.flatMap((delta) =>
+              delta.kind === "item.textDelta" &&
+              delta.text?.startsWith('{"wrote":')
+                ? [
+                    z
+                      .object({
+                        wrote: z.boolean(),
+                        args: z.array(z.string()),
+                      })
+                      .parse(JSON.parse(delta.text)),
+                  ]
+                : [],
+            );
+          });
+        const permissionCli = {
+          workspaceWrite: ["--permission-mode", "acceptEdits"],
+          auto: ["--permission-mode", "auto"],
+          full: ["--permission-mode", "fullAccess"],
+          insertAfterArgs: 1,
+        };
+        try {
+          await runPermissionChangeCase(
+            {
+              async start(options) {
+                ({ providerThreadId } = await startThread({
+                  permissionMode: options.permissionMode,
+                  envVars: {
+                    FAKE_ACP_WRITE_PATH: targetPath,
+                    FAKE_ACP_LOAD_SESSION: "1",
+                  },
+                  permissionCli,
+                }));
+              },
+              async dispatch(method, options, hold) {
+                rmSync(targetPath, { force: true });
+                messageCount = probes().length;
+                completionCount = threadEventsOfType("turn/completed").length;
+                const id = sendTurnRequest(method, providerThreadId, {
+                  input: [
+                    {
+                      type: "text",
+                      text: `permission-probe${hold ? " hold" : ""}`,
+                      mentions: [],
+                    },
+                  ],
+                  options,
+                  ...(method === "turn/steer"
+                    ? { expectedTurnId: "turn-probe" }
+                    : {}),
+                });
+                expect((await waitForResponse(id)).error).toBeUndefined();
+                await waitFor(
+                  () => (probes().length > messageCount ? true : undefined),
+                  "auto permission probe",
+                );
+                if (!hold) {
+                  await waitFor(
+                    () =>
+                      threadEventsOfType("turn/completed").length >
+                      completionCount
+                        ? true
+                        : undefined,
+                    "auto probe completion",
+                  );
+                }
+              },
+              async observe() {
+                const probe = probes().at(-1);
+                if (!probe) throw new Error("No permission probe received");
+                expect(existsSync(targetPath)).toBe(probe.wrote);
+                const mode = probe.args.includes("fullAccess")
+                  ? "full"
+                  : probe.args.includes("auto")
+                    ? "auto"
+                    : "accept-edits";
+                expect(probe.wrote).toBe(mode === "full");
+                return { mode, sandbox: !probe.wrote };
+              },
+            },
+            scenario,
+          );
+          expect(notifications("session/replaced")).toHaveLength(1);
+        } finally {
+          rmSync(outsideDir, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it.each(permissionChangeCases(["accept-edits", "auto", "full"]))(
+      "reconciles $before -> $after on $method live via codebuddy session/set_mode without restart",
+      async (scenario) => {
+        const outsideDir = mkdtempSync(
+          join(tmpdir(), "bb-acp-codebuddy-mode-probe-"),
+        );
+        const targetPath = join(outsideDir, "probe.txt");
+        let providerThreadId = "";
+        let messageCount = 0;
+        let completionCount = 0;
+        const probes = () =>
+          notifications(THREAD_DELTA_NOTIFICATION_METHOD).flatMap((message) => {
+            const parsed = z
+              .object({
+                deltas: z.array(
+                  z.looseObject({
+                    kind: z.string(),
+                    text: z.string().optional(),
+                  }),
+                ),
+              })
+              .parse(message.params);
+            return parsed.deltas.flatMap((delta) =>
+              delta.kind === "item.textDelta" &&
+              delta.text?.startsWith('{"wrote":')
+                ? [
+                    z
+                      .object({
+                        wrote: z.boolean(),
+                        mode: z.string(),
+                      })
+                      .parse(JSON.parse(delta.text)),
+                  ]
+                : [],
+            );
+          });
+        try {
+          await runPermissionChangeCase(
+            {
+              async start(options) {
+                ({ providerThreadId } = await startThread({
+                  dialectId: "codebuddy",
+                  permissionMode: options.permissionMode,
+                  envVars: {
+                    FAKE_ACP_WRITE_PATH: targetPath,
+                    FAKE_ACP_MODES: CODEBUDDY_MODES,
+                    FAKE_ACP_MODES_AS_CONFIG: "1",
+                  },
+                }));
+              },
+              async dispatch(method, options, hold) {
+                rmSync(targetPath, { force: true });
+                messageCount = probes().length;
+                completionCount = threadEventsOfType("turn/completed").length;
+                const id = sendTurnRequest(method, providerThreadId, {
+                  input: [
+                    {
+                      type: "text",
+                      text: `permission-probe${hold ? " hold" : ""}`,
+                      mentions: [],
+                    },
+                  ],
+                  options,
+                  ...(method === "turn/steer"
+                    ? { expectedTurnId: "turn-probe" }
+                    : {}),
+                });
+                expect((await waitForResponse(id)).error).toBeUndefined();
+                await waitFor(
+                  () => (probes().length > messageCount ? true : undefined),
+                  "codebuddy mode probe",
+                );
+                if (!hold) {
+                  await waitFor(
+                    () =>
+                      threadEventsOfType("turn/completed").length >
+                      completionCount
+                        ? true
+                        : undefined,
+                    "codebuddy probe completion",
+                  );
+                }
+              },
+              async observe() {
+                const probe = probes().at(-1);
+                if (!probe) throw new Error("No permission probe received");
+                expect(existsSync(targetPath)).toBe(probe.wrote);
+                const mode =
+                  probe.mode === "fullAccess"
+                    ? "full"
+                    : probe.mode === "auto"
+                      ? "auto"
+                      : "accept-edits";
+                expect(probe.wrote).toBe(mode === "full");
+                return { mode, sandbox: !probe.wrote };
+              },
+            },
+            scenario,
+          );
+          expect(notifications("session/replaced")).toHaveLength(0);
+          const sessionOptionStates = extensionStatePayloadsFor(
+            bbThreadIdFor(providerThreadId),
+            THREAD_SESSION_OPTIONS_STATE_KIND,
+          );
+          expect(sessionOptionStates.length).toBeGreaterThan(0);
+          const latestOptions = (
+            sessionOptionStates.at(-1) as { options: { id: string }[] }
+          ).options.map((option) => option.id);
+          expect(latestOptions).toEqual(["sandbox"]);
+        } finally {
+          rmSync(outsideDir, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it("falls back to bypassPermissions for codebuddy full mode when fullAccess is absent", async () => {
+      const requestLog = join(workspaceDir, "requests.jsonl");
+      const { providerThreadId } = await startThread({
+        dialectId: "codebuddy",
+        permissionMode: "full",
+        envVars: {
+          FAKE_ACP_MODES: "default,acceptEdits,plan,auto,bypassPermissions",
+          FAKE_ACP_REQUEST_LOG: requestLog,
+        },
+      });
+      await completeTurnWith(
+        providerThreadId,
+        "echo-mode",
+        executionOptions({ permissionMode: "full" }),
+      );
+      expect(agentMessageTexts().join("")).toContain("mode:bypassPermissions");
+      expect(
+        loggedRequests(requestLog)
+          .filter((req) => req.method === "session/set_mode")
+          .map((req) => req.params?.modeId),
+      ).toEqual(["bypassPermissions"]);
+    });
+
+    it("forwards escalated permission requests to the runtime in auto mode without auto-approving workspace edits", async () => {
+      const targetPath = join(workspaceDir, "inside.txt");
+      const { providerThreadId } = await startThread({
+        dialectId: "codebuddy",
+        permissionMode: "auto",
+        envVars: { FAKE_ACP_MODES: CODEBUDDY_MODES },
+      });
+
+      const turnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [
+          {
+            type: "text",
+            text: `request-edit-permission:${targetPath}`,
+            mentions: [],
+          },
+        ],
+        options: executionOptions({ permissionMode: "auto" }),
+      });
+      const interaction = await waitFor(
+        () =>
+          output.messages.find(
+            (message) => message.method === "interaction/request",
+          ),
+        "auto mode permission escalation",
+      );
+      expect(interaction.params).toMatchObject({
+        payload: {
+          kind: "approval",
+          subject: { kind: "file_change", writeScope: targetPath },
+        },
+      });
+      handleLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: interaction.id,
+          result: { decision: "deny" },
+        }),
+      );
+      await waitForResponse(turnId);
+      await waitForTurnCompleted();
+      expect(agentMessageTexts().join("")).toContain("permission:no");
+    });
+
+    it("refuses to start in native auto mode when the agent does not advertise auto", async () => {
+      nextThreadSerial += 1;
+      const id = sendRequest("thread/start", {
+        threadId: `thread-${nextThreadSerial}`,
+        cwd: workspaceDir,
+        instructionMode: "append",
+        options: executionOptions({
+          permissionMode: "auto",
+          providerOptions: launchProviderOptions({
+            dialectId: "codebuddy",
+            envVars: { FAKE_ACP_MODES: "default,acceptEdits,plan" },
+          }),
+        }),
+      });
+      const response = await waitForResponse(id);
+      expect(response.error?.message).toContain(
+        'does not advertise a session mode for permission mode "auto"',
+      );
+    });
+
+    it("enters plan mode with base mode saved first, strips /plan, gates ExitPlanMode in full mode, and exits cleanly", async () => {
+      const requestLog = join(workspaceDir, "plan-requests.jsonl");
+      const promptLog = join(workspaceDir, "plan-prompts.jsonl");
+      const { providerThreadId } = await startThread({
+        dialectId: "codebuddy",
+        permissionMode: "full",
+        promptMode: "plan",
+        envVars: {
+          FAKE_ACP_MODES: CODEBUDDY_MODES,
+          FAKE_ACP_REQUEST_LOG: requestLog,
+          FAKE_ACP_PROMPT_LOG: promptLog,
+        },
+      });
+
+      expect(
+        loggedRequests(requestLog)
+          .filter((req) => req.method === "session/set_mode")
+          .map((req) => req.params?.modeId),
+      ).toEqual(["fullAccess", "plan"]);
+
+      const turnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [
+          createBuiltinPlanCommandTextInput(
+            "request-exit-plan-mode then-request-command",
+          ),
+        ],
+        options: executionOptions({
+          permissionMode: "full",
+          promptMode: "plan",
+        }),
+      });
+
+      const interaction = await waitFor(
+        () =>
+          output.messages.find(
+            (message) => message.method === "interaction/request",
+          ),
+        "ExitPlanMode plan approval",
+      );
+      expect(interaction.params).toMatchObject({
+        payload: {
+          kind: "approval",
+          subject: {
+            kind: "plan",
+            itemId: "exit-plan-1",
+            plan: "# Plan\n1. Ship it",
+            planFilePath: "/tmp/workbuddy-plan.md",
+          },
+          availableDecisions: ["allow_once", "deny"],
+        },
+      });
+
+      handleLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: interaction.id,
+          result: { decision: "allow_once", grantedPermissions: null },
+        }),
+      );
+      await waitForResponse(turnId);
+      await waitForTurnCompleted();
+
+      expect(loggedPrompts(promptLog)).toEqual([
+        "request-exit-plan-mode then-request-command",
+      ]);
+      const combinedText = agentMessageTexts().join("");
+      expect(combinedText).toContain("exit-plan:allow|mode:fullAccess");
+      expect(combinedText).toContain("post-plan-cmd:allow");
+      expect(
+        output.messages.filter(
+          (message) => message.method === "interaction/request",
+        ),
+      ).toHaveLength(1);
+    });
+
+    it("restores the pre-plan mode after a plan turn ends without ExitPlanMode and runs the next normal turn outside plan mode", async () => {
+      const requestLog = join(workspaceDir, "plan-auto-exit.jsonl");
+      const { providerThreadId } = await startThread({
+        dialectId: "codebuddy",
+        permissionMode: "auto",
+        envVars: {
+          FAKE_ACP_MODES: CODEBUDDY_MODES,
+          FAKE_ACP_REQUEST_LOG: requestLog,
+        },
+      });
+
+      const planTurnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [createBuiltinPlanCommandTextInput("echo-mode")],
+        options: executionOptions({
+          permissionMode: "auto",
+          promptMode: "plan",
+        }),
+      });
+      await waitForResponse(planTurnId);
+      await waitForTurnCompleted();
+
+      const normalTurnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [{ type: "text", text: "echo-mode", mentions: [] }],
+        options: executionOptions({ permissionMode: "auto" }),
+      });
+      await waitForResponse(normalTurnId);
+      await waitFor(
+        () =>
+          threadEventsOfType("turn/completed").length >= 2 ? true : undefined,
+        "second turn completion",
+      );
+
+      expect(agentMessageTexts().join("")).toContain(
+        "mode:plan|text:echo-mode",
+      );
+      expect(agentMessageTexts().join("")).toContain(
+        "mode:auto|text:echo-mode",
+      );
+      expect(
+        loggedRequests(requestLog)
+          .filter((req) => req.method === "session/set_mode")
+          .map((req) => req.params?.modeId),
+      ).toEqual(["auto", "plan", "auto"]);
+    });
+
+    it("keeps plan mode active during a mid-turn steer and restores pre-plan mode for a generic ACP agent", async () => {
+      const requestLog = join(workspaceDir, "generic-plan.jsonl");
+      const { providerThreadId } = await startThread({
+        dialectId: "codebuddy",
+        permissionMode: "accept-edits",
+        envVars: {
+          FAKE_ACP_MODES: CODEBUDDY_MODES,
+          FAKE_ACP_REQUEST_LOG: requestLog,
+        },
+      });
+
+      const turnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [createBuiltinPlanCommandTextInput("echo-mode hold")],
+        options: executionOptions({
+          permissionMode: "accept-edits",
+          promptMode: "plan",
+        }),
+      });
+      await waitForResponse(turnId);
+
+      const steerId = sendTurnRequest("turn/steer", providerThreadId, {
+        input: [{ type: "text", text: "include edge cases", mentions: [] }],
+        options: executionOptions({ permissionMode: "accept-edits" }),
+        expectedTurnId: "turn-plan-steer",
+      });
+      expect((await waitForResponse(steerId)).error).toBeUndefined();
+      await waitForTurnCompleted();
+
+      const text = agentMessageTexts().join("");
+      expect(text).toContain("mode:plan|text:echo-mode hold");
+      expect(text).toContain("steered:include edge cases|mode:plan");
+      expect(
+        loggedRequests(requestLog)
+          .filter((req) => req.method === "session/set_mode")
+          .map((req) => req.params?.modeId),
+      ).toEqual(["acceptEdits", "plan", "acceptEdits"]);
+    });
+
+    it("restores mode on cancel-plan (thread/stop) and falls back to session/set_config_option when session/set_mode is unavailable", async () => {
+      const requestLog = join(workspaceDir, "fallback-mode.jsonl");
+      const { providerThreadId } = await startThread({
+        permissionMode: "accept-edits",
+        sessionModes: { plan: "plan" },
+        envVars: {
+          FAKE_ACP_MODES: "code,plan",
+          FAKE_ACP_MODES_AS_CONFIG: "1",
+          FAKE_ACP_SET_MODE_METHOD_NOT_FOUND: "1",
+          FAKE_ACP_REQUEST_LOG: requestLog,
+        },
+      });
+
+      const turnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [createBuiltinPlanCommandTextInput("echo-mode hold")],
+        options: executionOptions({
+          permissionMode: "accept-edits",
+          promptMode: "plan",
+        }),
+      });
+      await waitForResponse(turnId);
+      await waitFor(
+        () =>
+          agentMessageTexts().join("").includes("mode:plan|text:echo-mode hold")
+            ? true
+            : undefined,
+        "plan prompt output",
+      );
+      await stopThread(providerThreadId);
+
+      const modeConfigSets = loggedRequests(requestLog)
+        .filter(
+          (req) =>
+            req.method === "session/set_config_option" &&
+            req.params?.configId === "mode",
+        )
+        .map((req) => req.params?.value);
+      expect(modeConfigSets).toEqual(["plan", "code"]);
+    });
+
+    it("refuses promptMode plan when the agent advertises modes without plan", async () => {
+      const { providerThreadId } = await startThread({
+        permissionMode: "accept-edits",
+        envVars: { FAKE_ACP_MODES: "default,acceptEdits" },
+      });
+
+      const turnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [createBuiltinPlanCommandTextInput("echo-mode")],
+        options: executionOptions({
+          permissionMode: "accept-edits",
+          promptMode: "plan",
+        }),
+      });
+      const response = await waitForResponse(turnId);
+      expect(response.error?.message).toContain("does not advertise Plan mode");
+    });
+
+    it("restores normal mode when resuming a session that persisted in plan mode", async () => {
+      const requestLog = join(workspaceDir, "resume-plan.jsonl");
+      nextThreadSerial += 1;
+      const bbThreadId = `thread-${nextThreadSerial}`;
+      const resumeId = sendRequest("thread/resume", {
+        threadId: bbThreadId,
+        providerThreadId: "persisted-plan-session",
+        cwd: workspaceDir,
+        instructionMode: "append",
+        options: executionOptions({
+          permissionMode: "auto",
+          providerOptions: launchProviderOptions({
+            dialectId: "codebuddy",
+            envVars: {
+              FAKE_ACP_RESUME_SESSION: "1",
+              FAKE_ACP_MODES: CODEBUDDY_MODES,
+              FAKE_ACP_INITIAL_MODE: "plan",
+              FAKE_ACP_REQUEST_LOG: requestLog,
+            },
+          }),
+        }),
+      });
+      const resumed = await waitForResponse(resumeId);
+      expect(resumed.error).toBeUndefined();
+      bbThreadIdByProviderThreadId.set("persisted-plan-session", bbThreadId);
+
+      await completeTurnWith(
+        "persisted-plan-session",
+        "echo-mode",
+        executionOptions({ permissionMode: "auto" }),
+      );
+      expect(agentMessageTexts().join("")).toContain(
+        "mode:auto|text:echo-mode",
+      );
+      expect(
+        loggedRequests(requestLog)
+          .filter((req) => req.method === "session/set_mode")
+          .map((req) => req.params?.modeId),
+      ).toEqual(["auto"]);
+    });
+
+    it("stays in plan mode when ExitPlanMode is denied, gating further approvals even in full mode", async () => {
+      const { providerThreadId } = await startThread({
+        dialectId: "codebuddy",
+        permissionMode: "full",
+        promptMode: "plan",
+        envVars: { FAKE_ACP_MODES: CODEBUDDY_MODES },
+      });
+
+      const turnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [
+          createBuiltinPlanCommandTextInput(
+            "request-exit-plan-mode then-request-command",
+          ),
+        ],
+        options: executionOptions({
+          permissionMode: "full",
+          promptMode: "plan",
+        }),
+      });
+
+      const planInteraction = await waitFor(
+        () =>
+          output.messages.find(
+            (message) => message.method === "interaction/request",
+          ),
+        "ExitPlanMode denial prompt",
+      );
+      handleLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: planInteraction.id,
+          result: { decision: "deny" },
+        }),
+      );
+
+      const cmdInteraction = await waitFor(
+        () =>
+          output.messages.find(
+            (message) =>
+              message.method === "interaction/request" &&
+              message.id !== planInteraction.id,
+          ),
+        "post-denial command prompt still gated in plan mode",
+      );
+      expect(cmdInteraction.params).toMatchObject({
+        payload: {
+          kind: "approval",
+          subject: { kind: "command", command: "pnpm test" },
+        },
+      });
+      handleLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: cmdInteraction.id,
+          result: { decision: "deny" },
+        }),
+      );
+
+      await waitForResponse(turnId);
+      await waitForTurnCompleted();
+      const text = agentMessageTexts().join("");
+      expect(text).toContain("exit-plan:reject|mode:plan");
+      expect(text).toContain("post-plan-cmd:reject");
+    });
+
+    it("switches into plan mode when a running normal turn is steered with /plan", async () => {
+      const requestLog = join(workspaceDir, "steer-into-plan.jsonl");
+      const { providerThreadId } = await startThread({
+        dialectId: "codebuddy",
+        permissionMode: "auto",
+        envVars: {
+          FAKE_ACP_MODES: CODEBUDDY_MODES,
+          FAKE_ACP_REQUEST_LOG: requestLog,
+        },
+      });
+
+      const turnId = sendTurnRequest("turn/start", providerThreadId, {
+        input: [{ type: "text", text: "echo-mode hold", mentions: [] }],
+        options: executionOptions({ permissionMode: "auto" }),
+      });
+      await waitForResponse(turnId);
+
+      const steerId = sendTurnRequest("turn/steer", providerThreadId, {
+        input: [createBuiltinPlanCommandTextInput("echo-mode")],
+        options: executionOptions({
+          permissionMode: "auto",
+          promptMode: "plan",
+        }),
+        expectedTurnId: "turn-steer-plan",
+      });
+      expect((await waitForResponse(steerId)).error).toBeUndefined();
+      await waitForTurnCompleted();
+
+      const text = agentMessageTexts().join("");
+      expect(text).toContain("mode:plan|text:echo-mode");
+      expect(
+        loggedRequests(requestLog)
+          .filter((req) => req.method === "session/set_mode")
+          .map((req) => req.params?.modeId),
+      ).toEqual(["auto", "plan", "auto"]);
+    });
+
+    it("hides the managed mode option in model/list for codebuddy while keeping non-mode options", async () => {
+      const id = sendModelList({
+        dialectId: "codebuddy",
+        envVars: {
+          FAKE_ACP_MODES: CODEBUDDY_MODES,
+          FAKE_ACP_MODES_AS_CONFIG: "1",
+        },
+      });
+      const response = await waitForResponse(id);
+      expect(response.error).toBeUndefined();
+      const models = (
+        response.result as { models: { sessionOptions?: { id: string }[] }[] }
+      ).models;
+      expect(models[0]?.sessionOptions?.map((option) => option.id)).toEqual([
+        "sandbox",
+      ]);
+    });
   });
 });

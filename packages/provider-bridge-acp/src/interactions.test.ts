@@ -1,7 +1,8 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { GROK_ACP_DIALECT } from "./dialect.js";
+import { CODEBUDDY_ACP_DIALECT, GROK_ACP_DIALECT } from "./dialect.js";
 import {
+  acpSessionGrantKey,
   buildAcpApprovalDecisions,
   buildAcpPermissionInteractionPayload,
 } from "./interactions.js";
@@ -443,5 +444,38 @@ describe("permission reason", () => {
         writeScope: path.resolve("/workspace/app/notes/todo.md"),
       },
     });
+  });
+
+  it("builds a plan approval subject for CodeBuddy ExitPlanMode without session-grant caching", () => {
+    const payload = buildAcpPermissionInteractionPayload({
+      toolCall: {
+        toolCallId: "exit-plan-1",
+        _meta: {
+          "codebuddy.ai/toolName": "ExitPlanMode",
+          "codebuddy.ai/plan": "1. Update schema\n2. Add tests",
+          "codebuddy.ai/planFilePath": "/tmp/plan.md",
+        },
+      },
+      options: [
+        { kind: "allow_always" },
+        { kind: "allow_once" },
+        { kind: "reject_once" },
+      ],
+      classifyToolCall: CODEBUDDY_ACP_DIALECT.classifyToolCall,
+      planApproval: CODEBUDDY_ACP_DIALECT.planApproval,
+    });
+
+    expect(payload).toEqual({
+      kind: "approval",
+      subject: {
+        kind: "plan",
+        itemId: "exit-plan-1",
+        plan: "1. Update schema\n2. Add tests",
+        planFilePath: "/tmp/plan.md",
+      },
+      reason: null,
+      availableDecisions: ["allow_once", "deny"],
+    });
+    expect(acpSessionGrantKey(payload)).toBeNull();
   });
 });

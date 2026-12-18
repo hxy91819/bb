@@ -360,10 +360,92 @@ describe("buildAcpSessionParams model selection", () => {
     expect(params.modelSelection).toEqual({ modelId: "custom/strong" });
   });
 
-  it("rejects permission mode auto, which no ACP agent can honor", () => {
+  it("rejects permission mode auto when neither permissionCli.auto nor native auto mode is configured", () => {
     expect(() => grokSessionParams({ permissionMode: "auto" })).toThrow(
       'does not support permission mode "auto"',
     );
+  });
+
+  it("accepts permission mode auto when permissionCli.auto is configured", () => {
+    const params = buildAcpSessionParams({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
+      cwd: "/workspace",
+      options: { permissionMode: "auto" },
+      launchSpec: launchSpecFor({
+        displayName: "Custom Auto ACP",
+        command: "custom-acp",
+        args: ["acp"],
+        env: {},
+        permissionCli: {
+          workspaceWrite: ["--permission-mode", "acceptEdits"],
+          auto: ["--permission-mode", "auto"],
+          full: ["--permission-mode", "fullAccess"],
+          insertAfterArgs: 1,
+        },
+      }),
+      providerLabel: "acp-custom-auto",
+      threadId: "thread-1",
+    });
+
+    expect(params.permissionMode).toBe("auto");
+    expect(params.permissionCli?.auto).toEqual(["--permission-mode", "auto"]);
+  });
+
+  it("accepts permission mode auto when sessionModes.auto or the codebuddy dialect is used", () => {
+    const configured = buildAcpSessionParams({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
+      cwd: "/workspace",
+      options: { permissionMode: "auto", promptMode: "plan" },
+      launchSpec: launchSpecFor({
+        displayName: "Custom Native ACP",
+        command: "custom-acp",
+        args: ["acp"],
+        env: {},
+        sessionModes: { auto: "auto", plan: "plan" },
+      }),
+      providerLabel: "acp-custom-native",
+      threadId: "thread-1",
+    });
+
+    expect(configured.permissionMode).toBe("auto");
+    expect(configured.promptMode).toBe("plan");
+    expect(configured.sessionModes).toEqual({ auto: "auto", plan: "plan" });
+
+    const codebuddy = buildAcpSessionParams({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
+      cwd: "/workspace",
+      dialectId: "codebuddy",
+      options: { permissionMode: "auto", promptMode: "plan" },
+      launchSpec: launchSpecFor({
+        displayName: "WorkBuddy",
+        command: "node",
+        args: ["codebuddy-lite-wb.mjs", "--serve", "--acp"],
+        env: {},
+      }),
+      providerLabel: "WorkBuddy",
+      threadId: "thread-1",
+    });
+
+    expect(codebuddy.permissionMode).toBe("auto");
+    expect(codebuddy.promptMode).toBe("plan");
+  });
+
+  it("forwards sessionModes to buildAcpModelListParams", () => {
+    expect(
+      buildAcpModelListParams(
+        launchSpecFor({
+          displayName: "Custom Native ACP",
+          command: "custom-acp",
+          args: ["acp"],
+          env: {},
+          sessionModes: { acceptEdits: "acceptEdits", auto: "auto" },
+        }),
+        { envVars: {} },
+      ).sessionModes,
+    ).toEqual({ acceptEdits: "acceptEdits", auto: "auto" });
   });
 });
 

@@ -760,6 +760,34 @@ it("keeps prepared external launches and advertised controls alongside shipped a
   });
 });
 
+it("registers WorkBuddy with auto permission mode and /plan composer action by default", async () => {
+  const host = await loadPlugin({
+    customAgents: customAgents({
+      id: "workbuddy",
+      displayName: "WorkBuddy",
+      command: "node",
+      args: ["codebuddy-lite-wb.mjs", "--serve", "--acp"],
+    }),
+  });
+  expect(
+    host.harness.registrations.providerRegistrations.find(
+      (p) => p.id === "acp-workbuddy",
+    ),
+  ).toMatchObject({
+    capabilities: {
+      permissionModes: ["accept-edits", "auto", "full"],
+      supportsManualCompaction: true,
+    },
+    composerActions: ["plan"],
+    strings: {
+      planModeCopy: "WorkBuddy will plan without normal execution.",
+    },
+    experimental_bridgeOptions: {
+      acpDialect: "codebuddy",
+    },
+  });
+});
+
 it("leaves shared and custom IDs to enabled acp-extensions while serving other agents", async () => {
   const host = createFakePluginHost({
     pluginId: PLUGIN_ID,

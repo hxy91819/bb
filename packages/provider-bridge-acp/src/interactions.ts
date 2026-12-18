@@ -43,8 +43,10 @@ interface AcpPermissionResponse {
 
 interface AcpPermissionToolCall extends AcpToolCallOperationInput {
   toolCallId: string;
+  name?: string | undefined;
   kind?: AcpToolKind | undefined;
   rawKind?: string | undefined;
+  _meta?: unknown;
   startedToolCall?: AcpToolCallUpdateEvent | undefined;
   injectedTool?: AcpInjectedTool | undefined;
 }
@@ -67,6 +69,7 @@ function permissionToolCallEvent(
     sessionUpdate: "tool_call",
     toolCallId: toolCall.toolCallId,
     ...(toolCall.title !== undefined ? { title: toolCall.title } : {}),
+    ...(toolCall.name !== undefined ? { name: toolCall.name } : {}),
     ...(toolCall.kind !== undefined ? { kind: toolCall.kind } : {}),
     ...(toolCall.rawKind !== undefined ? { rawKind: toolCall.rawKind } : {}),
     ...(toolCall.content !== undefined
@@ -76,6 +79,7 @@ function permissionToolCallEvent(
       ? { locations: [...toolCall.locations] }
       : {}),
     ...(toolCall.rawInput !== undefined ? { rawInput: toolCall.rawInput } : {}),
+    ...(toolCall._meta !== undefined ? { _meta: toolCall._meta } : {}),
   };
 }
 
@@ -157,11 +161,35 @@ export function buildAcpPermissionInteractionPayload(args: {
   options: readonly { kind: AcpPermissionOptionKind }[];
   cwd?: string | undefined;
   classifyToolCall?: AcpDialectToolCallClassifier | undefined;
+  planApproval?: AcpDialect["planApproval"] | undefined;
 }): PendingInteractionPayload {
   const toolCall = args.toolCall;
   const pathOptions = { cwd: args.cwd };
   const availableDecisions = buildAcpApprovalDecisions(args.options);
   const reason = permissionReason(toolCall) ?? null;
+  if (toolCall !== undefined && args.planApproval !== undefined) {
+    const plan =
+      args.planApproval(permissionToolCallEvent(toolCall)) ??
+      (toolCall.startedToolCall !== undefined
+        ? args.planApproval(toolCall.startedToolCall)
+        : undefined);
+    if (plan !== undefined) {
+      const planDecisions = availableDecisions.filter(
+        (decision) => decision !== "allow_for_session",
+      );
+      return {
+        kind: "approval",
+        subject: {
+          kind: "plan",
+          itemId: toolCall.toolCallId,
+          plan: plan.plan,
+          planFilePath: plan.planFilePath,
+        },
+        reason,
+        availableDecisions: planDecisions.length > 0 ? planDecisions : ["deny"],
+      };
+    }
+  }
   const operation = toolCall
     ? classifyAcpPermission(toolCall, pathOptions)
     : undefined;
@@ -220,7 +248,10 @@ export function resolveAcpPermissionDecision(args: {
 export function acpSessionGrantKey(
   payload: PendingInteractionPayload,
 ): string | null {
-  if (!isApprovalPendingInteractionPayload(payload)) {
+  if (
+    !isApprovalPendingInteractionPayload(payload) ||
+    payload.subject.kind === "plan"
+  ) {
     return null;
   }
   const { itemId: _itemId, ...grant } = payload.subject;

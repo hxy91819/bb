@@ -1,3 +1,4 @@
+import type { PermissionMode } from "@bb/domain";
 import { execPortableFile } from "@bb/process-utils";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -33,7 +34,7 @@ export function openCodeUsesSessionPermissions(
 }
 
 export function bbOpenCodePermissionRules(
-  permissionMode: "accept-edits" | "full",
+  permissionMode: PermissionMode,
 ): OpenCodePermissionRule[] {
   const effect = permissionMode === "full" ? "allow" : "ask";
   return BB_MANAGED_ACTIONS.map((action) => ({
@@ -45,7 +46,7 @@ export function bbOpenCodePermissionRules(
 
 export function mergeOpenCodePermissionRules(
   current: readonly OpenCodePermissionRule[],
-  permissionMode: "accept-edits" | "full",
+  permissionMode: PermissionMode,
 ): OpenCodePermissionRule[] {
   const managed = bbOpenCodePermissionRules(permissionMode);
   const isManaged = (rule: OpenCodePermissionRule): boolean =>
@@ -62,7 +63,7 @@ export async function applyOpenCodeSessionPermissions(args: {
   cwd: string;
   env: NodeJS.ProcessEnv;
   sessionId: string;
-  permissionMode: "accept-edits" | "full";
+  permissionMode: PermissionMode;
 }): Promise<void> {
   const sessionPath = `/api/session/${encodeURIComponent(args.sessionId)}`;
   if (args.agentArgs.at(-1) !== "acp") {

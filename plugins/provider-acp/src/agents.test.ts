@@ -425,4 +425,187 @@ describe("acpProviderDeclaration", () => {
         .supportsManualCompaction,
     ).toBe(false);
   });
+
+  it("enables auto permission mode and /plan by default for codebuddy agents while honoring explicit overrides", () => {
+    const parsed = parseCustomAcpAgents({
+      entries: [
+        {
+          id: "workbuddy",
+          displayName: "WorkBuddy",
+          command: "node",
+          args: ["codebuddy-lite-wb.mjs", "--serve", "--acp"],
+        },
+        {
+          id: "codebuddy-code",
+          displayName: "CodeBuddy Code",
+          command: "npx",
+          args: ["-y", "@tencent-ai/codebuddy-code", "--acp"],
+        },
+        {
+          id: "workbuddy-custom",
+          displayName: "WorkBuddy Custom",
+          command: "node",
+          dialect: "codebuddy",
+          permissionModes: ["accept-edits", "full"],
+          composerActions: [],
+        },
+      ],
+      reservedProviderIds: reserved,
+    });
+
+    expect(parsed.problems).toEqual([]);
+    const [workbuddy, codebuddyCode, optOut] = parsed.agents;
+    if (
+      workbuddy === undefined ||
+      codebuddyCode === undefined ||
+      optOut === undefined
+    ) {
+      throw new Error("expected all three agents to parse");
+    }
+
+    const workbuddyDecl = acpProviderDeclaration(
+      customAcpAgentDefinition(workbuddy),
+    );
+    expect(workbuddyDecl.capabilities.permissionModes).toEqual([
+      "accept-edits",
+      "auto",
+      "full",
+    ]);
+    expect(workbuddyDecl.composerActions).toEqual(["plan"]);
+    expect(workbuddyDecl.strings?.planModeCopy).toBe(
+      "WorkBuddy will plan without normal execution.",
+    );
+
+    const codebuddyDecl = acpProviderDeclaration(
+      customAcpAgentDefinition(codebuddyCode),
+    );
+    expect(codebuddyDecl.capabilities.permissionModes).toEqual([
+      "accept-edits",
+      "auto",
+      "full",
+    ]);
+    expect(codebuddyDecl.composerActions).toEqual(["plan"]);
+    expect(codebuddyDecl.strings?.planModeCopy).toBe(
+      "CodeBuddy Code will plan without normal execution.",
+    );
+
+    const optOutDecl = acpProviderDeclaration(customAcpAgentDefinition(optOut));
+    expect(optOutDecl.capabilities.permissionModes).toEqual([
+      "accept-edits",
+      "full",
+    ]);
+    expect(optOutDecl.composerActions).toEqual([]);
+    expect(optOutDecl.strings?.planModeCopy).toBeUndefined();
+  });
+
+  it("supports permissionCli.auto, sessionModes, composerActions, and planModeCopy on generic ACP agents", () => {
+    const parsed = parseCustomAcpAgents({
+      entries: [
+        {
+          id: "cli-auto",
+          displayName: "CLI Auto",
+          command: "cli-auto",
+          args: ["acp"],
+          permissionCli: {
+            workspaceWrite: ["--mode", "edit"],
+            auto: ["--mode", "auto"],
+            full: ["--mode", "full"],
+            insertAfterArgs: 1,
+          },
+        },
+        {
+          id: "native-planner",
+          displayName: "Native Planner",
+          command: "native-planner",
+          args: ["acp"],
+          sessionModes: {
+            acceptEdits: "acceptEdits",
+            auto: "auto",
+            full: "bypassPermissions",
+            plan: "plan",
+          },
+          planModeCopy: "Native Planner will draft a plan first.",
+        },
+        {
+          id: "amp",
+          displayName: "Amp",
+          command: "amp",
+        },
+      ],
+      reservedProviderIds: reserved,
+    });
+
+    expect(parsed.problems).toEqual([]);
+    const [cliAuto, nativePlanner, plainAmp] = parsed.agents;
+    if (
+      cliAuto === undefined ||
+      nativePlanner === undefined ||
+      plainAmp === undefined
+    ) {
+      throw new Error("expected all three agents to parse");
+    }
+
+    const cliAutoDecl = acpProviderDeclaration(
+      customAcpAgentDefinition(cliAuto),
+    );
+    expect(cliAutoDecl.capabilities.permissionModes).toEqual([
+      "accept-edits",
+      "auto",
+      "full",
+    ]);
+    expect(cliAutoDecl.composerActions).toEqual([]);
+    expect(cliAutoDecl.strings?.planModeCopy).toBeUndefined();
+
+    const nativePlannerDecl = acpProviderDeclaration(
+      customAcpAgentDefinition(nativePlanner),
+    );
+    expect(nativePlannerDecl.capabilities.permissionModes).toEqual([
+      "accept-edits",
+      "auto",
+      "full",
+    ]);
+    expect(nativePlannerDecl.composerActions).toEqual(["plan"]);
+    expect(nativePlannerDecl.strings?.planModeCopy).toBe(
+      "Native Planner will draft a plan first.",
+    );
+
+    const plainAmpDecl = acpProviderDeclaration(
+      customAcpAgentDefinition(plainAmp),
+    );
+    expect(plainAmpDecl.capabilities.permissionModes).toEqual([
+      "accept-edits",
+      "full",
+    ]);
+    expect(plainAmpDecl.composerActions).toEqual([]);
+    expect(plainAmpDecl.strings?.planModeCopy).toBeUndefined();
+  });
+
+  it("rejects planModeCopy without plan enabled and duplicate composerActions or permissionModes", () => {
+    const parsed = parseCustomAcpAgents({
+      entries: [
+        {
+          id: "copy-without-plan",
+          displayName: "Copy Without Plan",
+          command: "agent",
+          planModeCopy: "Will not be used",
+        },
+        {
+          id: "dup-actions",
+          displayName: "Dup Actions",
+          command: "agent",
+          composerActions: ["plan", "plan"],
+        },
+        {
+          id: "dup-modes",
+          displayName: "Dup Modes",
+          command: "agent",
+          permissionModes: ["auto", "auto"],
+        },
+      ],
+      reservedProviderIds: reserved,
+    });
+
+    expect(parsed.agents).toEqual([]);
+    expect(parsed.problems).toHaveLength(3);
+  });
 });

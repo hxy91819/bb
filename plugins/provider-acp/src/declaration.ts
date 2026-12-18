@@ -23,8 +23,15 @@ const ACP_SERVICE_TIERS = [
 
 const DEFAULT_FORK = "none" as const;
 
-function acpStrings(agent: AcpAgentDefinition): PluginProviderStrings {
+function acpStrings(
+  agent: AcpAgentDefinition,
+  hasPlanAction: boolean,
+): PluginProviderStrings {
   const signIn = agent.signInCommand;
+  const planModeCopy = hasPlanAction
+    ? (agent.planModeCopy ??
+      `${agent.displayName} will plan without normal execution.`)
+    : undefined;
   return {
     signInHint:
       signIn === undefined
@@ -35,6 +42,7 @@ function acpStrings(agent: AcpAgentDefinition): PluginProviderStrings {
         ? `Your ${agent.displayName} session expired. Sign in on the machine, then reload.`
         : `Your ${agent.displayName} session expired. Run \`${signIn}\`, then reload.`,
     installUrl: agent.installUrl ?? "https://agentclientprotocol.com",
+    ...(planModeCopy === undefined ? {} : { planModeCopy }),
     ...(agent.iconTint === undefined ? {} : { iconTint: agent.iconTint }),
   };
 }
@@ -44,12 +52,14 @@ export function acpProviderDeclaration(
 ): PluginProviderDeclaration {
   const supportsServiceTier =
     !agent.enhanced && (agent.supportsServiceTier ?? true);
+  const composerActions =
+    agent.enhanced !== undefined ? [] : [...(agent.composerActions ?? [])];
   return {
     id: agent.id,
     displayName: agent.displayName,
     family: ACP_FAMILY,
     ...(agent.icon === undefined ? {} : { icon: agent.icon }),
-    strings: acpStrings(agent),
+    strings: acpStrings(agent, composerActions.includes("plan")),
     serviceTiers: !supportsServiceTier
       ? [ACP_SERVICE_TIERS[0]]
       : [...ACP_SERVICE_TIERS],
@@ -114,6 +124,6 @@ export function acpProviderDeclaration(
           ? [...ACP_BASE_CAPABILITIES.reasoningLevels]
           : [...agent.reasoningLevels],
     },
-    composerActions: [],
+    composerActions,
   };
 }

@@ -325,10 +325,12 @@ AGY uses Full access. Run `bb plugin config provider-acp set preferBundledAgy tr
 - Launch: `args`, `env`, and `cwd`.
 - `modelCli` for CLI model listing and selection, `reasoningCli` for
   launch-time reasoning flags, `nativeReasoning` for ACP
-  `session/set_config_option` reasoning, and `permissionCli` for
-  permission-mode launch flags.
-- `permissionCli`: `full` holds the flags for the `full` mode and
-  `workspaceWrite` the flags for the `accept-edits` mode. bb puts them after
+  `session/set_config_option` reasoning, `permissionCli` for
+  permission-mode launch flags, and `sessionModes` for ACP `session/set_mode`
+  permission and plan modes.
+- `permissionCli`: `full` holds the flags for the `full` mode, `auto` holds
+  the flags for the `auto` ("Approve for me") mode, and `workspaceWrite` the
+  flags for the `accept-edits` mode. bb puts them after
   the first `insertAfterArgs` entries of `args` (default `0`: before all
   `args`). For a shell wrapper such as
   `"command": "/bin/sh", "args": ["-c", "exec agent acp \"$@\"", "agent"]`,
@@ -337,9 +339,23 @@ AGY uses Full access. Run `bb plugin config provider-acp set preferBundledAgy tr
   rejects it, and exits before the agent starts.
   `insertAfterArgs` moves only the `permissionCli` flags; bb puts `modelCli`
   and `reasoningCli` flags before all `args`.
-- `dialect` (`grok`, `opencode`, `omp`, `fx`, or `antigravity`) selects the
-  vendor side channels bb reads; `antigravity` also lists bb tools behind
-  search as above. A custom agent whose command is `agy` gets it by default.
+- `sessionModes`: maps BB's modes (`acceptEdits`, `auto`, `full`, `plan`) to
+  ACP `session/set_mode` mode IDs (with `session/set_config_option` fallback).
+  Configuring `permissionCli.auto` or `sessionModes.auto` enables `auto` in
+  `permissionModes` unless `permissionModes` is explicitly set; configuring
+  `sessionModes.plan` enables `/plan` (`composerActions: ["plan"]`) unless
+  `composerActions` is explicitly set.
+- `composerActions` (`["plan"]`) enables `/plan` in the composer and `--plan` /
+  `bb thread cancel-plan` in the CLI and SDK, switching the session into Plan
+  mode via `session/set_mode` and restoring the prior mode on exit. Optional
+  `planModeCopy` customizes the Plan Mode permission description.
+- `dialect` (`grok`, `opencode`, `omp`, `fx`, `antigravity`, or `codebuddy`)
+  selects the vendor side channels bb reads; `antigravity` also lists bb tools
+  behind search as above. A custom agent whose command is `agy` gets it by
+  default. Agents using the `codebuddy` dialect (`workbuddy` and
+  `codebuddy-code`) enable `auto` permission mode, `/plan` (including
+  `ExitPlanMode` plan review), and `/compact` by default unless explicitly
+  overridden.
 - `nativeSkillRoots` adds native skills to the composer: a `user` list resolved
   from the target host's home directory and a `project` list resolved from the
   thread's folder, each a relative path without dot segments.
