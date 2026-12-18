@@ -28,13 +28,21 @@ export function verifyImageLock({ repoRoot = process.cwd() } = {}) {
   if (!/^FROM \S+@sha256:[a-f0-9]{64}/mu.test(dockerfile)) {
     errors.push("Dockerfile FROM must pin the base image by sha256 digest");
   }
-  if (!dockerfile.includes(`@${image.baseDigest}`)) {
+  if (
+    !dockerfile
+      .split("\n")
+      .includes(`FROM ${image.baseImage}@${image.baseDigest}`) ||
+    !image.baseImage.startsWith(`node:${image.nodeVersion}-`)
+  ) {
     errors.push(
       `Dockerfile base digest does not match image.json ${image.baseDigest}`,
     );
   }
-  for (const key of ["nodeVersion", "pnpmVersion", "bunVersion"]) {
-    if (!dockerfile.includes(String(image[key]))) {
+  for (const [key, variable] of [
+    ["pnpmVersion", "PNPM_VERSION"],
+    ["bunVersion", "BUN_VERSION"],
+  ]) {
+    if (!dockerfile.split(/\s+/u).includes(`${variable}=${image[key]}`)) {
       errors.push(`Dockerfile does not pin ${key} ${image[key]}`);
     }
   }
@@ -83,11 +91,16 @@ export function inspectImage(imageId) {
     "inspect",
     imageId,
     "--format",
-    "{{.Id}} {{json .RepoDigests}}",
+    "{{json .}}",
   ]);
   if (result.status !== 0) return null;
-  const [id, digests] = result.stdout.trim().split(" ");
-  return { id, digests: JSON.parse(digests || "[]") };
+  const info = JSON.parse(result.stdout);
+  return {
+    id: info.Id,
+    digests: info.RepoDigests ?? [],
+    platform: `${info.Os}/${info.Architecture}`,
+    key: info.Config?.Labels?.["bb.ci.build-key"],
+  };
 }
 
 export function resolveImage({
@@ -104,13 +117,17 @@ export function resolveImage({
     );
   }
   const { image, dockerfile } = verified;
+  if (!image.platforms.includes(platform))
+    throw new Error(`Unsupported CI image platform ${platform}`);
   const key = buildKey({ dockerfile, image });
   if (image.published) {
     const reference = `${image.published.ref}@${image.published.digest}`;
     const existing = inspectImage(reference);
-    if (!existing) {
+    if ((!existing || existing.platform !== platform) && build) {
       log(`Pulling shared Local CI image ${reference}`);
-      const pull = docker(["pull", reference], { stdio: "inherit" });
+      const pull = docker(["pull", "--platform", platform, reference], {
+        stdio: "inherit",
+      });
       if (pull.status !== 0) {
         throw new Error(
           `Cannot pull the published Local CI image ${reference}. Check network access or run with --build-local-image.`,
@@ -118,7 +135,7 @@ export function resolveImage({
       }
     }
     const inspected = inspectImage(reference);
-    if (!inspected) {
+    if (!inspected || inspected.platform !== platform) {
       throw new Error(`Published Local CI image ${reference} is unavailable`);
     }
     if (
@@ -148,10 +165,14 @@ export function resolveImage({
       cache = null;
     }
   }
+  const cached =
+    cache?.buildKey === key && typeof cache.imageId === "string"
+      ? inspectImage(cache.imageId)
+      : null;
   if (
-    cache?.buildKey === key &&
-    typeof cache.imageId === "string" &&
-    inspectImage(cache.imageId)
+    cached?.key === key &&
+    cached.platform === platform &&
+    cached.id === cache.imageId
   ) {
     return {
       reference: cache.imageId,
@@ -186,7 +207,7 @@ export function resolveImage({
       `bb.ci.node=${image.nodeVersion}`,
       "--label",
       `bb.ci.pnpm=${image.pnpmVersion}`,
-      repoRoot,
+      join(repoRoot, IMAGE_DIR),
     ],
     { stdio: "inherit" },
   );

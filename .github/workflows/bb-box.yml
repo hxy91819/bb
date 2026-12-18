@@ -65,15 +65,12 @@ jobs:
           - name: lint and typecheck
             check: static
           - name: platform tests
-            build: true
             browser: true
             check: platform
           - name: Machines tests
-            build: true
             browser: true
             check: machines
           - name: package
-            build: true
             browser: true
             check: package
 
@@ -113,11 +110,6 @@ jobs:
           restore-keys: |
             bb-box-pnpm12-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Install dependencies
-        if: needs.scope.outputs.unchanged != 'true'
-        timeout-minutes: 5
-        run: pnpm install --frozen-lockfile
-
       - name: Restore Chromium
         if: ${{ matrix.browser && needs.scope.outputs.unchanged != 'true' }}
         timeout-minutes: 1
@@ -127,28 +119,10 @@ jobs:
           path: ~/.cache/ms-playwright
           key: bb-box-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bb-box/platform/package.json') }}
 
-      # Without --with-deps: the runner image has Chromium's libraries, and apt took longer
-      # than the download.
-      - name: Install Chromium
-        if: ${{ matrix.browser && needs.scope.outputs.unchanged != 'true' }}
-        timeout-minutes: 5
-        run: pnpm --dir platform exec playwright-core install chromium
-
-      - name: Build
-        if: ${{ matrix.build && needs.scope.outputs.unchanged != 'true' }}
-        run: pnpm build
-
-      - name: Name who commits in the tests' repositories
-        if: needs.scope.outputs.unchanged != 'true'
-        run: |
-          git config --global user.name "bb box CI"
-          git config --global user.email "ci@bb-box.invalid"
-          git config --global init.defaultBranch main
-
       - name: ${{ matrix.name }}
         if: needs.scope.outputs.unchanged != 'true'
         working-directory: .
-        run: node scripts/ci-check-runner.mjs --check "bb-box-${{ matrix.check }}" --force
+        run: node scripts/ci-check-runner.mjs --check "bb-box-${{ matrix.check }}" --force --container
 
   required:
     name: bb box

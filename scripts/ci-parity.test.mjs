@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,6 +78,31 @@ function verify(root, definitions = [definition]) {
 await test("the checked-in workflows run every shared check through ci-check-runner", () => {
   const result = verifyParity({ repoRoot });
   assert.deepEqual(result.errors, []);
+});
+
+await test("changing scope, environment or a gate fails parity even with runner calls intact", () => {
+  for (const [workflow, from, to] of [
+    ["ci", 'PRIMARY_NODE_VERSION: "22.22.0"', 'PRIMARY_NODE_VERSION: "20.x"'],
+    [
+      "ci",
+      "fromJSON(needs.plan.outputs.selection).staticNeeded }}",
+      "false }}",
+    ],
+    ["ci", "--check static --container", "--check static"],
+    [
+      "ci",
+      "--check actions-cache-usage --force",
+      "--check actions-cache-usage --force --list",
+    ],
+    ["ci", "run: node scripts/required-checks.mjs", "run: true"],
+    ["fork-maintenance", '"scripts/**"', '"scripts/other/**"'],
+    ["bb-box", "check: machines", "check: static"],
+  ]) {
+    const name = `.github/workflows/${workflow}.yml`;
+    const text = readFileSync(join(repoRoot, name), "utf8");
+    const workflowText = new Map([[name, text.replace(from, to)]]);
+    assert.equal(verifyParity({ repoRoot, workflowText }).ok, false, from);
+  }
 });
 
 await test("a workflow that omits a logical check fails parity", () => {

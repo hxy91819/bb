@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { resolveImage } from "./ci-image.mjs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { selectCiChecks } from "./lib/ci-checks.mjs";
@@ -71,10 +72,76 @@ export function runChecks(checks, { env = process.env } = {}) {
   return 0;
 }
 
+function runInImage(root, argv) {
+  const image = resolveImage({ repoRoot: root });
+  const args = [
+    "run",
+    "--rm",
+    "--init",
+    "--user",
+    `${process.getuid()}:${process.getgid()}`,
+    "--workdir",
+    root,
+    "--volume",
+    `${root}:${root}`,
+    "--env",
+    "HOME=/tmp",
+    "--env",
+    "NODE_OPTIONS=--dns-result-order=ipv4first",
+  ];
+  const git = execFileSync(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { cwd: root, encoding: "utf8" },
+  ).trim();
+  if (git !== join(root, ".git")) args.push("--volume", `${git}:${git}:ro`);
+  if (
+    argv.includes("render-invariants") ||
+    argv.some((arg) => arg.startsWith("bb-box-"))
+  ) {
+    const cache = join(process.env.HOME, ".cache", "ms-playwright");
+    mkdirSync(cache, { recursive: true });
+    args.push("--volume", `${cache}:/tmp/.cache/ms-playwright`);
+  }
+  for (const key of [
+    "CI",
+    "GITHUB_ACTIONS",
+    "GITHUB_WORKSPACE",
+    "GITHUB_BASE_REF",
+    "GITHUB_SHA",
+    "CI_SELECTION",
+    "BB_CI_TEST_SHARD",
+    "BB_QUERY_PLAN_EXECUTED",
+    "BB_TEST_DURATIONS_DIR",
+    "TURBO_CACHE_DIR",
+    "TURBO_TELEMETRY_DISABLED",
+    "VITEST_MAX_WORKERS",
+  ]) {
+    if (process.env[key] !== undefined) args.push("--env", key);
+  }
+  if (process.env.RUNNER_TEMP) {
+    args.push("--env", "RUNNER_TEMP=/tmp");
+    for (const name of ["query-functions", "plugin-fork-evidence"]) {
+      const path = join(process.env.RUNNER_TEMP, name);
+      mkdirSync(path, { recursive: true });
+      args.push("--volume", `${path}:/tmp/${name}`);
+    }
+  }
+  process.stderr.write(`[ci-check] Linux image ${image.id}\n`);
+  const result = spawnSync(
+    "docker",
+    [...args, image.id, "node", "scripts/ci-check-runner.mjs", ...argv],
+    { stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  return result.status ?? 1;
+}
+
 function main() {
   const { values } = parseArgs({
     options: {
       check: { type: "string" },
+      container: { type: "boolean", default: false },
       job: { type: "string" },
       selection: { type: "string" },
       "changed-files": { type: "string" },
@@ -97,6 +164,13 @@ function main() {
   const repoRoot = process.env.GITHUB_WORKSPACE
     ? resolve(process.env.GITHUB_WORKSPACE)
     : process.cwd();
+  if (values.container && !values.list) {
+    process.exitCode = runInImage(
+      repoRoot,
+      process.argv.slice(2).filter((arg) => arg !== "--container"),
+    );
+    return;
+  }
   const result = selectCiChecks({
     repoRoot,
     selection,
@@ -114,6 +188,10 @@ function main() {
   if (values.check) {
     const wanted = new Set(values.check.split(",").map((id) => id.trim()));
     checks = checks.filter((check) => wanted.has(check.id));
+    if (checks.length !== wanted.size)
+      throw new Error(
+        `No CI check matched ${[...wanted].filter((id) => !checks.some((check) => check.id === id)).join(", ")}`,
+      );
   }
   if (values.list) {
     for (const check of checks) process.stdout.write(`${check.id}\n`);

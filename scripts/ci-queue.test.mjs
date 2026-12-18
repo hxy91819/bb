@@ -8,6 +8,7 @@ import {
   QueueError,
   QueueStore,
   adjustCapacityForReservations,
+  defaultQueueDir,
   detectQueueCapacity,
   evaluateWaiters,
   planAllocation,
@@ -15,6 +16,17 @@ import {
 } from "./ci-queue.mjs";
 
 const GiB = 1024 ** 3;
+
+await test("agent and login shells share reservations unless an explicit queue is selected", () => {
+  assert.equal(
+    defaultQueueDir({}),
+    defaultQueueDir({ XDG_RUNTIME_DIR: "/run/user/1001" }),
+  );
+  assert.equal(
+    defaultQueueDir({ BB_CI_QUEUE_DIR: "/tmp/example-ci" }),
+    "/tmp/example-ci",
+  );
+});
 
 function capacity({
   cpus = 32,
@@ -98,6 +110,40 @@ await test("a capable host admits a second heavy job only when both shares fit t
   });
   assert.equal(third.admitted, false);
   assert.match(third.reason, /heavy slot/u);
+});
+
+await test("two near-simultaneous jobs cannot count idle reserved RAM as extra capacity", () => {
+  const host = capacity({ cpus: 32, total: 64 * GiB, available: 26 * GiB });
+  const first = planAllocation({
+    profile: "heavy",
+    capacity: host,
+    reservations: [],
+  });
+  const active = reservation({
+    ...first.allocation,
+    admissionBudgetBytes: host.memoryBudgetBytes,
+  });
+  for (const consumed of [0, 4 * GiB, active.memoryMaxBytes]) {
+    const adjusted = adjustCapacityForReservations(
+      {
+        ...host,
+        autoSlots: true,
+        memoryBudgetBytes: host.memoryBudgetBytes - consumed,
+      },
+      [active],
+    );
+    assert.equal(adjusted.memoryBudgetBytes, host.memoryBudgetBytes);
+    const next = planAllocation({
+      profile: "heavy",
+      capacity: adjusted,
+      reservations: [active],
+    });
+    assert.ok(next.admitted);
+    assert.ok(
+      next.allocation.memoryMaxBytes + active.memoryMaxBytes <=
+        host.memoryBudgetBytes,
+    );
+  }
 });
 
 await test("the fixed native scope is exclusive and blocks both heavy and light work", () => {

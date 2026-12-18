@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import {
   budgetFromAllocation,
@@ -125,7 +125,7 @@ await test("buildStepEnv keeps the pinned node ahead of host-local bins", () => 
     { EXTRA: "1" },
   );
   assert.equal(env.EXTRA, "1");
-  assert.match(env.PATH, /node/);
+  assert.equal(env.PATH.split(delimiter)[0], dirname(process.execPath));
 });
 
 await test("formatMarkdownReport distinguishes passed, skipped, reused and unverified work", () => {

@@ -1,18 +1,18 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, matchesGlob } from "node:path";
 
-const FORK_MAINTENANCE_PATTERNS = [
-  /^scripts\//u,
-  /^\.github\/workflows\/fork-.*\.yml$/u,
-  /^\.github\/actions\//u,
-  /^\.bb\/skills\/local-aggregate-deploy\//u,
-  /^apps\/desktop\//u,
-  /^packages\/bb-app\//u,
-  /^packages\/plugin-sdk\//u,
-  /(?:^|\/)package\.json$/u,
-  /^pnpm-.*\.yaml$/u,
-  /^turbo\.json$/u,
+export const FORK_MAINTENANCE_PATTERNS = [
+  "scripts/**",
+  ".github/workflows/fork-*.yml",
+  ".github/actions/**",
+  ".bb/skills/local-aggregate-deploy/**",
+  "apps/desktop/**",
+  "packages/bb-app/**",
+  "packages/plugin-sdk/**",
+  "**/package.json",
+  "pnpm-*.yaml",
+  "turbo.json",
 ];
 
 const BB_BOX_PATTERN = /^(?:bb-box\/|\.github\/workflows\/bb-box\.yml$)/u;
@@ -80,7 +80,9 @@ export function dedupeTestShards(entries) {
       label,
       filterArgs: splitFilterArgs(item.filter),
       mobile: item.mobile,
-      includesDesktop: item.filter.includes("@bb/desktop"),
+      includesDesktop: splitFilterArgs(item.filter).includes(
+        "--filter=@bb/desktop",
+      ),
       shards: item.shards,
     };
   });
@@ -92,7 +94,7 @@ export function touchesBbBox(changedFiles) {
 
 export function touchesForkMaintenance(changedFiles) {
   return changedFiles.some((file) =>
-    FORK_MAINTENANCE_PATTERNS.some((pattern) => pattern.test(file)),
+    FORK_MAINTENANCE_PATTERNS.some((pattern) => matchesGlob(file, pattern)),
   );
 }
 
@@ -146,7 +148,11 @@ function turbo(ctx, args, extra = []) {
           "--output-logs=new-only",
         ]
       : [];
-  return pnpm(["exec", "turbo", "run", ...args, ...extra, ...actions]);
+  const flags =
+    ctx.mode === "actions"
+      ? extra.filter((flag) => !flag.startsWith("--output-logs="))
+      : extra;
+  return pnpm(["exec", "turbo", "run", ...args, ...flags, ...actions]);
 }
 
 function concurrency(ctx, maximum = 4) {
@@ -166,7 +172,9 @@ function testShardEnv(ctx, shard, includeShard = false) {
   const memory = ctx.budget?.memoryMaxBytes;
   const serverWorkers =
     Number.isFinite(memory) && memory < 16 * 1024 ** 3 ? 2 : 4;
-  env.VITEST_MAX_WORKERS = String(server ? serverWorkers : 2);
+  env.VITEST_MAX_WORKERS = String(
+    Math.min(ctx.budget?.vitestWorkers ?? Infinity, server ? serverWorkers : 2),
+  );
   return env;
 }
 
@@ -192,11 +200,14 @@ function testCommand(ctx, shard, includeShard) {
       "executed.jsonl",
     );
   }
-  const useXvfb = shard.includesDesktop && ctx.hasXvfb;
+  const includesDesktop = splitFilterArgs(shard.filter).includes(
+    "--filter=@bb/desktop",
+  );
+  const useXvfb = includesDesktop && ctx.hasXvfb;
   const primary = useXvfb
     ? { command: "xvfb-run", args: ["-a", "pnpm", ...args], env }
     : pnpm(args, env);
-  if (!shard.includesDesktop) return primary;
+  if (!includesDesktop) return primary;
   const browserArgs = [
     "pnpm",
     "exec",
@@ -213,10 +224,35 @@ function testCommand(ctx, shard, includeShard) {
   ];
   const browser = {
     command: useXvfb ? "xvfb-run" : "pnpm",
-    args: useXvfb ? ["-a", ...browserArgs] : browserArgs,
+    args: useXvfb ? ["-a", ...browserArgs] : browserArgs.slice(1),
     env,
   };
   return { sequence: [primary, browser] };
+}
+
+function boxCommand(ctx, script, build = true) {
+  const commands = ["pnpm install --frozen-lockfile"];
+  if (build)
+    commands.push(
+      "pnpm --dir platform exec playwright-core install chromium",
+      "pnpm build",
+    );
+  commands.push(script);
+  const command = bash(
+    `export BB_BOX_ENGINES=chromium GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD/.." GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1='bb box CI' GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=ci@bb-box.invalid GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main\n${commands.join(" && ")}`,
+  );
+  return {
+    cwd: join(ctx.repoRoot, "bb-box"),
+    command: "npm",
+    args: [
+      "exec",
+      "--yes",
+      "--package=node@24.15.0",
+      "--",
+      command.command,
+      ...command.args,
+    ],
+  };
 }
 
 function semanticCheck(entry) {
@@ -321,10 +357,12 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
       when: (ctx) => touchesBbBox(ctx.changedFiles),
       skipReason: () => "no bb-box inputs changed",
       reason: () => "bb-box inputs changed",
-      resolve: (ctx) => ({
-        cwd: join(ctx.repoRoot, "bb-box"),
-        ...bash("pnpm format:check && pnpm lint && pnpm typecheck"),
-      }),
+      resolve: (ctx) =>
+        boxCommand(
+          ctx,
+          "pnpm format:check && pnpm lint && pnpm typecheck",
+          false,
+        ),
       semantic: semanticCheck({ scripts: ["bb-box static"] }),
     }),
     definition({
@@ -341,12 +379,11 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
       when: (ctx) => touchesBbBox(ctx.changedFiles),
       skipReason: () => "no bb-box inputs changed",
       reason: () => "bb-box inputs changed",
-      resolve: (ctx) => ({
-        cwd: join(ctx.repoRoot, "bb-box"),
-        ...bash(
+      resolve: (ctx) =>
+        boxCommand(
+          ctx,
           "pnpm --filter @bb-box/platform --filter @bb-box/app-kit --filter @bb-box/starter --filter @bb-box/ui test",
         ),
-      }),
       semantic: semanticCheck({ scripts: ["bb-box platform"] }),
     }),
     definition({
@@ -363,12 +400,11 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
       when: (ctx) => touchesBbBox(ctx.changedFiles),
       skipReason: () => "no bb-box inputs changed",
       reason: () => "bb-box inputs changed",
-      resolve: (ctx) => ({
-        cwd: join(ctx.repoRoot, "bb-box"),
-        ...bash(
+      resolve: (ctx) =>
+        boxCommand(
+          ctx,
           "pnpm --filter @bb-box/machine-link --filter @bb-box/machine-daemon --filter @bb-box/machines test",
         ),
-      }),
       semantic: semanticCheck({ scripts: ["bb-box machines"] }),
     }),
     definition({
@@ -385,10 +421,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
       when: (ctx) => touchesBbBox(ctx.changedFiles),
       skipReason: () => "no bb-box inputs changed",
       reason: () => "bb-box inputs changed",
-      resolve: (ctx) => ({
-        cwd: join(ctx.repoRoot, "bb-box"),
-        ...bash("node package/check.ts"),
-      }),
+      resolve: (ctx) => boxCommand(ctx, "node package/check.ts"),
       semantic: semanticCheck({ scripts: ["bb-box package"] }),
     }),
     definition({
@@ -490,6 +523,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
           "scripts/ci-receipts.test.mjs",
           "scripts/ci-check-runner.test.mjs",
           "scripts/ci-docker.test.mjs",
+          "scripts/resource-runtime.test.mjs",
         ]),
       semantic: semanticCheck({
         scripts: [
@@ -505,6 +539,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
           "scripts/ci-receipts.test.mjs",
           "scripts/ci-check-runner.test.mjs",
           "scripts/ci-docker.test.mjs",
+          "scripts/resource-runtime.test.mjs",
         ],
       }),
     }),
@@ -535,15 +570,14 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         step: "Validate frozen dependency installation",
         mode: "check",
       },
-      when: () => true,
+      when: (ctx) => ctx.depsChanged,
       local: false,
-      localCovered: true,
       localSkipReason:
-        "covered by the Docker workspace bootstrap (pnpm install --frozen-lockfile)",
-      reason: () => "required on every change",
+        "Native diagnostics do not perform a clean frozen install",
+      reason: () => "dependency inputs changed",
       resolve: () =>
         bash(
-          ".github/actions/setup-workspace/install-dependencies.sh --ignore-scripts",
+          "bash .github/actions/setup-workspace/install-dependencies.sh --ignore-scripts",
         ),
       semantic: semanticCheck({
         scripts: ["frozen workspace install"],
@@ -576,7 +610,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         step: "Check formatting",
         mode: "check",
       },
-      when: (ctx) => ctx.selection.lightweight || ctx.selection.staticNeeded,
+      when: (ctx) => ctx.selection.staticNeeded,
       skipReason: () => "no formatting or static inputs selected",
       reason: () => "formatting is checked for selected changes",
       resolve: () => node(["scripts/check-format.mjs"]),
@@ -749,7 +783,8 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
           "--base",
           ctx.baseSha,
           "--artifacts",
-          ctx.queryArtifactsDir ?? ctx.runnerTemp ?? "/tmp/query-functions",
+          ctx.queryArtifactsDir ??
+            join(ctx.runnerTemp ?? "/tmp", "query-functions"),
         ]);
         if (ctx.mode !== "local") return check;
         const dir = ctx.queryArtifactsDir ?? ".bb-ci/query-functions";
@@ -771,8 +806,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
       title: "Build and test forkable plugins",
       gate: "Required PR checks",
       needsDeps: true,
-      resumable: true,
-      receiptTtlMs: 24 * 60 * 60_000,
+      resumable: false,
       profile: "package",
       localOnly: true,
       actions: {
@@ -838,12 +872,24 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
       when: (ctx) => ctx.selection.renderInvariants,
       skipReason: () => "rendered client inputs unchanged",
       reason: () => "rendered client inputs changed",
-      resolve: (ctx) =>
-        turbo(
-          ctx,
-          ["test:render-invariants", "--filter=@bb/render-invariants"],
-          ["--output-logs=errors-only", `--concurrency=${concurrency(ctx)}`],
-        ),
+      resolve: (ctx) => ({
+        sequence: [
+          pnpm([
+            "--filter",
+            "@bb/render-invariants",
+            "exec",
+            "playwright-core",
+            "install",
+            "--only-shell",
+            "chromium",
+          ]),
+          turbo(
+            ctx,
+            ["test:render-invariants", "--filter=@bb/render-invariants"],
+            ["--output-logs=errors-only", `--concurrency=${concurrency(ctx)}`],
+          ),
+        ],
+      }),
       semantic: semanticCheck({
         tasks: ["test:render-invariants"],
         filters: ["@bb/render-invariants"],
@@ -854,7 +900,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
       title: "Package and smoke Linux artifacts",
       gate: "Required PR checks",
       needsDeps: true,
-      resumable: true,
+      resumable: false,
       profile: "package",
       actions: {
         workflow: ".github/workflows/ci.yml",
@@ -892,7 +938,13 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
             "--output-logs=errors-only",
           ],
         };
-        return { sequence: [pack, lifecycle] };
+        return {
+          sequence:
+            ctx.mode === "local" &&
+            (ctx.executionMode === "docker" || !ctx.hasXvfb)
+              ? [pack]
+              : [pack, lifecycle],
+        };
       },
       semantic: semanticCheck({
         tasks: [
@@ -946,7 +998,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         step: "Check Actions cache usage",
         mode: "check",
       },
-      when: () => true,
+      when: (ctx) => ctx.selection.buildNeeded,
       local: false,
       localSkipReason: "GitHub Actions cache API is unavailable locally",
       reason: () => "Actions cache headroom is reported remotely",
@@ -1130,7 +1182,17 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
           ) ?? false,
         skipReason: () => "test shard not selected",
         reason: () => `selected test shard ${shard.shard}`,
-        resolve: (ctx) => testCommand(ctx, shard, ctx.mode === "actions"),
+        resolve: (ctx) =>
+          testCommand(
+            ctx,
+            {
+              ...shard,
+              ...ctx.selection.tests?.include?.find(
+                (entry) => entry.shard === shard.shard,
+              ),
+            },
+            ctx.mode === "actions",
+          ),
         semantic: (ctx) =>
           semanticCheck({
             tasks: ["test"],
@@ -1349,7 +1411,10 @@ export function selectCiChecks({
       continue;
     }
     if (mode === "local" && check.local === false) {
-      if (check.when(ctx) && !check.localCovered) {
+      if (
+        check.when(ctx) &&
+        !(check.id === "dependencies-frozen" && executionMode === "docker")
+      ) {
         unverified.push({
           id: check.id,
           title: check.title,
@@ -1362,6 +1427,17 @@ export function selectCiChecks({
       (force && (!actionJob || check.actions?.job === actionJob)) ||
       check.when(ctx)
     ) {
+      if (
+        check.id === "package-smoke" &&
+        mode === "local" &&
+        (executionMode === "docker" || !hasXvfb)
+      ) {
+        unverified.push({
+          id: "appimage-lifecycle",
+          title: "AppImage mount lifecycle",
+          reason: "Requires a native Linux host with FUSE and xvfb-run",
+        });
+      }
       const resolved = check.resolve(ctx);
       const commands = resolved.sequence ?? [resolved];
       selected.push({

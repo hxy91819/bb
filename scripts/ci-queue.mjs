@@ -33,9 +33,11 @@ export class QueueError extends Error {
 
 export function defaultQueueDir(env = process.env) {
   if (env.BB_CI_QUEUE_DIR) return resolve(env.BB_CI_QUEUE_DIR);
+  const uid = process.getuid?.() ?? "user";
   const runtime =
-    env.XDG_RUNTIME_DIR ||
-    join(tmpdir(), `bb-ci-${process.getuid?.() ?? "user"}`);
+    process.platform === "linux" && existsSync(`/run/user/${uid}`)
+      ? `/run/user/${uid}`
+      : join(tmpdir(), `bb-ci-${uid}`);
   return join(runtime, "bb-ci-queue");
 }
 
@@ -212,11 +214,7 @@ export function detectQueueCapacity({
   const cpuBudgetPercent = Math.floor(detected.effectiveCpus * 100);
   const maxHeavy = readIntegerEnv(env, "BB_CI_MAX_HEAVY_JOBS", null);
   const heavySlots =
-    maxHeavy !== null
-      ? maxHeavy
-      : detected.effectiveCpus >= 8 && memoryBudgetBytes >= 8 * GiB
-        ? 2
-        : 1;
+    maxHeavy ?? defaultHeavySlots(detected.effectiveCpus, memoryBudgetBytes);
   if (![1, 2].includes(heavySlots)) {
     throw new QueueError("BB_CI_MAX_HEAVY_JOBS must be 1 or 2");
   }
@@ -226,8 +224,13 @@ export function detectQueueCapacity({
     memoryBudgetBytes,
     reserveBytes,
     heavySlots,
+    autoSlots: maxHeavy === null,
     detected,
   };
+}
+
+function defaultHeavySlots(cpus, budget) {
+  return cpus >= 16 && budget >= 22 * GiB ? 2 : 1;
 }
 
 function readIntegerEnv(env, name, fallback) {
@@ -381,12 +384,17 @@ export function adjustCapacityForReservations(capacity, reservations) {
     0,
     capacity.detected.totalBytes - capacity.reserveBytes,
   );
+  const memoryBudgetBytes = Math.min(
+    totalBudget,
+    ...reservations.map((entry) => entry.admissionBudgetBytes ?? totalBudget),
+    capacity.memoryBudgetBytes + allocated,
+  );
   return {
     ...capacity,
-    memoryBudgetBytes: Math.min(
-      totalBudget,
-      capacity.memoryBudgetBytes + allocated,
-    ),
+    memoryBudgetBytes,
+    heavySlots: capacity.autoSlots
+      ? defaultHeavySlots(capacity.effectiveCpus, memoryBudgetBytes)
+      : capacity.heavySlots,
   };
 }
 
@@ -680,6 +688,7 @@ export class QueueStore {
             cwd,
             createdAt,
             admittedAt: this.now(),
+            admissionBudgetBytes: capacity.memoryBudgetBytes,
             containerName,
             exclusive: Boolean(exclusive),
             ...decision.allocation,

@@ -147,10 +147,10 @@ jobs:
           pnpm-version: ${{ env.PNPM_VERSION }}
       - name: Validate frozen dependency installation
         timeout-minutes: 5
-        run: node scripts/ci-check-runner.mjs --check dependencies-frozen --force
+        run: node scripts/ci-check-runner.mjs --check dependencies-frozen --force --container
       - name: Audit dependency vulnerabilities
         timeout-minutes: 2
-        run: node scripts/ci-check-runner.mjs --check dependencies-audit --force
+        run: node scripts/ci-check-runner.mjs --check dependencies-audit --force --container
 
   windows-dependency-cache:
     name: Warm Windows dependencies
@@ -629,12 +629,12 @@ jobs:
       - name: Check formatting
         env:
           CI_SELECTION: ${{ needs.plan.outputs.selection }}
-        run: node scripts/ci-check-runner.mjs --check format
+        run: node scripts/ci-check-runner.mjs --check format --container
 
       - name: Lint and typecheck
         env:
           CI_SELECTION: ${{ needs.plan.outputs.selection }}
-        run: node scripts/ci-check-runner.mjs --check static
+        run: node scripts/ci-check-runner.mjs --check static --container
 
       - name: Bound saved Turbo cache
         run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 1024 --keep-run-summaries .turbo/runs
@@ -700,12 +700,12 @@ jobs:
         if: ${{ fromJSON(needs.plan.outputs.selection).sdkBuild }}
         env:
           CI_SELECTION: ${{ needs.plan.outputs.selection }}
-        run: node scripts/ci-check-runner.mjs --check sdk-build
+        run: node scripts/ci-check-runner.mjs --check sdk-build --container
 
       - name: Build
         env:
           CI_SELECTION: ${{ needs.plan.outputs.selection }}
-        run: node scripts/ci-check-runner.mjs --check build
+        run: node scripts/ci-check-runner.mjs --check build --container
 
       # Guards the JavaScript that blocks first paint in the web app, and the
       # thread route's static closure that blocks first thread paint. Heavy
@@ -715,7 +715,7 @@ jobs:
         if: ${{ fromJSON(needs.plan.outputs.selection).appBuild }}
         env:
           CI_SELECTION: ${{ needs.plan.outputs.selection }}
-        run: node scripts/ci-check-runner.mjs --check bundle-budget
+        run: node scripts/ci-check-runner.mjs --check bundle-budget --container
 
       # Exceeding the Actions cache quota is silent: GitHub evicts entries
       # without failing or warning anything, so the only symptom is caches
@@ -820,7 +820,7 @@ jobs:
           BB_TEST_DURATIONS_DIR: ${{ github.workspace }}/.test-durations
           VITEST_MAX_WORKERS: ${{ (startsWith(matrix.shard, 'server-') || matrix.shard == 'integration') && '4' || '2' }}
           CI_SELECTION: ${{ needs.plan.outputs.selection }}
-        run: node scripts/ci-check-runner.mjs --check "test:${{ matrix.shard }}"
+        run: node scripts/ci-check-runner.mjs --check "test:${{ matrix.shard }}" --container
 
       - name: List query functions
         if: ${{ needs.plan.outputs.query-functions == 'true' && contains(matrix.filter, '--filter=@bb/db') }}
@@ -915,14 +915,8 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/render-invariants/package.json') }}
 
-      # Without --with-deps: the runner image already has Chromium's libraries, and the
-      # apt-get update it triggers can spend the whole timeout on a stalled Ubuntu mirror.
-      - name: Install Chromium
-        timeout-minutes: 5
-        run: pnpm --filter @bb/render-invariants exec playwright-core install --only-shell chromium
-
       - name: Check render invariants
-        run: node scripts/ci-check-runner.mjs --check render-invariants --force
+        run: node scripts/ci-check-runner.mjs --check render-invariants --force --container
 
       - name: Bound saved Turbo cache
         run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 1024
@@ -952,7 +946,7 @@ jobs:
       - name: Check query functions in changed files
         env:
           BASE_SHA: ${{ needs.plan.outputs.base }}
-        run: node scripts/ci-check-runner.mjs --check query-functions --base-sha "$BASE_SHA" --force
+        run: node scripts/ci-check-runner.mjs --check query-functions --base-sha "$BASE_SHA" --force --container
 
   # Every other suite mocks the Agent SDK, so an upstream CLI release that
   # breaks the model probe passes CI silently. This runs it against a real,
@@ -1033,7 +1027,7 @@ jobs:
         env:
           VITEST_MAX_WORKERS: "2"
           BASE_SHA: ${{ github.event_name == 'pull_request' && needs.plan.outputs.base || '' }}
-        run: node scripts/ci-check-runner.mjs --check "plugin-forks:${{ matrix.shard }}" --base-sha "$BASE_SHA" --force
+        run: node scripts/ci-check-runner.mjs --check "plugin-forks:${{ matrix.shard }}" --base-sha "$BASE_SHA" --force --container
 
       - name: Upload fork dependency evidence
         if: ${{ !cancelled() && steps.selection.outputs.count != '0' }}
@@ -1075,7 +1069,7 @@ jobs:
           PNPM_CACHE_RESTORE_OUTCOME: ${{ steps.pnpm-cache.outcome }}
         run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
       - name: Run server and client conformance
-        run: node scripts/ci-check-runner.mjs --check mcp-gateway --force
+        run: node scripts/ci-check-runner.mjs --check mcp-gateway --force --container
 
   provider-model-listing:
     needs: plan

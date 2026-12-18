@@ -175,7 +175,11 @@ function statusBadge(report) {
   if (!report.ok) {
     return report.outcome === "incomplete" ? "INCOMPLETE" : "FAIL";
   }
-  if ((report.coverage?.unverified ?? []).length > 0) return "INCOMPLETE";
+  if (
+    report.outcome === "incomplete" ||
+    (report.coverage?.unverified ?? []).length > 0
+  )
+    return "INCOMPLETE";
   return "PASS";
 }
 
@@ -542,7 +546,11 @@ function receiptPreview({ receipts, checks, ctx, imageId }) {
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   const repoRoot = git(["rev-parse", "--show-toplevel"], process.cwd());
-  if (!existsSync(join(repoRoot, "node_modules"))) {
+  if (
+    opts.executionMode === "native" &&
+    !opts.dryRun &&
+    !existsSync(join(repoRoot, "node_modules"))
+  ) {
     throw new Error(
       `Missing node_modules in ${repoRoot}. Run pnpm install --frozen-lockfile --prefer-offline first.`,
     );
@@ -968,9 +976,10 @@ async function main() {
           activeContainers.delete(result.container);
           lastPeaks = {
             memoryPeakBytes:
-              result.peaks?.memoryPeakBytes ??
-              lastPeaks?.memoryPeakBytes ??
-              null,
+              Math.max(
+                result.peaks?.memoryPeakBytes ?? 0,
+                lastPeaks?.memoryPeakBytes ?? 0,
+              ) || null,
             cpuUsageUsec:
               (lastPeaks?.cpuUsageUsec ?? 0) +
               (result.peaks?.cpuUsageUsec ?? 0),
@@ -1126,7 +1135,14 @@ async function main() {
     const report = {
       schemaVersion: 2,
       ok: !failed,
-      outcome: failed ? "failed" : "passed",
+      outcome: failed
+        ? "failed"
+        : opts.only ||
+            executionMode === "native" ||
+            unverified.length ||
+            unverifiedPlatforms.length
+          ? "incomplete"
+          : "passed",
       headSha,
       treeSha,
       baseRef: opts.base,
@@ -1173,6 +1189,9 @@ async function main() {
       },
       unverifiedPlatforms,
       gaps: [
+        ...(opts.only
+          ? [`Diagnostic selection limited to ${opts.only.join(", ")}`]
+          : []),
         ...(selectionFallback ? [selectionFallback] : []),
         ...unverifiedPlatforms,
         ...(executionMode === "native"

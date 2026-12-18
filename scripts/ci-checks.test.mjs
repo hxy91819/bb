@@ -64,6 +64,14 @@ await test("lightweight maintenance changes select the shared scripts checks and
     changedFiles: ["scripts/local-ci.mjs"],
   });
   const ids = result.checks.map((check) => check.id);
+  assert.ok(!ids.includes("format"));
+  assert.match(
+    result.checks
+      .find((c) => c.id === "lightweight-lint")
+      .commands[0].args.at(-1),
+    /check-format/,
+  );
+  assert.ok(!result.unverified.some((c) => c.id === "actions-cache-usage"));
   for (const id of [
     "version-lockstep",
     "plugin-sdk-version",
@@ -74,7 +82,6 @@ await test("lightweight maintenance changes select the shared scripts checks and
     "test-process-identity",
     "maintenance-fixtures",
     "branch-ref-owner",
-    "format",
     "lightweight-lint",
     "fork-maintenance",
     "ci-parity",
@@ -252,6 +259,65 @@ await test("every local Linux check has an Actions location and full selection i
   assert.ok(result.checks.some((check) => check.id === "package-smoke"));
   assert.ok(result.checks.some((check) => check.id === "render-invariants"));
   assert.ok(result.checks.some((check) => check.id === "plugin-forks"));
+});
+
+await test("desktop coverage and worker limits follow selected filters on both paths", () => {
+  for (const mode of ["local", "actions"]) {
+    for (const filter of [
+      "--filter=@bb/desktop",
+      "--filter='!@bb/desktop'",
+      "--filter=@bb/templates",
+    ]) {
+      const plan = selection({
+        tests: { include: [{ shard: "packages-build", filter }] },
+      });
+      const { commands } = select({
+        plan,
+        mode,
+        budget: { vitestWorkers: 1 },
+      }).checks.find((c) => c.id.startsWith("test:"));
+      assert.equal(commands[0].env.VITEST_MAX_WORKERS, "1");
+      if (filter === "--filter=@bb/desktop") {
+        assert.deepEqual(
+          commands.map((c) => c.command),
+          ["xvfb-run", "xvfb-run"],
+        );
+        assert.ok(commands[1].args.includes("smoke:browser-address"));
+      } else
+        assert.deepEqual(
+          commands.map((c) => c.command),
+          ["pnpm"],
+        );
+    }
+  }
+});
+
+await test("browser and workspace setup precede consumers, and native-only lifecycle is explicit", () => {
+  const plan = selection({ renderInvariants: true, packaging: true });
+  for (const mode of ["local", "actions"]) {
+    const { checks, unverified } = select({
+      mode,
+      plan,
+      executionMode: "docker",
+      changedFiles: ["bb-box/package.json"],
+    });
+    const commands = (id) => checks.find((c) => c.id === id).commands;
+    assert.match(
+      commands("bb-box-package")[0].args.join(" "),
+      /node@24.*install --frozen-lockfile.*install chromium.*pnpm build.*node package\/check.ts/su,
+    );
+    assert.ok(commands("render-invariants")[0].args.includes("chromium"));
+    assert.equal(commands("package-smoke").length, mode === "actions" ? 2 : 1);
+    assert.equal(
+      unverified.some((c) => c.id === "appimage-lifecycle"),
+      mode === "local",
+    );
+  }
+  assert.ok(
+    select({ depsChanged: true }).unverified.some(
+      (c) => c.id === "dependencies-frozen",
+    ),
+  );
 });
 
 function fullSelection() {
