@@ -337,9 +337,13 @@ AGY uses Full access. Run `bb plugin config provider-acp set preferBundledAgy tr
   rejects it, and exits before the agent starts.
   `insertAfterArgs` moves only the `permissionCli` flags; bb puts `modelCli`
   and `reasoningCli` flags before all `args`.
-- `dialect` (`grok`, `opencode`, `omp`, `fx`, or `antigravity`) selects the
+- `dialect` (`codebuddy`, `grok`, `opencode`, `omp`, `fx`, or `antigravity`) selects the
   vendor side channels bb reads; `antigravity` also lists bb tools behind
-  search as above. A custom agent whose command is `agy` gets it by default.
+  search as above, and `codebuddy` enables WorkBuddy/CodeBuddy fork and
+  checkpoint rewind through `_codebuddy.ai/conversations/fork` when the
+  installed CLI supports it (probed on first active thread and downgraded if
+  absent). A custom agent whose command is `agy` gets `antigravity` by default,
+  and entries with id `workbuddy` or `codebuddy-code` get `codebuddy`.
 - `nativeSkillRoots` adds native skills to the composer: a `user` list resolved
   from the target host's home directory and a `project` list resolved from the
   thread's folder, each a relative path without dot segments.

@@ -425,4 +425,60 @@ describe("acpProviderDeclaration", () => {
         .supportsManualCompaction,
     ).toBe(false);
   });
+
+  it("defaults codebuddy custom agents to checkpoint fork while honoring explicit fork caps and dialect overrides", () => {
+    const parsed = parseCustomAcpAgents({
+      entries: [
+        {
+          id: "workbuddy",
+          displayName: "WorkBuddy",
+          command: "node",
+          args: ["codebuddy-lite-wb.mjs", "--serve", "--acp"],
+        },
+        {
+          id: "codebuddy-code",
+          displayName: "CodeBuddy Code",
+          command: "npx",
+          args: ["-y", "@tencent-ai/codebuddy-code", "--acp"],
+        },
+        {
+          id: "codebuddy-tip-only",
+          displayName: "CodeBuddy Tip",
+          command: "node",
+          dialect: "codebuddy",
+          fork: "tip",
+        },
+        {
+          id: "codebuddy-no-fork",
+          displayName: "CodeBuddy No Fork",
+          command: "node",
+          dialect: "codebuddy",
+          fork: "none",
+        },
+        {
+          id: "workbuddy-generic",
+          displayName: "WorkBuddy Generic",
+          command: "node",
+          dialect: "acp",
+        },
+      ],
+      reservedProviderIds: reserved,
+    });
+
+    expect(parsed.problems).toEqual([]);
+    const defs = Object.fromEntries(
+      parsed.agents.map((agent) => [agent.id, customAcpAgentDefinition(agent)]),
+    );
+    expect(defs["workbuddy"]?.fork).toBe("checkpoint");
+    expect(acpProviderDeclaration(defs["workbuddy"]!).capabilities.fork).toBe(
+      "checkpoint",
+    );
+    expect(defs["codebuddy-code"]?.fork).toBe("checkpoint");
+    expect(defs["codebuddy-tip-only"]?.fork).toBe("tip");
+    expect(defs["codebuddy-no-fork"]?.fork).toBe("none");
+    expect(defs["workbuddy-generic"]?.fork).toBeUndefined();
+    expect(
+      acpProviderDeclaration(defs["workbuddy-generic"]!).capabilities.fork,
+    ).toBe("none");
+  });
 });

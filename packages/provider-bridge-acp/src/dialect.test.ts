@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { AcpAgentResponseError } from "./bridge/agent-connection.js";
 import {
   ANTIGRAVITY_ACP_DIALECT,
   CODEBUDDY_ACP_DIALECT,
@@ -13,6 +14,7 @@ import {
   resolveAcpDialect,
 } from "./dialect.js";
 import type { AcpAgentCapabilities } from "./client/capabilities.js";
+import type { AcpForkAgent } from "./fork.js";
 import type { AcpSteerAgent } from "./steering.js";
 import type { AcpToolCallUpdateEvent } from "./wire.js";
 
@@ -708,5 +710,242 @@ describe("CODEBUDDY_ACP_DIALECT", () => {
         stopReason: "end_turn",
       }),
     ).toEqual({ status: "completed" });
+  });
+
+  it("enables dialect-level fork only when load or resume is advertised", () => {
+    const capabilitiesWith = (session: { load: boolean; resume: boolean }) =>
+      ({
+        session: {
+          ...session,
+          list: false,
+          close: false,
+          delete: false,
+          fork: false,
+          checkpointFork: false,
+          additionalDirectories: false,
+          systemPrompt: false,
+        },
+      }) as AcpAgentCapabilities;
+
+    expect(
+      CODEBUDDY_ACP_DIALECT.fork?.(
+        capabilitiesWith({ load: false, resume: false }),
+      ),
+    ).toBeUndefined();
+
+    const fork = CODEBUDDY_ACP_DIALECT.fork?.(
+      capabilitiesWith({ load: true, resume: false }),
+    );
+    expect(fork).toBeDefined();
+    expect(fork?.supportsCheckpoint).toBe(true);
+    expect(fork?.requiresSourceOwnership).toBe(true);
+    expect(fork?.sourceLoadMeta).toEqual({
+      "codebuddy.ai/suppressReplay": true,
+    });
+  });
+
+  it("probes, executes, and discards _codebuddy.ai/conversations/fork cleanly", async () => {
+    const capabilities = {
+      session: {
+        load: true,
+        resume: false,
+        list: false,
+        close: false,
+        delete: false,
+        fork: false,
+        checkpointFork: false,
+        additionalDirectories: false,
+        systemPrompt: false,
+      },
+    } as AcpAgentCapabilities;
+    const fork = CODEBUDDY_ACP_DIALECT.fork?.(capabilities);
+    expect(fork).toBeDefined();
+    if (!fork) return;
+
+    const request = vi.fn();
+    const agent: AcpForkAgent = { request };
+
+    request.mockRejectedValueOnce(
+      new AcpAgentResponseError(
+        "Fork requires this connection to own the source session",
+        -32602,
+      ),
+    );
+    await expect(fork.probe?.(agent, capabilities)).resolves.toEqual({
+      fork: true,
+      checkpointFork: true,
+    });
+    expect(request).toHaveBeenLastCalledWith(
+      "_codebuddy.ai/conversations/fork",
+      {},
+      expect.anything(),
+    );
+
+    request.mockRejectedValueOnce(
+      new AcpAgentResponseError("Method not found", -32601),
+    );
+    await expect(fork.probe?.(agent, capabilities)).resolves.toEqual({
+      fork: false,
+      checkpointFork: false,
+    });
+
+    request.mockRejectedValueOnce(new Error("transport closed"));
+    await expect(fork.probe?.(agent, capabilities)).rejects.toThrow(
+      "transport closed",
+    );
+
+    request.mockResolvedValueOnce({ sessionId: "forked-tip-1" });
+    await expect(
+      fork.fork(agent, {
+        sourceSessionId: "source-1",
+        cwd: "/repo",
+        timeoutMs: 30_000,
+      }),
+    ).resolves.toEqual({ sessionId: "forked-tip-1" });
+    expect(request).toHaveBeenLastCalledWith(
+      "_codebuddy.ai/conversations/fork",
+      {
+        sessionId: "source-1",
+        forkDeadline: expect.any(Number),
+      },
+      expect.anything(),
+      30_000,
+    );
+
+    request.mockResolvedValueOnce({ sessionId: "forked-cp-1" });
+    await expect(
+      fork.fork(agent, {
+        sourceSessionId: "source-1",
+        cwd: "/repo",
+        checkpointId: "req-42",
+        timeoutMs: 30_000,
+      }),
+    ).resolves.toEqual({ sessionId: "forked-cp-1" });
+    expect(request).toHaveBeenLastCalledWith(
+      "_codebuddy.ai/conversations/fork",
+      {
+        sessionId: "source-1",
+        requestId: "req-42",
+        forkDeadline: expect.any(Number),
+      },
+      expect.anything(),
+      30_000,
+    );
+
+    request.mockResolvedValueOnce({});
+    await fork.discard?.(agent, {
+      sourceSessionId: "source-1",
+      discardSessionId: "forked-cp-1",
+      timeoutMs: 10_000,
+    });
+    expect(request).toHaveBeenLastCalledWith(
+      "_codebuddy.ai/conversations/fork",
+      {
+        sessionId: "source-1",
+        discardSessionId: "forked-cp-1",
+      },
+      expect.anything(),
+      10_000,
+    );
+  });
+
+  it("extracts stable checkpoints from prompt results and root-turn updates only", () => {
+    const fork = CODEBUDDY_ACP_DIALECT.fork?.({
+      session: { load: true, resume: false },
+    } as AcpAgentCapabilities);
+    expect(fork).toBeDefined();
+    if (!fork) return;
+
+    expect(
+      fork.checkpointFromPromptResult?.({
+        stopReason: "end_turn",
+        userMessageId: "user-msg-1",
+        _meta: {
+          "codebuddy.ai/conversationRequestId": "conv-req-1",
+          "codebuddy.ai/requestId": "req-1",
+        },
+      }),
+    ).toBe("conv-req-1");
+    expect(
+      fork.checkpointFromPromptResult?.({
+        stopReason: "end_turn",
+        userMessageId: "user-msg-1",
+        _meta: {
+          "codebuddy.ai/requestId": "req-1",
+        },
+      }),
+    ).toBe("req-1");
+    expect(
+      fork.checkpointFromPromptResult?.({
+        stopReason: "end_turn",
+        userMessageId: "user-msg-1",
+      }),
+    ).toBe("user-msg-1");
+    expect(
+      fork.checkpointFromPromptResult?.({
+        stopReason: "end_turn",
+        userMessageId: "   ",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      fork.checkpointFromSessionUpdate?.({
+        sessionUpdate: "user_message_chunk",
+        messageId: "user-msg-2",
+        _meta: {
+          "codebuddy.ai/conversationRequestId": "conv-req-2",
+          "codebuddy.ai/requestId": "req-2",
+        },
+      }),
+    ).toBe("conv-req-2");
+    expect(
+      fork.checkpointFromSessionUpdate?.({
+        sessionUpdate: "user_message_chunk",
+        messageId: "user-msg-2",
+      }),
+    ).toBe("user-msg-2");
+    expect(
+      fork.checkpointFromSessionUpdate?.({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "hi" },
+        messageId: "assistant-msg-2",
+      }),
+    ).toBeUndefined();
+    expect(
+      fork.checkpointFromSessionUpdate?.({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "hi" },
+        messageId: "assistant-msg-2",
+        _meta: { "codebuddy.ai/requestId": "req-2" },
+      }),
+    ).toBe("req-2");
+    expect(
+      fork.checkpointFromSessionUpdate?.({
+        sessionUpdate: "tool_call",
+        toolCallId: "sub-call-1",
+        _meta: {
+          "codebuddy.ai/parentToolCallId": "parent-call-1",
+          "codebuddy.ai/conversationRequestId": "subagent-req",
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      fork.checkpointFromSessionUpdate?.({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "team" },
+        _meta: {
+          "codebuddy.ai/memberEvent": "researcher",
+          "codebuddy.ai/requestId": "member-req",
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      fork.checkpointFromSessionUpdate?.({
+        sessionUpdate: "usage_update",
+        used: 100,
+        size: 1000,
+        _meta: { "codebuddy.ai/requestId": "stale-req" },
+      }),
+    ).toBeUndefined();
   });
 });

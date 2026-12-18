@@ -131,6 +131,8 @@ export function customAcpAgentDefinition(
 ): AcpAgentDefinition {
   const providerId = formatCustomAcpProviderId(agent.id);
   const dialect = agent.dialect ?? REGISTRY_AGENT_DIALECTS[agent.id];
+  const fork =
+    agent.fork ?? (dialect === "codebuddy" ? "checkpoint" : undefined);
   const nativeSkillRoots =
     agent.nativeSkillRoots ??
     shipped?.launch.nativeSkillRoots ??
@@ -170,7 +172,7 @@ export function customAcpAgentDefinition(
       ? { modelCatalogScope: "workspace" as const }
       : {}),
     visibility: "always",
-    fork: agent.fork,
+    fork,
     iconTint: agent.iconTint,
     permissionModes: agent.permissionModes,
     reasoningLevels: agent.reasoningLevels,

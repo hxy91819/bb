@@ -18,7 +18,9 @@ const acpLaunchHostInputSchema = z
 
 export const acpHostContract = defineRpcContract({
   probeAgent: {
-    input: acpLaunchHostInputSchema,
+    input: acpLaunchHostInputSchema.extend({
+      dialectId: z.string().min(1).optional(),
+    }),
     output: experimental_acpAgentProbeSchema,
   },
   inspectAgentAuth: {

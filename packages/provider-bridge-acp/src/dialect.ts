@@ -1,5 +1,8 @@
 import type { AvailableModel } from "@bb/domain";
-import type { DeltaItemShape } from "@bb/provider-bridge-protocol";
+import {
+  BRIDGE_JSON_RPC_ERRORS,
+  type DeltaItemShape,
+} from "@bb/provider-bridge-protocol";
 import { basename } from "node:path";
 import {
   presentationTitle,
@@ -19,6 +22,7 @@ import {
 import type { AcpElicitationResponse } from "./elicitation.js";
 import type { AcpAgentCapabilities } from "./client/capabilities.js";
 import { AcpAgentResponseError } from "./bridge/agent-connection.js";
+import type { AcpSessionFork } from "./fork.js";
 import type { AcpSessionSteering } from "./steering.js";
 import { delegationPresentation } from "./presentation.js";
 import {
@@ -30,6 +34,7 @@ import {
 import {
   acpToolKindSchema,
   type AcpContentBlock,
+  type AcpSessionUpdate,
   type AcpToolCallUpdateEvent,
   type AcpToolKind,
 } from "./wire.js";
@@ -91,6 +96,7 @@ export interface AcpDialect {
   ): Record<string, unknown> | undefined;
   readonly deferBridgeTools?: boolean;
   steering?(capabilities: AcpAgentCapabilities): AcpSessionSteering | undefined;
+  fork?(capabilities: AcpAgentCapabilities): AcpSessionFork | undefined;
   promptResultError?(result: unknown): string | undefined;
   compactionOutcome?(
     result: unknown,
@@ -1159,6 +1165,165 @@ function codebuddyCompactionOutcome(
   return undefined;
 }
 
+const CODEBUDDY_CONVERSATION_FORK_METHOD = "_codebuddy.ai/conversations/fork";
+const CODEBUDDY_CONVERSATION_FORK_ERROR_CODE = -32011;
+const CODEBUDDY_SOURCE_LOAD_META: Readonly<Record<string, unknown>> = {
+  "codebuddy.ai/suppressReplay": true,
+};
+const CODEBUDDY_TURN_CHECKPOINT_UPDATE_KINDS = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+  "session_end",
+]);
+
+const codebuddyForkResultSchema = z
+  .object({
+    sessionId: z.string().min(1),
+  })
+  .passthrough();
+
+const codebuddyPromptCheckpointSchema = z
+  .object({
+    userMessageId: z.string().optional(),
+    _meta: z
+      .object({
+        "codebuddy.ai/conversationRequestId": z.string().optional(),
+        "codebuddy.ai/requestId": z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+const codebuddyUpdateCheckpointSchema = z
+  .object({
+    sessionUpdate: z.string(),
+    messageId: z.string().optional(),
+    _meta: z
+      .object({
+        "codebuddy.ai/conversationRequestId": z.string().optional(),
+        "codebuddy.ai/requestId": z.string().optional(),
+        "codebuddy.ai/messageId": z.string().optional(),
+        "codebuddy.ai/parentToolCallId": z.unknown().optional(),
+        "codebuddy.ai/memberEvent": z.unknown().optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+function nonEmptyTrimmed(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+}
+
+function hasMetaFlag(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
+}
+
+function codebuddyCheckpointFromPromptResult(
+  result: unknown,
+): string | undefined {
+  const parsed = codebuddyPromptCheckpointSchema.safeParse(result);
+  if (!parsed.success) {
+    return undefined;
+  }
+  return (
+    nonEmptyTrimmed(
+      parsed.data._meta?.["codebuddy.ai/conversationRequestId"],
+    ) ??
+    nonEmptyTrimmed(parsed.data._meta?.["codebuddy.ai/requestId"]) ??
+    nonEmptyTrimmed(parsed.data.userMessageId)
+  );
+}
+
+function codebuddyCheckpointFromSessionUpdate(
+  update: AcpSessionUpdate,
+): string | undefined {
+  if (!CODEBUDDY_TURN_CHECKPOINT_UPDATE_KINDS.has(update.sessionUpdate)) {
+    return undefined;
+  }
+  const parsed = codebuddyUpdateCheckpointSchema.safeParse(update);
+  if (!parsed.success) {
+    return undefined;
+  }
+  const meta = parsed.data._meta;
+  if (
+    hasMetaFlag(meta?.["codebuddy.ai/parentToolCallId"]) ||
+    hasMetaFlag(meta?.["codebuddy.ai/memberEvent"])
+  ) {
+    return undefined;
+  }
+  const requestId =
+    nonEmptyTrimmed(meta?.["codebuddy.ai/conversationRequestId"]) ??
+    nonEmptyTrimmed(meta?.["codebuddy.ai/requestId"]);
+  if (requestId !== undefined) {
+    return requestId;
+  }
+  if (parsed.data.sessionUpdate === "user_message_chunk") {
+    return (
+      nonEmptyTrimmed(parsed.data.messageId) ??
+      nonEmptyTrimmed(meta?.["codebuddy.ai/messageId"])
+    );
+  }
+  return undefined;
+}
+
+const CODEBUDDY_SESSION_FORK: AcpSessionFork = {
+  supportsCheckpoint: true,
+  requiresSourceOwnership: true,
+  sourceLoadMeta: CODEBUDDY_SOURCE_LOAD_META,
+  async probe(agent) {
+    try {
+      await agent.request(
+        CODEBUDDY_CONVERSATION_FORK_METHOD,
+        {},
+        codebuddyForkResultSchema,
+      );
+      return { fork: true, checkpointFork: true };
+    } catch (error) {
+      if (error instanceof AcpAgentResponseError) {
+        const supported =
+          error.code === BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS ||
+          error.code === CODEBUDDY_CONVERSATION_FORK_ERROR_CODE;
+        return { fork: supported, checkpointFork: supported };
+      }
+      throw error;
+    }
+  },
+  async fork(agent, request) {
+    const result = await agent.request(
+      CODEBUDDY_CONVERSATION_FORK_METHOD,
+      {
+        sessionId: request.sourceSessionId,
+        ...(request.checkpointId === undefined
+          ? {}
+          : { requestId: request.checkpointId }),
+        forkDeadline: Date.now() + request.timeoutMs,
+      },
+      codebuddyForkResultSchema,
+      request.timeoutMs,
+    );
+    return { sessionId: result.sessionId };
+  },
+  async discard(agent, request) {
+    await agent.request(
+      CODEBUDDY_CONVERSATION_FORK_METHOD,
+      {
+        sessionId: request.sourceSessionId,
+        discardSessionId: request.discardSessionId,
+      },
+      z.unknown(),
+      request.timeoutMs,
+    );
+  },
+  checkpointFromPromptResult: codebuddyCheckpointFromPromptResult,
+  checkpointFromSessionUpdate: codebuddyCheckpointFromSessionUpdate,
+};
+
 export const CODEBUDDY_ACP_DIALECT: AcpDialect = {
   id: "codebuddy",
   toolIdentity: codebuddyToolIdentity,
@@ -1166,6 +1331,10 @@ export const CODEBUDDY_ACP_DIALECT: AcpDialect = {
   maintenance: CODEBUDDY_ACP_MAINTENANCE,
   modelSupportFromSessionModels: codebuddyModelSupportFromSessionModels,
   steering: () => CODEBUDDY_STEERING,
+  fork: (capabilities) =>
+    capabilities.session.load || capabilities.session.resume
+      ? CODEBUDDY_SESSION_FORK
+      : undefined,
   promptResultError: codebuddyPromptResultError,
   compactionOutcome: codebuddyCompactionOutcome,
 };

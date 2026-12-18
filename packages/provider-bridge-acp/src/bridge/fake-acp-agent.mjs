@@ -197,10 +197,13 @@ import {
 } from "node:fs";
 
 const failLoad = process.env.FAKE_ACP_FAIL_LOAD === "1";
+const failLoadPrefix = process.env.FAKE_ACP_FAIL_LOAD_PREFIX;
 const loadSession = process.env.FAKE_ACP_LOAD_SESSION === "1" || failLoad;
 const failResume = process.env.FAKE_ACP_FAIL_RESUME === "1";
 const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1" || failResume;
 const forkSession = process.env.FAKE_ACP_FORK_SESSION === "1";
+const codebuddyFork = process.env.FAKE_ACP_CODEBUDDY_FORK === "1";
+const codebuddyPromptMeta = process.env.FAKE_ACP_CODEBUDDY_PROMPT_META;
 const closeSession = process.env.FAKE_ACP_CLOSE_SESSION === "1";
 const deleteSession = process.env.FAKE_ACP_DELETE_SESSION === "1";
 const checkpointFork = process.env.FAKE_ACP_CHECKPOINT_FORK === "1";
@@ -1342,7 +1345,34 @@ async function handlePrompt(message) {
       messageChunk(`mcp-server-config:${JSON.stringify(currentMcpServers)}`),
     );
   } else {
-    notifyUpdate(messageChunk(`echo:${text}`));
+    if (codebuddyPromptMeta === "update-only") {
+      notifyUpdate({
+        sessionUpdate: "user_message_chunk",
+        messageId: "cb-user-msg-1",
+        content: { type: "text", text },
+        _meta: {
+          "codebuddy.ai/conversationRequestId": "cb-update-req-1",
+          "codebuddy.ai/requestId": "cb-update-req-1",
+        },
+      });
+      notifyUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "cb-subagent-tool",
+        status: "completed",
+        title: "Subagent work",
+        _meta: {
+          "codebuddy.ai/parentToolCallId": "cb-parent-tool",
+          "codebuddy.ai/conversationRequestId": "cb-subagent-req-99",
+        },
+      });
+      notifyUpdate({
+        sessionUpdate: "agent_message_chunk",
+        messageId: "cb-assistant-msg-1",
+        content: { type: "text", text: `echo:${text}` },
+      });
+    } else {
+      notifyUpdate(messageChunk(`echo:${text}`));
+    }
   }
 
   const stillActive = trackConcurrent
@@ -1359,17 +1389,27 @@ async function handlePrompt(message) {
       text === "/compact"
         ? (process.env.FAKE_ACP_COMPACT_STOP_REASON ?? "end_turn")
         : (scriptedStopReason ?? "end_turn");
+    const resultMeta = {
+      ...(checkpointFork ? { "cursor-acp/checkpoint": "fake-checkpoint" } : {}),
+      ...(codebuddyPromptMeta === "result"
+        ? {
+            "codebuddy.ai/conversationRequestId": "cb-conv-req-1",
+            "codebuddy.ai/requestId": "cb-req-1",
+          }
+        : {}),
+      ...(grokContext
+        ? { usage: { inputTokens: 17_504, totalTokens: 17_531 } }
+        : {}),
+    };
     send({
       jsonrpc: "2.0",
       id: message.id,
       result: {
         stopReason,
-        ...(checkpointFork
-          ? { _meta: { "cursor-acp/checkpoint": "fake-checkpoint" } }
+        ...(codebuddyPromptMeta === "result"
+          ? { userMessageId: "cb-user-msg-1" }
           : {}),
-        ...(grokContext
-          ? { _meta: { usage: { inputTokens: 17_504, totalTokens: 17_531 } } }
-          : {}),
+        ...(Object.keys(resultMeta).length > 0 ? { _meta: resultMeta } : {}),
         ...(promptUsage
           ? {
               usage: {
@@ -1627,7 +1667,12 @@ async function handleMessage(message) {
             usageSessionId ?? message.params?.sessionId,
           );
         }
-        if (failLoad) {
+        if (
+          failLoad ||
+          (failLoadPrefix &&
+            typeof message.params?.sessionId === "string" &&
+            message.params.sessionId.startsWith(failLoadPrefix))
+        ) {
           send({
             jsonrpc: "2.0",
             id: message.id,
@@ -1856,6 +1901,70 @@ async function handleMessage(message) {
       }
       await handlePrompt(message);
       return;
+    case "_codebuddy.ai/conversations/fork": {
+      if (!codebuddyFork) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32601,
+            message: `Unknown method ${message.method}`,
+          },
+        });
+        return;
+      }
+      if (
+        typeof message.params?.sessionId !== "string" ||
+        message.params.sessionId !== activeSessionId
+      ) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32602,
+            message: "Fork requires this connection to own the source session",
+          },
+        });
+        return;
+      }
+      if (typeof message.params?.discardSessionId === "string") {
+        if (process.env.FAKE_ACP_FORK_DISCARD_LOG) {
+          appendFileSync(
+            process.env.FAKE_ACP_FORK_DISCARD_LOG,
+            `${JSON.stringify(message.params)}\n`,
+          );
+        }
+        send({ jsonrpc: "2.0", id: message.id, result: {} });
+        return;
+      }
+      if (activePromptId !== null) {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32011,
+            message: "Wait for the source conversation to finish",
+            data: { code: "CONVERSATION_FORK_BUSY" },
+          },
+        });
+        return;
+      }
+      if (process.env.FAKE_ACP_FORK_LOG) {
+        writeFileSync(
+          process.env.FAKE_ACP_FORK_LOG,
+          JSON.stringify(message.params),
+        );
+      }
+      const forkedSessionId = forkReuseSourceId
+        ? message.params.sessionId
+        : `fake-cb-fork-${process.pid}-${++forkSerial}`;
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: { sessionId: forkedSessionId },
+      });
+      return;
+    }
     case "_x.ai/interject":
       notifyUpdate(messageChunk(`steered:${message.params?.text}`));
       send({
