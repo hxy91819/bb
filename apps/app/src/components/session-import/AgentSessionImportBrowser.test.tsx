@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as hostQueries from "@/hooks/queries/host-queries";
+import * as sessionImportApi from "@/lib/session-import-api";
+import { AgentSessionImportBrowser } from "./AgentSessionImportBrowser";
+
+function renderWithQueryClient(ui: React.ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  return render(
+    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
+  );
+}
+
+describe("AgentSessionImportBrowser", () => {
+  beforeEach(() => {
+    vi.spyOn(hostQueries, "useHosts").mockReturnValue({
+      data: [
+        {
+          id: "host_local",
+          name: "MacBook Pro",
+          status: "connected",
+        },
+      ],
+    } as unknown as ReturnType<typeof hostQueries.useHosts>);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("navigates agent -> folder -> conversations and imports selected sessions", async () => {
+    vi.spyOn(sessionImportApi, "fetchSessionImportProviders").mockResolvedValue(
+      {
+        hostId: "host_local",
+        hostName: "MacBook Pro",
+        providers: [
+          {
+            providerId: "alpha-agent",
+            displayName: "Alpha CLI",
+            icon: null,
+            logoUrl: null,
+            iconTint: null,
+            pluginId: "provider-alpha",
+            supported: true,
+            sources: [
+              {
+                id: "default",
+                path: "/Users/dev/.alpha",
+                configured: true,
+                hasNames: true,
+              },
+            ],
+          },
+        ],
+      },
+    );
+
+    vi.spyOn(sessionImportApi, "fetchSessionImportSessions").mockResolvedValue({
+      available: true,
+      supportsArchived: true,
+      nextCursor: null,
+      sessions: [
+        {
+          sessionId: "sess-1",
+          cwd: "/Users/dev/work/demo-app",
+          title: "Build dashboard",
+          updatedAt: "2026-04-02T12:00:00.000Z",
+          createdAt: "2026-04-02T11:00:00.000Z",
+          nativeProject: null,
+          imported: false,
+          importedThreadId: null,
+        },
+        {
+          sessionId: "sess-2",
+          cwd: "/Users/dev/work/demo-app",
+          title: "Already brought over",
+          updatedAt: "2026-04-01T12:00:00.000Z",
+          createdAt: "2026-04-01T11:00:00.000Z",
+          nativeProject: null,
+          imported: true,
+          importedThreadId: "thr_existing",
+        },
+      ],
+    });
+
+    const commitSpy = vi
+      .spyOn(sessionImportApi, "commitSessionImport")
+      .mockResolvedValue({
+        imported: [
+          {
+            sessionId: "sess-1",
+            threadId: "thr_new_1",
+            projectId: "proj_1",
+            projectCreated: true,
+            alreadyImported: false,
+          },
+        ],
+        failed: [],
+      });
+
+    const onImported = vi.fn();
+    renderWithQueryClient(
+      <AgentSessionImportBrowser active onImported={onImported} />,
+    );
+
+    const agentButton = await screen.findByRole("button", {
+      name: /Alpha CLI/i,
+    });
+    fireEvent.click(agentButton);
+
+    const folderButton = await screen.findByRole("button", {
+      name: /demo-app/i,
+    });
+    fireEvent.click(folderButton);
+
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "Build dashboard",
+    });
+    fireEvent.click(checkbox);
+
+    const importButton = screen.getByRole("button", {
+      name: /Import selected \(1\)/i,
+    });
+    fireEvent.click(importButton);
+
+    await waitFor(() => {
+      expect(commitSpy).toHaveBeenCalledWith({
+        hostId: "host_local",
+        providerId: "alpha-agent",
+        sourceId: "default",
+        sessions: [
+          {
+            sessionId: "sess-1",
+            cwd: "/Users/dev/work/demo-app",
+            title: "Build dashboard",
+            createdAt: "2026-04-02T11:00:00.000Z",
+            updatedAt: "2026-04-02T12:00:00.000Z",
+          },
+        ],
+      });
+    });
+
+    expect(onImported).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText(/Imported 1 conversation · created 1 project/i),
+    ).toBeTruthy();
+  });
+});

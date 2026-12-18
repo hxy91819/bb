@@ -4,6 +4,11 @@ import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { experimental_probeAcpAgent } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { acpHostContract } from "./contract.js";
 import { resolveAcpNativeRoots } from "./native-roots/index.js";
+import {
+  listAcpSessions,
+  listAcpSessionSources,
+  readAcpSessionTranscript,
+} from "./native-session-import.js";
 
 import { experimental_steeringAcpProviderBridge } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { enhancedBin } from "./enhanced.js";
@@ -30,6 +35,28 @@ export default experimental_defineHostEntry({
         cwd: input.cwd,
         homeDir: os.homedir(),
         env: process.env,
+      }),
+    "nativeSessionImport.sources": (input) =>
+      listAcpSessionSources({
+        providerId: input.providerId,
+        env: process.env,
+        homeDir: os.homedir(),
+      }),
+    "nativeSessionImport.list": (input) =>
+      listAcpSessions({
+        providerId: input.providerId,
+        env: process.env,
+        homeDir: os.homedir(),
+        cursor: input.cursor,
+        archived: input.archived,
+      }),
+    "nativeSessionImport.read": (input) =>
+      readAcpSessionTranscript({
+        providerId: input.providerId,
+        env: process.env,
+        homeDir: os.homedir(),
+        sessionId: input.sessionId,
+        cwd: input.cwd,
       }),
   },
 });

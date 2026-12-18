@@ -2,6 +2,7 @@ import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { experimental_nativeRootsHostContract } from "@get-bb/plugin-sdk/host";
 import { experimental_acpAgentProbeSchema } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { z } from "zod";
+import { nativeSessionImportHostContract } from "./native-session-import-contract.js";
 
 export const acpHostContract = defineRpcContract({
   probeAgent: {
@@ -16,4 +17,5 @@ export const acpHostContract = defineRpcContract({
     output: experimental_acpAgentProbeSchema,
   },
   ...experimental_nativeRootsHostContract,
+  ...nativeSessionImportHostContract,
 });

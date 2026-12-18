@@ -595,6 +595,7 @@ interface ProjectsStepProps {
   onSelectAll: () => void;
   onSelectNone: () => void;
   onAddFolder: () => void;
+  onImportConversations?: () => void;
   onRetry: () => void;
 }
 
@@ -626,6 +627,7 @@ export function ProjectsStep({
   onSelectAll,
   onSelectNone,
   onAddFolder,
+  onImportConversations,
   onRetry,
 }: ProjectsStepProps) {
   if (status.kind === "scanning") {
@@ -668,7 +670,7 @@ export function ProjectsStep({
             ? status.message
             : "bb didn't find a git repo you've worked in over the last 30 days."}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <Button size="sm" variant="outline" onClick={onRetry}>
             {status.kind === "error" ? "Try again" : "Scan again"}
           </Button>
@@ -676,6 +678,12 @@ export function ProjectsStep({
             <Icon name="FolderPlus" aria-hidden />
             Choose a folder
           </Button>
+          {onImportConversations ? (
+            <Button size="sm" variant="outline" onClick={onImportConversations}>
+              <Icon name="Download" aria-hidden />
+              Import conversations
+            </Button>
+          ) : null}
         </div>
       </div>
     );
@@ -756,14 +764,26 @@ export function ProjectsStep({
           The scan ran out of time, so some repos may be missing.
         </p>
       ) : null}
-      <button
-        type="button"
-        onClick={onAddFolder}
-        className="flex items-center gap-2 self-start rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
-      >
-        <Icon name="FolderPlus" aria-hidden className="size-3.5" />
-        Add a folder that isn't listed
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={onAddFolder}
+          className="flex items-center gap-2 self-start rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+        >
+          <Icon name="FolderPlus" aria-hidden className="size-3.5" />
+          Add a folder that isn't listed
+        </button>
+        {onImportConversations ? (
+          <button
+            type="button"
+            onClick={onImportConversations}
+            className="flex items-center gap-2 self-start rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="Download" aria-hidden className="size-3.5" />
+            Import conversations from local agents
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

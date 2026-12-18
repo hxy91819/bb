@@ -1,0 +1,1032 @@
+import { useMemo, useState } from "react";
+import type {
+  SessionImportCommitResponse,
+  SessionImportListEntry,
+  SessionImportProviderSummary,
+} from "@bb/server-contract";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
+import { Badge } from "@bb/shared-ui/badge";
+import { Button } from "@bb/shared-ui/button";
+import { Checkbox } from "@bb/shared-ui/checkbox";
+import { Icon } from "@bb/shared-ui/icon";
+import { Input } from "@bb/shared-ui/input";
+import { cn } from "@bb/shared-ui/lib/utils";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@bb/shared-ui/select";
+import { ProviderIcon } from "@/components/plugin/ProviderIcon";
+import { useHosts } from "@/hooks/queries/host-queries";
+import {
+  useCommitSessionImport,
+  useSessionImportProviders,
+  useSessionImportSessions,
+} from "@/hooks/queries/session-import-queries";
+import { formatRelativeTime } from "@/lib/relative-time";
+import {
+  filterNativeSessions,
+  groupNativeSessions,
+  MAX_SESSION_IMPORT_BATCH,
+  type SessionImportSort,
+} from "./agent-session-groups";
+
+export interface AgentSessionImportBrowserProps {
+  active: boolean;
+  initialHostId?: string | null;
+  initialProviderId?: string | null;
+  onImported?: (result: SessionImportCommitResponse) => void;
+  onOpenThread?: (threadId: string) => void;
+}
+
+function providerIconSpec(provider: SessionImportProviderSummary) {
+  return {
+    id: provider.providerId,
+    logoUrl: provider.logoUrl,
+    ...(provider.icon ? { icon: { glyph: provider.icon } } : {}),
+    ...(provider.iconTint ? { strings: { iconTint: provider.iconTint } } : {}),
+  };
+}
+
+function formatSessionTime(
+  value: string | null | undefined,
+  now: number,
+): string {
+  if (!value) return "";
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return "";
+  return formatRelativeTime({ timestamp: ms, now });
+}
+
+export function AgentSessionImportBrowser({
+  active,
+  initialHostId = null,
+  initialProviderId = null,
+  onImported,
+  onOpenThread,
+}: AgentSessionImportBrowserProps) {
+  const hostsQuery = useHosts();
+  const onlineHosts = useMemo(
+    () => (hostsQuery.data ?? []).filter((host) => host.status === "connected"),
+    [hostsQuery.data],
+  );
+
+  const [selectedHostOverride, setSelectedHostOverride] = useState<
+    string | null
+  >(initialHostId);
+  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(
+    initialProviderId,
+  );
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [archived, setArchived] = useState(false);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<SessionImportSort>("updated");
+  const [selectedSessions, setSelectedSessions] = useState<
+    ReadonlyMap<string, SessionImportListEntry>
+  >(() => new Map());
+  const [lastOutcome, setLastOutcome] = useState<{
+    importedCount: number;
+    alreadyImportedCount: number;
+    projectsCreatedCount: number;
+    firstThreadId: string | null;
+    failed: SessionImportCommitResponse["failed"];
+  } | null>(null);
+  const [commitError, setCommitError] = useState<string | null>(null);
+  const [renderNow] = useState(() => Date.now());
+
+  const requestedHostId =
+    selectedHostOverride ??
+    (onlineHosts.length > 0 ? onlineHosts[0]?.id : undefined);
+
+  const providersQuery = useSessionImportProviders({
+    hostId: requestedHostId,
+    enabled: active,
+  });
+
+  const resolvedHostId = providersQuery.data?.hostId ?? requestedHostId ?? null;
+  const resolvedHostName =
+    providersQuery.data?.hostName ??
+    onlineHosts.find((host) => host.id === resolvedHostId)?.name ??
+    null;
+  const providers = useMemo(
+    () => providersQuery.data?.providers ?? [],
+    [providersQuery.data],
+  );
+
+  const activeProvider = useMemo(
+    () =>
+      selectedProviderId === null
+        ? null
+        : (providers.find(
+            (provider) => provider.providerId === selectedProviderId,
+          ) ?? null),
+    [providers, selectedProviderId],
+  );
+
+  const effectiveSourceId = useMemo(() => {
+    if (activeProvider === null || activeProvider.sources.length === 0) {
+      return undefined;
+    }
+    if (
+      selectedSourceId !== null &&
+      activeProvider.sources.some((source) => source.id === selectedSourceId)
+    ) {
+      return selectedSourceId;
+    }
+    return activeProvider.sources[0]?.id;
+  }, [activeProvider, selectedSourceId]);
+
+  const sessionsQuery = useSessionImportSessions({
+    hostId: resolvedHostId,
+    providerId: activeProvider?.providerId ?? null,
+    sourceId: effectiveSourceId,
+    archived,
+    enabled: active && activeProvider !== null && resolvedHostId !== null,
+  });
+
+  const commitMutation = useCommitSessionImport();
+
+  const allSessions = useMemo(() => {
+    const pages = sessionsQuery.data?.pages ?? [];
+    const byId = new Map<string, SessionImportListEntry>();
+    for (const page of pages) {
+      for (const session of page.sessions) {
+        byId.set(session.sessionId, session);
+      }
+    }
+    return [...byId.values()];
+  }, [sessionsQuery.data]);
+
+  const supportsArchived =
+    sessionsQuery.data?.pages[0]?.supportsArchived ?? false;
+  const sessionsAvailable = sessionsQuery.data?.pages[0]?.available ?? true;
+
+  const folders = useMemo(
+    () => groupNativeSessions(allSessions),
+    [allSessions],
+  );
+
+  const activeFolder = useMemo(
+    () =>
+      selectedFolderId === null
+        ? null
+        : (folders.find((folder) => folder.id === selectedFolderId) ?? null),
+    [folders, selectedFolderId],
+  );
+
+  const filteredFolders = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    if (query.length === 0) return folders;
+    return folders.filter(
+      (folder) =>
+        folder.name.toLocaleLowerCase().includes(query) ||
+        folder.path.toLocaleLowerCase().includes(query) ||
+        folder.sessions.some(
+          (session) =>
+            (session.title?.toLocaleLowerCase().includes(query) ?? false) ||
+            session.sessionId.toLocaleLowerCase().includes(query),
+        ),
+    );
+  }, [folders, search]);
+
+  const visibleSessions = useMemo(() => {
+    if (activeFolder === null) return [];
+    return filterNativeSessions(activeFolder.sessions, search, sort);
+  }, [activeFolder, search, sort]);
+
+  const resetScopeState = () => {
+    setSelectedFolderId(null);
+    setSearch("");
+    setSelectedSessions(new Map());
+    setLastOutcome(null);
+    setCommitError(null);
+  };
+
+  const handleHostChange = (hostId: string) => {
+    setSelectedHostOverride(hostId);
+    setSelectedProviderId(null);
+    setSelectedSourceId(null);
+    setArchived(false);
+    resetScopeState();
+  };
+
+  const handleSelectProvider = (providerId: string) => {
+    setSelectedProviderId(providerId);
+    setSelectedSourceId(null);
+    setArchived(false);
+    resetScopeState();
+  };
+
+  const handleBackToAgents = () => {
+    setSelectedProviderId(null);
+    setSelectedSourceId(null);
+    setArchived(false);
+    resetScopeState();
+  };
+
+  const handleSourceChange = (sourceId: string) => {
+    setSelectedSourceId(sourceId);
+    setArchived(false);
+    resetScopeState();
+  };
+
+  const handleArchivedChange = (nextArchived: boolean) => {
+    setArchived(nextArchived);
+    resetScopeState();
+  };
+
+  const toggleSession = (entry: SessionImportListEntry) => {
+    if (entry.imported) return;
+    setSelectedSessions((current) => {
+      const next = new Map(current);
+      if (next.has(entry.sessionId)) {
+        next.delete(entry.sessionId);
+        return next;
+      }
+      if (next.size >= MAX_SESSION_IMPORT_BATCH) {
+        return current;
+      }
+      next.set(entry.sessionId, entry);
+      return next;
+    });
+  };
+
+  const selectFolderSessions = () => {
+    const candidates = visibleSessions.filter((entry) => !entry.imported);
+    setSelectedSessions((current) => {
+      const next = new Map(current);
+      for (const entry of candidates) {
+        if (next.size >= MAX_SESSION_IMPORT_BATCH) break;
+        next.set(entry.sessionId, entry);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => {
+    setSelectedSessions(new Map());
+  };
+
+  const handleRefresh = () => {
+    setCommitError(null);
+    if (activeProvider === null) {
+      void providersQuery.refetch();
+    } else {
+      void sessionsQuery.refetch();
+    }
+  };
+
+  const handleCommit = async () => {
+    if (
+      resolvedHostId === null ||
+      activeProvider === null ||
+      selectedSessions.size === 0 ||
+      commitMutation.isPending
+    ) {
+      return;
+    }
+    setCommitError(null);
+    setLastOutcome(null);
+
+    const chosen = [...selectedSessions.values()];
+    const payload = {
+      hostId: resolvedHostId,
+      providerId: activeProvider.providerId,
+      ...(effectiveSourceId ? { sourceId: effectiveSourceId } : {}),
+      sessions: chosen.map((entry) => ({
+        sessionId: entry.sessionId,
+        cwd: entry.cwd,
+        title: entry.title,
+        createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
+      })),
+    };
+
+    let response: SessionImportCommitResponse;
+    try {
+      response = await commitMutation.mutateAsync(payload);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not import the selected conversations.";
+      setCommitError(message);
+      return;
+    }
+
+    const failedIds = new Set(response.failed.map((item) => item.sessionId));
+    setSelectedSessions((current) => {
+      const next = new Map<string, SessionImportListEntry>();
+      for (const [id, entry] of current) {
+        if (failedIds.has(id)) {
+          next.set(id, entry);
+        }
+      }
+      return next;
+    });
+
+    const newlyImported = response.imported.filter(
+      (item) => !item.alreadyImported,
+    );
+    const alreadyImported = response.imported.filter(
+      (item) => item.alreadyImported,
+    );
+    const projectsCreatedCount = newlyImported.filter(
+      (item) => item.projectCreated,
+    ).length;
+
+    setLastOutcome({
+      importedCount: newlyImported.length,
+      alreadyImportedCount: alreadyImported.length,
+      projectsCreatedCount,
+      firstThreadId: response.imported[0]?.threadId ?? null,
+      failed: response.failed,
+    });
+    onImported?.(response);
+    void sessionsQuery.refetch();
+  };
+
+  const isRefreshing =
+    providersQuery.isFetching ||
+    (activeProvider !== null && sessionsQuery.isFetching);
+  const atBatchCap = selectedSessions.size >= MAX_SESSION_IMPORT_BATCH;
+  const selectableInFolder = visibleSessions.filter(
+    (entry) => !entry.imported,
+  ).length;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+        <div className="flex min-w-0 items-center gap-1.5 text-sm">
+          {activeProvider === null ? (
+            <span className="font-medium text-foreground">Local agents</span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleBackToAgents}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+              >
+                <Icon name="ArrowLeft" className="size-3.5" aria-hidden />
+                Agents
+              </button>
+              <Icon
+                name="ChevronRight"
+                className="size-3.5 text-muted-foreground"
+                aria-hidden
+              />
+              {activeFolder === null ? (
+                <span className="truncate font-medium text-foreground">
+                  {activeProvider.displayName}
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedFolderId(null);
+                      setSearch("");
+                    }}
+                    className="truncate rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                  >
+                    {activeProvider.displayName}
+                  </button>
+                  <Icon
+                    name="ChevronRight"
+                    className="size-3.5 text-muted-foreground"
+                    aria-hidden
+                  />
+                  <span className="truncate font-medium text-foreground">
+                    {activeFolder.name}
+                  </span>
+                </>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {onlineHosts.length > 1 && resolvedHostId !== null ? (
+            <Select value={resolvedHostId} onValueChange={handleHostChange}>
+              <SelectTrigger
+                className="h-8 w-44 text-xs"
+                aria-label="Select machine"
+              >
+                <Icon name="Laptop" className="mr-1.5 size-3.5" aria-hidden />
+                <SelectValue placeholder="Select machine" />
+              </SelectTrigger>
+              <SelectContent>
+                {onlineHosts.map((host) => (
+                  <SelectItem key={host.id} value={host.id}>
+                    {host.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : resolvedHostName ? (
+            <Badge variant="secondary" className="gap-1 font-normal">
+              <Icon name="Laptop" className="size-3" aria-hidden />
+              {resolvedHostName}
+            </Badge>
+          ) : null}
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isRefreshing}
+            onClick={handleRefresh}
+          >
+            {isRefreshing ? (
+              <ActivityMotion
+                motion="spin"
+                icon="Spinner"
+                iconClassName="size-3.5"
+                aria-hidden
+              />
+            ) : (
+              <Icon name="FolderSync" className="size-3.5" aria-hidden />
+            )}
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      {activeProvider !== null ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-48 flex-1">
+            <Icon
+              name="Search"
+              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={
+                activeFolder === null
+                  ? "Filter folders or conversations…"
+                  : "Search conversations in this folder…"
+              }
+              aria-label="Search conversations"
+              className="h-8 pl-8 text-xs"
+            />
+          </div>
+
+          {activeProvider.sources.length > 1 &&
+          effectiveSourceId !== undefined ? (
+            <Select
+              value={effectiveSourceId}
+              onValueChange={handleSourceChange}
+            >
+              <SelectTrigger
+                className="h-8 max-w-52 text-xs"
+                aria-label="Select agent home directory"
+              >
+                <SelectValue placeholder="History source" />
+              </SelectTrigger>
+              <SelectContent>
+                {activeProvider.sources.map((source) => (
+                  <SelectItem key={source.id} value={source.id}>
+                    {source.configured
+                      ? `${source.path} (active)`
+                      : source.path}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+
+          {supportsArchived ? (
+            <div className="inline-flex rounded-md border border-border bg-surface-recessed p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => handleArchivedChange(false)}
+                className={cn(
+                  "rounded-sm px-2.5 py-1 transition-colors",
+                  !archived
+                    ? "bg-background font-medium text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Active
+              </button>
+              <button
+                type="button"
+                onClick={() => handleArchivedChange(true)}
+                className={cn(
+                  "rounded-sm px-2.5 py-1 transition-colors",
+                  archived
+                    ? "bg-background font-medium text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Archived
+              </button>
+            </div>
+          ) : null}
+
+          {activeFolder !== null ? (
+            <Select
+              value={sort}
+              onValueChange={(value) => setSort(value as SessionImportSort)}
+            >
+              <SelectTrigger
+                className="h-8 w-36 text-xs"
+                aria-label="Sort conversations"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="updated">Recently updated</SelectItem>
+                <SelectItem value="created">Recently created</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border">
+        {activeProvider === null ? (
+          providersQuery.isPending ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+              <ActivityMotion
+                motion="spin"
+                icon="Spinner"
+                iconClassName="size-4"
+                aria-hidden
+              />
+              Scanning local agent stores…
+            </div>
+          ) : providersQuery.isError ? (
+            <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+              <Icon
+                name="AlertCircle"
+                className="size-6 text-destructive"
+                aria-hidden
+              />
+              <p className="text-sm text-muted-foreground">
+                {providersQuery.error instanceof Error
+                  ? providersQuery.error.message
+                  : "Could not scan local agents."}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void providersQuery.refetch()}
+              >
+                Try again
+              </Button>
+            </div>
+          ) : resolvedHostId === null ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+              <Icon
+                name="Laptop"
+                className="size-6 text-muted-foreground"
+                aria-hidden
+              />
+              <p className="text-sm font-medium text-foreground">
+                No online machine available
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Connect your machine to browse local agent conversations.
+              </p>
+            </div>
+          ) : providers.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+              <Icon
+                name="MessageSquare"
+                className="size-6 text-muted-foreground"
+                aria-hidden
+              />
+              <p className="text-sm font-medium text-foreground">
+                No supported local agent stores found
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Enable a supported provider plugin to discover its local
+                conversation history.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {providers.map((provider) => {
+                const hasSources = provider.sources.length > 0;
+                return (
+                  <li key={provider.providerId}>
+                    <button
+                      type="button"
+                      disabled={!hasSources}
+                      onClick={() => handleSelectProvider(provider.providerId)}
+                      className={cn(
+                        "flex w-full items-center gap-3 px-4 py-3 text-left transition-colors",
+                        hasSources
+                          ? "hover:bg-state-hover"
+                          : "cursor-not-allowed opacity-60",
+                      )}
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-recessed">
+                        <ProviderIcon
+                          providerKind="agent"
+                          provider={providerIconSpec(provider)}
+                          className="size-4"
+                        />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-foreground">
+                          {provider.displayName}
+                        </span>
+                        <span className="block truncate font-mono text-xs text-muted-foreground">
+                          {hasSources
+                            ? provider.sources.length === 1
+                              ? provider.sources[0]?.path
+                              : `${provider.sources.length} local history stores`
+                            : "No local history directory detected"}
+                        </span>
+                      </span>
+                      {hasSources ? (
+                        <Icon
+                          name="ChevronRight"
+                          className="size-4 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Badge variant="outline" className="font-normal">
+                          Empty
+                        </Badge>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : sessionsQuery.isPending ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+            <ActivityMotion
+              motion="spin"
+              icon="Spinner"
+              iconClassName="size-4"
+              aria-hidden
+            />
+            Reading {activeProvider.displayName} conversation index…
+          </div>
+        ) : sessionsQuery.isError ? (
+          <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+            <Icon
+              name="AlertCircle"
+              className="size-6 text-destructive"
+              aria-hidden
+            />
+            <p className="text-sm text-muted-foreground">
+              {sessionsQuery.error instanceof Error
+                ? sessionsQuery.error.message
+                : "Could not read conversations for this agent."}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void sessionsQuery.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : !sessionsAvailable || allSessions.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+            <Icon
+              name="Folder"
+              className="size-6 text-muted-foreground"
+              aria-hidden
+            />
+            <p className="text-sm font-medium text-foreground">
+              No {archived ? "archived " : ""}conversations found
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {activeProvider.displayName} has no importable{" "}
+              {archived ? "archived " : ""}history in this store.
+            </p>
+          </div>
+        ) : activeFolder === null ? (
+          <div>
+            {filteredFolders.length === 0 ? (
+              <div className="px-6 py-10 text-center text-sm text-muted-foreground">
+                No folders match &ldquo;{search}&rdquo;.
+              </div>
+            ) : (
+              <ul className="divide-y divide-border">
+                {filteredFolders.map((folder) => {
+                  const selectedInFolder = folder.sessions.filter((session) =>
+                    selectedSessions.has(session.sessionId),
+                  ).length;
+                  return (
+                    <li key={folder.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFolderId(folder.id);
+                          setSearch("");
+                        }}
+                        className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-state-hover"
+                      >
+                        <Icon
+                          name="Folder"
+                          className="size-4 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-foreground">
+                            {folder.name}
+                          </span>
+                          <span className="block truncate font-mono text-xs text-muted-foreground">
+                            {folder.path}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          {selectedInFolder > 0 ? (
+                            <Badge variant="default">
+                              {selectedInFolder} selected
+                            </Badge>
+                          ) : null}
+                          <Badge variant="secondary" className="font-normal">
+                            {folder.sessions.length}{" "}
+                            {folder.sessions.length === 1
+                              ? "conversation"
+                              : "conversations"}
+                          </Badge>
+                          {folder.importedCount > 0 ? (
+                            <Badge variant="outline" className="font-normal">
+                              {folder.importedCount} imported
+                            </Badge>
+                          ) : null}
+                          <Icon
+                            name="ChevronRight"
+                            className="size-4 text-muted-foreground"
+                            aria-hidden
+                          />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {sessionsQuery.hasNextPage ? (
+              <div className="border-t border-border p-3 text-center">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={sessionsQuery.isFetchingNextPage}
+                  onClick={() => void sessionsQuery.fetchNextPage()}
+                >
+                  {sessionsQuery.isFetchingNextPage
+                    ? "Loading more…"
+                    : "Load more conversations"}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-recessed px-4 py-2 text-xs text-muted-foreground">
+              <span className="min-w-0 truncate font-mono">
+                {activeFolder.path}
+              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={selectableInFolder === 0 || atBatchCap}
+                  onClick={selectFolderSessions}
+                >
+                  Select this folder
+                </Button>
+                {selectedSessions.size > 0 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={clearSelection}
+                  >
+                    Clear selection
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            {visibleSessions.length === 0 ? (
+              <div className="px-6 py-10 text-center text-sm text-muted-foreground">
+                No conversations match &ldquo;{search}&rdquo;.
+              </div>
+            ) : (
+              <ul className="divide-y divide-border">
+                {visibleSessions.map((entry) => {
+                  const isSelected = selectedSessions.has(entry.sessionId);
+                  const disabledByCap = !isSelected && atBatchCap;
+                  const timeLabel = formatSessionTime(
+                    sort === "created"
+                      ? (entry.createdAt ?? entry.updatedAt)
+                      : (entry.updatedAt ?? entry.createdAt),
+                    renderNow,
+                  );
+                  return (
+                    <li key={entry.sessionId}>
+                      <div
+                        className={cn(
+                          "flex items-center gap-3 px-4 py-2.5",
+                          entry.imported
+                            ? "text-muted-foreground"
+                            : "hover:bg-state-hover",
+                        )}
+                      >
+                        <label
+                          className={cn(
+                            "flex min-w-0 flex-1 items-center gap-3",
+                            entry.imported || disabledByCap
+                              ? "cursor-default"
+                              : "cursor-pointer",
+                          )}
+                        >
+                          <Checkbox
+                            checked={entry.imported || isSelected}
+                            disabled={entry.imported || disabledByCap}
+                            onCheckedChange={() => toggleSession(entry)}
+                            aria-label={
+                              entry.title ?? `Conversation ${entry.sessionId}`
+                            }
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-foreground">
+                              {entry.title ?? "Untitled conversation"}
+                            </span>
+                            <span className="block truncate font-mono text-xs text-muted-foreground">
+                              {entry.sessionId}
+                            </span>
+                          </span>
+                        </label>
+                        <span className="flex shrink-0 items-center gap-2">
+                          {entry.imported ? (
+                            <>
+                              <Badge variant="outline" className="font-normal">
+                                Imported
+                              </Badge>
+                              {onOpenThread && entry.importedThreadId ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 px-2 text-xs"
+                                  onClick={() =>
+                                    onOpenThread(entry.importedThreadId!)
+                                  }
+                                >
+                                  Open
+                                </Button>
+                              ) : null}
+                            </>
+                          ) : null}
+                          {timeLabel ? (
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              {timeLabel}
+                            </span>
+                          ) : null}
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {sessionsQuery.hasNextPage ? (
+              <div className="border-t border-border p-3 text-center">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={sessionsQuery.isFetchingNextPage}
+                  onClick={() => void sessionsQuery.fetchNextPage()}
+                >
+                  {sessionsQuery.isFetchingNextPage
+                    ? "Loading more…"
+                    : "Load more conversations"}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      {commitError ? (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          <Icon name="AlertCircle" className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">{commitError}</span>
+        </div>
+      ) : null}
+
+      {lastOutcome ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-recessed px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <Icon
+              name={
+                lastOutcome.failed.length > 0 ? "AlertCircle" : "CircleCheck"
+              }
+              className={cn(
+                "size-4 shrink-0",
+                lastOutcome.failed.length > 0
+                  ? "text-destructive"
+                  : "text-success",
+              )}
+              aria-hidden
+            />
+            <span className="text-foreground">
+              {lastOutcome.importedCount > 0
+                ? `Imported ${lastOutcome.importedCount} ${lastOutcome.importedCount === 1 ? "conversation" : "conversations"}`
+                : lastOutcome.alreadyImportedCount > 0
+                  ? `${lastOutcome.alreadyImportedCount} already imported`
+                  : "No new conversations imported"}
+              {lastOutcome.projectsCreatedCount > 0
+                ? ` · created ${lastOutcome.projectsCreatedCount} ${lastOutcome.projectsCreatedCount === 1 ? "project" : "projects"}`
+                : ""}
+              {lastOutcome.failed.length > 0
+                ? ` · ${lastOutcome.failed.length} failed (kept selected for retry)`
+                : ""}
+            </span>
+          </div>
+          {onOpenThread && lastOutcome.firstThreadId ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+              onClick={() => onOpenThread(lastOutcome.firstThreadId!)}
+            >
+              Open conversation
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <p className="text-xs text-muted-foreground">
+          {selectedSessions.size > 0
+            ? atBatchCap
+              ? `${selectedSessions.size} selected (batch limit of ${MAX_SESSION_IMPORT_BATCH} reached)`
+              : `${selectedSessions.size} selected · native files remain untouched`
+            : "Read-only scan · native agent files are never modified"}
+        </p>
+
+        <div className="flex items-center gap-2">
+          {selectedSessions.size > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={commitMutation.isPending}
+              onClick={clearSelection}
+            >
+              Clear
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            disabled={
+              selectedSessions.size === 0 ||
+              activeProvider === null ||
+              resolvedHostId === null ||
+              commitMutation.isPending
+            }
+            onClick={() => void handleCommit()}
+          >
+            {commitMutation.isPending ? (
+              <ActivityMotion
+                motion="spin"
+                icon="Spinner"
+                iconClassName="size-3.5"
+                aria-hidden
+              />
+            ) : (
+              <Icon name="Download" className="size-3.5" aria-hidden />
+            )}
+            {commitMutation.isPending
+              ? "Importing…"
+              : selectedSessions.size > 0
+                ? `Import selected (${selectedSessions.size})`
+                : "Import selected"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

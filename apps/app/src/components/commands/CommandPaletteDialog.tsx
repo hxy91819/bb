@@ -32,6 +32,7 @@ import { useBindPluginActionContext } from "@/lib/plugin-action-context-provider
 import { pluginShellSummaryQueryOptions } from "@/hooks/queries/plugin-shell-summary-queries";
 import type { PluginSettingsCandidate } from "@/components/settings/plugin-settings-entries";
 import { appQueryClient } from "@/lib/app-query-client";
+import { openSessionImportDialog } from "@/lib/session-import-dialog-store";
 import { LazyCommandPaletteBody } from "./LazyCommandPaletteBody";
 import { ThreadSearchPalettePlaceholder } from "./ThreadSearchPalettePlaceholder";
 import type {
@@ -109,6 +110,14 @@ export function CommandPaletteDialog({
         dispatch: runner.dispatch,
         shortcuts,
       }),
+      {
+        id: "app:session.import",
+        bucket: "Actions" as const,
+        group: "Providers",
+        title: "Import agent conversations",
+        shortcut: null,
+        run: () => openSessionImportDialog(),
+      },
       ...[
         ...buildFocusedSurfacePaletteActions({
           slots: appPluginCommands,

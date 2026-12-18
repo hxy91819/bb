@@ -30,6 +30,7 @@ import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { useSetProviderEnabled } from "@/hooks/mutations/provider-mutations";
 import { useSystemProviders } from "@/hooks/queries/system-queries";
 import { useSystemProviderCatalog } from "@/hooks/queries/system-settings-queries";
+import { openSessionImportDialog } from "@/lib/session-import-dialog-store";
 import {
   SETTINGS_DROPDOWN_CONTENT_CLASS,
   SETTINGS_DROPDOWN_TRIGGER_CLASS,
@@ -398,6 +399,26 @@ export function ProvidersSettingsSection({
             ))}
           </SortableSettingsRowList>
         )}
+      </SettingsSection>
+      <SettingsSection
+        title="Import conversations"
+        description="Bring existing local conversations from your installed CLI agents into bb. Native session files are read only and never modified."
+      >
+        <SettingsWithControl
+          label="Local agent history"
+          description="Browse folders and conversations from your local agents, auto-create projects, and continue any imported thread seamlessly."
+        >
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            onClick={() => openSessionImportDialog()}
+          >
+            <Icon name="Download" className="size-3.5" aria-hidden />
+            Import conversations
+          </Button>
+        </SettingsWithControl>
       </SettingsSection>
       <SettingsSection title="Configuration">
         <div className="space-y-5">

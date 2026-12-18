@@ -1,0 +1,329 @@
+import {
+  getLastStoredProviderThreadId,
+  getPublicProjectByLocalPathSource,
+  getThread,
+  listPublicProjects,
+} from "@bb/db";
+import {
+  sessionImportCommitResponseSchema,
+  sessionImportProvidersResponseSchema,
+  sessionImportSessionsResponseSchema,
+} from "@bb/server-contract";
+import { validatePluginProviderDeclaration } from "@get-bb/plugin-sdk/internal/host-policy";
+import { describe, expect, it } from "vitest";
+import { buildPluginProviderRegistration } from "../../src/services/providers/plugin-provider-registration.js";
+import type { JsonValue } from "@bb/domain";
+import type { HostDaemonOnlineRpcResult } from "@bb/host-daemon-contract";
+import {
+  registerHostRpcResponder,
+  type HostRpcHandlerResult,
+} from "../helpers/host-rpc.js";
+import { readJson } from "../helpers/json.js";
+import { seedHostSession } from "../helpers/seed.js";
+import { type TestAppHarness, withTestHarness } from "../helpers/test-app.js";
+
+const API = "/api/v1";
+
+function registerTestProvider(
+  harness: TestAppHarness,
+  providerId: string,
+  displayName: string,
+): void {
+  const artifact = harness.deps.pluginHostArtifacts.get("provider-acp");
+  if (artifact === undefined) {
+    throw new Error("Expected the test host artifact");
+  }
+  const pluginId = `provider-${providerId}`;
+  harness.deps.providerRegistry.register({
+    reportBridgeFailure: () => undefined,
+    ...buildPluginProviderRegistration({
+      iconHash: null,
+      available: true,
+      pluginId,
+      declaration: validatePluginProviderDeclaration({
+        id: providerId,
+        displayName,
+        experimental_visibility: "always",
+        maintenance: {
+          health: false,
+          usage: false,
+          installation: false,
+        },
+        capabilities: {
+          supportsServiceTier: false,
+          supportsNativeUserQuestion: false,
+          fork: "none",
+          supportsManualCompaction: false,
+          supportsThreadArchive: false,
+          supportsThreadRename: false,
+          permissionModes: ["full"],
+          reasoningLevels: ["medium"],
+        },
+        composerActions: [],
+      }),
+      readSettings: () => ({}),
+    }),
+    pluginId,
+    iconNames: new Set<string>(),
+  });
+  harness.deps.pluginHostArtifacts.set(pluginId, artifact);
+}
+
+describe("public session import API", () => {
+  it("discovers importable providers, lists sessions, imports with auto-project creation, handles idempotency and partial failures", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness);
+      registerTestProvider(harness, "alpha-agent", "Alpha Agent");
+      registerTestProvider(harness, "unsupported-agent", "Unsupported Agent");
+
+      const workspacePath = "/Users/dev/work/demo-repo";
+      const sessionA = "019a0000-0000-7000-8000-00000000000a";
+      const sessionB = "019a0000-0000-7000-8000-00000000000b";
+      const sessionBroken = "019a0000-0000-7000-8000-00000000000c";
+
+      const okOutput = (output: JsonValue): HostRpcHandlerResult => ({
+        ok: true,
+        result: { output } as HostDaemonOnlineRpcResult<"plugin.host.call">,
+      });
+
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: (request) => {
+          if (request.command.type !== "plugin.host.call") {
+            return {
+              ok: false,
+              errorCode: "unexpected",
+              errorMessage: `Unexpected command ${request.command.type}`,
+            };
+          }
+          const { method, input } = request.command;
+          const payload = input as Record<string, unknown>;
+          if (method === "nativeSessionImport.sources") {
+            if (payload.providerId === "alpha-agent") {
+              return okOutput({
+                supported: true,
+                sources: [
+                  {
+                    id: "default",
+                    path: "/Users/dev/.alpha",
+                    configured: true,
+                    hasNames: true,
+                  },
+                ],
+              });
+            }
+            return okOutput({ supported: false, sources: [] });
+          }
+          if (method === "nativeSessionImport.list") {
+            return okOutput({
+              available: true,
+              supportsArchived: false,
+              nextCursor: null,
+              sessions: [
+                {
+                  sessionId: sessionA,
+                  cwd: workspacePath,
+                  title: "Refactor router",
+                  updatedAt: "2026-04-02T12:00:00.000Z",
+                  createdAt: "2026-04-02T11:30:00.000Z",
+                  nativeProject: null,
+                },
+                {
+                  sessionId: sessionB,
+                  cwd: workspacePath,
+                  title: "Add unit tests",
+                  updatedAt: "2026-04-02T13:00:00.000Z",
+                  createdAt: "2026-04-02T12:30:00.000Z",
+                  nativeProject: null,
+                },
+              ],
+            });
+          }
+          if (method === "nativeSessionImport.read") {
+            if (payload.sessionId === sessionBroken) {
+              return {
+                ok: false,
+                errorCode: "read_failed",
+                errorMessage: "Corrupted native session file",
+              };
+            }
+            const sessionId = String(payload.sessionId);
+            return okOutput({
+              sessionId,
+              cwd: workspacePath,
+              title:
+                sessionId === sessionA ? "Refactor router" : "Add unit tests",
+              createdAt: "2026-04-02T11:30:00.000Z",
+              updatedAt: "2026-04-02T12:00:00.000Z",
+              turns: [
+                {
+                  id: `turn_${sessionId}`,
+                  status: "completed",
+                  startedAtMs: 1775129400000,
+                  completedAtMs: 1775129460000,
+                  items: [
+                    {
+                      type: "userMessage",
+                      id: `u_${sessionId}`,
+                      content: [{ type: "text", text: "Please refactor" }],
+                    },
+                    {
+                      type: "commandExecution",
+                      id: `cmd_${sessionId}`,
+                      command: "pnpm test",
+                      cwd: workspacePath,
+                      status: "completed",
+                      aggregatedOutput: "pass",
+                      exitCode: 0,
+                      durationMs: 420,
+                    },
+                    {
+                      type: "agentMessage",
+                      id: `a_${sessionId}`,
+                      text: "Done refactoring.",
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+          return {
+            ok: false,
+            errorCode: "unknown_method",
+            errorMessage: `Unknown method ${method}`,
+          };
+        },
+      });
+
+      const providersRes = await harness.app.request(
+        `${API}/session-import/providers`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ hostId: host.id }),
+        },
+      );
+      expect(providersRes.status).toBe(200);
+      const providersBody = sessionImportProvidersResponseSchema.parse(
+        await readJson(providersRes),
+      );
+      expect(providersBody.hostId).toBe(host.id);
+      expect(providersBody.providers.map((p) => p.providerId)).toEqual([
+        "alpha-agent",
+      ]);
+
+      const listBeforeRes = await harness.app.request(
+        `${API}/session-import/sessions`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            hostId: host.id,
+            providerId: "alpha-agent",
+          }),
+        },
+      );
+      expect(listBeforeRes.status).toBe(200);
+      const listBefore = sessionImportSessionsResponseSchema.parse(
+        await readJson(listBeforeRes),
+      );
+      expect(listBefore.sessions).toHaveLength(2);
+      expect(listBefore.sessions.every((s) => !s.imported)).toBe(true);
+
+      const commitRes = await harness.app.request(
+        `${API}/session-import/import`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            hostId: host.id,
+            providerId: "alpha-agent",
+            sessions: [
+              { sessionId: sessionA, cwd: workspacePath },
+              { sessionId: sessionBroken, cwd: workspacePath },
+              { sessionId: sessionB, cwd: workspacePath },
+            ],
+          }),
+        },
+      );
+      expect(commitRes.status).toBe(200);
+      const commitBody = sessionImportCommitResponseSchema.parse(
+        await readJson(commitRes),
+      );
+      expect(commitBody.imported).toHaveLength(2);
+      expect(commitBody.failed).toHaveLength(1);
+      expect(commitBody.failed[0]?.sessionId).toBe(sessionBroken);
+
+      const importedA = commitBody.imported.find(
+        (entry) => entry.sessionId === sessionA,
+      )!;
+      const importedB = commitBody.imported.find(
+        (entry) => entry.sessionId === sessionB,
+      )!;
+      expect(importedA.projectCreated).toBe(true);
+      expect(importedB.projectCreated).toBe(false);
+      expect(importedA.projectId).toBe(importedB.projectId);
+      expect(importedA.alreadyImported).toBe(false);
+
+      const createdProject = getPublicProjectByLocalPathSource(harness.db, {
+        type: "local_path",
+        hostId: host.id,
+        path: workspacePath,
+      });
+      expect(createdProject?.id).toBe(importedA.projectId);
+      expect(createdProject?.name).toBe("demo-repo");
+      expect(listPublicProjects(harness.db)).toHaveLength(1);
+
+      const storedThreadA = getThread(harness.db, importedA.threadId);
+      expect(storedThreadA?.status).toBe("idle");
+      expect(storedThreadA?.title).toBe("Refactor router");
+      expect(
+        getLastStoredProviderThreadId(harness.db, importedA.threadId),
+      ).toBe(sessionA);
+
+      const listAfterRes = await harness.app.request(
+        `${API}/session-import/sessions`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            hostId: host.id,
+            providerId: "alpha-agent",
+          }),
+        },
+      );
+      const listAfter = sessionImportSessionsResponseSchema.parse(
+        await readJson(listAfterRes),
+      );
+      expect(listAfter.sessions[0]?.imported).toBe(true);
+      expect(listAfter.sessions[0]?.importedThreadId).toBe(importedA.threadId);
+
+      const duplicateRes = await harness.app.request(
+        `${API}/session-import/import`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            hostId: host.id,
+            providerId: "alpha-agent",
+            sessions: [{ sessionId: sessionA, cwd: workspacePath }],
+          }),
+        },
+      );
+      const duplicateBody = sessionImportCommitResponseSchema.parse(
+        await readJson(duplicateRes),
+      );
+      expect(duplicateBody.failed).toEqual([]);
+      expect(duplicateBody.imported).toEqual([
+        {
+          sessionId: sessionA,
+          threadId: importedA.threadId,
+          projectId: importedA.projectId,
+          projectCreated: false,
+          alreadyImported: true,
+        },
+      ]);
+    });
+  });
+});

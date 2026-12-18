@@ -23,6 +23,7 @@ import type { TerminalOutputChunk, TerminalSession } from "@bb/server-contract";
 import { useMediaQuery } from "@bb/shared-ui/hooks/use-media-query";
 import { AddMachineInline } from "@/components/dialogs/AddMachineDialog";
 import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
+import { LazyAgentSessionImportDialog } from "@/components/session-import/LazyAgentSessionImportDialog";
 import { PluginSetupGuideSections } from "@/components/plugin/PluginSetupGuideSections";
 import { usePluginSlotKind } from "@/lib/plugin-slots";
 import {
@@ -823,6 +824,8 @@ function ProjectsStepContainer({
       onSettled: recordFolderAdd,
     });
 
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+
   const importSelected = () => {
     if (hostId === null || discovered === undefined) return;
     const chosen = discovered.filter(
@@ -888,9 +891,19 @@ function ProjectsStepContainer({
         }
         onSelectNone={() => setSelection(new Set())}
         onAddFolder={addFolder}
+        onImportConversations={() => setImportDialogOpen(true)}
         onRetry={() => {
           setRescanning(true);
           void refetchRepos().finally(() => setRescanning(false));
+        }}
+      />
+      <LazyAgentSessionImportDialog
+        open={importDialogOpen}
+        onOpenChange={setImportDialogOpen}
+        initialHostId={hostId}
+        allowNavigateToThread={false}
+        onImported={() => {
+          void refetchRepos();
         }}
       />
       <ProjectPathDialog
