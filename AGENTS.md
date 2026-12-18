@@ -46,6 +46,7 @@
 
 ## Issues, Pull Requests, And Operations
 
+- Use the [contributor evidence matrix](CONTRIBUTING.md#what-to-include-in-your-pr) to select checks and report results for the current PR head. Include a performance comparison when the guide calls for one. Keep maintainer review separate from contributor verification.
 - End every agent-created issue and PR body with `> AGENT GENERATED`; use `.github/PULL_REQUEST_TEMPLATE.md` for PRs.
 - Never tail the production bb connect gate (`bb-connect`) with `wrangler tail` or live logs: attaching resets its Durable Objects and drops every tunnel. Query stored Workers Logs or the GraphQL Analytics API, or reproduce against `bb-connect-staging`.
 - Do not create, update or reopen PRs against get-bb/bb. Obtain explicit authorization for each upstream issue or comment.
