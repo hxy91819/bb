@@ -3005,6 +3005,7 @@ async function startAgentSession(
       request.kind === "resume"
         ? request.resumeProviderThreadId
         : forkHandoffProviderThreadId;
+    let restoreFailureDetails: string | undefined;
     if (
       resumeProviderThreadId !== undefined &&
       (capabilities.session.resume || supportsLoadSession)
@@ -3018,6 +3019,7 @@ async function startAgentSession(
           ...(supportsResume ? ["session/resume"] : []),
           ...(supportsLoadSession ? ["session/load"] : []),
         ];
+        const restoreFailures: string[] = [];
         for (const method of restoreMethods) {
           try {
             const configState = await connection.request({
@@ -3043,8 +3045,17 @@ async function startAgentSession(
               (request.kind === "fork" && method === restoreMethods.at(-1))
             )
               throw error;
+            const detail =
+              error instanceof Error ? error.message : String(error);
+            restoreFailures.push(`${method}: ${detail}`);
+            console.error(
+              `[bb-acp] ${agentLabel} failed ${method} for session ${resumeProviderThreadId}: ${detail}`,
+            );
             session.pendingLoadUsageUpdate = undefined;
           }
+        }
+        if (sessionId === undefined && restoreFailures.length > 0) {
+          restoreFailureDetails = restoreFailures.join("; ");
         }
       } finally {
         session.model.endReplay();
@@ -3089,6 +3100,7 @@ async function startAgentSession(
         emitStartNotification(ACP_WARNING_METHOD, {
           threadId: bbThreadId,
           summary: `${agentLabel} could not restore the previous session; continuing in a fresh session without in-agent history.`,
+          ...(restoreFailureDetails ? { details: restoreFailureDetails } : {}),
         });
       }
     } else {

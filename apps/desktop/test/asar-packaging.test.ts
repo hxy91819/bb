@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { finished } from "node:stream/promises";
 import { expect, it } from "vitest";
 
 const require = createRequire(__filename);
@@ -35,7 +36,15 @@ it("packs nested application files through the desktop archive dependency", asyn
       join(source, "assets/main.js"),
       "module.exports = 'packaged';",
     );
-    await asar.createPackage(source, archive);
+    const stream = await asar.createPackage(source, archive);
+    if (
+      stream &&
+      typeof stream === "object" &&
+      "on" in stream &&
+      !("writableFinished" in stream && stream.writableFinished)
+    ) {
+      await finished(stream);
+    }
     expect(
       asar
         .listPackage(archive, { isPack: false })

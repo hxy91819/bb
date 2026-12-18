@@ -5,6 +5,8 @@ on:
     branches:
       - main
   pull_request:
+  schedule:
+    - cron: "17 19 * * *"
   workflow_dispatch:
 
 env:
@@ -12,8 +14,8 @@ env:
   PNPM_VERSION: "12.26.0"
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   plan:
@@ -22,7 +24,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     outputs:
+      full-run: ${{ steps.mode.outputs.mode == 'full' }}
       selection: ${{ steps.select.outputs.selection }}
       provider-probe: ${{ steps.provider-probe.outputs.enabled }}
       query-functions: ${{ github.event_name == 'pull_request' && fromJSON(steps.select.outputs.selection).queryFunctions }}
@@ -40,18 +44,26 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: echo "base=$(node scripts/ci-comparison-base.mjs "$BASE_SHA" "$PR_HEAD_SHA")" >> "$GITHUB_OUTPUT"
+      - name: Select run mode
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mode=$(bash scripts/ci-run-mode.sh)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Select affected checks
         id: select
         env:
           BASE_SHA: ${{ steps.comparison.outputs.base }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MODE: ${{ steps.mode.outputs.mode }}
         run: |
           selection=$(node scripts/plan-ci.mjs --full)
-          if [[ -n "$BASE_SHA" ]]; then
-            if git fetch --no-tags --depth=1 origin "$BASE_SHA" && npx --yes turbo@2.10.12 query affected --base "$BASE_SHA" --head HEAD > "$RUNNER_TEMP/ci-affected.json"; then
-              args=()
-              if [[ -z "$PR_HEAD_SHA" ]]; then args+=(--full); fi
-              selection=$(node scripts/plan-ci.mjs "${args[@]}" --base "$BASE_SHA" --affected "$RUNNER_TEMP/ci-affected.json")
+          if [[ "$MODE" == integration ]]; then
+            selection=$(node scripts/plan-ci.mjs --integration)
+          elif [[ "$MODE" == affected && -n "$BASE_SHA" ]]; then
+            if git fetch --no-tags --depth=1 origin "$BASE_SHA" && npx --yes turbo@2.11.13 query affected --base "$BASE_SHA" --head HEAD > "$RUNNER_TEMP/ci-affected.json"; then
+              selection=$(node scripts/plan-ci.mjs --base "$BASE_SHA" --affected "$RUNNER_TEMP/ci-affected.json")
             else
               echo "::warning::Change detection failed; running full CI."
             fi
@@ -59,6 +71,19 @@ jobs:
           echo "selection=$selection" >> "$GITHUB_OUTPUT"
           echo "$selection" >> "$GITHUB_STEP_SUMMARY"
           echo "Comparison base: $BASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: ./.github/actions/setup-workspace-tools
+        if: ${{ fromJSON(steps.select.outputs.selection).lightweight }}
+        with:
+          pnpm-version: ${{ env.PNPM_VERSION }}
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+      - name: Check standalone scripts and documentation
+        if: ${{ fromJSON(steps.select.outputs.selection).lightweight }}
+        run: |
+          pnpm --filter . install --frozen-lockfile --ignore-scripts
+          node scripts/check-format.mjs
+          bash -n scripts/daily-security
+          pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review{,.test}.mjs scripts/ci-status{,.test}.mjs
 
       - name: Select live provider probe
         id: provider-probe
@@ -76,7 +101,12 @@ jobs:
         id: dependencies
         env:
           BASE_SHA: ${{ steps.comparison.outputs.base }}
-        run: echo "required=$(node scripts/ci-dependencies-changed.mjs "$BASE_SHA")" >> "$GITHUB_OUTPUT"
+        run: |
+          required=false
+          if [[ "${{ steps.mode.outputs.mode }}" != integration ]]; then
+            required=$(node scripts/ci-dependencies-changed.mjs "$BASE_SHA")
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
 
       - name: Check provider-literal ratchet
         env:
@@ -102,6 +132,9 @@ jobs:
       - name: Test daily security proposals
         run: node --test scripts/daily-security.test.mjs
 
+      - name: Test CI status diagnostics
+        run: node --test scripts/ci-status.test.mjs
+
       - name: Check branch ref owner
         run: node scripts/check-branch-ref-owner.mjs
 
@@ -122,10 +155,14 @@ jobs:
       - name: Validate frozen dependency installation
         timeout-minutes: 5
         run: bash .github/actions/setup-workspace/install-dependencies.sh --ignore-scripts
+      - name: Audit dependency vulnerabilities
+        timeout-minutes: 2
+        run: pnpm audit --audit-level moderate
 
   windows-dependency-cache:
     name: Warm Windows dependencies
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.full-run == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 15
     continue-on-error: true
@@ -245,7 +282,7 @@ jobs:
 
   windows-app-smoke:
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
+    if: ${{ fromJSON(needs.plan.outputs.selection).windowsPackaging }}
     name: Windows app smoke (Node 22.x)
     runs-on: windows-2025
     timeout-minutes: 40
@@ -334,7 +371,7 @@ jobs:
 
   windows-desktop-smoke:
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
+    if: ${{ fromJSON(needs.plan.outputs.selection).windowsPackaging }}
     name: Windows desktop smoke (Node 22.x)
     runs-on: windows-2025
     timeout-minutes: 40
@@ -1133,18 +1170,9 @@ jobs:
   package-smoke:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.selection).packaging }}
-    name: Package Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
-    runs-on: ${{ matrix.os }}
+    name: Package Smoke (ubuntu-24.04, Node 22.x)
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            node-version: "22.x"
-          - os: macos-15
-            node-version: "22.x"
 
     steps:
       - name: Checkout repository
@@ -1153,7 +1181,7 @@ jobs:
       - name: Setup workspace tools
         uses: ./.github/actions/setup-workspace-tools
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
           pnpm-version: ${{ env.PNPM_VERSION }}
 
       - name: Restore React Compiler cache
@@ -1167,12 +1195,65 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/cache-workspace
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
           cache-prefix: package-smoke
-          turbo-cache-max-size-mb: ${{ runner.os == 'macOS' && '256' || '1024' }}
+          turbo-cache-max-size-mb: "1024"
 
       - name: Restore pnpm cache
-        if: runner.os != 'Windows'
+        id: pnpm-cache
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/cache-pnpm
+
+      - name: Install dependencies
+        timeout-minutes: 5
+        env:
+          TURBO_CACHE_RESTORE_OUTCOME: ${{ steps.cache.outcome }}
+          PNPM_CACHE_RESTORE_OUTCOME: ${{ steps.pnpm-cache.outcome }}
+        run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
+
+      - name: Package Linux artifacts and smoke bb-app tarball
+        run: pnpm exec turbo run 'bb-app#smoke:tarball' '@bb/desktop#desktop:build:linux' --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4 --continue=dependencies-successful
+
+      - name: Smoke Linux AppImage mount lifecycle
+        run: xvfb-run -a pnpm exec turbo run smoke:appimage-lifecycle --filter=@bb/desktop --force --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only
+
+      - name: Bound saved Turbo cache
+        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 1024 --keep-run-summaries .turbo/runs
+
+  package-smoke-macos:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.selection).packagingMacos }}
+    name: Package Smoke (macos-15, Node 22.x)
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup workspace tools
+        uses: ./.github/actions/setup-workspace-tools
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+          pnpm-version: ${{ env.PNPM_VERSION }}
+
+      - name: Restore React Compiler cache
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/cache-react-compiler
+
+      - name: Restore workspace caches
+        id: cache
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: ./.github/actions/cache-workspace
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+          cache-prefix: package-smoke
+          turbo-cache-max-size-mb: "256"
+
+      - name: Restore pnpm cache
         id: pnpm-cache
         timeout-minutes: 1
         continue-on-error: true
@@ -1186,23 +1267,15 @@ jobs:
         run: bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
 
       - name: Smoke bb-app tarball
-        if: ${{ runner.os != 'Linux' }}
         run: pnpm exec turbo run smoke:tarball --filter=bb-app --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4
 
-      - name: Package Linux artifacts and smoke bb-app tarball
-        if: ${{ runner.os == 'Linux' }}
-        run: pnpm exec turbo run 'bb-app#smoke:tarball' '@bb/desktop#desktop:build:linux' --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only --summarize --concurrency=4 --continue=dependencies-successful
-
-      - name: Smoke Linux AppImage mount lifecycle
-        if: ${{ runner.os == 'Linux' }}
-        run: xvfb-run -a pnpm exec turbo run smoke:appimage-lifecycle --filter=@bb/desktop --force --cache-dir="${TURBO_CACHE_DIR:-.turbo/cache}" --output-logs=new-only
-
       - name: Bound saved Turbo cache
-        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb ${{ runner.os == 'macOS' && '256' || '1024' }} --keep-run-summaries .turbo/runs
+        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --max-size-mb 256 --keep-run-summaries .turbo/runs
 
   node-compat-smoke:
     name: Node Compatibility Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.full-run == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -1282,6 +1355,7 @@ jobs:
         plugin-forks,
         mcp-gateway-conformance,
         package-smoke,
+        package-smoke-macos,
       ]
     runs-on: ubuntu-24.04
     permissions:

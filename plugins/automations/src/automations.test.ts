@@ -1952,6 +1952,20 @@ describe("automation CLI --script-file", () => {
       expect(
         JSON.parse(listed.stdout ?? "")[0].execution.storedScriptPath,
       ).toBe(storedPath);
+      const listedAll = await t.cli.run(["list", "--all-projects"], {});
+      expect(listedAll.exitCode).toBe(0);
+      expect(listedAll.stdout).toContain("Project");
+      expect(listedAll.stdout).toContain("proj_test");
+      expect(listedAll.stdout).toContain(automationId);
+      const listedAllJson = await t.cli.run(
+        ["list", "--all-projects", "--json"],
+        {},
+      );
+      expect(
+        JSON.parse(listedAllJson.stdout ?? "").map(
+          (entry: { id: string }) => entry.id,
+        ),
+      ).toContain(automationId);
       const paused = await t.cli.run(
         ["pause", automationId, "--project", "proj_test", "--json"],
         {},

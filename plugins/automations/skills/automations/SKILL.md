@@ -41,6 +41,7 @@ Managing:
 ```bash
 bb automation list --project <id>
 bb automation list --target-thread <threadId>
+bb automation list --all-projects
 bb automation show <automationId> --project <id>
 bb automation update <automationId> --project <id> [--name <name>] [schedule flags] [partial agent or script flags | complete execution flags]
 bb automation pause <automationId> --project <id>

@@ -1,26 +1,8 @@
 [
   {
-    "file": "apps/app/src/components/sidebar/sidebarThreadShortcuts.ts",
-    "call": "element.checkVisibility({ visibilityProperty: true })",
-    "reason": "Temporary until https://github.com/hxy91819/bb/issues/35 sidebar fallback lands",
-    "sha256": "f5258de1c2ebf57d2e691d4ff15066a7fea8ea275ca4df75e708e5101135f2c7"
-  },
-  {
-    "file": "apps/app/src/components/secondary-panel/BrowserTabDeck.tsx",
-    "call": "URL.canParse(url)",
-    "reason": "Temporary until https://github.com/hxy91819/bb/issues/35 URL parsing fallback lands",
-    "sha256": "f42088add672097393a6e2e44fce68c7fe8d1a09c55dc8c9e8b836f098fcb6af"
-  },
-  {
     "file": "packages/sdk/src/response.ts",
     "call": "AbortSignal.any([init.signal, timeoutSignal])",
     "reason": "Node only. packages/sdk/src/node.ts uses and exports createRequestTimeoutFetch for Node clients and server RPC. The browser entry shares response helpers but does not import or export this wrapper. Tree shaking removes it from dist/browser.js.",
     "sha256": "f596eb58d3f167ed0c695443b0f20c18b44ae6627923038cac7aceed2d88baa6"
-  },
-  {
-    "file": "plugins/provider-usage/app.tsx",
-    "call": "AbortSignal.any([signal, AbortSignal.timeout(60_000)])",
-    "reason": "Temporary until the #35 Provider Usage cancellation fallback reaches the branch base.",
-    "sha256": "361843f4df661362f778f8df2f77fcdf6fdc75fd463157f9a39da1df65de9033"
   }
 ]

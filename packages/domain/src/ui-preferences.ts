@@ -30,6 +30,14 @@ const sidebarChronologicalSortSchema = z.enum([
 
 const sidebarThreadGroupingSchema = z.union([z.literal("auto"), z.boolean()]);
 
+export const providerIconColorPreferenceSchema = z.enum([
+  "color",
+  "monochrome",
+]);
+export type ProviderIconColorPreference = z.infer<
+  typeof providerIconColorPreferenceSchema
+>;
+
 const uiPreferenceStringSchema = z
   .string()
   .min(1)
@@ -80,6 +88,7 @@ export const UI_PREFERENCE_KEYS = [
   "infoPanel.collapsedSections",
   "threadContextCard.pinned",
   "threadContextCard.collapsedSections",
+  "appearance.providerIconColor",
 ] as const;
 export type UiPreferenceKey = (typeof UI_PREFERENCE_KEYS)[number];
 const uiPreferenceKeySchema = z.enum(UI_PREFERENCE_KEYS);
@@ -250,6 +259,11 @@ export const uiPreferenceDefinitions = {
     ]),
     [],
     "Thread Info panel sections that are collapsed, as <pluginId>/<sectionId>: bb--core/childThreads, bb--core/forks and bb--core/threadStorage for bb's own, bb--git/commits and bb--git/uncommitted-changes for the Git plugin's. Legacy bare ids (childThreads, forks, threadStorage, commits, uncommittedChanges) resolve to those keys.",
+  ),
+  "appearance.providerIconColor": defineUiPreference(
+    providerIconColorPreferenceSchema,
+    "color",
+    "Whether provider logos render in brand colors (color) or monochrome text color (monochrome).",
   ),
 } as const satisfies Record<UiPreferenceKey, UiPreferenceDefinition>;
 

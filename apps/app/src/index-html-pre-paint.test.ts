@@ -62,6 +62,7 @@ describe("index.html pre-paint script", () => {
     vi.restoreAllMocks();
     localStorage.clear();
     document.documentElement.className = "";
+    document.documentElement.removeAttribute("data-provider-icon-color");
     document.head.innerHTML = "";
     document.body.innerHTML = "";
   });
@@ -115,5 +116,15 @@ describe("index.html pre-paint script", () => {
     expect(styles).toHaveLength(1);
     expect(styles[0].textContent).toBe(css);
     expect(document.head.lastElementChild).toBe(styles[0]);
+  });
+
+  it("restores the cached provider icon color mode pre-paint", () => {
+    localStorage.setItem("bb.providerIconColor", "monochrome");
+
+    runInlineScripts();
+
+    expect(
+      document.documentElement.getAttribute("data-provider-icon-color"),
+    ).toBe("monochrome");
   });
 });

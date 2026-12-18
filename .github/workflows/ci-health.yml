@@ -11,8 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   report:
-    if: github.repository == 'get-bb/bb'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -33,7 +32,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .ci-health/test-durations
-          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --status completed --limit 20 --json databaseId --jq '.[].databaseId'); do
+          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status completed --limit 20 --json databaseId --jq '.[].databaseId'); do
             gh run download "$run" --repo "$GITHUB_REPOSITORY" --pattern 'test-timings-*' --dir ".ci-health/test-durations/$run" || rm -rf ".ci-health/test-durations/$run"
           done
           node scripts/report-test-headroom.mjs .ci-health/test-durations .ci-health/test-headroom.md

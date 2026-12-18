@@ -6,6 +6,7 @@ import { changedQueryFiles } from "./lib/pr-query-functions.mjs";
 const { values } = parseArgs({
   options: {
     full: { type: "boolean", default: false },
+    integration: { type: "boolean", default: false },
     base: { type: "string" },
     affected: { type: "string" },
   },
@@ -27,6 +28,8 @@ const full = {
   queryFunctions: true,
   foundation: true,
   packaging: true,
+  windowsPackaging: true,
+  packagingMacos: true,
   providers: true,
   mcpGateway: true,
   forks: true,
@@ -81,6 +84,55 @@ function touchesRenderedClient(path) {
   return plugin !== null && pluginHasApp(plugin[1]);
 }
 
+function touchesWindows(path) {
+  return /^(?:apps\/desktop\/|packages\/bb-app\/(?:scripts\/smoke-boot\.mjs|bin\/)|scripts\/fork-release\/windows-)/u.test(
+    path,
+  );
+}
+
+function isStandaloneMaintenancePath(path) {
+  return (
+    [
+      "scripts/daily-security",
+      "scripts/daily-security.test.mjs",
+      "scripts/upstream-review.mjs",
+      "scripts/upstream-review.test.mjs",
+      "scripts/ci-status.mjs",
+      "scripts/ci-status.test.mjs",
+      "scripts/fork-cutover.mjs",
+      "scripts/run-resource-isolated",
+      ".github/workflows/fork-release.yml",
+      ".github/workflows/fork-maintenance.yml",
+      ".github/workflows/safari-compat.yml",
+      ".github/workflows/ci-health.yml",
+      ".github/workflows/deploy-telemetry.yml",
+      ".github/workflows/deploy-telemetry-db.yml",
+    ].includes(path) ||
+    /^(?:scripts\/(?:safari|fork-release)\/|\.bb\/skills\/)/u.test(path)
+  );
+}
+
+function minimalPlan(reason) {
+  return {
+    ...full,
+    tests: { include: [] },
+    "windows-tests": { include: [] },
+    foundation: false,
+    packaging: false,
+    windowsPackaging: false,
+    packagingMacos: false,
+    providers: false,
+    mcpGateway: false,
+    forks: false,
+    buildNeeded: false,
+    staticNeeded: false,
+    appBuild: false,
+    sdkBuild: false,
+    renderInvariants: false,
+    reason,
+  };
+}
+
 function select() {
   if (values.full && !values.base) return full;
   if (!values.base || !values.affected)
@@ -92,37 +144,21 @@ function select() {
   )
     .split("\0")
     .filter(Boolean);
-  const none = (reason) => ({
-    ...full,
-    tests: { include: [] },
-    "windows-tests": { include: [] },
-    foundation: false,
-    packaging: false,
-    providers: false,
-    mcpGateway: false,
-    forks: false,
-    buildNeeded: false,
-    staticNeeded: false,
-    appBuild: false,
-    sdkBuild: false,
-    renderInvariants: false,
-    reason,
-  });
-  const paths = changed.filter(
+  const workspace = changed.filter(
     (path) => !/^(?:bb-box\/|\.github\/workflows\/bb-box\.yml$)/u.test(path),
   );
-  if (!values.full && changed.length > 0 && paths.length === 0)
-    return none("bb box only: checked by its own workflow");
-  if (
-    !values.full &&
-    paths.length > 0 &&
-    paths.every((path) =>
-      /^docs\/(?:ci-performance|windows-ci|debugging-and-qa|filing-issues|cli-guide-and-skill)\.md$/u.test(
-        path,
-      ),
-    )
-  )
-    return none("CI and contributor documentation only");
+  if (!values.full && changed.length > 0 && workspace.length === 0)
+    return minimalPlan("bb box only: checked by its own workflow");
+  const prose =
+    /^(?:README|CONTRIBUTING|GLOSSARY|AGENTS|CLAUDE|scripts\/safari\/README|docs\/(?:adr\/[^/]+|migration\/[^/]+|plugin-compatibility[^/]*|ROADMAP|VISION|DEVELOPMENT|ci-performance|windows-ci|debugging-and-qa|filing-issues|feature-index|fork-maintenance|cli-guide-and-skill))\.md$/u;
+  const paths = workspace.filter(
+    (path) => !prose.test(path) && !isStandaloneMaintenancePath(path),
+  );
+  if (!values.full && workspace.length > 0 && paths.length === 0)
+    return {
+      ...minimalPlan("Standalone maintenance or documentation"),
+      lightweight: true,
+    };
   const known = /^(?:apps|packages|plugins|examples\/plugins|tests)\//u;
   const result = JSON.parse(readFileSync(values.affected, "utf8"));
   const items = result?.data?.affectedTasks?.items;
@@ -161,8 +197,22 @@ function select() {
           path,
         ),
     );
-  if (values.full || paths.some((path) => !known.test(path)))
-    return { ...full, mcpGateway };
+  const windowsAffected = paths.some(touchesWindows);
+  if (values.full) return { ...full, mcpGateway };
+  const unmapped = paths.filter((path) => !known.test(path));
+  if (unmapped.length > 0) {
+    return {
+      ...full,
+      "windows-tests": windowsAffected
+        ? full["windows-tests"]
+        : { include: [] },
+      foundation: windowsAffected,
+      windowsPackaging: windowsAffected,
+      packagingMacos: false,
+      mcpGateway,
+      reason: `Full Linux coverage (unmapped paths: ${unmapped.slice(0, 5).join(", ")})`,
+    };
+  }
   if (paths.length > 0 && tasks.length === 0)
     throw new Error("Changed files without affected tasks");
   const packagesFor = (names) =>
@@ -214,13 +264,19 @@ function select() {
   });
   return {
     tests: matrix(shards.tests),
-    "windows-tests": uiOnly ? { include: [] } : matrix(shards["windows-tests"]),
+    "windows-tests":
+      !uiOnly && windowsAffected
+        ? matrix(shards["windows-tests"])
+        : { include: [] },
     foundation:
       !uiOnly &&
+      windowsAffected &&
       shards.foundation.some((name) =>
         tasks.some((task) => task.package === name),
       ),
     packaging,
+    windowsPackaging: packaging && windowsAffected,
+    packagingMacos: false,
     mcpGateway,
     providers: paths.some((path) =>
       /^(?:plugins\/provider-|packages\/(?:agent-runtime|provider-bridge-))/u.test(
@@ -228,7 +284,8 @@ function select() {
       ),
     ),
     forks:
-      !appOnly && tasks.some((task) => task.package.startsWith("bb-plugin-")),
+      paths.some((path) => path.startsWith("packages/plugin-sdk/")) ||
+      (!appOnly && tasks.some((task) => task.package.startsWith("bb-plugin-"))),
     buildNeeded: buildPackages.length > 0,
     staticNeeded: staticPackages.length > 0,
     appBuild: tasks.some(
@@ -245,13 +302,18 @@ function select() {
 }
 
 try {
-  const selection = select();
+  const selection =
+    values.integration && !values.full
+      ? minimalPlan("Main integration checks")
+      : select();
   const queryFunctions =
-    values.full || changedQueryFiles(values.base).length > 0;
+    values.full ||
+    (!values.integration && changedQueryFiles(values.base).length > 0);
   process.stdout.write(`${JSON.stringify({ ...selection, queryFunctions })}\n`);
 } catch (error) {
   console.error(
     `Change selection unavailable; running full CI: ${error instanceof Error ? error.message : String(error)}`,
   );
-  process.stdout.write(`${JSON.stringify(full)}\n`);
+  const fallback = values.full ? full : { ...full, packagingMacos: false };
+  process.stdout.write(`${JSON.stringify(fallback)}\n`);
 }

@@ -8,6 +8,7 @@ import {
   type PromptInput,
 } from "@bb/domain";
 import { createConnection } from "../../src/connection.js";
+import { normalizeThreadSearchText } from "../../src/data/thread-search-text.js";
 import { noopNotifier } from "../../src/notifier.js";
 import {
   appendStoredThreadEvent,
@@ -19,6 +20,7 @@ import {
   archiveThread,
   createThread,
   deleteThread,
+  searchThreadMessages,
   searchThreadsWithPendingInteractionState,
   THREAD_SEARCH_COUNTED_MATCHES_MAX,
   THREAD_SEARCH_RARE_SEGMENT_MAX,
@@ -113,6 +115,51 @@ function turnRequestData(input: PromptInput[]) {
 }
 
 describe("thread search data", () => {
+  it("normalizes each message once when counting and paging through matches", () => {
+    const { db, project } = setup();
+    try {
+      const thread = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
+        projectId: project.id,
+        providerId: "codex",
+      });
+      upsertThreadSearchSegments(db, {
+        segments: ["Café", "missing", "CAFÉ", "cafe"].map((text, index) => ({
+          threadId: thread.id,
+          sourceKind: "user_message",
+          sourceKey: String(index),
+          sourceSeq: index + 1,
+          text,
+        })),
+      });
+      let calls = 0;
+      db.$client.function("bb_search_normalize", (value: unknown) => {
+        if (typeof value !== "string") throw new TypeError("Expected text");
+        calls++;
+        return normalizeThreadSearchText(value);
+      });
+      const args = { threadId: thread.id, query: "cafe", limit: 1, offset: 1 };
+      const page = searchThreadMessages(db, args);
+      expect(page.total).toBe(3);
+      expect(page.matches.map((match) => match.sourceSeq)).toEqual([3]);
+      expect(calls).toBe(4);
+      calls = 0;
+      expect(
+        searchThreadMessages(db, { ...args, offset: 0, query: "absent" }),
+      ).toEqual({
+        total: 0,
+        matches: [],
+      });
+      expect(calls).toBe(4);
+      expect(searchThreadMessages(db, { ...args, offset: 3 })).toEqual({
+        total: 3,
+        matches: [],
+      });
+    } finally {
+      closeConnection(db);
+    }
+  });
+
   it("backfills existing title and conversation segments from the migration", () => {
     const { db, project } = setup();
     try {

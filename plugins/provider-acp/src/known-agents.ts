@@ -229,6 +229,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     id: "acp-antigravity",
     displayName: "Antigravity",
     icon: declaredIcon("registry-antigravity-acp"),
+    iconTint: { light: "#3186FF", dark: "#60A5FA" },
     signInCommand: "agy acp --login",
     installUrl: "https://antigravity.google/docs/cli",
     visibility: "installed",

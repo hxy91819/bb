@@ -1,10 +1,9 @@
 # Windows CI
 
-Every Windows job in `.github/workflows/ci.yml` runs on Blacksmith Windows
-Server 2025 x64 alongside the Linux checks. Main pushes run all of them; pull
-requests run the jobs that PR selection (`scripts/plan-ci.mjs`)
-picks, and frontend-only pull requests leave their Windows coverage to main. A
-selected Windows job is blocking, not advisory.
+Windows jobs in `.github/workflows/ci.yml` use Windows Server 2025 x64.
+[CI selection](ci-performance.md) runs the full matrix on changed main
+revisions daily and on manual dispatch. Frontend-only PRs defer Windows checks
+to those runs. Every selected Windows check blocks merging on failure.
 
 ## Host packages
 
@@ -68,7 +67,7 @@ the positive dependency closures, so an excluded test package remains available
 when another selected package depends on it. Other plugin, host, build,
 and integration shards omit the mobile toolchain. The catch-all `packages-other`
 shard retains the full install when its selected tests include mobile; other
-affected PRs omit the mobile toolchain. Full main and manual runs keep mobile
+affected PRs omit the mobile toolchain. Full scheduled and manual runs keep mobile
 coverage. All use
 `--ignore-scripts`; Turbo runs the
 generators and native-module preparation the suites depend on. Because install

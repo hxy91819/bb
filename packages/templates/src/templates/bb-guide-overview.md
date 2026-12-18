@@ -29,7 +29,8 @@ Context variables set automatically inside a thread environment:
 Outside a thread the CLI targets http://127.0.0.1:38886; set BB_SERVER_URL (and
 BB_HOST_DAEMON_PORT) only for a deliberate non-default target.
 
-Run `bb status` to see your current context (resolved project and thread IDs).
+Run `bb status` to see your current context (resolved project and thread IDs,
+running server version/commit, and data directory).
 It exits non-zero when the bb server does not answer (`server_unreachable`) or
 does not know the context project or thread (`context_not_found`), after
 printing the context it could resolve locally. It also warns when an

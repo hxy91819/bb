@@ -65,6 +65,18 @@ try {
     "packages/demo/src/browser.ts",
     "Promise.withResolvers();Error.isError(value);new MediaStreamTrackHandle()",
   );
+  const fixture = join(root, "scripts/safari");
+  mkdirSync(fixture, { recursive: true });
+  for (const file of [
+    "rule.mjs",
+    "oxlint.json",
+    "lint.mjs",
+    "baseline.json",
+    "../check-repo-rules.mjs",
+  ]) {
+    copyFileSync(join(import.meta.dirname, file), join(fixture, file));
+  }
+  write("scripts/repo-rules-baseline.json", "{}\n");
   execFileSync("git", ["init", "-q"], { cwd: root, env });
   execFileSync("git", ["add", "-f", "."], { cwd: root, env });
   const red = run();
@@ -91,7 +103,7 @@ try {
   write(
     "plugins/demo/app.tsx",
     readFileSync(join(root, "plugins/demo/app.tsx"), "utf8") +
-      'function test(){if(typeof Highlight==="undefined")return;new Highlight()}',
+      'function test(){if(typeof Highlight==="undefined")return;new Highlight();const root=el.shadowRoot;const sheet=new CSSStyleSheet();root.adoptedStyleSheets=[sheet];root.adoptedStyleSheets=[];if(typeof document.startViewTransition==="function")document.startViewTransition(()=>{});return <Custom popover="auto" />;}',
   );
   write(
     "packages/demo/src/browser.ts",
@@ -102,20 +114,86 @@ try {
   const staged = run("staged.mjs");
   assert.equal(staged.status, 1, staged.stdout + staged.stderr);
   assert.match(staged.stdout + staged.stderr, /URL\.canParse is unavailable/);
+
+  write(
+    ".oxlintrc.json",
+    JSON.stringify({ rules: { "no-debugger": "error" } }),
+  );
+  const git = (...args) => execFileSync("git", args, { cwd: root, env });
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=disabled",
+    "commit",
+    "-qm",
+    "base",
+  );
+  const path = "plugins/demo/partial file.ts";
+  const valid = "export const value = 1;\n";
+  for (const [source, expected] of [
+    ["export const value=1", /partial file\.ts/],
+    ["debugger;\n", /no-debugger/],
+    ['export const size = "text-[13px]";\n', /no-arbitrary-text-size/],
+  ]) {
+    write(path, source);
+    git("add", path);
+    write(path, valid);
+    const rejected = run("staged.mjs");
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stdout + rejected.stderr, expected);
+    assert.equal(git("show", `:${path}`).toString(), source);
+  }
+  git("add", path);
+  write(path, "debugger;");
+  write("scripts/safari/baseline.json", "unstaged invalid JSON");
+  write("scripts/check-repo-rules.mjs", "process.exit(1)");
+  const accepted = run("staged.mjs");
+  assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  assert.equal(readFileSync(join(root, path), "utf8"), "debugger;");
+  assert.equal(git("show", `:${path}`).toString(), valid);
   write("plugins/demo/app.tsx", 'if (!("canParse" in URL)) URL.canParse(raw);');
   assert.equal(run().status, 1);
   write("plugins/demo/app.tsx", "fallback(raw) ?? URL.canParse?.(raw)");
   assert.equal(run().status, 1);
-  const fixture = join(root, "scripts/safari");
-  mkdirSync(fixture, { recursive: true });
+  write(
+    "plugins/demo/app.tsx",
+    [
+      "const sharedSheet = new CSSStyleSheet();",
+      "function mount(root, roots, el) {",
+      "  root.adoptedStyleSheets = [sharedSheet];",
+      "  root.adoptedStyleSheets.push(sharedSheet);",
+      "  const loopSheet = new CSSStyleSheet();",
+      "  for (const r of roots) { r.adoptedStyleSheets = [loopSheet]; }",
+      "  document.startViewTransition(() => {});",
+      "  const re1 = /[a-z]/v;",
+      '  const re2 = new RegExp("[a-z]", "gv");',
+      '  el.setAttribute("popover", "auto");',
+      '  return <div popover="auto" popoverTarget="menu">{re1.source + re2.source}</div>;',
+      "}",
+    ].join("\n"),
+  );
+  const patterns = run();
+  assert.equal(patterns.status, 1, patterns.stdout + patterns.stderr);
+  const patternOutput = patterns.stdout + patterns.stderr;
+  for (const expected of [
+    "Sharing a CSSStyleSheet across ShadowRoot.adoptedStyleSheets crashes WebKit 16.4",
+    "Document.startViewTransition is unavailable",
+    "RegExp v flag is unavailable",
+    "HTML popover attribute is unavailable",
+  ]) {
+    assert.ok(patternOutput.includes(expected), patternOutput);
+  }
   symlinkSync(
     join(import.meta.dirname, "../../node_modules"),
     join(root, "node_modules"),
     "junction",
   );
-  for (const file of ["rule.mjs", "oxlint.json", "lint.mjs"]) {
-    copyFileSync(join(import.meta.dirname, file), join(fixture, file));
-  }
   const file = "plugins/demo/app.tsx";
   write(
     "scripts/safari/baseline.json",

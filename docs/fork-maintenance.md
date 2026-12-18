@@ -18,14 +18,30 @@ access to invclaw/bb. Merging a PR does not request a release.
    launcher and packed app, then exercise startup, update and rollback in an isolated copy.
    Windows x64 builds and smoke-tests the installer. Configure both WINDOWS_CERTIFICATE_PFX
    and WINDOWS_CERTIFICATE_PASSWORD for signing or leave both unset for unsigned builds.
+   The Apple Silicon job smoke-tests the packaged app and verifies the disk image.
    The universal SDK job packs and cold-installs the SDK.
 4. Only after these checks does the publisher verify the downloaded checksums and provenance,
    push the exact SHA as a tag and upload to a draft. A tag alone proves no delivery.
    Check `gh release view "$tag" -R invclaw/bb --json isDraft,body,assets` for a public release
-   with the recorded SHA, both enhanced archives and checksums, SDK tarball, checksum and
+   with the recorded SHA, the unsigned Mac DMG and checksum, both Linux archives and
+   checksums, SDK tarball, checksum and
    provenance JSON, installer, checksum, blockmap, latest.yml, desktop-version-windows.json
    and bb-fork-windows.json. Compare the Windows manifest on `fork-desktop-latest` with the
    dated release, accounting for any newer release. Linux reads dated GitHub Releases.
+
+## macOS on Apple Silicon
+
+Requires macOS 13 or later on an Apple Silicon Mac. Download the dated
+`bb-<tag>-macos-arm64-unsigned.dmg` and its `.sha256` file from the same release.
+In the download directory, run `shasum -a 256 -c bb-<tag>-macos-arm64-unsigned.dmg.sha256`
+using the actual filename. After a successful check, open the DMG and drag bb to
+Applications. Quit any existing bb app before replacing it and keep a backup.
+
+The app uses a local ad hoc signature for Apple Silicon execution. It has no Apple
+Developer ID or notarization. If macOS cannot verify the developer, follow
+[Apple's instructions for opening a trusted app](https://support.apple.com/en-us/102445).
+To update, download the next DMG and repeat these steps. This build does not
+check for updates or install them automatically.
 
 ## Recovery
 

@@ -33,7 +33,7 @@ These observations cover selected server workflows. They leave UI rendering, dae
 
 ## Reproduction
 
-Use Bash in a fresh disposable checkout of the candidate with the upstream tag available. Set `COLLECTION` to a clone of [bb-plugins](https://github.com/hxy91819/bb-plugins). Use free loopback ports. The first launch with only SDK declarations failed to build runtime imports, so build the full SDK first.
+Use Bash in a fresh disposable checkout of the candidate with the upstream tag available. Set `COLLECTION` to a clone of [bb-plugins](https://github.com/invclaw/bb-plugins). Use free loopback ports. The first launch with only SDK declarations failed to build runtime imports, so build the full SDK first.
 
 ```bash
 set -eu

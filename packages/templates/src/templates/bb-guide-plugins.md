@@ -59,7 +59,8 @@ under `<bb-data-dir>/plugins/<id>/` (SQLite database, secrets, logs).
                                  install the newest compatible release it
                                  admits; settings, secrets, schedules, and
                                  data are kept
-  bb plugin list                 Status, services, schedules, handler timings,
+  bb plugin list [--id <id>] [--provider <providerId>]
+                                 Status, providers, services, schedules, handler timings,
                                  contributed CLI commands, and `offered by`:
                                  the source that keeps the plugin at its
                                  release (bb for builtin and official store
@@ -67,6 +68,8 @@ under `<bb-data-dir>/plugins/<id>/` (SQLite database, secrets, logs).
                                  automatically or you did. `bb status`
                                  also names enabled plugins that are
                                  incompatible, failed, or missing
+  bb plugin show <id> [--json]   Show one installed plugin's status, root path,
+                                 registered providers, and services
   bb plugin source <id> [--json] Requested and resolved source, subdirectory,
                                  semver range and resolved tag, engine ranges,
                                  install time, and recent activation history

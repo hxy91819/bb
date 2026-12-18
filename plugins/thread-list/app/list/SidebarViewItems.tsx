@@ -274,6 +274,7 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
           <DropdownMenuItem
             role="menuitemcheckbox"
             aria-checked={dates && !groupByReadStatus}
+            disabled={organization !== "chronological" || sort === "alpha"}
             onSelect={(event) => {
               event.preventDefault();
               setDates(!(dates && !groupByReadStatus));

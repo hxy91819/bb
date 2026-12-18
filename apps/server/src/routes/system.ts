@@ -219,6 +219,7 @@ export function registerSystemRoutes(
       ]),
     ];
     const access = await serverAccessOverview(deps);
+    const runningVersion = deps.appVersion.getRunningVersion?.();
     return {
       serverId: access.serverId,
       routes: access.routes,
@@ -251,6 +252,9 @@ export function registerSystemRoutes(
           : deps.hub.getDaemonPlatformForHost(primaryHostId),
       voiceTranscriptionEnabled: resolveVoiceTranscriptionEnabled(deps),
       dataDir: deps.config.dataDir,
+      appVersion: runningVersion?.currentVersion ?? deps.config.appVersion,
+      appCommit: runningVersion?.currentCommit ?? null,
+      installKind: runningVersion?.installKind ?? null,
     };
   }
 

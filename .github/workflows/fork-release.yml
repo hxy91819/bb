@@ -157,8 +157,55 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  macos:
+    if: github.repository == 'invclaw/bb' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/macos-desktop.yml
+    with:
+      tag: ${{ inputs.tag }}
+
+  webkit16-smoke:
+    if: github.repository == 'invclaw/bb' && github.ref == 'refs/heads/main'
+    name: WebKit 16.4 smoke (iPadOS 16)
+    needs: [runtime]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.15.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: runtime-linux-x64
+          path: release
+      - name: Restore WebKit 16.4 browser cache
+        id: webkit-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit16-${{ runner.os }}-${{ runner.arch }}-1.35.1
+      - name: Install Playwright 1.35.1 and WebKit 16.4 runtime
+        run: |
+          mkdir -p /tmp/bb-webkit16-pw
+          npm --prefix /tmp/bb-webkit16-pw install --no-save playwright-core@1.35.1
+          /tmp/bb-webkit16-pw/node_modules/.bin/playwright-core install-deps webkit
+          if [ "${{ steps.webkit-cache.outputs.cache-hit }}" != "true" ]; then
+            /tmp/bb-webkit16-pw/node_modules/.bin/playwright-core install webkit
+          fi
+      - name: Run WebKit 16.4 release smoke
+        env:
+          WEBKIT16_PLAYWRIGHT_PATH: /tmp/bb-webkit16-pw/node_modules/playwright-core/index.mjs
+        run: |
+          archive="release/bb-${RELEASE_TAG}-linux-x64.tar.gz"
+          test -f "$archive"
+          node scripts/fork-release/smoke-webkit16.mjs "$archive"
+
   publish:
-    needs: [runtime, sdk, windows]
+    needs: [runtime, sdk, windows, webkit16-smoke, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -186,6 +233,10 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: windows-desktop-x64
+          path: release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: macos-desktop-arm64
           path: release
       - name: Publish GitHub release
         env:

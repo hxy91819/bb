@@ -143,6 +143,7 @@ import {
 } from "../preferences/atoms.js";
 import {
   SIDEBAR_ROW_BASE_CLASS,
+  SIDEBAR_STANDARD_ROW_PADDING_CLASS,
   getSidebarThreadGroupLineLeft,
   getSidebarThreadRowPaddingLeft,
 } from "@/components/ui/sidebar-row-classes";
@@ -1750,6 +1751,8 @@ function useWindowedThreadItems({
   return { itemKeys, estimateRows, getNavigationEntries, alwaysMountedKeys };
 }
 
+const DATE_GROUP_HEADING_CLASS = `pointer-events-none flex h-5 select-none items-center text-2xs font-medium uppercase tracking-wider text-subtle-foreground ${SIDEBAR_STANDARD_ROW_PADDING_CLASS}`;
+
 function SectionThreadTreeItems({
   dateGroups = false,
   items,
@@ -1799,7 +1802,10 @@ function SectionThreadTreeItems({
         return (
           <Fragment key={itemKey}>
             {labels?.[index] && (
-              <div className="px-4 py-1 text-ui-xs text-muted-foreground">
+              <div
+                data-sidebar-date-group-heading=""
+                className={cn(DATE_GROUP_HEADING_CLASS, index > 0 && "mt-3")}
+              >
                 {labels[index]}
               </div>
             )}

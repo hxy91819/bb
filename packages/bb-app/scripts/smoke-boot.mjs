@@ -104,15 +104,32 @@ async function waitForBuiltinPlugins(cliEnv) {
   throw new Error(`Timed out waiting for builtin plugins: ${lastSummary}`);
 }
 
+async function killWindowsTree(pid) {
+  if (!pid || process.platform !== "win32") {
+    return;
+  }
+  try {
+    await execFileAsync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+      windowsHide: true,
+    });
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null ? error.code : null;
+    if (code !== 128) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`[smoke-boot] taskkill /pid ${pid} warning: ${detail}`);
+    }
+  }
+}
+
 async function stopProcessTree(child) {
   if (child.exitCode !== null || child.signalCode !== null) {
+    await killWindowsTree(child.pid);
     return;
   }
   const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
   if (process.platform === "win32") {
-    await execFileAsync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-      windowsHide: true,
-    }).catch(() => undefined);
+    await killWindowsTree(child.pid);
   } else {
     try {
       process.kill(-child.pid, "SIGTERM");
@@ -136,13 +153,22 @@ async function stopProcessTree(child) {
   }
 }
 
-async function removeDirectory(directory) {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+async function removeDirectory(directory, pid) {
+  const maxAttempts = process.platform === "win32" ? 40 : 20;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       await rm(directory, { force: true, recursive: true });
       return;
     } catch (error) {
-      if (attempt === 19) {
+      const code =
+        typeof error === "object" && error !== null ? error.code : null;
+      if (
+        process.platform === "win32" &&
+        (code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY")
+      ) {
+        await killWindowsTree(pid);
+      }
+      if (attempt === maxAttempts - 1) {
         throw error;
       }
       await delay(250);
@@ -230,7 +256,7 @@ try {
   throw error;
 } finally {
   await stopProcessTree(launcher);
-  await removeDirectory(dataDir);
+  await removeDirectory(dataDir, launcher.pid);
 }
 
 if (await isHealthy(serverUrl)) {

@@ -32,7 +32,7 @@ export function selectResources(input, env = {}) {
   const memoryMaxBytes = override("BB_RESOURCE_MEMORY_MAX_BYTES", fallbackMax);
   const memoryHighBytes = override(
     "BB_RESOURCE_MEMORY_HIGH_BYTES",
-    Math.floor((memoryMaxBytes * 0.75) / quantum) * quantum,
+    Math.floor((memoryMaxBytes * 0.9) / quantum) * quantum,
   );
   const cpuQuotaPercent = override(
     "BB_RESOURCE_CPU_QUOTA_PERCENT",

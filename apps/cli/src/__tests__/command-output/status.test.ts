@@ -170,4 +170,37 @@ describe("bb status plugin attention", () => {
       "1 plugin not running (notify: incompatible). Run bb plugin list.",
     );
   });
+
+  it("prints running server version, commit, and install kind when present", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const body = url.endsWith("/api/v1/system/config")
+        ? {
+            dataDir: "/data/bb",
+            appVersion: "0.52.0-fork.20261217.3",
+            appCommit: "e3e401eb8811223344556677889900aabbccddee",
+            installKind: "fork",
+          }
+        : { plugins: [] };
+      return new Response(JSON.stringify(body), {
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    await runCommand(["status"], register);
+    expect(collectLogLines(vi.mocked(console.log))).toContain(
+      "Server: 0.52.0-fork.20261217.3 (e3e401eb88, fork)",
+    );
+
+    vi.mocked(console.log).mockClear();
+    await runCommand(["status", "--json"], register);
+    const json = JSON.parse(
+      collectLogPayloads(vi.mocked(console.log)).join(""),
+    );
+    expect(json).toMatchObject({
+      appVersion: "0.52.0-fork.20261217.3",
+      appCommit: "e3e401eb8811223344556677889900aabbccddee",
+      installKind: "fork",
+    });
+  });
 });

@@ -193,6 +193,11 @@ await test("release publication requires both Linux runtimes and SDK identity an
     };
     const provenancePath = join(root, "release", `bb-plugin-sdk-${tag}.json`);
     writeFileSync(provenancePath, JSON.stringify(provenance));
+    const dmgName = `bb-${tag}-macos-arm64-unsigned.dmg`;
+    const dmg = join(root, "release", dmgName);
+    const macSource = join(root, "release", "macos-source.txt");
+    writeFileSync(dmg, "Apple Silicon fixture");
+    writeFileSync(`${dmg}.sha256`, `${digest(dmg)}  ${dmgName}\n`);
     const runtimeName = (arch) => `bb-${tag}-linux-${arch}.tar.gz`;
     const runtimeNames = [runtimeName("x64"), runtimeName("arm64")];
     const writeRuntime = (arch, overrides = {}) => {
@@ -256,6 +261,12 @@ if [ "$1 $2" = 'release view' ]; then cat "$FIXTURE_ROOT/state.json"; fi
       writeFileSync(join(root, "calls"), "");
     };
     state(true);
+    writeFileSync(macSource, later);
+    assert.notEqual(invoke().status, 0);
+    writeFileSync(macSource, source);
+    writeFileSync(dmg, "corrupt");
+    assert.notEqual(invoke().status, 0);
+    writeFileSync(dmg, "Apple Silicon fixture");
     const partial = join(root, "release", runtimeName("arm64"));
     rmSync(partial + ".sha256");
     writeFileSync(partial, "incomplete");

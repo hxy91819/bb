@@ -91,6 +91,8 @@ import {
   SIDEBAR_ROW_OPEN_IN_SPLIT_STATE_CLASS,
   SIDEBAR_ROW_SELECTED_STATE_CLASS,
   SIDEBAR_STATUS_GLYPH_BOX_CLASS,
+  SIDEBAR_STATUS_ICON_CLASS,
+  SIDEBAR_WORKING_STATUS_COLOR_CLASS,
   getSidebarThreadGroupLineLeft,
   getSidebarThreadRowPaddingLeft,
 } from "@/components/ui/sidebar-row-classes";
@@ -270,19 +272,40 @@ function UnreadWorkingGlyph({ label }: { label: string }) {
     <span
       role="img"
       aria-label={label}
-      className="relative size-4 text-muted-foreground"
+      className="relative inline-flex size-4 items-center justify-center text-muted-foreground"
     >
       <ActivityMotion
         motion="spin"
-        className="absolute inset-0 rounded-full border border-current border-r-transparent"
+        className="absolute inset-0 inline-flex items-center justify-center"
         aria-hidden
-      />
+      >
+        <svg
+          viewBox="0 0 20 20"
+          className="size-full"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          <circle
+            cx="10"
+            cy="10"
+            r="8"
+            strokeDasharray="32 18"
+            opacity="0.65"
+          />
+        </svg>
+      </ActivityMotion>
       <svg
         viewBox="0 0 20 20"
-        className="size-4"
+        className="relative size-full"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
         aria-hidden
       >
         <rect x="5" y="6.5" width="10" height="7" rx="1" />
@@ -658,7 +681,7 @@ function ThreadRowComponent({
     return (
       <span
         data-sidebar-thread-decorations={placement}
-        className="pointer-events-none relative flex h-4 w-max min-w-0 max-w-[40%] shrink flex-wrap content-start items-center gap-1 overflow-hidden text-ui-xs text-muted-foreground"
+        className="pointer-events-none relative flex h-4 w-max min-w-0 max-w-[40%] shrink flex-wrap content-start items-center gap-1 overflow-hidden text-2xs leading-none text-muted-foreground"
         style={{
           minWidth: hasAvatar ? "1rem" : undefined,
         }}
@@ -720,7 +743,7 @@ function ThreadRowComponent({
           !shortcut &&
             !isEditing &&
             !isCustomizingActions &&
-            (hasHiddenChildren
+            (hasHiddenChildren && !badge && !date
               ? "pr-(--bb-sidebar-hover-actions-inset) [@media(hover:none)]:pr-0"
               : SIDEBAR_HOVER_ACTIONS_INSET_CLASS),
         )}
@@ -747,16 +770,21 @@ function ThreadRowComponent({
               : "contents"
           }
         >
+          {renderDecorations("leading")}
           <span
             className={cn(
-              "pointer-events-none relative flex min-w-0 items-center self-stretch",
+              "pointer-events-none relative flex items-center self-stretch",
+              decorations.length > 0
+                ? provider
+                  ? "min-w-11"
+                  : "min-w-5"
+                : "min-w-0",
               ((crossProjectLabel === null &&
                 (!parentOptions || !hasChildren)) ||
                 isEditing) &&
                 "flex-1",
             )}
           >
-            {renderDecorations("leading")}
             {provider ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -764,7 +792,7 @@ function ThreadRowComponent({
                     data-sidebar-thread-provider={provider.id}
                     role="img"
                     aria-label={provider.displayName}
-                    className="pointer-events-auto relative z-[31] flex size-4 shrink-0 items-center justify-center mr-2 text-muted-foreground"
+                    className="pointer-events-auto relative z-[31] flex size-4 max-md:pointer-coarse:size-5 shrink-0 items-center justify-center mr-2 text-muted-foreground"
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
@@ -774,7 +802,7 @@ function ThreadRowComponent({
                     <ProviderIcon
                       providerKind="agent"
                       provider={provider}
-                      className="size-3.5"
+                      className="size-3.5 max-md:pointer-coarse:size-4.5"
                     />
                   </span>
                 </TooltipTrigger>
@@ -791,7 +819,10 @@ function ThreadRowComponent({
               <span
                 className={cn(
                   "bb-thread-title",
-                  crossProjectLabel !== null && "min-w-0 truncate",
+                  (crossProjectLabel !== null ||
+                    badge !== null ||
+                    date !== null) &&
+                    "min-w-0 truncate",
                 )}
                 title={labelTitle}
                 onPointerDownCapture={recordTitlePointer}
@@ -833,30 +864,48 @@ function ThreadRowComponent({
               collapseAtRest={!isParentCollapsed}
             />
           ) : null}
+          {badge && (
+            <span
+              data-sidebar-thread-project-name=""
+              title={`Project: ${badge}`}
+              className={cn(
+                "pointer-events-none ml-auto shrink-0 truncate rounded-sm bg-muted/50 px-1.5 py-0.5 text-2xs leading-none text-subtle-foreground",
+                isCompactViewport ? "max-w-20" : "max-w-24",
+              )}
+            >
+              {badge}
+            </span>
+          )}
+          {!isEditing && date && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <time
+                  dateTime={date.iso}
+                  data-sidebar-thread-date=""
+                  title={date.full}
+                  className={cn(
+                    "pointer-events-auto relative z-[31] shrink-0 text-2xs leading-none tabular-nums text-subtle-foreground",
+                    !badge && "ml-auto",
+                  )}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    rowLinkRef.current?.click();
+                  }}
+                >
+                  {date.compact}
+                </time>
+              </TooltipTrigger>
+              <TooltipContent side="top">{date.full}</TooltipContent>
+            </Tooltip>
+          )}
+          {renderDecorations("trailing")}
         </span>
-        {badge && (
-          <span
-            title={`Project: ${badge}`}
-            className="min-w-0 max-w-[38%] shrink-0 truncate rounded bg-muted px-1 text-ui-xs text-muted-foreground"
-          >
-            {badge}
-          </span>
-        )}
-        {date && (
-          <time
-            dateTime={date.iso}
-            title={date.full}
-            className="shrink-0 text-ui-xs text-muted-foreground"
-          >
-            {date.compact}
-          </time>
-        )}
-        {renderDecorations("trailing")}
         {!showRowMetadata || isEditing || isCustomizingActions ? null : (
           <span
             className={cn(
               "mt-px hidden min-w-0 basis-full has-[[data-thread-row-metadata][data-has-items]]:flex",
-              provider !== undefined && "pl-6",
+              provider !== undefined && "pl-6 max-md:pointer-coarse:pl-7",
             )}
           >
             <ThreadRowMetadata thread={thread} />
@@ -948,11 +997,18 @@ function ThreadRowComponent({
                     {unread ? (
                       <UnreadWorkingGlyph label={workingIndicatorLabel} />
                     ) : (
-                      <span role="img" aria-label={workingIndicatorLabel}>
+                      <span
+                        role="img"
+                        aria-label={workingIndicatorLabel}
+                        className="inline-flex size-4 items-center justify-center"
+                      >
                         <ActivityMotion
                           motion="shine"
                           icon="ChildThread"
-                          className="size-4"
+                          className={cn(
+                            SIDEBAR_STATUS_ICON_CLASS,
+                            SIDEBAR_WORKING_STATUS_COLOR_CLASS,
+                          )}
                           aria-hidden
                         />
                       </span>

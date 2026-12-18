@@ -6,13 +6,14 @@ import {
   type ReactNode,
 } from "react";
 import type { ExperimentalProviderIconProps } from "@get-bb/plugin-sdk/app";
-import { isPresentationTintColor } from "@bb/domain";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   getPluginSlotSnapshot,
   subscribePluginSlots,
 } from "@/lib/plugin-slots";
+import { useProviderIconColor } from "@/lib/provider-icon-color-preference";
+import { createThemeTintStyle } from "@/lib/theme-tint";
 
 const ProviderIconAncestors = createContext<readonly string[]>([]);
 
@@ -41,7 +42,11 @@ export function ProviderIcon({
 }: ExperimentalProviderIconProps) {
   const { id: providerId, logoUrl, icon } = provider;
   const glyph = typeof icon === "string" ? icon : icon?.glyph;
-  const tint = provider.strings?.iconTint;
+  const iconColorMode = useProviderIconColor();
+  const tintStyle =
+    iconColorMode === "monochrome"
+      ? undefined
+      : createThemeTintStyle(provider.strings?.iconTint);
   const providerKey = `${providerKind}:${providerId}`;
   const ancestors = useContext(ProviderIconAncestors);
   const slot = useSyncExternalStore(
@@ -93,17 +98,13 @@ export function ProviderIcon({
   const CustomIcon = slot?.icon;
   return (
     <span
+      data-provider-icon-color={iconColorMode}
       className={cn(
         "inline-flex size-6 min-h-0 min-w-0 shrink-0 items-center justify-center",
+        tintStyle !== undefined && "bb-provider-tint",
         className,
       )}
-      style={
-        tint != null &&
-        isPresentationTintColor(tint.light) &&
-        isPresentationTintColor(tint.dark)
-          ? { color: `light-dark(${tint.light.trim()}, ${tint.dark.trim()})` }
-          : undefined
-      }
+      style={tintStyle}
       role={ariaLabel ? "img" : undefined}
       aria-label={ariaLabel}
       aria-hidden={ariaHidden ?? (ariaLabel ? undefined : true)}

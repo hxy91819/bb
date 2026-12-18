@@ -192,14 +192,20 @@ export default async function acpProvidersPlugin(
     agents = new Map(shippedAgents.map((agent) => [agent.id, agent]));
     for (const agent of resolved.agents) {
       const bundled = agents.get(agent.id);
+      const useBundledIcon =
+        agent.icon === undefined ||
+        agent.icon === "Toolbox" ||
+        agent.icon === "Zap";
       agents.set(
         agent.id,
         preferBundledAgy && bundled?.enhanced === "agy"
           ? {
               ...bundled,
               displayName: agent.displayName,
-              icon: agent.icon,
-              iconTint: agent.iconTint,
+              icon: useBundledIcon ? bundled.icon : agent.icon,
+              iconTint:
+                agent.iconTint ??
+                (useBundledIcon ? bundled.iconTint : undefined),
               launch: {
                 ...bundled.launch,
                 displayName: agent.displayName,
@@ -210,7 +216,13 @@ export default async function acpProvidersPlugin(
                   bundled.launch.nativeSkillRoots,
               },
             }
-          : agent,
+          : bundled?.enhanced !== undefined && useBundledIcon
+            ? {
+                ...agent,
+                icon: bundled.icon,
+                iconTint: agent.iconTint ?? bundled.iconTint,
+              }
+            : agent,
       );
     }
     for (const id of external) agents.delete(id);

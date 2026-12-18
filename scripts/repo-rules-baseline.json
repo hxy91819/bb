@@ -15,5 +15,7 @@
   "no-css-scope": {},
   "no-mocked-database": {},
   "no-direct-modal-primitive": {},
+  "no-undefined-theme-utility": {},
+  "no-raw-button-unsized-icon": {},
   "vitest-shared-worker-projects": {}
 }

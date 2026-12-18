@@ -60,6 +60,12 @@ function fixture() {
     ["packages/config", "@bb/config", {}],
     ["packages/text-utils", "@bb/text-utils", {}],
     ["apps/mobile", "@bb/mobile", {}],
+    ["packages/plugin-sdk", "@get-bb/plugin-sdk", {}],
+    [
+      "plugins/sdk-client",
+      "bb-plugin-sdk-client",
+      { "@get-bb/plugin-sdk": "workspace:*" },
+    ],
     [
       "plugins/mcp-gateway",
       "bb-plugin-bb--mcp-gateway",
@@ -177,19 +183,17 @@ it("selects app checks without provisioning unrelated Windows or package smoke j
   expect(plan.staticFilters).not.toContain("@bb/text-utils");
 }, 30_000);
 
-it("omits mobile installs only when the selected tests do not include mobile", () => {
+it("omits mobile installs only when the selected tests do not include mobile and keeps PRs Linux-only unless platform code changes", () => {
   const selected = fixture().plan("packages/text-utils/src/index.ts");
-  for (const matrix of ["tests", "windows-tests"]) {
-    expect(selected[matrix].include).toEqual([
-      expect.objectContaining({ shard: "packages-other", mobile: false }),
-    ]);
-  }
+  expect(selected.tests.include).toEqual([
+    expect.objectContaining({ shard: "packages-other", mobile: false }),
+  ]);
+  expect(selected["windows-tests"].include).toEqual([]);
   const mobile = fixture().plan("apps/mobile/src/index.ts");
-  for (const matrix of ["tests", "windows-tests"]) {
-    expect(mobile[matrix].include).toEqual([
-      expect.objectContaining({ shard: "packages-other", mobile: true }),
-    ]);
-  }
+  expect(mobile.tests.include).toEqual([
+    expect.objectContaining({ shard: "packages-other", mobile: true }),
+  ]);
+  expect(mobile["windows-tests"].include).toEqual([]);
   const full = JSON.parse(
     execFileSync(
       process.execPath,
@@ -201,6 +205,8 @@ it("omits mobile installs only when the selected tests do not include mobile", (
       },
     ),
   );
+  expect(full.windowsPackaging).toBe(true);
+  expect(full.packagingMacos).toBe(true);
   for (const matrix of ["tests", "windows-tests"]) {
     expect(
       full[matrix].include.find((entry) => entry.shard === "packages-other")
@@ -209,31 +215,29 @@ it("omits mobile installs only when the selected tests do not include mobile", (
   }
 }, 30_000);
 
-it("keeps dependent app tests and Windows foundation checks for shared configuration changes", () => {
+it("keeps dependent app tests on Linux without running Windows jobs for non-platform shared configuration changes", () => {
   const plan = fixture().plan("packages/config/src/index.ts");
   expect(
     plan.tests.include.some((entry) =>
       entry.filter.includes("--filter=@bb/app"),
     ),
   ).toBe(true);
-  expect(
-    plan["windows-tests"].include.some((entry) =>
-      entry.filter.includes("--filter=@bb/app"),
-    ),
-  ).toBe(true);
+  expect(plan["windows-tests"].include).toEqual([]);
   expect(plan.mcpGateway).toBe(true);
-  expect(plan.foundation).toBe(true);
+  expect(plan.foundation).toBe(false);
+  expect(plan.windowsPackaging).toBe(false);
+  expect(plan.packagingMacos).toBe(false);
   expect(plan.staticFilters).toContain("--filter=@bb/config");
   expect(plan.staticFilters).toContain("--filter=@bb/app");
   expect(plan.staticFilters).not.toContain("@bb/text-utils");
 }, 30_000);
 
-it("retains Windows and package smokes for frontend build configuration", () => {
+it("retains Linux package smoke for frontend build configuration while deferring Windows and macOS to desktop/daily/release runs", () => {
   const plan = fixture().plan("apps/app/vite.config.ts");
   expect(plan.packaging).toBe(true);
-  expect(
-    plan["windows-tests"].include.some((entry) => entry.shard === "app-4"),
-  ).toBe(true);
+  expect(plan.windowsPackaging).toBe(false);
+  expect(plan.packagingMacos).toBe(false);
+  expect(plan["windows-tests"].include).toEqual([]);
 }, 30_000);
 
 it.each([
@@ -250,14 +254,59 @@ it.each([
   30_000,
 );
 
-it("falls back to full coverage for unknown paths", () => {
+it("falls back to full Linux coverage for unknown PR paths and reports unmapped files", () => {
   const plan = fixture().plan("new-tooling/settings.json");
   expect(plan.packaging).toBe(true);
+  expect(plan.windowsPackaging).toBe(false);
+  expect(plan.packagingMacos).toBe(false);
   expect(plan.providers).toBe(true);
   expect(plan.queryFunctions).toBe(false);
+  expect(plan["windows-tests"].include).toEqual([]);
+  expect(plan.reason).toContain("new-tooling/settings.json");
+}, 30_000);
+
+it.each([
+  ".bb/skills/local-aggregate-deploy/SKILL.md",
+  "docs/migration/capability-disposition.md",
+  "scripts/safari/rule.mjs",
+  "scripts/fork-release/smoke-webkit16.mjs",
+  ".github/workflows/fork-release.yml",
+  "scripts/ci-status.mjs",
+  "scripts/run-resource-isolated",
+])(
+  "routes standalone maintenance or tooling file %s to lightweight CI",
+  (path) => {
+    const plan = fixture().plan(path);
+    expect(plan.tests.include).toEqual([]);
+    expect(plan["windows-tests"].include).toEqual([]);
+    expect(plan.packaging).toBe(false);
+    expect(plan.packagingMacos).toBe(false);
+    expect(plan.lightweight).toBe(true);
+  },
+  30_000,
+);
+
+it("selects Windows checks on desktop changes while deferring macOS smoke to full runs", () => {
+  const f = fixture();
+  f.put("docs/ROADMAP.md", "# Direction");
+  const plan = f.plan("apps/desktop/src/index.ts");
+  expect(plan.packaging).toBe(true);
+  expect(plan.windowsPackaging).toBe(true);
+  expect(plan.packagingMacos).toBe(false);
+  expect(plan.lightweight).not.toBe(true);
+}, 30_000);
+
+it("retains SDK consumers and packaging when a public contract changes", () => {
+  const f = fixture();
+  const plan = f.plan("packages/plugin-sdk/src/index.ts");
   expect(
-    plan["windows-tests"].include.some((entry) => entry.shard === "server-3"),
+    plan.tests.include.some((job) =>
+      job.filter.includes("--filter=bb-plugin-sdk-client"),
+    ),
   ).toBe(true);
+  expect(plan.packaging).toBe(true);
+  expect(plan.sdkBuild).toBe(true);
+  expect(plan.forks).toBe(true);
 }, 30_000);
 
 it("skips the matrix for CI documentation", () => {

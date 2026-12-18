@@ -1,9 +1,12 @@
 name: Safari compatibility
 on:
   push:
-    branches: [main, feature/safari-compat-lint]
+    branches: [main]
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: safari-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:

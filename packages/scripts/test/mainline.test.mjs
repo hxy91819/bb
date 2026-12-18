@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse } from "yaml";
 import { expect, it } from "vitest";
 
@@ -36,6 +38,125 @@ function run(needs, actor = "first-time") {
     env: { ...process.env, GITHUB_ACTOR: actor, NEEDS: JSON.stringify(needs) },
   }).status;
 }
+
+it.skipIf(process.platform === "win32")(
+  "runs the full schedule until this revision succeeds and never skips manual runs",
+  () => {
+    const bin = mkdtempSync(join(tmpdir(), "ci-history-"));
+    try {
+      writeFileSync(
+        join(bin, "gh"),
+        '#!/bin/sh\n[ "$HISTORY" != unavailable ] || exit 1\nif [ "$2" = list ]; then echo "$HISTORY"; else echo "$JOBS"; fi\n',
+        { mode: 0o755 },
+      );
+      const run = {
+        event: "schedule",
+        conclusion: "success",
+        headSha: "current",
+        databaseId: 42,
+      };
+      const mode = (event, history = run, conclusion = "success") =>
+        execFileSync("bash", ["scripts/ci-run-mode.sh"], {
+          cwd,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            GITHUB_EVENT_NAME: event,
+            GITHUB_SHA: "current",
+            HISTORY:
+              history === null ? "unavailable" : JSON.stringify([history]),
+            JOBS: JSON.stringify({
+              jobs: [
+                {
+                  name: "Node Compatibility Smoke (Linux, Node 22)",
+                  conclusion,
+                },
+              ],
+            }),
+          },
+        }).trim();
+      expect(mode("pull_request")).toBe("affected");
+      expect(mode("push")).toBe("integration");
+      expect(mode("workflow_dispatch")).toBe("full");
+      expect(mode("schedule")).toBe("integration");
+      expect(mode("schedule", { ...run, event: "workflow_dispatch" })).toBe(
+        "integration",
+      );
+      expect(mode("schedule", run, "skipped")).toBe("full");
+      for (const history of [
+        null,
+        { ...run, event: "push" },
+        { ...run, conclusion: "failure" },
+        { ...run, headSha: "older" },
+      ])
+        expect(mode("schedule", history)).toBe("full");
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "skips bb box setup only for a verified unrelated merge",
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), "box-scope-"));
+    try {
+      const git = (...args) =>
+        execFileSync("git", args, {
+          cwd: dir,
+          encoding: "utf8",
+          stdio: "pipe",
+        }).trim();
+      git("init", "-q");
+      git("config", "user.name", "Test");
+      git("config", "user.email", "test@example.org");
+      git("commit", "--allow-empty", "-m", "base");
+      const base = git("rev-parse", "HEAD");
+      const check = workflow("bb-box").jobs.scope.steps.find(
+        (step) => step.id === "diff",
+      ).run;
+      const unchanged = (head) => {
+        const output = join(dir, "output");
+        writeFileSync(output, "");
+        execFileSync("bash", ["-e", "-c", check], {
+          cwd: dir,
+          stdio: "pipe",
+          env: {
+            ...process.env,
+            PR_HEAD: head,
+            GITHUB_OUTPUT: output,
+            GITHUB_STEP_SUMMARY: "/dev/null",
+          },
+        });
+        return readFileSync(output, "utf8").trim();
+      };
+      expect(unchanged(base)).toBe("");
+      for (const path of [
+        "README.md",
+        "bb-box/file",
+        ".github/workflows/bb-box.yml",
+      ]) {
+        git("checkout", "--detach", base);
+        execFileSync("mkdir", ["-p", "bb-box", ".github/workflows"], {
+          cwd: dir,
+        });
+        writeFileSync(join(dir, path), "changed");
+        git("add", path);
+        git("commit", "-m", "change");
+        const head = git("rev-parse", "HEAD");
+        git("checkout", "--detach", base);
+        git("merge", "--no-ff", "--no-edit", "--no-autostash", head);
+        expect(unchanged(base)).toBe("");
+        expect(unchanged(head)).toBe(
+          path === "README.md" ? "unchanged=true" : "",
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 it("runs required workflows for every pull request", () => {
   for (const name of ["ci", "bb-box", "version-lockstep", "safari-compat"]) {
@@ -77,5 +198,15 @@ it("does not publish packages on a push to main", () => {
   ]);
   expect(workflow("bb-box").jobs.publish.if).toBe(
     "${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}",
+  );
+  expect(workflow("bb-box").jobs.required.name).toBe("bb box");
+  expect(workflow("bb-box").jobs.check.if).toContain("unchanged != 'true'");
+  expect(workflow("ci-health").jobs.report.if).toBeUndefined();
+  expect(workflow("ci-health").jobs.report["runs-on"]).toBe("ubuntu-24.04");
+  expect(workflow("deploy-telemetry").jobs.deploy.if).toBe(
+    "github.repository == 'get-bb/bb'",
+  );
+  expect(workflow("deploy-telemetry-db").jobs.deploy.if).toBe(
+    "github.repository == 'get-bb/bb'",
   );
 });

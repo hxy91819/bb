@@ -148,6 +148,7 @@ export const UI_PREFERENCE_KEYS = [
   "sidebar.updates.skipped",
   "composer.provider",
   "threadContextCard.pinned",
+  "appearance.providerIconColor",
   "infoPanel.collapsedSections",
 ] as const;
 

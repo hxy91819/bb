@@ -17,7 +17,8 @@ const date = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
 });
-const control = "rounded p-2 text-sm hover:bg-state-hover disabled:opacity-50";
+const control =
+  "cursor-pointer rounded p-2 text-sm hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50";
 
 export default function ConversationSearch({ threadId }: { threadId: string }) {
   return <Results key={threadId} threadId={threadId} />;
@@ -152,13 +153,24 @@ function Results({ threadId }: { threadId: string }) {
               ? "Searching…"
               : ""}
         </span>
-        <button className={control} disabled={!total} onClick={() => move(-1)}>
+        <button
+          type="button"
+          className={control}
+          disabled={!total}
+          onClick={() => move(-1)}
+        >
           Previous
         </button>
-        <button className={control} disabled={!total} onClick={() => move(1)}>
+        <button
+          type="button"
+          className={control}
+          disabled={!total}
+          onClick={() => move(1)}
+        >
           Next
         </button>
         <button
+          type="button"
           className={control}
           disabled={!enabled || result.isFetching}
           onClick={() => void result.refetch()}
@@ -167,9 +179,15 @@ function Results({ threadId }: { threadId: string }) {
         </button>
       </div>
       {closeFailed && (
-        <p role="alert">Cannot close search. Press Escape to retry.</p>
+        <p role="alert" className="text-sm text-destructive">
+          Cannot close search. Press Escape to retry.
+        </p>
       )}
-      {enabled && result.error && <p role="alert">{result.error.message}</p>}
+      {enabled && result.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {result.error.message}
+        </p>
+      )}
       <ol
         aria-label="Matching messages"
         className="min-h-0 flex-1 space-y-2 overflow-y-auto"
@@ -177,7 +195,8 @@ function Results({ threadId }: { threadId: string }) {
         {data?.matches.map((match, i) => (
           <li key={match.sourceSeq}>
             <button
-              className="w-full rounded-lg border p-3 text-left hover:bg-state-hover aria-current:border-primary"
+              type="button"
+              className="w-full cursor-pointer rounded-lg border border-border p-3 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-current:border-primary aria-current:bg-primary/10"
               ref={
                 active === offset + i
                   ? (node) => node?.scrollIntoView?.({ block: "nearest" })
@@ -186,22 +205,26 @@ function Results({ threadId }: { threadId: string }) {
               aria-current={active === offset + i ? "true" : undefined}
               onClick={() => select(offset + i)}
             >
-              <span className="mb-1 flex flex-wrap justify-between text-xs text-muted-foreground">
-                {match.sourceKind === "user_message" ? "You" : "Assistant"}
+              <span className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-muted-foreground">
+                <span>
+                  {match.sourceKind === "user_message" ? "You" : "Assistant"}
+                </span>
                 {match.timestamp !== null && (
                   <time dateTime={new Date(match.timestamp).toISOString()}>
                     {date.format(match.timestamp)}
                   </time>
                 )}
               </span>
-              <span className="whitespace-pre-wrap break-words text-sm">
+              <span className="block whitespace-pre-wrap break-words text-sm">
                 {match.highlightRanges.map(({ start, end }, j) => (
                   <span key={start}>
                     {match.text.slice(
                       match.highlightRanges[j - 1]?.end ?? 0,
                       start,
                     )}
-                    <mark>{match.text.slice(start, end)}</mark>
+                    <mark className="rounded bg-primary/20 text-foreground">
+                      {match.text.slice(start, end)}
+                    </mark>
                   </span>
                 ))}
                 {match.text.slice(match.highlightRanges.at(-1)?.end ?? 0)}
@@ -211,15 +234,20 @@ function Results({ threadId }: { threadId: string }) {
         ))}
       </ol>
       {total > limit && (
-        <div className="flex justify-between">
+        <div className="flex items-center justify-between text-xs">
           <button
+            type="button"
             className={control}
             disabled={!offset}
             onClick={() => select(offset - limit)}
           >
             Previous page
           </button>
+          <span>
+            {offset + 1}–{Math.min(offset + limit, total)} of {total}
+          </span>
           <button
+            type="button"
             className={control}
             disabled={offset + limit >= total}
             onClick={() => select(offset + limit)}
