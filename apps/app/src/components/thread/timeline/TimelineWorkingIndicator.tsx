@@ -1,4 +1,7 @@
-import { extractThinkingStatusLine } from "@bb/thread-view";
+import {
+  extractThinkingStatusLine,
+  formatThinkingStatusLabel,
+} from "@bb/thread-view";
 import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { ExpandableTimelineRow } from "./ExpandableTimelineRow.js";
@@ -26,7 +29,7 @@ export function workingIndicatorLabel({
     return label;
   }
   if (isThinking) {
-    return extractThinkingStatusLine(details) ?? "Thinking…";
+    return formatThinkingStatusLabel(extractThinkingStatusLine(details));
   }
   return "Working...";
 }
@@ -37,10 +40,28 @@ export function TimelineWorkingIndicator({
   details,
   reasoningId,
 }: TimelineWorkingIndicatorProps) {
+  const statusLine =
+    label === undefined && isThinking
+      ? extractThinkingStatusLine(details)
+      : null;
   const resolvedLabel = workingIndicatorLabel({ label, isThinking, details });
   const hasDetails = (details?.trim().length ?? 0) > 0;
 
   if (isThinking || hasDetails) {
+    const segments =
+      statusLine !== null
+        ? [
+            { text: "Thinking", em: false, shimmer: true, truncate: false },
+            {
+              text: "·",
+              em: false,
+              shimmer: false,
+              truncate: false,
+              accent: "subtle" as const,
+            },
+            { text: statusLine, em: false, shimmer: false, truncate: true },
+          ]
+        : [{ text: resolvedLabel, em: false, shimmer: true, truncate: true }];
     return (
       <div className="mt-4">
         <ExpandableTimelineRow
@@ -48,9 +69,7 @@ export function TimelineWorkingIndicator({
           expandable={hasDetails}
           headerClassName={INDICATOR_HEADER_CLASS_NAME}
           title={{
-            segments: [
-              { text: resolvedLabel, em: false, shimmer: true, truncate: true },
-            ],
+            segments,
             decorations: [],
             tone: "default",
             action: null,
