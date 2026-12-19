@@ -307,10 +307,7 @@ await test("browser and workspace setup precede consumers, and native-only lifec
       /node24.*install --frozen-lockfile.*install chromium.*pnpm build.*node package\/check.ts/su,
     );
     assert.ok(commands("render-invariants")[0].args.includes("chromium"));
-    assert.deepEqual(commands("render-invariants")[1].args.slice(-2), [
-      "--",
-      "--maxWorkers=1",
-    ]);
+    assert.equal(commands("render-invariants")[1].env.VITEST_MAX_WORKERS, "1");
     assert.equal(commands("package-smoke").length, mode === "actions" ? 2 : 1);
     assert.equal(
       unverified.some((c) => c.id === "appimage-lifecycle"),

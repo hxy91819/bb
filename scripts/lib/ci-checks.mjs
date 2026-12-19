@@ -139,7 +139,7 @@ function pnpm(args, env) {
   return { command: "pnpm", args, env };
 }
 
-function turbo(ctx, args, extra = [], taskArgs = []) {
+function turbo(ctx, args, extra = []) {
   const actions =
     ctx.mode === "actions"
       ? [
@@ -152,15 +152,7 @@ function turbo(ctx, args, extra = [], taskArgs = []) {
     ctx.mode === "actions"
       ? extra.filter((flag) => !flag.startsWith("--output-logs="))
       : extra;
-  return pnpm([
-    "exec",
-    "turbo",
-    "run",
-    ...args,
-    ...flags,
-    ...actions,
-    ...(taskArgs.length ? ["--", ...taskArgs] : []),
-  ]);
+  return pnpm(["exec", "turbo", "run", ...args, ...flags, ...actions]);
 }
 
 function concurrency(ctx, maximum = 4) {
@@ -884,12 +876,17 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
             "--only-shell",
             "chromium",
           ]),
-          turbo(
-            ctx,
-            ["test:render-invariants", "--filter=@bb/render-invariants"],
-            ["--output-logs=errors-only", `--concurrency=${concurrency(ctx)}`],
-            ["--maxWorkers=1"],
-          ),
+          {
+            ...turbo(
+              ctx,
+              ["test:render-invariants", "--filter=@bb/render-invariants"],
+              [
+                "--output-logs=errors-only",
+                `--concurrency=${concurrency(ctx)}`,
+              ],
+            ),
+            env: { VITEST_MAX_WORKERS: "1" },
+          },
         ],
       }),
       semantic: semanticCheck({
