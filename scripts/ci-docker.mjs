@@ -173,8 +173,6 @@ export function planDockerInvocation({
     "--env",
     "pnpm_config_store_dir=/pnpm-store",
     "--env",
-    "npm_config_store_dir=/pnpm-store",
-    "--env",
     "TURBO_CACHE_DIR=/turbo-cache",
     ...envArgs(env),
     "--entrypoint",

@@ -139,6 +139,11 @@ await test("limits, clean environment and container arguments enforce the bounda
     );
   }
   assert.ok(!invocation.args.some((arg) => arg.includes("CODEX_HOME")));
+  assert.ok(invocation.args.includes("pnpm_config_store_dir=/pnpm-store"));
+  assert.ok(
+    !invocation.args.some((arg) => arg.startsWith("npm_config_store_dir=")),
+  );
+  assert.ok(!invocation.args.some((arg) => arg.startsWith("/tmp:rw,")));
   const errors = verifyContainerConfig(
     {
       Config: { User: "0:0", Env: ["CODEX_HOME=/root/.codex"] },

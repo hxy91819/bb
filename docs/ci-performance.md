@@ -61,6 +61,11 @@ unlimited. Cancellation and crashed owners release reservations; a surviving
 container keeps its reservation until it exits. `node scripts/ci-queue.mjs
 status` shows the queue and measured reservations.
 
+Use the current wrapper in every worktree. Admission waits for an already
+populated legacy native scope. An older wrapper that starts later cannot see
+Docker reservations and can overlap them. Check the scope during measurements
+and record any overlap before attributing changes to concurrency.
+
 Retries reuse validated stage receipts only for checks marked resumable
 (for example fork checks and MCP gateway conformance). Receipts
 bind the revision, base, tree, lockfile, image, execution mode, check definition,
@@ -75,3 +80,21 @@ cgroup exposes them, and reused stages. A local
 Docker pass does not establish that GitHub-hosted execution passed; record real
 Actions runs separately when they are available. Tune concurrency from measured
 queue wait and peak usage, not from a fixed assumption about the host.
+
+### Docker build measurements
+
+On a 32-CPU, 62 GiB Linux host at `2beaa96002`, one warm-up and six measured
+`--full --docker --only build --no-resume` requests passed. Each used a private
+cache seeded with the pnpm store and executed 73 of 79 Turbo tasks. We cleared
+Turbo caches between batches and sampled container memory every 200 ms.
+
+| Submissions | Concurrent builds | Wall (s) | Builds/min | Mean latency (s) | Longest wait (s) | Peak GiB including install |
+| ----------- | ----------------- | -------- | ---------- | ---------------- | ---------------- | -------------------------- |
+| 1           | 1                 | 213.9    | 0.280      | 213.9            | 0.075            | 9.56                       |
+| 2           | 2                 | 274.0    | 0.438      | 273.3            | 0.074            | 12.71                      |
+| 3           | 2                 | 815.6    | 0.221      | 453.5            | 582.675          | 13.48                      |
+
+The queue capped simultaneous builds at two. Legacy native tasks overlapped
+nearly the entire two-build phase and delayed the third admission. These single
+batches support keeping the two-slot ceiling on this host. Repeat on an idle
+host before estimating the speedup or raising the ceiling.

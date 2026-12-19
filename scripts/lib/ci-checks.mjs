@@ -139,7 +139,7 @@ function pnpm(args, env) {
   return { command: "pnpm", args, env };
 }
 
-function turbo(ctx, args, extra = []) {
+function turbo(ctx, args, extra = [], taskArgs = []) {
   const actions =
     ctx.mode === "actions"
       ? [
@@ -152,7 +152,15 @@ function turbo(ctx, args, extra = []) {
     ctx.mode === "actions"
       ? extra.filter((flag) => !flag.startsWith("--output-logs="))
       : extra;
-  return pnpm(["exec", "turbo", "run", ...args, ...flags, ...actions]);
+  return pnpm([
+    "exec",
+    "turbo",
+    "run",
+    ...args,
+    ...flags,
+    ...actions,
+    ...(taskArgs.length ? ["--", ...taskArgs] : []),
+  ]);
 }
 
 function concurrency(ctx, maximum = 4) {
@@ -880,6 +888,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
             ctx,
             ["test:render-invariants", "--filter=@bb/render-invariants"],
             ["--output-logs=errors-only", `--concurrency=${concurrency(ctx)}`],
+            ["--maxWorkers=1"],
           ),
         ],
       }),
