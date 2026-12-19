@@ -45,10 +45,8 @@ export async function listAcpSessions(args: {
   env: NodeJS.ProcessEnv;
   homeDir?: string;
   cursor?: string;
-  archived?: boolean;
 }): Promise<{
   available: boolean;
-  supportsArchived: boolean;
   sessions: NativeSessionSummary[];
   nextCursor: string | null;
 }> {
@@ -63,7 +61,6 @@ export async function listAcpSessions(args: {
   }
   return {
     available: false,
-    supportsArchived: false,
     sessions: [],
     nextCursor: null,
   };

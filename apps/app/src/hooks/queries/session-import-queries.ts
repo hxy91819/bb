@@ -33,7 +33,6 @@ export function useSessionImportSessions(args: {
   hostId: string | null;
   providerId: string | null;
   sourceId?: string;
-  archived?: boolean;
   enabled: boolean;
 }) {
   return useInfiniteQuery({
@@ -43,7 +42,6 @@ export function useSessionImportSessions(args: {
       args.hostId,
       args.providerId,
       args.sourceId ?? "default",
-      args.archived === true ? "archived" : "active",
     ],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => {
@@ -56,7 +54,6 @@ export function useSessionImportSessions(args: {
           providerId: args.providerId,
           ...(args.sourceId ? { sourceId: args.sourceId } : {}),
           ...(pageParam ? { cursor: pageParam } : {}),
-          ...(args.archived !== undefined ? { archived: args.archived } : {}),
         },
         signal,
       );

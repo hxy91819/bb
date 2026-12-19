@@ -162,14 +162,12 @@ export const nativeSessionImportListHostInputSchema = z
     providerOptions: z.record(z.string(), z.unknown()).optional(),
     sourceId: boundedIdSchema.optional(),
     cursor: z.string().min(1).max(2048).optional(),
-    archived: z.boolean().optional(),
   })
   .strict();
 
 export const nativeSessionImportListHostOutputSchema = z
   .object({
     available: z.boolean(),
-    supportsArchived: z.boolean(),
     sessions: z.array(nativeSessionSummarySchema),
     nextCursor: z.string().nullable(),
   })
@@ -235,7 +233,6 @@ export const sessionImportSessionsRequestSchema = z
     providerId: boundedIdSchema,
     sourceId: boundedIdSchema.optional(),
     cursor: z.string().min(1).max(2048).optional(),
-    archived: z.boolean().optional(),
   })
   .strict();
 export type SessionImportSessionsRequest = z.infer<
@@ -253,7 +250,6 @@ export type SessionImportListEntry = z.infer<
 export const sessionImportSessionsResponseSchema = z
   .object({
     available: z.boolean(),
-    supportsArchived: z.boolean(),
     sessions: z.array(sessionImportListEntrySchema),
     nextCursor: z.string().nullable(),
   })

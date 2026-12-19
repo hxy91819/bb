@@ -25,9 +25,11 @@ export type SessionImportConformanceRuleId =
   | "sources/schema-valid"
   | "list/schema-valid"
   | "list/invalid-cursor-rejected"
+  | "list/invalid-source-rejected"
   | "read/schema-valid"
   | "read/host-ipc-byte-budget"
   | "read/rejects-path-traversal"
+  | "read/invalid-source-rejected"
   | "store/read-only";
 
 export interface SessionImportConformanceCheckResult {
@@ -45,7 +47,7 @@ export interface SessionImportConformanceReport {
 export interface RunSessionImportConformanceOptions {
   /** The plugin's `bb.host` default export created by `experimental_defineHostEntry`. */
   readonly hostEntry: ExperimentalHostEntry<any, any>;
-  /** Provider ID under test (for example `"codex"` or `"acp-antigravity"`). */
+  /** Provider ID under test (for example `"my-provider"`). */
   readonly providerId: string;
   /** Optional provider options forwarded in every `nativeSessionImport.*` call. */
   readonly providerOptions?: Record<string, unknown>;
@@ -274,6 +276,32 @@ export async function experimental_runSessionImportConformance(
     );
   }
 
+  try {
+    await handlers["nativeSessionImport.list"]!(
+      {
+        providerId: options.providerId,
+        sourceId: "nonexistent-source-id-conformance",
+        ...baseOptions,
+      },
+      context,
+    );
+    results.push({
+      id: "list/invalid-source-rejected",
+      status: "fail",
+      detail: "Expected unknown sourceId to reject with an Error",
+    });
+  } catch (error) {
+    results.push(
+      error instanceof Error
+        ? { id: "list/invalid-source-rejected", status: "pass" }
+        : {
+            id: "list/invalid-source-rejected",
+            status: "fail",
+            detail: `Rejected with non-Error value: ${String(error)}`,
+          },
+    );
+  }
+
   const targetSummary = listOutput?.sessions.find(
     (session) => session.sessionId === options.expectedSessionId,
   );
@@ -388,6 +416,34 @@ export async function experimental_runSessionImportConformance(
         ? { id: "read/rejects-path-traversal", status: "pass" }
         : {
             id: "read/rejects-path-traversal",
+            status: "fail",
+            detail: `Rejected with non-Error value: ${String(error)}`,
+          },
+    );
+  }
+
+  try {
+    await handlers["nativeSessionImport.read"]!(
+      {
+        providerId: options.providerId,
+        sessionId: options.expectedSessionId,
+        sourceId: "nonexistent-source-id-conformance",
+        ...(targetSummary?.cwd !== undefined ? { cwd: targetSummary.cwd } : {}),
+        ...baseOptions,
+      },
+      context,
+    );
+    results.push({
+      id: "read/invalid-source-rejected",
+      status: "fail",
+      detail: "Expected unknown sourceId to reject with an Error",
+    });
+  } catch (error) {
+    results.push(
+      error instanceof Error
+        ? { id: "read/invalid-source-rejected", status: "pass" }
+        : {
+            id: "read/invalid-source-rejected",
             status: "fail",
             detail: `Rejected with non-Error value: ${String(error)}`,
           },

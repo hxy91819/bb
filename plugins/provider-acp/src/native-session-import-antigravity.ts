@@ -524,7 +524,6 @@ export async function listAntigravitySessions(args: {
   cursor?: string;
 }): Promise<{
   available: boolean;
-  supportsArchived: boolean;
   sessions: NativeSessionSummary[];
   nextCursor: string | null;
 }> {
@@ -534,7 +533,6 @@ export async function listAntigravitySessions(args: {
     const { stores } = await discoverAntigravityStores(args.env, homeDir);
     return {
       available: stores.length > 0,
-      supportsArchived: false,
       sessions: [],
       nextCursor: null,
     };
@@ -555,7 +553,6 @@ export async function listAntigravitySessions(args: {
 
   return {
     available: true,
-    supportsArchived: false,
     sessions: page.map((entry) => ({
       sessionId: entry.sessionId,
       cwd: entry.cwd,

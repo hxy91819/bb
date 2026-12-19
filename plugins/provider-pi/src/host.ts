@@ -27,21 +27,28 @@ export default experimental_defineHostEntry({
       resolvePiNativeRoots({ homeDir: homedir(), env: process.env }),
     "nativeSessionImport.sources": () =>
       listPiSessionSources({ env: process.env, homeDir: homedir() }),
-    "nativeSessionImport.list": (input) =>
-      listPiSessions({
+    "nativeSessionImport.list": (input) => {
+      if (input.sourceId !== undefined && input.sourceId !== "default") {
+        throw new Error(`Unknown Pi session source "${input.sourceId}"`);
+      }
+      return listPiSessions({
         env: process.env,
         homeDir: homedir(),
         cursor: input.cursor,
-        archived: input.archived,
-      }),
-    "nativeSessionImport.read": async (input) =>
-      experimental_fitNativeSessionTranscript(
+      });
+    },
+    "nativeSessionImport.read": async (input) => {
+      if (input.sourceId !== undefined && input.sourceId !== "default") {
+        throw new Error(`Unknown Pi session source "${input.sourceId}"`);
+      }
+      return experimental_fitNativeSessionTranscript(
         await readPiSessionTranscript({
           env: process.env,
           homeDir: homedir(),
           sessionId: input.sessionId,
           cwd: input.cwd,
         }),
-      ),
+      );
+    },
   },
 });

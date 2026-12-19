@@ -606,7 +606,6 @@ describe("acp native session import (cursor & codebuddy)", () => {
       homeDir: root,
     });
     expect(listed.available).toBe(true);
-    expect(listed.supportsArchived).toBe(false);
     expect(listed.sessions).toHaveLength(2);
     expect(listed.sessions[0]).toMatchObject({
       sessionId: appSessionId,

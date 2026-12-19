@@ -178,7 +178,6 @@ describe("public session import API", () => {
           if (method === "nativeSessionImport.list") {
             return okOutput({
               available: true,
-              supportsArchived: false,
               nextCursor: null,
               sessions: [
                 {

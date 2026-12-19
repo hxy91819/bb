@@ -465,22 +465,11 @@ export async function listCodeBuddySessions(args: {
   env: NodeJS.ProcessEnv;
   homeDir?: string;
   cursor?: string;
-  archived?: boolean;
 }): Promise<{
   available: boolean;
-  supportsArchived: boolean;
   sessions: NativeSessionSummary[];
   nextCursor: string | null;
 }> {
-  if (args.archived === true) {
-    return {
-      available: true,
-      supportsArchived: false,
-      sessions: [],
-      nextCursor: null,
-    };
-  }
-
   let boundary: { at: string; id: string } | undefined;
   if (args.cursor !== undefined) {
     const parsed = asRecord(
@@ -506,7 +495,6 @@ export async function listCodeBuddySessions(args: {
   if (!exists) {
     return {
       available: false,
-      supportsArchived: false,
       sessions: [],
       nextCursor: null,
     };
@@ -542,7 +530,6 @@ export async function listCodeBuddySessions(args: {
 
   return {
     available: true,
-    supportsArchived: false,
     sessions: page.map((entry) => ({
       sessionId: entry.sessionId,
       cwd: entry.cwd,

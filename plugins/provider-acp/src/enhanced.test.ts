@@ -13,6 +13,13 @@ it("keeps the SDK review mode, AGY full access and downgrades old AGY to tip", (
   expect(acpProviderDeclaration(cursor).capabilities.permissionModes).toEqual([
     "accept-edits",
   ]);
+  expect(
+    acpProviderDeclaration(agy).capabilities.experimental_supportsSessionImport,
+  ).toBe(true);
+  expect(
+    acpProviderDeclaration(cursor).capabilities
+      .experimental_supportsSessionImport,
+  ).toBe(true);
   expect(cursor.launch.args).toEqual([]);
   expect(cursor.fork).toBe("checkpoint");
   expect(cursor.signInCommand).toBe("'/runtime/bin/bb-cursor' login");

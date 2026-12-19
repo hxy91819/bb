@@ -295,21 +295,11 @@ export async function listClaudeSessions(args: {
   env: NodeJS.ProcessEnv;
   homeDir?: string;
   cursor?: string;
-  archived?: boolean;
 }): Promise<{
   available: boolean;
-  supportsArchived: boolean;
   sessions: NativeSessionSummary[];
   nextCursor: string | null;
 }> {
-  if (args.archived === true) {
-    return {
-      available: true,
-      supportsArchived: false,
-      sessions: [],
-      nextCursor: null,
-    };
-  }
   const offset = args.cursor === undefined ? 0 : Number(args.cursor);
   if (
     !Number.isSafeInteger(offset) ||
@@ -325,7 +315,6 @@ export async function listClaudeSessions(args: {
   if (!exists) {
     return {
       available: false,
-      supportsArchived: false,
       sessions: [],
       nextCursor: null,
     };
@@ -355,7 +344,6 @@ export async function listClaudeSessions(args: {
 
   return {
     available: true,
-    supportsArchived: false,
     sessions,
     nextCursor: rows.length > PAGE_SIZE ? String(offset + PAGE_SIZE) : null,
   };

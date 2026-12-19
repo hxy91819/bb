@@ -254,7 +254,6 @@ export async function listSessionImportSessions(
         ...(providerOptions !== undefined ? { providerOptions } : {}),
         ...(input.sourceId !== undefined ? { sourceId: input.sourceId } : {}),
         ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
-        ...(input.archived !== undefined ? { archived: input.archived } : {}),
       },
       hostId: host.id,
       signal,
@@ -280,7 +279,6 @@ export async function listSessionImportSessions(
 
   return {
     available: parsed.available,
-    supportsArchived: parsed.supportsArchived,
     nextCursor: parsed.nextCursor,
     sessions: parsed.sessions.map((session) => {
       const existing = importedBySessionId.get(session.sessionId);

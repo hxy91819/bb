@@ -44,18 +44,24 @@ export default experimental_defineHostEntry({
         ),
         homeDir: os.homedir(),
       }),
-    "nativeSessionImport.list": (input) =>
-      listClaudeSessions({
+    "nativeSessionImport.list": (input) => {
+      if (input.sourceId !== undefined && input.sourceId !== "default") {
+        throw new Error(`Unknown Claude session source "${input.sourceId}"`);
+      }
+      return listClaudeSessions({
         env: claudeExecutionEnv(
           resolveClaudeExecution(input.providerOptions),
           process.env,
         ),
         homeDir: os.homedir(),
         cursor: input.cursor,
-        archived: input.archived,
-      }),
-    "nativeSessionImport.read": async (input) =>
-      experimental_fitNativeSessionTranscript(
+      });
+    },
+    "nativeSessionImport.read": async (input) => {
+      if (input.sourceId !== undefined && input.sourceId !== "default") {
+        throw new Error(`Unknown Claude session source "${input.sourceId}"`);
+      }
+      return experimental_fitNativeSessionTranscript(
         await readClaudeSessionTranscript({
           env: claudeExecutionEnv(
             resolveClaudeExecution(input.providerOptions),
@@ -65,6 +71,7 @@ export default experimental_defineHostEntry({
           sessionId: input.sessionId,
           cwd: input.cwd,
         }),
-      ),
+      );
+    },
   },
 });

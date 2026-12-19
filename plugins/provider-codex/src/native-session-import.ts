@@ -374,13 +374,9 @@ async function readCodexProjectGroups(
 interface CodexCursor {
   at: number;
   id: string;
-  archived: boolean | null;
 }
 
-function parseCodexCursor(
-  cursor: string,
-  archived: boolean | null,
-): CodexCursor {
+function parseCodexCursor(cursor: string): CodexCursor {
   const decoded = asRecord(
     JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
   );
@@ -390,30 +386,25 @@ function parseCodexCursor(
     typeof at !== "number" ||
     !Number.isSafeInteger(at) ||
     typeof id !== "string" ||
-    !UUID_PATTERN.test(id) ||
-    decoded.archived !== archived
+    !UUID_PATTERN.test(id)
   ) {
     throw new Error("Invalid Codex session directory cursor");
   }
-  return { at, id, archived };
+  return { at, id };
 }
 
 export async function listCodexSessions(args: {
   home: string;
   cursor?: string;
-  archived?: boolean;
 }): Promise<{
   available: boolean;
-  supportsArchived: boolean;
   sessions: NativeSessionSummary[];
   nextCursor: string | null;
 }> {
-  const archived = args.archived ?? null;
   const sqlitePath = await findLatestStateSqlite(args.home);
   if (sqlitePath === null) {
     return {
       available: false,
-      supportsArchived: false,
       sessions: [],
       nextCursor: null,
     };
@@ -428,13 +419,12 @@ export async function listCodexSessions(args: {
       ).map((column) => column.name),
     );
     if (
-      !["id", "cwd", "title", "updated_at", "created_at", "archived"].every(
-        (column) => columns.has(column),
+      !["id", "cwd", "title", "updated_at", "created_at"].every((column) =>
+        columns.has(column),
       )
     ) {
       return {
         available: false,
-        supportsArchived: false,
         sessions: [],
         nextCursor: null,
       };
@@ -452,11 +442,8 @@ export async function listCodexSessions(args: {
       titleColumns.length > 1
         ? `COALESCE(${titleColumns.join(", ")})`
         : (titleColumns[0] ?? "NULL");
-    const boundary = args.cursor
-      ? parseCodexCursor(args.cursor, archived)
-      : undefined;
+    const boundary = args.cursor ? parseCodexCursor(args.cursor) : undefined;
     const conditions: string[] = [
-      ...(archived !== null ? ["archived = ?"] : []),
       ...(columns.has("source")
         ? [
             "(CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') ELSE NULL END) IS NULL AND COALESCE(source, '') NOT IN ('subagent', 'memory_consolidation')",
@@ -466,8 +453,7 @@ export async function listCodexSessions(args: {
         ? ["attached_thread_parent_id IS NULL"]
         : []),
     ];
-    const queryArgs: (string | number)[] =
-      archived !== null ? [archived ? 1 : 0] : [];
+    const queryArgs: (string | number)[] = [];
     if (boundary !== undefined) {
       conditions.push(
         `(${updatedExpr} < ? OR (${updatedExpr} = ? AND id < ?))`,
@@ -515,12 +501,11 @@ export async function listCodexSessions(args: {
     const nextCursor =
       rows.length > 200 && last !== undefined
         ? Buffer.from(
-            JSON.stringify({ at: last.updated, id: last.id, archived }),
+            JSON.stringify({ at: last.updated, id: last.id }),
           ).toString("base64url")
         : null;
     return {
       available: true,
-      supportsArchived: false,
       sessions,
       nextCursor,
     };

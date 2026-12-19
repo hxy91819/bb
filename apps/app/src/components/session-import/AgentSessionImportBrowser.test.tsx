@@ -72,7 +72,6 @@ describe("AgentSessionImportBrowser", () => {
 
     vi.spyOn(sessionImportApi, "fetchSessionImportSessions").mockResolvedValue({
       available: true,
-      supportsArchived: true,
       nextCursor: null,
       sessions: [
         {
@@ -201,7 +200,6 @@ describe("AgentSessionImportBrowser", () => {
 
     vi.spyOn(sessionImportApi, "fetchSessionImportSessions").mockResolvedValue({
       available: true,
-      supportsArchived: false,
       nextCursor: null,
       sessions: [
         {
@@ -297,7 +295,6 @@ describe("AgentSessionImportBrowser", () => {
 
     vi.spyOn(sessionImportApi, "fetchSessionImportSessions").mockResolvedValue({
       available: true,
-      supportsArchived: false,
       nextCursor: null,
       sessions,
     });

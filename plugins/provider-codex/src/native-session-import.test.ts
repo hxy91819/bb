@@ -156,20 +156,11 @@ describe("codex native session import", () => {
       home: codexHome,
     });
     expect(combined.available).toBe(true);
-    expect(combined.supportsArchived).toBe(false);
     expect(combined.sessions.map((entry) => entry.sessionId)).toEqual([
       "019a0000-0000-7000-8000-000000000003",
       "019a0000-0000-7000-8000-000000000001",
     ]);
-
-    const active = await listCodexSessions({
-      home: codexHome,
-      archived: false,
-    });
-    expect(active.available).toBe(true);
-    expect(active.supportsArchived).toBe(false);
-    expect(active.sessions).toHaveLength(1);
-    expect(active.sessions[0]).toMatchObject({
+    expect(combined.sessions[1]).toMatchObject({
       sessionId: "019a0000-0000-7000-8000-000000000001",
       cwd: projectDir,
       title: "Renamed Thread",
@@ -179,15 +170,6 @@ describe("codex native session import", () => {
         position: 1,
       },
     });
-
-    const archived = await listCodexSessions({
-      home: codexHome,
-      archived: true,
-    });
-    expect(archived.sessions).toHaveLength(1);
-    expect(archived.sessions[0]?.sessionId).toBe(
-      "019a0000-0000-7000-8000-000000000003",
-    );
   });
 
   it("reads zstd-compressed rollout transcripts with turns, commands, reasoning, and rollbacks", async () => {

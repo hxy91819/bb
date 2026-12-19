@@ -251,22 +251,11 @@ export async function listCursorSessions(args: {
   env: NodeJS.ProcessEnv;
   homeDir?: string;
   cursor?: string;
-  archived?: boolean;
 }): Promise<{
   available: boolean;
-  supportsArchived: boolean;
   sessions: NativeSessionSummary[];
   nextCursor: string | null;
 }> {
-  if (args.archived === true) {
-    return {
-      available: true,
-      supportsArchived: false,
-      sessions: [],
-      nextCursor: null,
-    };
-  }
-
   let boundary: { at: string; id: string } | undefined;
   if (args.cursor !== undefined) {
     const parsed = asRecord(
@@ -294,7 +283,6 @@ export async function listCursorSessions(args: {
   if (entries === null) {
     return {
       available: false,
-      supportsArchived: false,
       sessions: [],
       nextCursor: null,
     };
@@ -352,7 +340,6 @@ export async function listCursorSessions(args: {
 
   return {
     available: true,
-    supportsArchived: false,
     sessions: page,
     nextCursor:
       filtered.length > PAGE_SIZE && last !== undefined && last.updatedAt

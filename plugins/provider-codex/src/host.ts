@@ -111,7 +111,6 @@ export default experimental_defineHostEntry({
       return listCodexSessions({
         home,
         cursor: input.cursor,
-        archived: input.archived,
       });
     },
     "nativeSessionImport.read": async (input) => {

@@ -45,16 +45,22 @@ export default experimental_defineHostEntry({
         env: process.env,
         homeDir: os.homedir(),
       }),
-    "nativeSessionImport.list": (input) =>
-      listAcpSessions({
+    "nativeSessionImport.list": (input) => {
+      if (input.sourceId !== undefined && input.sourceId !== "default") {
+        throw new Error(`Unknown ACP history source "${input.sourceId}"`);
+      }
+      return listAcpSessions({
         providerId: input.providerId,
         env: process.env,
         homeDir: os.homedir(),
         cursor: input.cursor,
-        archived: input.archived,
-      }),
-    "nativeSessionImport.read": async (input) =>
-      experimental_fitNativeSessionTranscript(
+      });
+    },
+    "nativeSessionImport.read": async (input) => {
+      if (input.sourceId !== undefined && input.sourceId !== "default") {
+        throw new Error(`Unknown ACP history source "${input.sourceId}"`);
+      }
+      return experimental_fitNativeSessionTranscript(
         await readAcpSessionTranscript({
           providerId: input.providerId,
           env: process.env,
@@ -62,6 +68,7 @@ export default experimental_defineHostEntry({
           sessionId: input.sessionId,
           cwd: input.cwd,
         }),
-      ),
+      );
+    },
   },
 });
