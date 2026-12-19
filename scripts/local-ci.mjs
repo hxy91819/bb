@@ -58,6 +58,8 @@ export function parseCliArgs(argv) {
     args: argv,
     options: {
       base: { type: "string", default: "origin/main" },
+      stage: { type: "string", default: "incremental" },
+      "retry-failed": { type: "boolean", default: false },
       full: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -81,6 +83,11 @@ export function parseCliArgs(argv) {
     strict: true,
     allowPositionals: false,
   });
+  const stage = values.full ? "full" : values.stage;
+  if (!["fast", "incremental", "full"].includes(stage))
+    throw new Error("Unknown stage");
+  if (stage === "fast" && values["post-pr"])
+    throw new Error("Fast preview cannot attest PR checks");
   let postPr = null;
   if (values["post-pr"] !== undefined) {
     if (!/^[1-9]\d*$/u.test(values["post-pr"])) {
@@ -108,7 +115,9 @@ export function parseCliArgs(argv) {
     : null;
   return {
     base: values.base,
-    full: values.full,
+    full: stage === "full",
+    stage,
+    retryFailed: values["retry-failed"],
     dryRun: values["dry-run"],
     json: values.json,
     reportFile: values["report-file"],
@@ -125,7 +134,7 @@ export function parseCliArgs(argv) {
     nativeDiagnostics: values["native-diagnostics"],
     only,
     listChecks: values["list-checks"],
-    resume: !values["no-resume"],
+    resume: !values["no-resume"] && process.env.TURBO_FORCE !== "true",
     keepWorkspace: values["keep-workspace"],
     queueTimeoutMs,
     queueDir: values["queue-dir"],
@@ -223,7 +232,7 @@ export function formatMarkdownReport(report) {
     "|---|---|---|---|---|---|",
   );
   for (const entry of report.results ?? []) {
-    let statusText = entry.status;
+    let statusText = entry.status + (entry.firstAttempt ? " (retried)" : "");
     if (entry.status === "skipped")
       statusText = `skipped (${entry.reason ?? entry.skipReason})`;
     if (entry.status === "unverified")
@@ -291,7 +300,7 @@ function dockerAvailable() {
   );
 }
 
-function computeCiPlan({ repoRoot, baseSha, full, tempDir, env }) {
+function computeCiPlan({ repoRoot, baseSha, full, stage, tempDir, env }) {
   if (full) {
     const raw = execFileSync(
       process.execPath,
@@ -330,7 +339,15 @@ function computeCiPlan({ repoRoot, baseSha, full, tempDir, env }) {
   writeFileSync(affectedPath, query.stdout);
   const raw = execFileSync(
     process.execPath,
-    ["scripts/plan-ci.mjs", "--base", baseSha, "--affected", affectedPath],
+    [
+      "scripts/plan-ci.mjs",
+      "--stage",
+      stage,
+      "--base",
+      baseSha,
+      "--affected",
+      affectedPath,
+    ],
     { cwd: repoRoot, env, encoding: "utf8" },
   );
   return JSON.parse(raw);
@@ -615,6 +632,7 @@ async function main() {
       repoRoot,
       baseSha,
       full: opts.full,
+      stage: opts.stage,
       tempDir: logDir,
       env,
     });
@@ -713,7 +731,10 @@ async function main() {
       dirty,
       changedFiles,
       depsChanged,
-      planReason: plan.reason,
+      stage: opts.stage,
+      forced: env.TURBO_FORCE === "true",
+      planReason:
+        opts.stage === "fast" ? "Fast preview / " + plan.reason : plan.reason,
       selectionFallback,
       executionMode,
       diagnostics: executionMode === "native",
@@ -902,9 +923,9 @@ async function main() {
       );
     };
 
-    const executeCheck = async (check) => {
+    const executeCheck = async (check, retry = false) => {
       const safeId = check.id.replace(/[^a-zA-Z0-9._-]+/gu, "_");
-      const logPath = join(logDir, `${safeId}.log`);
+      const logPath = join(logDir, `${safeId}${retry ? ".retry" : ""}.log`);
       if (executionMode === "docker") {
         if (!workspaceRun) {
           image ??= resolveImage({ repoRoot, build: opts.buildImage });
@@ -964,7 +985,13 @@ async function main() {
             env:
               check.id === "maintenance-fixtures"
                 ? command.env
-                : { ...frozenEnv(budget), ...command.env },
+                : {
+                    ...frozenEnv(budget),
+                    ...(env.TURBO_FORCE === "true"
+                      ? { TURBO_FORCE: "true" }
+                      : {}),
+                    ...command.env,
+                  },
             timeoutMs: 45 * 60_000,
             logPath,
             append: check.commands.indexOf(command) > 0,
@@ -1044,6 +1071,10 @@ async function main() {
             "--profile",
             check.profile,
             "--",
+            "bash",
+            "-c",
+            'echo BB_CHECK_STARTED >&2; exec "$@"',
+            "bb-check",
             command.command,
             ...command.args,
           ];
@@ -1073,6 +1104,11 @@ async function main() {
             .trim();
           return {
             status: "failed",
+            scopeRefused:
+              commandName !== command.command &&
+              (readFileSync(logPath, "utf8").match(/^BB_CHECK_STARTED$/gmu)
+                ?.length ?? 0) <= check.commands.indexOf(command),
+            signal: child.signal,
             exitCode,
             durationMs: Date.now() - startedAt,
             logPath,
@@ -1109,7 +1145,16 @@ async function main() {
       imageId,
       receipts: receiptStore,
       reuse: opts.resume,
-      execute: executeCheck,
+      retryFailed: opts.retryFailed,
+      execute: async (check, retry) => {
+        const result = await executeCheck(check, retry);
+        const output = readFileSync(result.logPath, "utf8");
+        return {
+          ...result,
+          cacheSummary:
+            output.match(/Cached:\s+\d+ cached,\s+\d+ total/gu) ?? [],
+        };
+      },
       onProgress: progress,
       continueOnError: opts.continueOnError,
     });
@@ -1155,7 +1200,10 @@ async function main() {
       baseRef: opts.base,
       baseSha,
       dirty,
-      planReason: plan.reason,
+      stage: opts.stage,
+      forced: env.TURBO_FORCE === "true",
+      planReason:
+        opts.stage === "fast" ? "Fast preview / " + plan.reason : plan.reason,
       durationMs: Date.now() - startedAt,
       nodeVersion: process.version,
       platform: process.platform,
@@ -1214,7 +1262,10 @@ async function main() {
       workspaceRun?.cleanup();
       workspaceRun = null;
       rmSync(logDir, { recursive: true, force: true });
-      for (const entry of report.results) entry.logPath = null;
+      for (const entry of report.results) {
+        entry.logPath = null;
+        if (entry.firstAttempt) entry.firstAttempt.logPath = null;
+      }
       report.logDir = null;
     }
     const markdown = formatMarkdownReport(report);

@@ -200,10 +200,8 @@ if [[ -n "${BB_FORK_CGROUP_PLAN:-}" ]]; then
 fi
 
 nice_level=5
-if [[ "$profile" == package ]]; then
-  inherited_nice="$(nice)"
-  if (( inherited_nice > nice_level )); then nice_level="$inherited_nice"; fi
-fi
+inherited_nice="$(nice)"
+if (( inherited_nice > nice_level )); then nice_level="$inherited_nice"; fi
 
 systemd-run --user --scope --collect --quiet "${slice_args[@]}" \
   --unit="${unit_name}" \

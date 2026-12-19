@@ -86,7 +86,7 @@ function fixture() {
         version: "1.0.0",
         bb,
         scripts: {
-          test: "echo test",
+          test: "vitest run",
           build: "echo build",
           lint: "echo lint",
           typecheck: "echo typecheck",
@@ -95,6 +95,7 @@ function fixture() {
       }),
     );
     put(`${path}/src/index.ts`, "export const value = 1;\n");
+    put(`${path}/src/index.test.ts`, "export {};\n");
   }
   put(
     "scripts/ci-test-shards.json",
@@ -112,7 +113,7 @@ function fixture() {
     put,
     git,
     base,
-    plan(path, { full = false } = {}) {
+    plan(path, { stage = "incremental", full = false } = {}) {
       put(path, "export const value = 2;\n");
       git("add", ".");
       git("commit", "-m", "change");
@@ -141,6 +142,8 @@ function fixture() {
           [
             join(root, "scripts/plan-ci.mjs"),
             ...(full ? ["--full"] : []),
+            "--stage",
+            stage,
             "--base",
             base,
             "--affected",
@@ -550,3 +553,66 @@ it("keeps full main-branch coverage but skips MCP conformance for an unrelated p
   expect(plan.foundation).toBe(true);
   expect(plan.mcpGateway).toBe(false);
 }, 30_000);
+
+it("limits standalone tests to their owner but retains consumers of helpers", () => {
+  const plan = fixture().plan("packages/config/src/value.test.ts", {
+    stage: "fast",
+  });
+  expect(plan.tests.include.map((job) => job.filter)).toEqual([
+    "--filter=@bb/config",
+  ]);
+  expect(plan.buildNeeded).toBe(false);
+  const shared = fixture().plan("packages/config/test/helpers/value.ts", {
+    stage: "fast",
+  });
+  expect(
+    shared.tests.include.some((job) => job.filter.includes("@bb/app")),
+  ).toBe(true);
+}, 30000);
+
+it("keeps #112 and #113 templates lightweight and covers mixed changes", () => {
+  const f = fixture();
+  f.put("AGENTS.md", "guidance");
+  f.put(".github/ISSUE_TEMPLATE/bug.yml", "name: Bug");
+  expect(
+    f.plan(".github/PULL_REQUEST_TEMPLATE.md", { stage: "fast" }).lightweight,
+  ).toBe(true);
+  const mixed = f.plan("packages/plugin-sdk/src/index.ts", { stage: "fast" });
+  expect(mixed.packaging && mixed.sdkBuild && mixed.forks).toBe(true);
+}, 30000);
+
+it.each(["apps/app", "plugins/with-app"])(
+  "fast %s targets the sibling test and incremental keeps rendered coverage",
+  (dir) => {
+    const f = fixture();
+    const standalone = fixture().plan(dir + "/src/index.test.ts", {
+      stage: "fast",
+    });
+    expect(standalone.tests.include.map((job) => job.testFiles)).toEqual([
+      ["src/index.test.ts"],
+    ]);
+    const source = fixture().plan(dir + "/src/index.ts", { stage: "fast" });
+    expect(source.renderInvariants).toBe(false);
+    expect(source.tests.include.map((job) => job.testFiles)).toEqual([
+      ["src/index.test.ts"],
+    ]);
+    expect(f.plan(dir + "/src/index.ts").renderInvariants).toBe(true);
+  },
+  30000,
+);
+
+it.each([
+  "scripts/plan-ci.mjs",
+  "packages/db/drizzle/0030_change.sql",
+  "new-tool/config",
+])(
+  "keeps broad checks on risk or incomplete evidence for %s",
+  (path) => {
+    const plan = fixture().plan(path, { stage: "fast" });
+    expect(plan.packaging).toBe(true);
+    expect(
+      plan.tests.include.some((job) => job.filter.includes("--filter=@bb/db")),
+    ).toBe(true);
+  },
+  30000,
+);

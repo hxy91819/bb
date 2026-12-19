@@ -347,3 +347,63 @@ function fullSelection() {
     renderInvariants: true,
   });
 }
+
+await test("full runs verify every fork and offline suite without live requests", () => {
+  const { checks, unverified } = select({
+    plan: fullSelection(),
+    fullRun: true,
+    changedFiles: [],
+  });
+  const commands = (id) => checks.find((c) => c.id === id).commands;
+  assert.ok(
+    commands("test:integration")[0].args.includes(
+      "--filter=@bb/integration-tests",
+    ),
+  );
+  assert.ok(
+    !checks.some((c) =>
+      c.commands.some((cmd) => cmd.args.includes("test:integration")),
+    ),
+  );
+  assert.ok(!unverified.some((c) => c.id === "provider-model-listing"));
+  assert.ok(
+    !commands("plugin-forks")[0].args.some((arg) =>
+      arg.startsWith("--changed-from"),
+    ),
+  );
+  assert.ok(
+    commands("test:packages-build").some((cmd) =>
+      cmd.args.includes("smoke:browser-address"),
+    ),
+  );
+  assert.ok(
+    commands("package-smoke").some((cmd) =>
+      cmd.args.includes("smoke:appimage-lifecycle"),
+    ),
+  );
+  for (const id of ["test:packages-host", "test:packages-other"])
+    assert.ok(commands(id)[0].args.includes("--concurrency=2"));
+  assert.ok(
+    commands("test:server (2 shards)")[0].args.includes("--concurrency=4"),
+  );
+});
+await test("local and Actions commands select the same fast test file", () => {
+  const plan = selection({
+    tests: {
+      include: [
+        {
+          shard: "app-1",
+          filter: "--filter=@bb/app",
+          vitestShard: "",
+          testFiles: ["src/foo.test.ts"],
+        },
+      ],
+    },
+  });
+  for (const mode of ["local", "actions"]) {
+    const cmd = select({ plan, mode }).checks.find((c) => c.id === "test:app-1")
+      .commands[0];
+    assert.deepEqual(cmd.args.slice(-2), ["--", "src/foo.test.ts"]);
+    assert.ok(!cmd.env.BB_CI_TEST_SHARD);
+  }
+});

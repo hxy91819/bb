@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "17 19 * * *"
   workflow_dispatch:
+    inputs:
+      live_provider_probe:
+        description: Run the live Claude Code model listing probe
+        type: boolean
+        default: false
 
 env:
   PRIMARY_NODE_VERSION: "22.22.0"
@@ -63,7 +68,11 @@ jobs:
             selection=$(node scripts/plan-ci.mjs --integration)
           elif [[ "$MODE" == affected && -n "$BASE_SHA" ]]; then
             if git fetch --no-tags --depth=1 origin "$BASE_SHA" && npx --yes turbo@2.11.13 query affected --base "$BASE_SHA" --head HEAD > "$RUNNER_TEMP/ci-affected.json"; then
-              selection=$(node scripts/plan-ci.mjs --base "$BASE_SHA" --affected "$RUNNER_TEMP/ci-affected.json")
+              if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+                echo "Fast preview (advisory)" >> "$GITHUB_STEP_SUMMARY"
+                node scripts/plan-ci.mjs --stage fast --base "$BASE_SHA" --affected "$RUNNER_TEMP/ci-affected.json" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              selection=$(node scripts/plan-ci.mjs --stage incremental --base "$BASE_SHA" --affected "$RUNNER_TEMP/ci-affected.json")
             else
               echo "::warning::Change detection failed; running full CI."
             fi
@@ -86,7 +95,7 @@ jobs:
 
       - name: Select live provider probe
         id: provider-probe
-        if: ${{ github.event_name != 'pull_request' && fromJSON(steps.select.outputs.selection).providers }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.live_provider_probe }}
         env:
           HAS_CREDENTIAL: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: |

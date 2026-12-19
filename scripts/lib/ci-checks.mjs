@@ -191,7 +191,8 @@ function testCommand(ctx, shard, includeShard) {
     ctx.mode === "actions"
       ? "--output-logs=new-only"
       : "--output-logs=errors-only",
-    `--concurrency=${concurrency(ctx)}`,
+    `--concurrency=${concurrency(ctx, ["packages-host", "packages-other"].includes(shard.shard) ? 2 : 4)}`,
+    ...(shard.testFiles?.length ? ["--", ...shard.testFiles] : []),
   ];
   const env = testShardEnv(ctx, shard, includeShard);
   if (ctx.mode === "local" && ctx.selection.queryFunctions) {
@@ -347,7 +348,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         matrix: "lint and typecheck",
         mode: "check",
       },
-      when: (ctx) => touchesBbBox(ctx.changedFiles),
+      when: (ctx) => ctx.fullRun || touchesBbBox(ctx.changedFiles),
       skipReason: () => "no bb-box inputs changed",
       reason: () => "bb-box inputs changed",
       resolve: (ctx) =>
@@ -369,7 +370,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         matrix: "platform tests",
         mode: "check",
       },
-      when: (ctx) => touchesBbBox(ctx.changedFiles),
+      when: (ctx) => ctx.fullRun || touchesBbBox(ctx.changedFiles),
       skipReason: () => "no bb-box inputs changed",
       reason: () => "bb-box inputs changed",
       resolve: (ctx) =>
@@ -390,7 +391,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         matrix: "Machines tests",
         mode: "check",
       },
-      when: (ctx) => touchesBbBox(ctx.changedFiles),
+      when: (ctx) => ctx.fullRun || touchesBbBox(ctx.changedFiles),
       skipReason: () => "no bb-box inputs changed",
       reason: () => "bb-box inputs changed",
       resolve: (ctx) =>
@@ -411,7 +412,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         matrix: "package",
         mode: "check",
       },
-      when: (ctx) => touchesBbBox(ctx.changedFiles),
+      when: (ctx) => ctx.fullRun || touchesBbBox(ctx.changedFiles),
       skipReason: () => "no bb-box inputs changed",
       reason: () => "bb-box inputs changed",
       resolve: (ctx) => boxCommand(ctx, "node package/check.ts"),
@@ -509,6 +510,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
           "scripts/daily-security.test.mjs",
           "scripts/ci-status.test.mjs",
           "scripts/local-ci.test.mjs",
+          "scripts/ci-stage.test.mjs",
           "scripts/local-release.test.mjs",
           "scripts/ci-checks.test.mjs",
           "scripts/ci-parity.test.mjs",
@@ -525,6 +527,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
           "scripts/daily-security.test.mjs",
           "scripts/ci-status.test.mjs",
           "scripts/local-ci.test.mjs",
+          "scripts/ci-stage.test.mjs",
           "scripts/local-release.test.mjs",
           "scripts/ci-checks.test.mjs",
           "scripts/ci-parity.test.mjs",
@@ -822,7 +825,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         }
         return node([
           "scripts/check-plugin-forks.mjs",
-          `--changed-from=${ctx.baseSha}`,
+          ...(ctx.fullRun ? [] : [`--changed-from=${ctx.baseSha}`]),
           `--concurrency=${concurrency(ctx, 4)}`,
         ]);
       },
@@ -969,7 +972,7 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         step: "Test fork maintenance",
         mode: "check",
       },
-      when: (ctx) => touchesForkMaintenance(ctx.changedFiles),
+      when: (ctx) => ctx.fullRun || touchesForkMaintenance(ctx.changedFiles),
       skipReason: () => "fork maintenance inputs unchanged",
       reason: () => "fork maintenance inputs changed",
       resolve: () =>
@@ -1018,14 +1021,14 @@ export function buildCheckDefinitions({ repoRoot = process.cwd() } = {}) {
         step: "Provider model listing",
         mode: "check",
       },
-      when: (ctx) => Boolean(ctx.fullRun && ctx.selection.providers),
+      when: () => false,
       local: false,
       actionsOnly: true,
       workflowOnly: true,
       platforms: ["linux"],
       localSkipReason:
-        "requires the live provider credential and is only scheduled on GitHub Actions",
-      reason: () => "scheduled live provider probe",
+        "requires the live provider credential and requires manual workflow dispatch",
+      reason: () => "opt-in live provider probe",
       semantic: semanticCheck({ scripts: ["provider model listing"] }),
     }),
     definition({
@@ -1302,6 +1305,9 @@ export function localTestChecks(ctx, definitions) {
     resolve: (innerCtx) => {
       const shard = {
         shard: group.label,
+        testFiles: innerCtx.selection.tests.include.find(
+          (item) => item.shard === group.shards[0],
+        )?.testFiles,
         filter: group.filterArgs.join(" "),
         mobile: group.mobile,
       };

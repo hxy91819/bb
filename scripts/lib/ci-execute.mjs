@@ -6,6 +6,7 @@ export async function executeChecks({
   imageId = null,
   receipts = null,
   reuse = true,
+  retryFailed = false,
   execute,
   onProgress = () => {},
   continueOnError = false,
@@ -13,8 +14,9 @@ export async function executeChecks({
 }) {
   const results = [];
   let failed = false;
+  let interrupted = false;
   for (const check of checks) {
-    if (failed && !continueOnError) {
+    if (interrupted || (failed && !continueOnError)) {
       results.push({
         id: check.id,
         title: check.title,
@@ -75,8 +77,25 @@ export async function executeChecks({
       reuseReason: evaluation.reason,
     });
     let outcome;
+    let firstAttempt;
     try {
-      outcome = await execute(check);
+      outcome = await execute(check, false);
+      if (
+        retryFailed &&
+        outcome.status === "failed" &&
+        !outcome.signal &&
+        !outcome.scopeRefused &&
+        outcome.exitCode > 0 &&
+        outcome.exitCode < 125
+      ) {
+        firstAttempt = outcome;
+        onProgress({
+          id: check.id,
+          status: "running",
+          reuseReason: "retrying failed check",
+        });
+        outcome = await execute(check, true);
+      }
     } catch (error) {
       outcome = {
         status: "failed",
@@ -91,7 +110,12 @@ export async function executeChecks({
       gate: check.gate,
       status: outcome.status,
       exitCode: outcome.exitCode ?? null,
-      durationMs: outcome.durationMs ?? 0,
+      durationMs: (outcome.durationMs ?? 0) + (firstAttempt?.durationMs ?? 0),
+      cacheSummary: outcome.cacheSummary ?? [],
+      scopeRefused: outcome.scopeRefused ?? false,
+      ...(firstAttempt
+        ? { firstFailure: firstAttempt.tail, firstAttempt }
+        : {}),
       reused: false,
       reuseReason: evaluation.reason,
       logPath: outcome.logPath ?? null,
@@ -121,6 +145,9 @@ export async function executeChecks({
     onProgress(result);
     if (result.status === "failed") {
       failed = true;
+      interrupted = Boolean(
+        outcome.scopeRefused || outcome.signal || outcome.exitCode === 137,
+      );
       if (!continueOnError) continue;
     }
   }
