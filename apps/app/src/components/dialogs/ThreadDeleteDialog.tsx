@@ -3,7 +3,40 @@ import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogContent,
 } from "@bb/shared-ui/confirm-delete-dialog";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { formatChildThreadCount } from "@/lib/child-thread-copy";
+
+const CHILD_THREADS_PLACEHOLDER = "{childThreads}";
+
+const threadDeleteDialogI18n = createAppI18n("thread-delete-dialog", {
+  en: {
+    deleteOneTitle: "Delete thread?",
+    deleteManyTitle: "Delete {count} threads?",
+    deleteOneConfirm: "Delete thread",
+    deleteManyConfirm: "Delete {count} threads",
+    childThreadsSingle: "Its {childThreads} will be deleted too. ",
+    childThreadsMany: "Their {childThreads} will be deleted too. ",
+    cannotUndo: "This action cannot be undone.",
+  },
+  "zh-CN": {
+    deleteOneTitle: "删除会话？",
+    deleteManyTitle: "删除 {count} 个会话？",
+    deleteOneConfirm: "删除会话",
+    deleteManyConfirm: "删除 {count} 个会话",
+    childThreadsSingle: "其下 {childThreads} 也将一并删除。 ",
+    childThreadsMany: "其下 {childThreads} 也将一并删除。 ",
+    cannotUndo: "此操作无法撤销。",
+  },
+  "zh-TW": {
+    deleteOneTitle: "刪除對話？",
+    deleteManyTitle: "刪除 {count} 個對話？",
+    deleteOneConfirm: "刪除對話",
+    deleteManyConfirm: "刪除 {count} 個對話",
+    childThreadsSingle: "其下 {childThreads} 也將一併刪除。 ",
+    childThreadsMany: "其下 {childThreads} 也將一併刪除。 ",
+    cannotUndo: "此操作無法復原。",
+  },
+});
 
 export interface ThreadDeleteDialogTarget {
   threads: readonly Thread[];
@@ -56,27 +89,40 @@ export function ThreadDeleteDialogContent<
   onOpenChange,
   onDelete,
 }: ThreadDeleteDialogContentProps<Target>) {
+  const { locale, t } = threadDeleteDialogI18n.useTranslate();
   const single = target.threads.length === 1;
-  const label = single ? "thread" : `${target.threads.length} threads`;
+  const count = target.threads.length;
 
   return (
     <ConfirmDeleteDialogContent
-      title={`Delete ${label}?`}
+      title={single ? t("deleteOneTitle") : t("deleteManyTitle", { count })}
       description={
         <>
-          {target.childThreadCount ? (
-            <>
-              {single ? "Its" : "Their"}{" "}
-              <span className="font-semibold">
-                {formatChildThreadCount(target.childThreadCount)}
-              </span>{" "}
-              will be deleted too.{" "}
-            </>
-          ) : null}
-          This action cannot be undone.
+          {target.childThreadCount
+            ? (() => {
+                const template = t(
+                  single ? "childThreadsSingle" : "childThreadsMany",
+                );
+                const [before, after = ""] = template.split(
+                  CHILD_THREADS_PLACEHOLDER,
+                );
+                return (
+                  <>
+                    {before}
+                    <span className="font-semibold">
+                      {formatChildThreadCount(target.childThreadCount, locale)}
+                    </span>
+                    {after}
+                  </>
+                );
+              })()
+            : null}
+          {t("cannotUndo")}
         </>
       }
-      confirmLabel={`Delete ${label}`}
+      confirmLabel={
+        single ? t("deleteOneConfirm") : t("deleteManyConfirm", { count })
+      }
       pending={pending}
       onConfirm={() => onDelete(target)}
       onCancel={() => onOpenChange(false)}

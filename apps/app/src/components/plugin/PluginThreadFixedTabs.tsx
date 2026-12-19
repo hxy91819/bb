@@ -16,6 +16,39 @@ import type { AppFixedTabReference } from "@/lib/app-navigation-host";
 import { isThreadTab, type PluginThreadFixedTabSlot } from "@/lib/plugin-slots";
 import { PluginTabScope, usePluginTabs } from "./PluginTabs";
 import type { ExperimentalThreadEnvironment } from "@get-bb/plugin-sdk";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
+
+const fixedTabsI18n = createAppI18n(
+  "components-plugin-plugin-thread-fixed-tabs",
+  {
+    en: {
+      info: "Info",
+      diff: "Diff",
+      changes: "Changes",
+      showPanel: "Show {panel} panel",
+    },
+    "zh-CN": {
+      info: "信息",
+      diff: "变更",
+      changes: "变更",
+      showPanel: "显示{panel}面板",
+    },
+    "zh-TW": {
+      info: "資訊",
+      diff: "變更",
+      changes: "變更",
+      showPanel: "顯示{panel}面板",
+    },
+  },
+);
+
+function localizeFixedTabText(text: string, locale: string): string {
+  if (locale === "en") return text;
+  if (text === "Info") return fixedTabsI18n.translate(locale, "info");
+  if (text === "Diff") return fixedTabsI18n.translate(locale, "diff");
+  if (text === "Changes") return fixedTabsI18n.translate(locale, "changes");
+  return text;
+}
 
 export interface ThreadFixedTabEntry {
   slot: PluginThreadFixedTabSlot;
@@ -35,12 +68,19 @@ export function createThreadFixedTabDescriptor(
   threadId: string,
   environment: ExperimentalThreadEnvironment | null,
   open: (reference: AppFixedTabReference) => void,
+  locale: string = getAppI18nLocale(),
 ) {
-  const tooltip = entry.slot.tooltip ?? entry.slot.title;
+  const rawTooltip = entry.slot.tooltip ?? entry.slot.title;
+  const label = localizeFixedTabText(entry.slot.title, locale);
+  const tooltip = localizeFixedTabText(rawTooltip, locale);
+  const ariaLabel =
+    locale === "en"
+      ? `Show ${rawTooltip.toLowerCase()} panel`
+      : fixedTabsI18n.translate(locale, "showPanel", { panel: tooltip });
   const Component = entry.slot.component;
   return {
-    ariaLabel: `Show ${tooltip.toLowerCase()} panel`,
-    label: entry.slot.title,
+    ariaLabel,
+    label,
     leadingVisual: (
       <PluginItemIcon pluginId={entry.slot.pluginId} icon={entry.slot.icon} />
     ),

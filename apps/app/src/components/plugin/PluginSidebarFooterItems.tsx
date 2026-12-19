@@ -10,6 +10,7 @@ import {
 import { Link } from "react-router-dom";
 import type { ExperimentalSidebarFooterCommandKind } from "@get-bb/plugin-sdk/internal/plugin-app-collector";
 import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@bb/shared-ui/icon";
@@ -52,6 +53,36 @@ import {
 } from "@/components/sidebar/sidebarFooterPreferences";
 import { SIDEBAR_FOOTER_ACTION_CLASS } from "@bb/shared-ui/sidebar-row-classes";
 import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
+
+const pluginSidebarFooterI18n = createAppI18n(
+  "components-plugin-plugin-sidebar-footer-items",
+  {
+    en: {
+      hideFromFooter: "Hide from footer",
+      customizeFooter: "Customize footer",
+      moreFooterActions: "More footer actions",
+      more: "More",
+      showFooter: "Show footer",
+      hideFooter: "Hide footer",
+    },
+    "zh-CN": {
+      hideFromFooter: "从底栏隐藏",
+      customizeFooter: "自定义底栏",
+      moreFooterActions: "更多底栏操作",
+      more: "更多",
+      showFooter: "显示底栏",
+      hideFooter: "隐藏底栏",
+    },
+    "zh-TW": {
+      hideFromFooter: "從底部工具列隱藏",
+      customizeFooter: "自訂底部工具列",
+      moreFooterActions: "更多底部工具列操作",
+      more: "更多",
+      showFooter: "顯示底部工具列",
+      hideFooter: "隱藏底部工具列",
+    },
+  },
+);
 
 function footerItemKey(item: PluginSidebarFooterItemSlot): string {
   return `${item.pluginId}/${item.id}/${item.generation}`;
@@ -215,6 +246,7 @@ export function PluginSidebarFooterItems({
   onCustomize: () => void;
   builtInActions?: readonly BuiltinFooterAction[];
 }) {
+  const { t } = pluginSidebarFooterI18n.useTranslate();
   const actionContext = bindFocusedSurfaceActionContext(
     useBindPluginActionContext(),
     useAppNavigationHost(),
@@ -375,11 +407,11 @@ export function PluginSidebarFooterItems({
                     onSelect={() => preferences.hideFromFooter(item.key)}
                   >
                     <Icon name="EyeOff" />
-                    Hide from footer
+                    {t("hideFromFooter")}
                   </ContextMenuItem>
                   <ContextMenuItem onSelect={customize}>
                     <Icon name="SlidersHorizontal" />
-                    Customize footer
+                    {t("customizeFooter")}
                   </ContextMenuItem>
                 </ContextMenuContent>
               </ContextMenu>
@@ -391,18 +423,18 @@ export function PluginSidebarFooterItems({
                 <SidebarMenuButton
                   ref={moreRef}
                   id={SIDEBAR_FOOTER_MORE_ID}
-                  aria-label="More footer actions"
-                  tooltip={{ children: "More", hidden: false, side: "top" }}
+                  aria-label={t("moreFooterActions")}
+                  tooltip={{ children: t("more"), hidden: false, side: "top" }}
                   className={SIDEBAR_FOOTER_ACTION_CLASS}
                 >
                   <Icon name="MoreHorizontal" />
-                  <span className="sr-only">More</span>
+                  <span className="sr-only">{t("more")}</span>
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 side="top"
                 align="start"
-                mobileTitle="More footer actions"
+                mobileTitle={t("moreFooterActions")}
                 onCloseAutoFocus={handleCloseAutoFocus}
               >
                 {hidden.map((item) => (
@@ -419,14 +451,14 @@ export function PluginSidebarFooterItems({
                   onSelect={isCompactViewport ? onCustomize : customize}
                 >
                   <Icon name="SlidersHorizontal" />
-                  Customize footer
+                  {t("customizeFooter")}
                 </DropdownMenuItem>
                 {items.length > 0 && (
                   <DropdownMenuItem
                     onSelect={() => setFooterShown(footerHidden)}
                   >
                     <Icon name={footerHidden ? "Eye" : "EyeOff"} />
-                    {footerHidden ? "Show footer" : "Hide footer"}
+                    {footerHidden ? t("showFooter") : t("hideFooter")}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>

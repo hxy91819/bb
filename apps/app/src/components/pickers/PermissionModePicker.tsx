@@ -1,30 +1,121 @@
 import { useMemo } from "react";
-import type { PermissionMode } from "@bb/domain";
+import { DEFAULT_LOCALE, type PermissionMode } from "@bb/domain";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { OptionPicker, type PickerOption } from "@bb/shared-ui/option-picker";
 
 type PermissionModeOption = PickerOption<PermissionMode>;
 
-function getPermissionModeCompactLabel(value: PermissionMode): string {
+const permissionPickerI18n = createAppI18n(
+  "components-pickers-permission-mode-picker",
+  {
+    en: {
+      pickerLabel: "Permission mode",
+      acceptEditsLabel: "Accept Edits",
+      acceptEditsCompact: "Edits",
+      acceptEditsDesc:
+        "Applies edits inside the thread's folders automatically. Anything beyond them asks you first.",
+      autoLabel: "Approve for me",
+      autoCompact: "Auto",
+      autoDesc:
+        "Same folder sandbox, with requests reviewed automatically. High-risk actions can still come back to you.",
+      fullLabel: "Full Access",
+      fullCompact: "Full",
+      fullDesc:
+        "No sandbox and no approvals — the agent can run anything on your machine.",
+      planModeLabel: "Plan Mode",
+      planModeCompact: "Plan",
+      aboveMachineLimit:
+        "Above the selected machine's permission limit. Change it in Settings → Machines.",
+    },
+    "zh-CN": {
+      pickerLabel: "权限模式",
+      acceptEditsLabel: "自动接受编辑",
+      acceptEditsCompact: "编辑",
+      acceptEditsDesc:
+        "自动应用会话目录内的文件修改，超出目录范围的操作会先向你确认。",
+      autoLabel: "自动批准",
+      autoCompact: "自动",
+      autoDesc: "在相同目录沙箱内自动审核工具请求，高风险操作仍会交由你确认。",
+      fullLabel: "完全访问权限",
+      fullCompact: "完全",
+      fullDesc: "无沙箱且无需审批——智能体可在你的设备上运行任何命令。",
+      planModeLabel: "规划模式",
+      planModeCompact: "规划",
+      aboveMachineLimit: "超出所选设备的权限上限。可在“设置 → 设备”中修改。",
+    },
+    "zh-TW": {
+      pickerLabel: "權限模式",
+      acceptEditsLabel: "自動接受編輯",
+      acceptEditsCompact: "編輯",
+      acceptEditsDesc:
+        "自動套用對話目錄內的檔案修改，超出目錄範圍的操作會先向你確認。",
+      autoLabel: "自動核准",
+      autoCompact: "自動",
+      autoDesc: "在相同目錄沙盒內自動審核工具請求，高風險操作仍會交由你確認。",
+      fullLabel: "完整存取權限",
+      fullCompact: "完整",
+      fullDesc: "無沙盒且無需核准——代理可在你的裝置上執行任何命令。",
+      planModeLabel: "規劃模式",
+      planModeCompact: "規劃",
+      aboveMachineLimit: "超出所選裝置的權限上限。可在「設定 → 裝置」中修改。",
+    },
+  },
+);
+
+function getPermissionModeCompactLabel(
+  value: PermissionMode,
+  locale: string,
+): string {
   switch (value) {
     case "full":
-      return "Full";
+      return permissionPickerI18n.translate(locale, "fullCompact");
     case "accept-edits":
-      return "Edits";
+      return permissionPickerI18n.translate(locale, "acceptEditsCompact");
     case "auto":
-      return "Auto";
+      return permissionPickerI18n.translate(locale, "autoCompact");
   }
 }
 
-function addPermissionModeCompactLabels(
+function localizePermissionModeOptions(
   options: readonly PermissionModeOption[],
+  locale: string,
 ): PermissionModeOption[] {
-  return options.map((option) => ({
-    ...option,
-    compactLabel:
-      option.compactLabel ?? getPermissionModeCompactLabel(option.value),
-  }));
+  if (locale === DEFAULT_LOCALE) {
+    return options.map((option) => ({
+      ...option,
+      compactLabel:
+        option.compactLabel ??
+        getPermissionModeCompactLabel(option.value, locale),
+    }));
+  }
+  return options.map((option) => {
+    const labelKey =
+      option.value === "accept-edits"
+        ? "acceptEditsLabel"
+        : option.value === "auto"
+          ? "autoLabel"
+          : "fullLabel";
+    const descKey =
+      option.value === "accept-edits"
+        ? "acceptEditsDesc"
+        : option.value === "auto"
+          ? "autoDesc"
+          : "fullDesc";
+    const disabledReason =
+      option.disabledReason ===
+      permissionPickerI18n.catalog.en.aboveMachineLimit
+        ? permissionPickerI18n.translate(locale, "aboveMachineLimit")
+        : option.disabledReason;
+    return {
+      ...option,
+      label: permissionPickerI18n.translate(locale, labelKey),
+      compactLabel: getPermissionModeCompactLabel(option.value, locale),
+      description: permissionPickerI18n.translate(locale, descKey),
+      ...(disabledReason !== undefined ? { disabledReason } : {}),
+    };
+  });
 }
 
 export interface PermissionModePickerProps {
@@ -63,10 +154,22 @@ export function PermissionModePicker({
   showChevronWhenDisabled,
   showWhenSingleOption = false,
 }: PermissionModePickerProps) {
+  const { locale, t } = permissionPickerI18n.useTranslate();
   const compactOptions = useMemo(
-    () => addPermissionModeCompactLabels(options),
-    [options],
+    () => localizePermissionModeOptions(options, locale),
+    [locale, options],
   );
+  const localizedOverride = useMemo(() => {
+    if (!displayOverride || locale === DEFAULT_LOCALE) return displayOverride;
+    if (displayOverride.label === "Plan Mode") {
+      return {
+        ...displayOverride,
+        label: t("planModeLabel"),
+        compactLabel: t("planModeCompact"),
+      };
+    }
+    return displayOverride;
+  }, [displayOverride, locale, t]);
   if (
     !supported ||
     value === undefined ||
@@ -76,7 +179,7 @@ export function PermissionModePicker({
   }
   return (
     <OptionPicker
-      label="Permission mode"
+      label={t("pickerLabel")}
       value={value}
       options={compactOptions}
       onChange={onChange}
@@ -87,7 +190,7 @@ export function PermissionModePicker({
       defaultOpen={defaultOpen}
       modal={modal}
       align={align}
-      displayOverride={displayOverride}
+      displayOverride={localizedOverride}
       disabled={disabled || options.length <= 1}
       showChevronWhenDisabled={showChevronWhenDisabled}
     />

@@ -17,6 +17,11 @@ import { COARSE_POINTER_ICON_SIZE_SHRINK_CLASS } from "@bb/shared-ui/coarse-poin
 import { Popover, PopoverAnchor, PopoverContent } from "@bb/shared-ui/popover";
 import { Switch } from "@bb/shared-ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@bb/shared-ui/toggle-group";
+import {
+  localizeReasoningDisplayLabel,
+  localizeServiceTierLabel,
+} from "@/lib/reasoning-labels";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
 import {
   MENU_ITEM_LAST_HOVERED_CLASS,
@@ -90,6 +95,66 @@ export interface ModelReasoningMenuProps {
   onStartHandoff: (() => void) | null;
 }
 
+const modelMenuI18n = createAppI18n("components-pickers-model-reasoning-menu", {
+  en: {
+    tierMode: "{label} mode",
+    modelsAria: "Models",
+    modelSection: "Model",
+    loadingModels: "Loading models",
+    noModelsMatch: "No models match your search",
+    couldNotLoadModels: "Could not load models.",
+    noModelsAvailable: "No models available",
+    reasoningSection: "Reasoning",
+    medShort: "Med",
+    xhighShort: "XHigh",
+    loadingReasoning: "Loading reasoning levels",
+    speedSection: "Speed",
+    defaultTier: "Default",
+    fromNextTurn: "from the next turn",
+    handOffToNewThread: "Hand off to new thread",
+    fewerModels: "Fewer models",
+    moreModels: "More models",
+  },
+  "zh-CN": {
+    tierMode: "{label}模式",
+    modelsAria: "模型列表",
+    modelSection: "模型",
+    loadingModels: "正在加载模型",
+    noModelsMatch: "没有匹配的模型",
+    couldNotLoadModels: "无法加载模型。",
+    noModelsAvailable: "暂无可用模型",
+    reasoningSection: "推理强度",
+    medShort: "中",
+    xhighShort: "极高",
+    loadingReasoning: "正在加载推理强度",
+    speedSection: "速度",
+    defaultTier: "默认",
+    fromNextTurn: "下一轮起生效",
+    handOffToNewThread: "接力到新会话",
+    fewerModels: "收起更多模型",
+    moreModels: "更多模型",
+  },
+  "zh-TW": {
+    tierMode: "{label}模式",
+    modelsAria: "模型清單",
+    modelSection: "模型",
+    loadingModels: "正在載入模型",
+    noModelsMatch: "沒有符合的模型",
+    couldNotLoadModels: "無法載入模型。",
+    noModelsAvailable: "尚無可用模型",
+    reasoningSection: "推理強度",
+    medShort: "中",
+    xhighShort: "極高",
+    loadingReasoning: "正在載入推理強度",
+    speedSection: "速度",
+    defaultTier: "預設",
+    fromNextTurn: "下一輪起生效",
+    handOffToNewThread: "接力至新對話",
+    fewerModels: "收合更多模型",
+    moreModels: "更多模型",
+  },
+});
+
 export function ModelReasoningMenu({
   listRef,
   providerId,
@@ -126,12 +191,19 @@ export function ModelReasoningMenu({
   onAgentOptionChange,
   onStartHandoff,
 }: ModelReasoningMenuProps) {
+  const { locale, t } = modelMenuI18n.useTranslate();
   const isCompactViewport = useIsCompactViewport();
   const brandPrefix = provider?.brandPrefix;
   const singleServiceTier =
     serviceTierOptions.length === 1 ? serviceTierOptions[0] : undefined;
   const singleServiceTierText = singleServiceTier
-    ? `${singleServiceTier.label} mode`
+    ? t("tierMode", {
+        label: localizeServiceTierLabel(
+          singleServiceTier.id,
+          singleServiceTier.label,
+          locale,
+        ),
+      })
     : "";
   const selectedServiceTier = serviceTierOptions.some(
     (option) => option.id === serviceTierValue,
@@ -147,18 +219,18 @@ export function ModelReasoningMenu({
           key={providerId || "no-provider"}
           role={listboxId ? "listbox" : undefined}
           id={listboxId}
-          aria-label={listboxId ? "Models" : undefined}
+          aria-label={listboxId ? t("modelsAria") : undefined}
           className={cn(
             "min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-1 pt-0",
             !isCompactViewport && "max-h-64",
           )}
         >
           {isShowingModelError ? null : (
-            <MenuSectionLabel>Model</MenuSectionLabel>
+            <MenuSectionLabel>{t("modelSection")}</MenuSectionLabel>
           )}
           {modelIsLoading ? (
             <PickerLoadingRows
-              label="Loading models"
+              label={t("loadingModels")}
               rowDataAttribute="data-model-loading-row"
             />
           ) : hasModelOptions ? (
@@ -216,7 +288,7 @@ export function ModelReasoningMenu({
                     "py-[0.3125rem] max-md:pointer-coarse:py-2",
                   )}
                 >
-                  No models match your search
+                  {t("noModelsMatch")}
                 </div>
               ) : null}
             </>
@@ -244,9 +316,9 @@ export function ModelReasoningMenu({
                     : { installUrl: provider.installUrl })}
                 />
               ) : modelLoadFailed ? (
-                "Could not load models."
+                t("couldNotLoadModels")
               ) : (
-                "No models available"
+                t("noModelsAvailable")
               )}
             </div>
           )}
@@ -257,11 +329,11 @@ export function ModelReasoningMenu({
             <div className="shrink-0 border-t border-border" />
             <div className="shrink-0 px-2 py-2.5">
               <MenuSectionLabel className="mb-2 px-1 py-0">
-                Reasoning
+                {t("reasoningSection")}
               </MenuSectionLabel>
               <ToggleGroup
                 type="single"
-                aria-label="Reasoning"
+                aria-label={t("reasoningSection")}
                 value={reasoningValue}
                 onValueChange={(value) => {
                   const option = reasoningOptions.find(
@@ -272,32 +344,44 @@ export function ModelReasoningMenu({
                 disabled={selectionBlocked}
                 className="flex gap-1"
               >
-                {reasoningOptions.map((option) => (
-                  <ToggleGroupItem
-                    key={option.value}
-                    value={option.value}
-                    aria-label={option.label}
-                    className={cn(
-                      "h-6 min-w-0 flex-auto shrink-0 whitespace-nowrap rounded-sm px-1 text-xs font-normal shadow-none hover:bg-state-hover hover:text-foreground data-[state=on]:bg-state-active data-[state=on]:text-foreground data-[state=on]:hover:bg-state-active",
-                      "max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm",
-                      LIST_HOVER_TRANSITION,
-                    )}
-                  >
-                    {option.label === "Medium" ||
-                    option.label === "Extra High" ? (
-                      <>
-                        <span className="max-[360px]:hidden">
-                          {option.label}
-                        </span>
-                        <span className="hidden max-[360px]:inline">
-                          {option.label === "Medium" ? "Med" : "XHigh"}
-                        </span>
-                      </>
-                    ) : (
-                      option.label
-                    )}
-                  </ToggleGroupItem>
-                ))}
+                {reasoningOptions.map((option) => {
+                  const optionLabel = localizeReasoningDisplayLabel(
+                    option.value,
+                    option.label,
+                    locale,
+                  );
+                  return (
+                    <ToggleGroupItem
+                      key={option.value}
+                      value={option.value}
+                      aria-label={optionLabel}
+                      className={cn(
+                        "h-6 min-w-0 flex-auto shrink-0 whitespace-nowrap rounded-sm px-1 text-xs font-normal shadow-none hover:bg-state-hover hover:text-foreground data-[state=on]:bg-state-active data-[state=on]:text-foreground data-[state=on]:hover:bg-state-active",
+                        "max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm",
+                        LIST_HOVER_TRANSITION,
+                      )}
+                    >
+                      {option.value === "medium" ||
+                      option.value === "xhigh" ||
+                      option.label === "Medium" ||
+                      option.label === "Extra High" ? (
+                        <>
+                          <span className="max-[360px]:hidden">
+                            {optionLabel}
+                          </span>
+                          <span className="hidden max-[360px]:inline">
+                            {option.value === "medium" ||
+                            option.label === "Medium"
+                              ? t("medShort")
+                              : t("xhighShort")}
+                          </span>
+                        </>
+                      ) : (
+                        optionLabel
+                      )}
+                    </ToggleGroupItem>
+                  );
+                })}
               </ToggleGroup>
             </div>
           </>
@@ -306,11 +390,11 @@ export function ModelReasoningMenu({
             <div className="shrink-0 border-t border-border" />
             <div
               role="status"
-              aria-label="Loading reasoning levels"
+              aria-label={t("loadingReasoning")}
               className="shrink-0 px-2 py-2.5"
             >
               <MenuSectionLabel className="mb-2 px-1 py-0">
-                Reasoning
+                {t("reasoningSection")}
               </MenuSectionLabel>
               <div aria-hidden className="flex gap-1">
                 {REASONING_PLACEHOLDER_KEYS.map((key) => (
@@ -358,11 +442,11 @@ export function ModelReasoningMenu({
             <div className="shrink-0 border-t border-border" />
             <div className="shrink-0 px-2 py-2.5">
               <MenuSectionLabel className="mb-2 px-1 py-0">
-                Speed
+                {t("speedSection")}
               </MenuSectionLabel>
               <ToggleGroup
                 type="single"
-                aria-label="Speed"
+                aria-label={t("speedSection")}
                 value={selectedServiceTier}
                 onValueChange={(value) => {
                   if (
@@ -375,7 +459,7 @@ export function ModelReasoningMenu({
                 className="flex flex-wrap gap-1"
               >
                 {[
-                  { id: DEFAULT_SERVICE_TIER, label: "Default" },
+                  { id: DEFAULT_SERVICE_TIER, label: t("defaultTier") },
                   ...serviceTierOptions,
                 ].map((option: ProviderOptionDescriptor) => (
                   <ToggleGroupItem
@@ -388,7 +472,7 @@ export function ModelReasoningMenu({
                       LIST_HOVER_TRANSITION,
                     )}
                   >
-                    {option.label}
+                    {localizeServiceTierLabel(option.id, option.label, locale)}
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
@@ -399,7 +483,7 @@ export function ModelReasoningMenu({
         {agentSections.map((section) => {
           const note = section.appliesOnNextTurn ? (
             <span className="ml-1.5 font-normal text-subtle-foreground">
-              from the next turn
+              {t("fromNextTurn")}
             </span>
           ) : null;
           const on = section.items.find((item) => item.value === true);
@@ -476,7 +560,7 @@ export function ModelReasoningMenu({
             <div className="shrink-0 border-t border-border" />
             <div className="shrink-0 p-1">
               <MenuActionButton
-                label="Hand off to new thread"
+                label={t("handOffToNewThread")}
                 iconName="MessageSquarePlus"
                 onClick={onStartHandoff}
               />
@@ -519,6 +603,7 @@ function MoreModelsToggleRow({
   isActive?: boolean;
   id?: string;
 }) {
+  const { t } = modelMenuI18n.useTranslate();
   const { hoverProps } = useMenuItemHover();
   return (
     <button
@@ -536,7 +621,7 @@ function MoreModelsToggleRow({
       )}
       {...hoverProps}
     >
-      <span>{expanded ? "Fewer models" : "More models"}</span>
+      <span>{expanded ? t("fewerModels") : t("moreModels")}</span>
       <Icon
         name={expanded ? "ChevronUp" : "ChevronDown"}
         className="size-3.5 shrink-0"
@@ -566,6 +651,7 @@ function MoreModelsSubmenu({
   options: readonly ModelPickerOption[];
   onSelect: (value: string) => void;
 }) {
+  const { t } = modelMenuI18n.useTranslate();
   const { isLastHovered, hoverProps } = useMenuItemHover();
   const contentRef = useRef<HTMLDivElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -637,7 +723,7 @@ function MoreModelsSubmenu({
           )}
           data-last-hovered={hoverProps["data-last-hovered"]}
         >
-          <span>More models</span>
+          <span>{t("moreModels")}</span>
           <Icon name="ChevronRight" className="size-3.5 shrink-0" />
         </button>
       </PopoverAnchor>

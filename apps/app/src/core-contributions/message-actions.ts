@@ -15,6 +15,52 @@ import {
   experimental_useThread as useThread,
 } from "@get-bb/plugin-sdk/app";
 import { COMPACT_VIEWPORT_QUERY } from "@bb/shared-ui/hooks/use-compact-viewport";
+import {
+  experimental_createPluginI18n,
+  experimental_getLocale,
+} from "@get-bb/plugin-sdk/app";
+
+const messageActionsI18n = experimental_createPluginI18n({
+  en: {
+    copied: "Copied",
+    copiedTextOnly: "Copied text; image could not be copied",
+    failedToCopy: "Failed to copy",
+    copyLink: "Copy link",
+    messageLinkCopied: "Message link copied",
+    failedToCopyMessageLink: "Failed to copy message link",
+    copyMessage: "Copy message",
+    editMessage: "Edit message",
+    addToChat: "Add to chat",
+    forkIntoNewThread: "Fork into new thread",
+    failedToForkThread: "Failed to fork thread.",
+  },
+  "zh-CN": {
+    copied: "已复制",
+    copiedTextOnly: "已复制文本；图片无法复制",
+    failedToCopy: "复制失败",
+    copyLink: "复制链接",
+    messageLinkCopied: "消息链接已复制",
+    failedToCopyMessageLink: "复制消息链接失败",
+    copyMessage: "复制消息",
+    editMessage: "编辑消息",
+    addToChat: "添加到对话",
+    forkIntoNewThread: "复刻为新会话",
+    failedToForkThread: "复刻会话失败。",
+  },
+  "zh-TW": {
+    copied: "已複製",
+    copiedTextOnly: "已複製文字；圖片無法複製",
+    failedToCopy: "複製失敗",
+    copyLink: "複製連結",
+    messageLinkCopied: "訊息連結已複製",
+    failedToCopyMessageLink: "複製訊息連結失敗",
+    copyMessage: "複製訊息",
+    editMessage: "編輯訊息",
+    addToChat: "加入對話",
+    forkIntoNewThread: "分支為新對話",
+    failedToForkThread: "分支對話失敗。",
+  },
+});
 
 function copyableText(message: ThreadChatMessageReference): string {
   return message.role === "user" ? message.text.trim() : message.text;
@@ -31,6 +77,7 @@ async function copyMessage(
   message: ThreadChatMessageReference,
   announceSuccess: boolean,
 ): Promise<boolean> {
+  const locale = experimental_getLocale();
   const text = copyableText(message);
   const imageUrl = message.experimental_imageUrls[0];
   if (
@@ -38,7 +85,8 @@ async function copyMessage(
       imageUrl === undefined ? { text } : { text, imageUrl },
     )
   ) {
-    if (announceSuccess) toast.success("Copied");
+    if (announceSuccess)
+      toast.success(messageActionsI18n.tFor(locale, "copied"));
     return true;
   }
   if (
@@ -46,10 +94,10 @@ async function copyMessage(
     text.length > 0 &&
     (await experimental_copyToClipboard({ text }))
   ) {
-    toast.success("Copied text; image could not be copied");
+    toast.success(messageActionsI18n.tFor(locale, "copiedTextOnly"));
     return true;
   }
-  toast.error("Failed to copy");
+  toast.error(messageActionsI18n.tFor(locale, "failedToCopy"));
   return false;
 }
 
@@ -97,8 +145,12 @@ export default definePluginApp((app) => {
     experimental_item: ({ message, navigate }) =>
       message.experimental_settled
         ? {
-            label: "Copy link",
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
+              "copyLink",
+            ),
             async run() {
+              const locale = experimental_getLocale();
               const url = new URL(
                 navigate.experimental_threadHref(message.threadId, {
                   messageSeq: message.experimental_messageSeq,
@@ -106,9 +158,13 @@ export default definePluginApp((app) => {
                 window.location.origin,
               ).toString();
               if (await experimental_copyToClipboard({ text: url })) {
-                toast.success("Message link copied");
+                toast.success(
+                  messageActionsI18n.tFor(locale, "messageLinkCopied"),
+                );
               } else {
-                toast.error("Failed to copy message link");
+                toast.error(
+                  messageActionsI18n.tFor(locale, "failedToCopyMessageLink"),
+                );
               }
             },
           }
@@ -123,7 +179,10 @@ export default definePluginApp((app) => {
     experimental_item: ({ message }) =>
       hasCopyableContent(message)
         ? {
-            label: "Copy message",
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
+              "copyMessage",
+            ),
             async run({ invokedFrom, confirm }) {
               if (await copyMessage(message, invokedFrom !== "button")) {
                 confirm();
@@ -141,7 +200,13 @@ export default definePluginApp((app) => {
     experimental_item: ({ requestEdit }) =>
       requestEdit === null
         ? null
-        : { label: "Edit message", run: () => requestEdit() },
+        : {
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
+              "editMessage",
+            ),
+            run: () => requestEdit(),
+          },
   });
   app.slots.messageAction({
     id: "addToChat",
@@ -155,7 +220,10 @@ export default definePluginApp((app) => {
       (hasCopyableContent(message) ||
         message.experimental_attachments.length > 0)
         ? {
-            label: "Add to chat",
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
+              "addToChat",
+            ),
             run: () =>
               addToChat(
                 composer,
@@ -175,7 +243,10 @@ export default definePluginApp((app) => {
       composer === null
         ? null
         : {
-            label: "Add to chat",
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
+              "addToChat",
+            ),
             run: () => addToChat(composer, selection.markdown),
           },
   });
@@ -191,7 +262,10 @@ export default definePluginApp((app) => {
       message.role !== "assistant" || composer === null || !forkable
         ? null
         : {
-            label: "Fork into new thread",
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
+              "forkIntoNewThread",
+            ),
             async run() {
               const threadId = message.threadId;
               if (forksInFlight.has(threadId)) return;
@@ -206,7 +280,10 @@ export default definePluginApp((app) => {
               } catch (error) {
                 experimental_showErrorToast({
                   error,
-                  fallbackMessage: "Failed to fork thread.",
+                  fallbackMessage: messageActionsI18n.tFor(
+                    experimental_getLocale(),
+                    "failedToForkThread",
+                  ),
                 });
               } finally {
                 forksInFlight.delete(threadId);

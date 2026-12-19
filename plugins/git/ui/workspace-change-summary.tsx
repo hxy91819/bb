@@ -1,6 +1,43 @@
 import type { ReactNode } from "react";
 import { formatDiffStatsText } from "@bb/thread-view";
 import { DiffStatsTally } from "@bb/shared-ui/diff-stats-tally";
+import {
+  experimental_createPluginI18n,
+  experimental_getLocale,
+} from "@get-bb/plugin-sdk/app";
+
+const changeSummaryI18n = experimental_createPluginI18n({
+  en: {
+    oneFile: "{count} file",
+    manyFiles: "{count} files",
+    omittedOne: "{count} more file not shown",
+    omittedMany: "{count} more files not shown",
+    noChanges: "No changes",
+    uncommitted: "Uncommitted",
+    untracked: "Untracked",
+    committed: "Committed",
+  },
+  "zh-CN": {
+    oneFile: "{count} 个文件",
+    manyFiles: "{count} 个文件",
+    omittedOne: "还有 {count} 个文件未显示",
+    omittedMany: "还有 {count} 个文件未显示",
+    noChanges: "暂无变更",
+    uncommitted: "未提交",
+    untracked: "未跟踪",
+    committed: "已提交",
+  },
+  "zh-TW": {
+    oneFile: "{count} 個檔案",
+    manyFiles: "{count} 個檔案",
+    omittedOne: "還有 {count} 個檔案未顯示",
+    omittedMany: "還有 {count} 個檔案未顯示",
+    noChanges: "尚無變更",
+    uncommitted: "未提交",
+    untracked: "未追蹤",
+    committed: "已提交",
+  },
+});
 
 export interface WorkspaceChangedFileStatus {
   path: string;
@@ -51,7 +88,12 @@ export function toChangeTally(
 }
 
 function formatWorkspaceChangedFilesLabel(changedFiles: number): string {
-  return `${changedFiles} file${changedFiles === 1 ? "" : "s"}`;
+  const locale = experimental_getLocale();
+  return changeSummaryI18n.tFor(
+    locale,
+    changedFiles === 1 ? "oneFile" : "manyFiles",
+    { count: changedFiles },
+  );
 }
 
 export function formatOmittedChangedFilesLabel(
@@ -59,7 +101,12 @@ export function formatOmittedChangedFilesLabel(
 ): string | null {
   const omittedCount = stats.fileCount - stats.files.length;
   if (omittedCount <= 0) return null;
-  return `${omittedCount.toLocaleString()} more ${omittedCount === 1 ? "file" : "files"} not shown`;
+  const locale = experimental_getLocale();
+  return changeSummaryI18n.tFor(
+    locale,
+    omittedCount === 1 ? "omittedOne" : "omittedMany",
+    { count: omittedCount.toLocaleString() },
+  );
 }
 
 function formatChangeSummaryWithoutLineStats(
@@ -70,7 +117,7 @@ function formatChangeSummaryWithoutLineStats(
     tally.insertions === 0 &&
     tally.deletions === 0
   ) {
-    return "No changes";
+    return changeSummaryI18n.tFor(experimental_getLocale(), "noChanges");
   }
   if (
     !tally.lineStatsComplete ||
@@ -146,11 +193,15 @@ export function selectWorkspaceChangedFilesSections<
   if (!workspaceStatus) return [];
   const sections: WorkspaceChangedFilesSection<File>[] = [];
   const workingTree = workspaceStatus.workingTree;
+  const locale = experimental_getLocale();
   if (workingTree.fileCount > 0) {
     const isUntrackedOnly = workingTree.state === "untracked";
     sections.push({
       kind: isUntrackedOnly ? "untracked" : "uncommitted",
-      label: isUntrackedOnly ? "Untracked" : "Uncommitted",
+      label: changeSummaryI18n.tFor(
+        locale,
+        isUntrackedOnly ? "untracked" : "uncommitted",
+      ),
       files: workingTree.files,
       mergeBaseRef: null,
       stats: workingTree,
@@ -160,7 +211,7 @@ export function selectWorkspaceChangedFilesSections<
   if (mergeBase && mergeBase.fileCount > 0) {
     sections.push({
       kind: "committed",
-      label: "Committed",
+      label: changeSummaryI18n.tFor(locale, "committed"),
       files: mergeBase.files,
       mergeBaseRef: mergeBase.baseRef,
       stats: mergeBase,
@@ -170,7 +221,9 @@ export function selectWorkspaceChangedFilesSections<
 }
 
 export function selectWorkspaceAheadCommits<Commit>(
-  workspaceStatus: WorkspaceChangesStatus<WorkspaceChangedFileStatus, Commit> | undefined,
+  workspaceStatus:
+    | WorkspaceChangesStatus<WorkspaceChangedFileStatus, Commit>
+    | undefined,
 ): Commit[] {
   const commits = workspaceStatus?.mergeBase?.commits;
   if (!commits || commits.length === 0) return [];

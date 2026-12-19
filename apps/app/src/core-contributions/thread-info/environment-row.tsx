@@ -9,16 +9,75 @@ import {
   useEnvironmentProviders,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@bb/shared-ui/icon";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@bb/shared-ui/tooltip";
 
 const DETAIL_ROW_ICON_CLASS =
   "size-(--bb-detail-row-icon-size) min-h-0 min-w-0 shrink-0 text-subtle-foreground";
 
+const environmentRowI18n = experimental_createPluginI18n({
+  en: {
+    environment: "Environment",
+    newThreadInEnv: "New thread in environment",
+    machine: "Machine",
+    unavailable: "unavailable",
+    connected: "connected",
+    offline: "offline",
+    offlineParens: "(offline)",
+    projectCheckoutName: "Project checkout",
+    gitWorktreeName: "Worktree",
+    personalWorkspaceName: "Personal folder",
+    provisioning: "Provisioning",
+    envUnavailable: "Environment unavailable",
+  },
+  "zh-CN": {
+    environment: "环境",
+    newThreadInEnv: "在此环境中新建会话",
+    machine: "设备",
+    unavailable: "不可用",
+    connected: "已连接",
+    offline: "离线",
+    offlineParens: "（离线）",
+    projectCheckoutName: "项目检出目录",
+    gitWorktreeName: "工作树",
+    personalWorkspaceName: "个人文件夹",
+    provisioning: "正在准备环境",
+    envUnavailable: "环境不可用",
+  },
+  "zh-TW": {
+    environment: "環境",
+    newThreadInEnv: "在此環境中新增對話",
+    machine: "裝置",
+    unavailable: "無法使用",
+    connected: "已連線",
+    offline: "離線",
+    offlineParens: "（離線）",
+    projectCheckoutName: "專案檢出目錄",
+    gitWorktreeName: "工作樹",
+    personalWorkspaceName: "個人資料夾",
+    provisioning: "正在準備環境",
+    envUnavailable: "環境不可用",
+  },
+});
+
+function localizeEnvironmentRowLabel(
+  label: string,
+  t: ReturnType<typeof environmentRowI18n.useI18n>["t"],
+): string {
+  if (label === "Project checkout") return t("projectCheckoutName");
+  if (label === "Worktree") return t("gitWorktreeName");
+  if (label === "Personal folder") return t("personalWorkspaceName");
+  if (label === "Provisioning") return t("provisioning");
+  if (label === "Environment unavailable") return t("envUnavailable");
+  return label;
+}
+
 export default function EnvironmentRow({
   threadId,
   environment: threadEnvironment,
 }: ExperimentalThreadInfoProps) {
+  const { t } = environmentRowI18n.useI18n();
   const { environment } = useEnvironment(threadEnvironment?.id ?? "");
   const { thread } = useThread(threadId);
   const environmentProviders = useEnvironmentProviders();
@@ -35,6 +94,7 @@ export default function EnvironmentRow({
     environment.status === "ready" &&
     environment.path !== null;
   const machine = environment.host?.named === true ? environment.host : null;
+  const displayLabel = localizeEnvironmentRowLabel(environment.label, t);
   return (
     <>
       <DetailRow
@@ -47,10 +107,10 @@ export default function EnvironmentRow({
                 fallback="Zap"
                 className={DETAIL_ROW_ICON_CLASS}
               />
-              <span className="min-w-0 truncate">Environment</span>
+              <span className="min-w-0 truncate">{t("environment")}</span>
             </span>
           ) : (
-            "Environment"
+            t("environment")
           )
         }
         icon={
@@ -61,15 +121,15 @@ export default function EnvironmentRow({
         }
       >
         <span className="flex min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate" title={environment.label}>
-            {environment.label}
+          <span className="min-w-0 truncate" title={displayLabel}>
+            {displayLabel}
           </span>
           {showCreateThreadButton ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  aria-label="New thread in environment"
+                  aria-label={t("newThreadInEnv")}
                   onClick={() => {
                     openNewThread({
                       projectId: thread.projectId,
@@ -89,7 +149,7 @@ export default function EnvironmentRow({
                   />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>New thread in environment</TooltipContent>
+              <TooltipContent>{t("newThreadInEnv")}</TooltipContent>
             </Tooltip>
           ) : null}
         </span>
@@ -112,7 +172,7 @@ export default function EnvironmentRow({
                   className={cn("size-3.5 shrink-0", DETAIL_ROW_ICON_CLASS)}
                 />
               )}
-              <span className="min-w-0 truncate">Machine</span>
+              <span className="min-w-0 truncate">{t("machine")}</span>
             </span>
           }
         >
@@ -120,16 +180,18 @@ export default function EnvironmentRow({
             className="flex min-w-0 items-center gap-1"
             title={`${machine.name} (${
               environment.hostLifecycle !== "active"
-                ? "unavailable"
+                ? t("unavailable")
                 : machine.connected
-                  ? "connected"
-                  : "offline"
+                  ? t("connected")
+                  : t("offline")
             })`}
           >
             <span className="min-w-0 truncate">{machine.name}</span>
             {machine.connected ||
             environment.hostLifecycle !== "active" ? null : (
-              <span className="shrink-0 text-muted-foreground">(offline)</span>
+              <span className="shrink-0 text-muted-foreground">
+                {t("offlineParens")}
+              </span>
             )}
           </span>
         </DetailRow>

@@ -3,6 +3,7 @@ import type { PluginShellSummary, TerminalSession } from "@bb/server-contract";
 import { getEnvironmentFilePreviewSourceRef } from "@bb/client-core";
 import { COARSE_POINTER_COMPACT_ICON_SIZE_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@bb/shared-ui/icon";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { PluginIcon, PluginItemIcon } from "@/components/plugin/PluginIcon";
 import { resolvePluginDetailKey } from "@/components/plugin/management/installed-plugin-catalog";
 import { parsePluginDetailKey } from "@/components/plugin/plugin-detail-key";
@@ -40,6 +41,27 @@ interface PanelTabPluginAction {
 }
 
 export const NO_WORKSPACE_TAGS: ReadonlyMap<string, string> = new Map();
+
+const panelTabPresenterI18n = createAppI18n(
+  "components-secondary-panel-use-panel-tab-presenter",
+  {
+    en: {
+      browser: "Browser",
+      terminal: "Terminal",
+      newTab: "New tab",
+    },
+    "zh-CN": {
+      browser: "浏览器",
+      terminal: "终端",
+      newTab: "新标签页",
+    },
+    "zh-TW": {
+      browser: "瀏覽器",
+      terminal: "終端機",
+      newTab: "新分頁",
+    },
+  },
+);
 
 function joinStatus(
   parts: readonly (string | null | undefined)[],
@@ -130,6 +152,7 @@ export function usePanelTabPresenter({
   workspaceTags: ReadonlyMap<string, string>;
   onPluginDetailTitleResolved: (args: RenamePluginDetailTabArgs) => void;
 }): (tab: SecondaryFileFixedPanelTab) => PanelTabPresentation {
+  const { t } = panelTabPresenterI18n.useTranslate();
   const detailTabs = useMemo(
     () =>
       tabs.filter(
@@ -174,7 +197,7 @@ export function usePanelTabPresenter({
           return {
             contentFillsRegion: false,
             isPinned: false,
-            label: label.length > 0 ? label : "Browser",
+            label: label.length > 0 ? label : t("browser"),
             leadingVisual: (
               <BrowserTabIcon
                 tabId={tab.id}
@@ -193,7 +216,7 @@ export function usePanelTabPresenter({
           return {
             contentFillsRegion: false,
             isPinned: false,
-            label: workspaceTag ?? session?.title ?? "Terminal",
+            label: workspaceTag ?? session?.title ?? t("terminal"),
             leadingVisual: (
               <Icon
                 name="Terminal"
@@ -238,7 +261,7 @@ export function usePanelTabPresenter({
           return {
             contentFillsRegion: false,
             isPinned: false,
-            label: "New tab",
+            label: t("newTab"),
             leadingVisual: (
               <Icon
                 name="NewTab"
@@ -288,6 +311,6 @@ export function usePanelTabPresenter({
         }
       }
     },
-    [detailSources, pluginActions, terminalsById, workspaceTags],
+    [detailSources, pluginActions, t, terminalsById, workspaceTags],
   );
 }

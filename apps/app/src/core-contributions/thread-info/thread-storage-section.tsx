@@ -18,6 +18,7 @@ import {
 } from "@bb/shared-ui/info-list-more-row";
 import { InfoListRow } from "@bb/shared-ui/info-list-row";
 import { Input } from "@bb/shared-ui/input";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { resolveRightPanelFileIconName } from "@bb/shared-ui/right-panel-file-visuals";
@@ -48,6 +49,36 @@ function threadStorageRowKey(row: ThreadStorageTreeRow): string {
 const STORAGE_SEARCH_BUTTON_CLASS =
   "flex size-5 shrink-0 items-center justify-center rounded text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:-my-2 max-md:pointer-coarse:size-9";
 
+const threadStorageI18n = experimental_createPluginI18n({
+  en: {
+    moreCount: "{count} more",
+    openPath: "Open {path}",
+    openFileInTab: "Open file in tab",
+    threadStorage: "Thread storage",
+    searchFiles: "Search files",
+    closeSearch: "Close search",
+    noFilesMatch: "No files match search.",
+  },
+  "zh-CN": {
+    moreCount: "其余 {count} 项",
+    openPath: "打开 {path}",
+    openFileInTab: "在标签页中打开文件",
+    threadStorage: "会话存储",
+    searchFiles: "搜索文件",
+    closeSearch: "关闭搜索",
+    noFilesMatch: "没有匹配的文件。",
+  },
+  "zh-TW": {
+    moreCount: "其餘 {count} 項",
+    openPath: "開啟 {path}",
+    openFileInTab: "在分頁中開啟檔案",
+    threadStorage: "對話儲存空間",
+    searchFiles: "搜尋檔案",
+    closeSearch: "關閉搜尋",
+    noFilesMatch: "沒有相符的檔案。",
+  },
+});
+
 function ThreadStorageList({
   controller,
   errorMessage,
@@ -55,6 +86,7 @@ function ThreadStorageList({
   controller: ThreadStorageBrowserController;
   errorMessage: string | null;
 }) {
+  const { t } = threadStorageI18n.useI18n();
   const {
     expandedFolders,
     foldersShowingAll,
@@ -94,7 +126,7 @@ function ThreadStorageList({
       return (
         <InfoListMoreRow
           key={`${row.folderPath}/:more`}
-          label={`${row.hiddenCount} more`}
+          label={t("moreCount", { count: row.hiddenCount })}
           expanded={false}
           depth={row.depth}
           onToggle={() => showAllInFolder(row.folderPath)}
@@ -145,12 +177,12 @@ function ThreadStorageList({
           />
         }
         name={node.name}
-        title={`Open ${node.path}`}
+        title={t("openPath", { path: node.path })}
         target={{ kind: "button", onSelect: () => selectPath(node.path) }}
         actions={[
           {
             icon: "ExternalLink",
-            label: "Open file in tab",
+            label: t("openFileInTab"),
             onSelect: () => selectPath(node.path),
           },
         ]}
@@ -164,15 +196,15 @@ function ThreadStorageList({
   const searchable = infoListCollapses(loadedFiles.length);
   return (
     <InfoSection
-      label="Thread storage"
+      label={t("threadStorage")}
       count={loadedFiles.length}
       trailing={
         !searchable ? null : isSearchOpen ? (
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <Input
               autoFocus
-              aria-label="Search files"
-              placeholder="Search files"
+              aria-label={t("searchFiles")}
+              placeholder={t("searchFiles")}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               onBlur={() => {
@@ -191,7 +223,7 @@ function ThreadStorageList({
             />
             <button
               type="button"
-              aria-label="Close search"
+              aria-label={t("closeSearch")}
               onClick={closeSearch}
               className={STORAGE_SEARCH_BUTTON_CLASS}
             >
@@ -201,7 +233,7 @@ function ThreadStorageList({
         ) : (
           <button
             type="button"
-            aria-label="Search files"
+            aria-label={t("searchFiles")}
             onClick={() => setIsSearchOpen(true)}
             className={STORAGE_SEARCH_BUTTON_CLASS}
           >
@@ -216,7 +248,7 @@ function ThreadStorageList({
           messageClassName="text-destructive"
         />
       ) : filteredFiles.length === 0 ? (
-        <EmptyState message="No files match search." />
+        <EmptyState message={t("noFilesMatch")} />
       ) : isSearching ? (
         <InfoList
           items={searchRows}

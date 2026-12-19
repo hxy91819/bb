@@ -83,7 +83,7 @@ jobs:
           pnpm --filter . install --frozen-lockfile --ignore-scripts
           node scripts/check-format.mjs
           bash -n scripts/daily-security
-          pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review{,.test}.mjs scripts/ci-status{,.test}.mjs scripts/local-ci{,.test}.mjs scripts/local-release{,.test}.mjs
+          pnpm exec oxlint scripts/daily-security.test.mjs scripts/upstream-review{,.test}.mjs scripts/ci-status{,.test}.mjs scripts/local-ci{,.test}.mjs scripts/local-release{,.test}.mjs scripts/check-i18n{,.test}.mjs
 
       - name: Select live provider probe
         id: provider-probe
@@ -140,6 +140,12 @@ jobs:
 
       - name: Test local release runner
         run: node --test scripts/local-release.test.mjs
+
+      - name: Check i18n guardrails
+        run: node scripts/check-i18n.mjs
+
+      - name: Test i18n guardrails
+        run: node --test scripts/check-i18n.test.mjs
 
       - name: Check branch ref owner
         run: node scripts/check-branch-ref-owner.mjs

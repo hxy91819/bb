@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import type { Host, ProjectSource } from "@bb/domain";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import type {
   SystemEnvironmentProvider,
   SystemMachineProvider,
@@ -149,10 +150,41 @@ interface NewThreadPromptBoxUIProps {
   execution: ExecutionControlsProps;
 }
 
-function getNewThreadPromptPlaceholder(isProjectless: boolean): string {
+const newThreadPromptI18n = createAppI18n(
+  "components-promptbox-new-thread-prompt-box",
+  {
+    en: {
+      askAnything: "Ask anything.",
+      askAnythingProject:
+        "Ask anything. @ to mention files, folders, or sections",
+      submitting: "Submitting...",
+      loadingModels: "Loading models...",
+      submitEnter: "Submit (Enter)",
+    },
+    "zh-CN": {
+      askAnything: "输入任意任务。",
+      askAnythingProject: "输入任意任务，输入 @ 引用文件、文件夹或分组",
+      submitting: "正在提交...",
+      loadingModels: "正在加载模型...",
+      submitEnter: "发送 (Enter)",
+    },
+    "zh-TW": {
+      askAnything: "輸入任意任務。",
+      askAnythingProject: "輸入任意任務，輸入 @ 引用檔案、資料夾或分組",
+      submitting: "正在送出...",
+      loadingModels: "正在載入模型...",
+      submitEnter: "傳送 (Enter)",
+    },
+  },
+);
+
+function getNewThreadPromptPlaceholder(
+  isProjectless: boolean,
+  locale: string = getAppI18nLocale(),
+): string {
   return isProjectless
-    ? "Ask anything."
-    : "Ask anything. @ to mention files, folders, or sections";
+    ? newThreadPromptI18n.translate(locale, "askAnything")
+    : newThreadPromptI18n.translate(locale, "askAnythingProject");
 }
 
 export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
@@ -272,9 +304,11 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
   onComposerLayoutChange,
   onFocusCommand,
 }: DefaultNewThreadComposerProps) {
+  const { locale, t } = newThreadPromptI18n.useTranslate();
   const isProjectlessPrompt = project?.value === null;
   const placeholder =
-    placeholderOverride ?? getNewThreadPromptPlaceholder(isProjectlessPrompt);
+    placeholderOverride ??
+    getNewThreadPromptPlaceholder(isProjectlessPrompt, locale);
   const { permissionDisplayOverride, permissionPickerDisabledByPlanMode } =
     usePromptModePermissionDisplay({
       execution,
@@ -282,10 +316,10 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       activePromptMode: null,
     });
   const submitTitle = isSubmitting
-    ? "Submitting..."
+    ? t("submitting")
     : execution.model.isLoading
-      ? "Loading models..."
-      : "Submit (Enter)";
+      ? t("loadingModels")
+      : t("submitEnter");
 
   return (
     <div

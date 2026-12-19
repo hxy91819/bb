@@ -1,5 +1,6 @@
 import { useRef, useState, type ComponentProps } from "react";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { Button } from "@bb/shared-ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@bb/shared-ui/tooltip";
 import { Icon } from "@bb/shared-ui/icon";
@@ -7,12 +8,39 @@ import { Popover, PopoverAnchor } from "@bb/shared-ui/popover";
 import { MicrophonePreferencesSplit } from "./MicrophonePreferencesSplit";
 import { MicrophonePreferencesPopoverContent } from "./MicrophonePreferencesPopoverContent";
 
+const voiceInputButtonI18n = createAppI18n(
+  "components-promptbox-voice-input-button",
+  {
+    en: {
+      micWarningAria: "Microphone warning: open voice preferences",
+      rightClickAriaDesc:
+        "Right-click or press Shift+F10 for voice preferences",
+      clickToOpenPrefs: "Click to open voice preferences.",
+      startVoiceTooltip:
+        "Start voice input · Right-click for voice preferences",
+    },
+    "zh-CN": {
+      micWarningAria: "麦克风提醒：打开语音偏好设置",
+      rightClickAriaDesc: "右键单击或按 Shift+F10 打开语音偏好设置",
+      clickToOpenPrefs: "点击打开语音偏好设置。",
+      startVoiceTooltip: "开始语音输入 · 右键打开语音偏好设置",
+    },
+    "zh-TW": {
+      micWarningAria: "麥克風提醒：開啟語音偏好設定",
+      rightClickAriaDesc: "按一下右鍵或按 Shift+F10 開啟語音偏好設定",
+      clickToOpenPrefs: "點擊開啟語音偏好設定。",
+      startVoiceTooltip: "開始語音輸入 · 右鍵開啟語音偏好設定",
+    },
+  },
+);
+
 export function VoiceInputButton({
   warning,
   ...props
 }: ComponentProps<typeof Button> & {
   warning: string | null;
 }) {
+  const { t } = voiceInputButtonI18n.useTranslate();
   const [open, setOpen] = useState(false);
   const [recoveredWarning, setRecoveredWarning] = useState<string | null>(null);
   const visibleWarning = recoveredWarning === warning ? null : warning;
@@ -33,9 +61,7 @@ export function VoiceInputButton({
                 ref={triggerRef}
                 className={cn("relative", props.className)}
                 aria-label={
-                  visibleWarning
-                    ? "Microphone warning: open voice preferences"
-                    : props["aria-label"]
+                  visibleWarning ? t("micWarningAria") : props["aria-label"]
                 }
                 onClick={(event) => {
                   if (visibleWarning) {
@@ -45,7 +71,7 @@ export function VoiceInputButton({
                     props.onClick?.(event);
                   }
                 }}
-                aria-description="Right-click or press Shift+F10 for voice preferences"
+                aria-description={t("rightClickAriaDesc")}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   setOpen(true);
@@ -76,12 +102,10 @@ export function VoiceInputButton({
               {visibleWarning ? (
                 <>
                   <span className="block">{visibleWarning}</span>
-                  <span className="block">
-                    Click to open voice preferences.
-                  </span>
+                  <span className="block">{t("clickToOpenPrefs")}</span>
                 </>
               ) : (
-                "Start voice input · Right-click for voice preferences"
+                t("startVoiceTooltip")
               )}
             </TooltipContent>
           </Tooltip>

@@ -12,6 +12,7 @@ import {
   type CustomScheduleFields,
   type ScheduleOptionId,
 } from "../../lib/schedule-time";
+import { createSharedTranslator } from "../../lib/document-locale.js";
 import { Input } from "./input.js";
 import { Label } from "./label.js";
 import {
@@ -32,6 +33,33 @@ interface ScheduleTimeFieldsProps {
   onCustomChange: (custom: CustomScheduleFields) => void;
 }
 
+const scheduleFieldsI18n = createSharedTranslator({
+  en: {
+    when: "When",
+    whenToSend: "When to send",
+    customDateAndTime: "Custom date and time",
+    date: "Date",
+    time: "Time",
+    sendsWhen: "Sends {when}",
+  },
+  "zh-CN": {
+    when: "发送时间",
+    whenToSend: "发送时间",
+    customDateAndTime: "自定义日期和时间",
+    date: "日期",
+    time: "时间",
+    sendsWhen: "将于 {when} 发送",
+  },
+  "zh-TW": {
+    when: "傳送時間",
+    whenToSend: "傳送時間",
+    customDateAndTime: "自訂日期與時間",
+    date: "日期",
+    time: "時間",
+    sendsWhen: "將於 {when} 傳送",
+  },
+});
+
 export function ScheduleTimeFields({
   optionId,
   custom,
@@ -41,6 +69,7 @@ export function ScheduleTimeFields({
   onOptionChange,
   onCustomChange,
 }: ScheduleTimeFieldsProps) {
+  const { t } = scheduleFieldsI18n.useTranslate();
   const whenId = useId();
   const customDateId = useId();
   const customTimeId = useId();
@@ -51,7 +80,7 @@ export function ScheduleTimeFields({
   return (
     <>
       <div className="flex flex-col gap-2">
-        <Label htmlFor={whenId}>When</Label>
+        <Label htmlFor={whenId}>{t("when")}</Label>
         <Select
           disabled={disabled}
           onValueChange={(value) => {
@@ -59,7 +88,7 @@ export function ScheduleTimeFields({
           }}
           value={optionId}
         >
-          <SelectTrigger aria-label="When to send" id={whenId}>
+          <SelectTrigger aria-label={t("whenToSend")} id={whenId}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -69,7 +98,7 @@ export function ScheduleTimeFields({
               </SelectItem>
             ))}
             <SelectItem value={CUSTOM_SCHEDULE_OPTION_ID}>
-              Custom date and time
+              {t("customDateAndTime")}
             </SelectItem>
           </SelectContent>
         </Select>
@@ -78,7 +107,7 @@ export function ScheduleTimeFields({
       {optionId === CUSTOM_SCHEDULE_OPTION_ID ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
-            <Label htmlFor={customDateId}>Date</Label>
+            <Label htmlFor={customDateId}>{t("date")}</Label>
             <Input
               disabled={disabled}
               id={customDateId}
@@ -92,7 +121,7 @@ export function ScheduleTimeFields({
             />
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor={customTimeId}>Time</Label>
+            <Label htmlFor={customTimeId}>{t("time")}</Label>
             <Input
               disabled={disabled}
               id={customTimeId}
@@ -109,7 +138,7 @@ export function ScheduleTimeFields({
       {preview.ok ? (
         <div aria-live="polite" className="rounded-md bg-muted/50 px-3 py-2">
           <p className="font-medium">
-            Sends {formatScheduleTime(preview.at, now)}
+            {t("sendsWhen", { when: formatScheduleTime(preview.at, now) })}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {formatScheduleTimeZone(preview.at)}
