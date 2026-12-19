@@ -8,9 +8,12 @@ import {
   fetchSessionImportProviders,
   fetchSessionImportSessions,
 } from "@/lib/session-import-api";
-import { SIDEBAR_NAVIGATION_QUERY_KEY, THREADS_QUERY_KEY } from "./query-keys";
+import {
+  invalidateSessionImportCaches,
+  SESSION_IMPORT_QUERY_KEY,
+} from "../cache-owners/session-import-cache-owner";
 
-export const SESSION_IMPORT_QUERY_KEY = "sessionImport";
+export { SESSION_IMPORT_QUERY_KEY };
 
 export function useSessionImportProviders(args: {
   hostId?: string;
@@ -67,23 +70,8 @@ export function useSessionImportSessions(args: {
 
 export function useInvalidateSessionImportQueries() {
   const queryClient = useQueryClient();
-  return useCallback(async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: [SESSION_IMPORT_QUERY_KEY],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: [SIDEBAR_NAVIGATION_QUERY_KEY],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: [THREADS_QUERY_KEY],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["projects"],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["hostDiscoveredRepos"],
-      }),
-    ]);
-  }, [queryClient]);
+  return useCallback(
+    () => invalidateSessionImportCaches(queryClient),
+    [queryClient],
+  );
 }
