@@ -44,6 +44,7 @@ const INSTALLED_ONLY_PROVIDER_IDS = [
   "acp-hermes-agent",
   "acp-antigravity",
   "acp-fx",
+  "acp-codebuddy-code",
 ] as const;
 
 function registerInstalledOnlyProviderFixtures(harness: TestAppHarness): void {

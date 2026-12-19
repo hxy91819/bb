@@ -60,6 +60,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     signInCommand: "cursor-agent login",
     installUrl: "https://cursor.com/docs/cli/installation",
     dialect: "cursor",
+    supportsSessionImport: true,
     parameterizedModelPicker: true,
     primaryModels: CURSOR_PRIMARY_MODELS,
     reasoningProbePriorityModelIds: ["grok-4.6", "grok-4.5"],
@@ -234,6 +235,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     visibility: "installed",
     dialect: "antigravity",
     providerUsage: true,
+    supportsSessionImport: true,
     supportsManualCompaction: true,
     fork: "tip",
     reasoningLevels: ["low", "medium", "high", "xhigh"],
@@ -296,6 +298,22 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
       },
     },
     nativeRootsResolver: resolveFxNativeRoots,
+  },
+  {
+    id: "acp-codebuddy-code",
+    displayName: "CodeBuddy CLI",
+    icon: declaredIcon("registry-codebuddy-code"),
+    signInCommand: "codebuddy login",
+    installUrl: "https://www.codebuddy.ai/docs/cli",
+    visibility: "installed",
+    fork: "none",
+    supportsSessionImport: true,
+    launch: {
+      displayName: "CodeBuddy CLI",
+      command: "codebuddy",
+      args: ["--acp"],
+      env: {},
+    },
   },
 ];
 

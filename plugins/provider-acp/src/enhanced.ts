@@ -19,6 +19,7 @@ export function enhancedAgents(bin: string): AcpAgentDefinition[] {
       visibility: "installed",
       fork: "checkpoint",
       providerUsage: true,
+      supportsSessionImport: true,
       reasoningLevels: ["medium"],
       enhanced: "agy",
       launch: {
@@ -38,6 +39,7 @@ export function enhancedAgents(bin: string): AcpAgentDefinition[] {
       installUrl: "https://cursor.com/docs/sdk/typescript",
       visibility: "installed",
       fork: "checkpoint",
+      supportsSessionImport: true,
       enhanced: "cursor",
       launch: {
         displayName: "Cursor SDK",

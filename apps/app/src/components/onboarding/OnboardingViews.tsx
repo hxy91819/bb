@@ -216,6 +216,7 @@ export interface OnboardingAgent {
   name: string;
   provider: ExperimentalProviderIconProps["provider"];
   state: AgentSetupState;
+  supportsImport?: boolean;
   setup?: "signIn" | "connect";
   installQueued?: boolean;
   installLog?: string;
@@ -344,6 +345,7 @@ interface AgentRowHandlers {
   onInstall: (id: string) => void;
   onCancelSignIn: (id: string) => void;
   onRetryCheck: (id: string) => void;
+  onImport?: (id: string) => void;
 }
 
 function RetryButton({
@@ -374,6 +376,7 @@ function AgentRow({
   onInstall,
   onCancelSignIn,
   onRetryCheck,
+  onImport,
 }: AgentRowHandlers & { agent: OnboardingAgent }) {
   const { state } = agent;
   const setup = agent.setup ?? "signIn";
@@ -438,58 +441,77 @@ function AgentRow({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2">
-          {state.status === "ready" ? (
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Icon name="CircleCheck" aria-hidden className="size-3.5" />
-              Ready
-            </span>
-          ) : null}
-          {state.status === "signIn" && state.canSignIn ? (
+          {agent.supportsImport === true &&
+          onImport !== undefined &&
+          state.status !== "install" &&
+          state.status !== "installing" &&
+          state.status !== "signingIn" ? (
             <Button
+              type="button"
               size="sm"
-              variant="outline"
-              onClick={() => onSignIn(agent.id)}
+              variant="ghost"
+              className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+              aria-label={`Import ${agent.name} conversations`}
+              onClick={() => onImport(agent.id)}
             >
-              <ProviderIcon
-                providerKind="agent"
-                provider={agent.provider}
-                className="size-4"
-              />
-              Sign in
+              <Icon name="MessageSquarePlus" className="size-3.5" aria-hidden />
+              Import chats
             </Button>
           ) : null}
-          {state.status === "installing" ||
-          ((state.status === "install" ||
-            state.status === "update" ||
-            state.status === "installFailed") &&
-            state.canInstall) ? (
-            <AgentActionButton
-              agent={agent}
-              label={installActionLabel(state)}
-              busyLabel={
-                agent.installQueued === true
-                  ? "Waiting…"
-                  : state.status === "installing" && state.update
-                    ? "Updating…"
-                    : "Installing…"
-              }
-              busy={state.status === "installing"}
-              onClick={() => onInstall(agent.id)}
-            />
-          ) : null}
-          {state.status === "checkFailed" ? (
-            <RetryButton
-              retrying={state.retrying}
-              onClick={() => onRetryCheck(agent.id)}
-            />
-          ) : null}
-          {state.status === "signingIn" ? (
-            <RowDismissButton
-              label={`Cancel signing in to ${agent.name}`}
-              tooltip="Cancel"
-              onClick={() => onCancelSignIn(agent.id)}
-            />
-          ) : null}
+          <div className="flex min-w-25 shrink-0 items-center justify-end">
+            {state.status === "ready" ? (
+              <span className="flex items-center gap-1.5 text-xs font-medium text-success">
+                <Icon name="CircleCheck" aria-hidden className="size-3.5" />
+                Ready
+              </span>
+            ) : null}
+            {state.status === "signIn" && state.canSignIn ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onSignIn(agent.id)}
+              >
+                <ProviderIcon
+                  providerKind="agent"
+                  provider={agent.provider}
+                  className="size-4"
+                />
+                Sign in
+              </Button>
+            ) : null}
+            {state.status === "installing" ||
+            ((state.status === "install" ||
+              state.status === "update" ||
+              state.status === "installFailed") &&
+              state.canInstall) ? (
+              <AgentActionButton
+                agent={agent}
+                label={installActionLabel(state)}
+                busyLabel={
+                  agent.installQueued === true
+                    ? "Waiting…"
+                    : state.status === "installing" && state.update
+                      ? "Updating…"
+                      : "Installing…"
+                }
+                busy={state.status === "installing"}
+                onClick={() => onInstall(agent.id)}
+              />
+            ) : null}
+            {state.status === "checkFailed" ? (
+              <RetryButton
+                retrying={state.retrying}
+                onClick={() => onRetryCheck(agent.id)}
+              />
+            ) : null}
+            {state.status === "signingIn" ? (
+              <RowDismissButton
+                label={`Cancel signing in to ${agent.name}`}
+                tooltip="Cancel"
+                onClick={() => onCancelSignIn(agent.id)}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
       {agent.expanded}
@@ -595,6 +617,7 @@ interface ProjectsStepProps {
   onSelectAll: () => void;
   onSelectNone: () => void;
   onAddFolder: () => void;
+  onImportConversations?: () => void;
   onRetry: () => void;
 }
 
@@ -626,6 +649,7 @@ export function ProjectsStep({
   onSelectAll,
   onSelectNone,
   onAddFolder,
+  onImportConversations,
   onRetry,
 }: ProjectsStepProps) {
   if (status.kind === "scanning") {
@@ -668,7 +692,7 @@ export function ProjectsStep({
             ? status.message
             : "bb didn't find a git repo you've worked in over the last 30 days."}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <Button size="sm" variant="outline" onClick={onRetry}>
             {status.kind === "error" ? "Try again" : "Scan again"}
           </Button>
@@ -676,6 +700,12 @@ export function ProjectsStep({
             <Icon name="FolderPlus" aria-hidden />
             Choose a folder
           </Button>
+          {onImportConversations ? (
+            <Button size="sm" variant="outline" onClick={onImportConversations}>
+              <Icon name="Download" aria-hidden />
+              Import conversations
+            </Button>
+          ) : null}
         </div>
       </div>
     );
@@ -756,14 +786,26 @@ export function ProjectsStep({
           The scan ran out of time, so some repos may be missing.
         </p>
       ) : null}
-      <button
-        type="button"
-        onClick={onAddFolder}
-        className="flex items-center gap-2 self-start rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
-      >
-        <Icon name="FolderPlus" aria-hidden className="size-3.5" />
-        Add a folder that isn't listed
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={onAddFolder}
+          className="flex items-center gap-2 self-start rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+        >
+          <Icon name="FolderPlus" aria-hidden className="size-3.5" />
+          Add a folder that isn't listed
+        </button>
+        {onImportConversations ? (
+          <button
+            type="button"
+            onClick={onImportConversations}
+            className="flex items-center gap-2 self-start rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="Download" aria-hidden className="size-3.5" />
+            Import conversations from local agents
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

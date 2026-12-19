@@ -30,6 +30,7 @@ import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { useSetProviderEnabled } from "@/hooks/mutations/provider-mutations";
 import { useSystemProviders } from "@/hooks/queries/system-queries";
 import { useSystemProviderCatalog } from "@/hooks/queries/system-settings-queries";
+import { openSessionImportDialog } from "@/lib/session-import-dialog-store";
 import {
   SETTINGS_DROPDOWN_CONTENT_CLASS,
   SETTINGS_DROPDOWN_TRIGGER_CLASS,
@@ -175,6 +176,7 @@ interface SortableProviderRowProps {
   generalSettings: AppSettings;
   index: number;
   onGeneralSettingsChange: ProvidersSettingsSectionProps["onGeneralSettingsChange"];
+  onImport: () => void;
   provider: ProviderInfo;
   onDisable: () => void;
 }
@@ -184,6 +186,7 @@ function SortableProviderRow({
   generalSettings,
   index,
   onGeneralSettingsChange,
+  onImport,
   provider,
   onDisable,
 }: SortableProviderRowProps) {
@@ -205,6 +208,7 @@ function SortableProviderRow({
       hiddenProviders,
     });
   };
+  const supportsImport = provider.capabilities.supportsSessionImport === true;
 
   return (
     <SettingsRow
@@ -224,6 +228,20 @@ function SortableProviderRow({
         <SettingsBadge>Unavailable</SettingsBadge>
       ) : isDefault ? (
         <SettingsBadge>Default</SettingsBadge>
+      ) : null}
+      {supportsImport ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+          aria-label={`Import ${provider.displayName} conversations`}
+          disabled={disabled}
+          onClick={onImport}
+        >
+          <Icon name="MessageSquarePlus" className="size-3.5" aria-hidden />
+          Import chats
+        </Button>
       ) : null}
       <ProviderActionsMenu
         provider={provider}
@@ -362,8 +380,17 @@ export function ProvidersSettingsSection({
               <SortableProviderRow
                 key={provider.id}
                 disabled={controlsDisabled}
+                onImport={() =>
+                  openSessionImportDialog({
+                    hostId: null,
+                    providerId: provider.id,
+                  })
+                }
                 onDisable={() =>
-                  setEnabled.mutate({ providerId: provider.id, enabled: false })
+                  setEnabled.mutate({
+                    providerId: provider.id,
+                    enabled: false,
+                  })
                 }
                 generalSettings={generalSettings}
                 index={index}
