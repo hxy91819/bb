@@ -32,7 +32,7 @@ function fixture(t) {
   return { cwd, git, commit };
 }
 
-test("Shanghai night starts at 02:00 and Sundays bypass cache", () => {
+await test("Shanghai night starts at 02:00 and Sundays bypass cache", () => {
   assert.deepEqual(nightlySlot(new Date("2026-12-19T17:59:59Z")), {
     day: "2026-12-19",
     force: false,
@@ -43,7 +43,7 @@ test("Shanghai night starts at 02:00 and Sundays bypass cache", () => {
   });
 });
 
-test("coalesces arrivals, retains last green after failures and interruptions", (t) => {
+await test("coalesces arrivals, retains last green after failures and interruptions", (t) => {
   const { cwd, git, commit } = fixture(t);
   const state = join(cwd, "state");
   const first = commit();
@@ -100,7 +100,7 @@ test("coalesces arrivals, retains last green after failures and interruptions", 
   assert.equal(calls.at(-1).stage, "full");
 });
 
-test("push covers first push and multiple commits, skips deletions and rejects an unknown base", (t) => {
+await test("push covers first push and multiple commits, skips deletions and rejects an unknown base", (t) => {
   const { cwd, git, commit } = fixture(t);
   const base = commit();
   git("update-ref", "refs/remotes/origin/main", base);
@@ -127,7 +127,7 @@ test("push covers first push and multiple commits, skips deletions and rejects a
   assert.notEqual(push(sha, "c".repeat(40)).status, 0);
 });
 
-test("nightly runs once per successful slot and retries missed work", (t) => {
+await test("nightly runs once per successful slot and retries missed work", (t) => {
   const { cwd, git, commit } = fixture(t);
   const sha = commit();
   const state = join(cwd, "state");
@@ -158,7 +158,7 @@ test("nightly runs once per successful slot and retries missed work", (t) => {
   assert.equal(count, 1);
 });
 
-test("rejects a different revision, partial report, skipped work or incomplete full plan", () => {
+await test("rejects a different revision, partial report, skipped work or incomplete full plan", () => {
   const job = { sha: "head", base: "base", stage: "incremental" };
   const plan = {
     headSha: "head",
@@ -190,7 +190,7 @@ test("rejects a different revision, partial report, skipped work or incomplete f
   assert.throws(() => validateReport(plan, report, { ...job, stage: "full" }));
 });
 
-test(
+await test(
   "installed pre-push runs owner types and a sibling test, propagating failure",
   { skip: process.platform !== "linux" },
   (t) => {
@@ -240,7 +240,7 @@ test(
   },
 );
 
-test(
+await test(
   "a pinned checkout supplies both plans and reports, failed retries leave the previous range pending",
   { skip: process.platform !== "linux" },
   (t) => {
@@ -297,7 +297,7 @@ test(
   },
 );
 
-test("the blocking policy independently retains high-risk and ambiguous changes", (t) => {
+await test("the blocking policy independently retains high-risk and ambiguous changes", (t) => {
   const { cwd, commit } = fixture(t);
   const base = commit();
   mkdirSync(join(cwd, "scripts"));
@@ -357,7 +357,7 @@ test("the blocking policy independently retains high-risk and ambiguous changes"
   assert.ok(policy().packaging);
 });
 
-test("Local CI retries only failed checks and returns nonzero on persistent failure", (t) => {
+await test("Local CI retries only failed checks and returns nonzero on persistent failure", (t) => {
   const { cwd, git, commit } = fixture(t);
   for (const dir of ["scripts", ".github/workflows", "node_modules"])
     mkdirSync(join(cwd, dir), { recursive: true });
@@ -372,7 +372,7 @@ test("Local CI retries only failed checks and returns nonzero on persistent fail
   );
   writeFileSync(
     join(cwd, ".github/workflows/check-plugin-sdk-version.mjs"),
-    'import {appendFileSync} from "node:fs";appendFileSync("attempts","b"); console.error("version drift");process.exit(1);',
+    'import {appendFileSync,readFileSync} from "node:fs";appendFileSync("attempts","b"); if(readFileSync("attempts","utf8")==="ab") console.log("Cached: 1 cached, 2 total"); console.error("version drift");process.exit(1);',
   );
   git("add", ".");
   const base = commit();
@@ -393,10 +393,20 @@ test("Local CI retries only failed checks and returns nonzero on persistent fail
   assert.equal(readFileSync(join(cwd, "attempts"), "utf8"), "abb");
   const report = JSON.parse(result.stdout);
   assert.equal(report.ok, false);
-  assert.equal(report.results[1].firstFailure, "version drift");
+  const failed = report.results[1];
+  assert.equal(failed.firstFailure, "Cached: 1 cached, 2 total\nversion drift");
+  assert.equal(failed.tail, "version drift");
+  assert.deepEqual(failed.cacheSummary, []);
+  assert.deepEqual(failed.firstAttempt.cacheSummary, [
+    "Cached: 1 cached, 2 total",
+  ]);
+  assert.ok(failed.durationMs >= failed.firstAttempt.durationMs);
+  assert.notEqual(failed.firstAttempt.logPath, failed.logPath);
+  for (const path of [failed.firstAttempt.logPath, failed.logPath])
+    assert.match(readFileSync(path, "utf8"), /version drift/);
 });
 
-test(
+await test(
   "a refused scope cannot turn green through retries",
   { skip: process.platform !== "linux" },
   (t) => {
@@ -455,7 +465,7 @@ test(
   },
 );
 
-test("an edited selector test cannot narrow a push that changes the planner", (t) => {
+await test("an edited selector test cannot narrow a push that changes the planner", (t) => {
   const { cwd, git, commit } = fixture(t);
   mkdirSync(join(cwd, "scripts"));
   mkdirSync(join(cwd, "packages/scripts/test"), { recursive: true });

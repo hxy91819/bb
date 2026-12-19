@@ -360,6 +360,9 @@ export function buildCheckSteps({
   }
 
   for (const group of dedupeTestShards(plan.tests?.include ?? [])) {
+    const processHeavy = ["packages-host", "packages-other"].includes(
+      group.label,
+    );
     const turboArgs = [
       "exec",
       "turbo",
@@ -367,7 +370,7 @@ export function buildCheckSteps({
       "test",
       ...group.filterArgs,
       "--output-logs=errors-only",
-      "--concurrency=4",
+      processHeavy ? "--concurrency=2" : "--concurrency=4",
       ...(group.testFiles ? ["--", ...group.testFiles] : []),
     ];
     if (group.includesDesktop && hasXvfb) {
@@ -408,6 +411,7 @@ export function buildCheckSteps({
   if (plan.fullRegression)
     steps.push({
       id: "integration",
+      env: { VITEST_MAX_WORKERS: "1" },
       gate: "Linux regression",
       command: "pnpm",
       args: [
@@ -447,6 +451,7 @@ export function buildCheckSteps({
   if (plan.renderInvariants) {
     steps.push({
       id: "render-invariants",
+      env: { VITEST_MAX_WORKERS: "1" },
       gate: "Required PR checks",
       command: "pnpm",
       args: [
@@ -662,7 +667,7 @@ function computeCiPlan({ repoRoot, baseSha, full, stage, tempDir, env }) {
   return JSON.parse(raw);
 }
 
-function runStep({ step, repoRoot, baseEnv, logDir, useIsolated }) {
+function runStep({ step, repoRoot, baseEnv, logDir, useIsolated, retry }) {
   if (step.skipReason) {
     return {
       id: step.id,
@@ -675,7 +680,7 @@ function runStep({ step, repoRoot, baseEnv, logDir, useIsolated }) {
   }
   const startedAt = Date.now();
   const safeId = step.id.replace(/[^a-zA-Z0-9._-]+/gu, "_");
-  const logPath = join(logDir, `${safeId}.log`);
+  const logPath = join(logDir, `${safeId}${retry ? ".retry" : ""}.log`);
   const stepCwd = step.cwd ? resolve(repoRoot, step.cwd) : repoRoot;
   const stepEnv = buildStepEnv(baseEnv, step.env);
   let command = step.command;
@@ -871,8 +876,9 @@ function main() {
   const results = [];
   let failed = false;
   for (const step of steps) {
-    const execute = () =>
+    const execute = (retry = false) =>
       runStep({
+        retry,
         step,
         repoRoot,
         baseEnv: env,
@@ -889,10 +895,15 @@ function main() {
       initial.exitCode < 128
     ) {
       process.stderr.write("Retrying failed check " + step.id + "\n");
-      const retry = execute();
+      const retry = execute(true);
       result = {
         ...retry,
         firstFailure: initial.tail,
+        firstAttempt: {
+          durationMs: initial.durationMs,
+          cacheSummary: initial.cacheSummary,
+          logPath: initial.logPath,
+        },
         durationMs: initial.durationMs + retry.durationMs,
       };
     }

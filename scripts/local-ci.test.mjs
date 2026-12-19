@@ -182,3 +182,33 @@ await test("full regression installs every fork and exercises real integration",
       .args.some((arg) => arg.startsWith("--changed-from")),
   );
 });
+
+await test("process-heavy checks keep all filters while bounding concurrent suites", () => {
+  const include = [
+    {
+      shard: "packages-host",
+      filter: "--filter=@bb/db --filter=@bb/agent-runtime",
+    },
+    { shard: "packages-other", filter: "--filter='!@bb/db'" },
+    { shard: "server-1", filter: "--filter=@bb/server" },
+  ];
+  const steps = buildCheckSteps({
+    plan: { fullRegression: true, renderInvariants: true, tests: { include } },
+    changedFiles: [],
+    baseRef: "main",
+    baseSha: "abc",
+  });
+  for (const { shard, filter } of include) {
+    const { args } = steps.find((step) => step.id === "test:" + shard);
+    for (const flag of splitFilterArgs(filter)) assert.ok(args.includes(flag));
+    assert.ok(
+      args.includes(
+        shard === "server-1" ? "--concurrency=4" : "--concurrency=2",
+      ),
+    );
+  }
+  for (const id of ["integration", "render-invariants"]) {
+    const step = steps.find((step) => step.id === id);
+    assert.equal(step.env.VITEST_MAX_WORKERS, "1");
+  }
+});

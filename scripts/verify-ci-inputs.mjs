@@ -42,6 +42,13 @@ try {
   execFileSync("git", ["add", "."], { cwd });
   const before = hashes();
   mkdirSync(join(cwd, "plugins/provider-codex/.turbo"), { recursive: true });
+  const workspace = join(
+    cwd,
+    "plugins/provider-codex/.turbo/plugin-runtime/.bundled-runtime",
+  );
+  mkdirSync(workspace, { recursive: true });
+  appendFileSync(join(workspace, "publish.lock"), "");
+  assert.deepEqual(hashes(), before);
   for (const line of ["first", "second"]) {
     appendFileSync(
       join(cwd, "plugins/provider-codex/.turbo/turbo-test.log"),
