@@ -304,7 +304,7 @@ await test("browser and workspace setup precede consumers, and native-only lifec
     const commands = (id) => checks.find((c) => c.id === id).commands;
     assert.match(
       commands("bb-box-package")[0].args.join(" "),
-      /node@24.*install --frozen-lockfile.*install chromium.*pnpm build.*node package\/check.ts/su,
+      /node24.*install --frozen-lockfile.*install chromium.*pnpm build.*node package\/check.ts/su,
     );
     assert.ok(commands("render-invariants")[0].args.includes("chromium"));
     assert.equal(commands("package-smoke").length, mode === "actions" ? 2 : 1);

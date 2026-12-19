@@ -169,8 +169,7 @@ export function planDockerInvocation({
     `type=bind,source=${cacheDir}/pnpm-store,target=/pnpm-store`,
     "--mount",
     `type=bind,source=${cacheDir}/turbo,target=/turbo-cache`,
-    "--tmpfs",
-    "/tmp:rw,exec,size=2048m",
+    ...(readOnlyRoot ? ["--tmpfs", "/tmp:rw,exec,size=2048m"] : []),
     "--env",
     "pnpm_config_store_dir=/pnpm-store",
     "--env",
@@ -320,7 +319,13 @@ export function prepareWorkspace({
     ["rev-parse", "--path-format=absolute", "--git-common-dir"],
     { cwd: repoRoot },
   ).stdout.trim();
-  const gitMounts = [...new Set([gitDir, commonDir].filter(Boolean))];
+  const alternates = run("git", ["count-objects", "-v"], { cwd: repoRoot })
+    .stdout.split("\n")
+    .filter((line) => line.startsWith("alternate: "))
+    .map((line) => line.slice("alternate: ".length));
+  const gitMounts = [
+    ...new Set([gitDir, commonDir, ...alternates].filter(Boolean)),
+  ];
   const outputsDir = join(workspace, "..", `${name}-outputs`);
   const homeDir = join(workspace, "..", `${name}-home`);
   rmSync(outputsDir, { recursive: true, force: true });

@@ -45,6 +45,8 @@ RUN apt-get update \
     openssh-client \
     procps \
     python3 \
+    python3-cryptography \
+    xauth \
     unzip \
     xvfb \
     xz-utils \
@@ -67,4 +69,5 @@ ENV PATH=/opt/bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/b
     HOME=/home/node \
     BB_CI_DOCKER=1
 
+COPY --from=node:24.15.0-bookworm-slim@sha256:4e6b70dd6cbfc88c8157ba19aa3d9f9cce6ba4703576d55459e45efcbc9c5f5d /usr/local/ /opt/node24/
 WORKDIR /workspace

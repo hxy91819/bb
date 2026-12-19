@@ -961,7 +961,10 @@ async function main() {
             command: commandName,
             args: command.args,
             cwd: relativeCwd || ".",
-            env: { ...frozenEnv(budget), ...command.env },
+            env:
+              check.id === "maintenance-fixtures"
+                ? command.env
+                : { ...frozenEnv(budget), ...command.env },
             timeoutMs: 45 * 60_000,
             logPath,
             append: check.commands.indexOf(command) > 0,
@@ -1024,6 +1027,11 @@ async function main() {
               ? {}
               : { BB_CI_QUEUE: "0" }),
         });
+        if (check.id === "maintenance-fixtures") {
+          for (const key of Object.keys(commandEnv))
+            if (key.startsWith("BB_RESOURCE_") || key === "BB_CI_RESERVATION")
+              delete commandEnv[key];
+        }
         let commandName = command.command;
         let args = command.args;
         if (

@@ -239,19 +239,12 @@ function boxCommand(ctx, script, build = true) {
     );
   commands.push(script);
   const command = bash(
-    `export BB_BOX_ENGINES=chromium GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD/.." GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1='bb box CI' GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=ci@bb-box.invalid GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main\n${commands.join(" && ")}`,
+    `if [[ -x /opt/node24/bin/node ]]; then export PATH=/opt/node24/bin:$PATH; fi
+export BB_BOX_ENGINES=chromium GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD/.." GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1='bb box CI' GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=ci@bb-box.invalid GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main\n${commands.join(" && ")}`,
   );
   return {
     cwd: join(ctx.repoRoot, "bb-box"),
-    command: "npm",
-    args: [
-      "exec",
-      "--yes",
-      "--package=node@24.15.0",
-      "--",
-      command.command,
-      ...command.args,
-    ],
+    ...command,
   };
 }
 
