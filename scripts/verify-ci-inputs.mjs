@@ -14,13 +14,22 @@ const consumers = [
   "@bb/integration-tests#test:integration",
   "@bb/render-invariants#test:render-invariants",
 ];
+const sdkConsumers = [
+  "@bb/plugin-build#generate",
+  "bb-plugin-bb-guide#generate:api-index",
+  "@bb/agent-runtime#generate:test-bridges",
+  "@bb/provider-bridge-protocol#test",
+  "@bb/provider-parity#test",
+];
 const contracts = {
   "docs/provider-plugin-api.md": "@get-bb/plugin-sdk#test",
   "docs/api_to_audit.md": "@get-bb/plugin-sdk#test",
   "docs/lifecycle-diagrams.md": "@bb/domain#test",
 };
 function hashes() {
-  const ids = [...new Set([...consumers, ...Object.values(contracts)])];
+  const ids = [
+    ...new Set([...consumers, ...sdkConsumers, ...Object.values(contracts)]),
+  ];
   const { tasks } = JSON.parse(
     execFileSync(
       resolve("node_modules/.bin/turbo"),
@@ -42,6 +51,13 @@ try {
   execFileSync("git", ["add", "."], { cwd });
   const before = hashes();
   mkdirSync(join(cwd, "plugins/provider-codex/.turbo"), { recursive: true });
+  const sandboxCache = join(
+    cwd,
+    "packages/plugin-sdk/src/testing/__tests__/fixtures/vitest-sandbox/node_modules/.vite/vitest",
+  );
+  mkdirSync(sandboxCache, { recursive: true });
+  appendFileSync(join(sandboxCache, "results.json"), "{}");
+  assert.deepEqual(hashes(), before);
   const workspace = join(
     cwd,
     "plugins/provider-codex/.turbo/plugin-runtime/.bundled-runtime",
@@ -68,8 +84,12 @@ try {
     assert.notEqual(after[id], previous[id], path);
     previous = after;
   }
+  appendFileSync(join(cwd, "packages/plugin-sdk/src/index.ts"), "\n// probe");
+  const sdkChange = hashes();
+  for (const id of sdkConsumers)
+    assert.notEqual(sdkChange[id], previous[id], id);
   console.log(
-    "Verified plugin log stability, source and contract invalidation",
+    "Verified plugin and Vitest cache stability, source and contract invalidation",
     before,
   );
 } finally {

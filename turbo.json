@@ -599,6 +599,7 @@
         "$TURBO_ROOT$/apps/app/package.json",
         "$TURBO_ROOT$/apps/app/src/components/ui/theme.css",
         "$TURBO_ROOT$/packages/plugin-sdk/src/**",
+        "!$TURBO_ROOT$/packages/plugin-sdk/src/**/node_modules/.vite/**",
         "$TURBO_ROOT$/packages/shared-ui/src/**",
         "$TURBO_ROOT$/pnpm-lock.yaml"
       ],
@@ -616,7 +617,8 @@
         "$TURBO_ROOT$/packages/plugin-sdk/package.json",
         "$TURBO_ROOT$/packages/plugin-sdk/scripts/api-index.mjs",
         "$TURBO_ROOT$/packages/plugin-sdk/scripts/generate-api-index.mjs",
-        "$TURBO_ROOT$/packages/plugin-sdk/src/**"
+        "$TURBO_ROOT$/packages/plugin-sdk/src/**",
+        "!$TURBO_ROOT$/packages/plugin-sdk/src/**/node_modules/.vite/**"
       ],
       "outputs": ["skills/bb-plugin-authoring/references/*-api-index.md"]
     },
@@ -758,7 +760,8 @@
         "$TURBO_ROOT$/plugins/provider-pi/package.json",
         "$TURBO_ROOT$/packages/provider-bridge-acp/src/**",
         "$TURBO_ROOT$/packages/provider-bridge-acp/package.json",
-        "$TURBO_ROOT$/packages/plugin-sdk/src/**"
+        "$TURBO_ROOT$/packages/plugin-sdk/src/**",
+        "!$TURBO_ROOT$/packages/plugin-sdk/src/**/node_modules/.vite/**"
       ]
     },
     "@bb/provider-parity#test": {
@@ -767,6 +770,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-sdk/package.json",
         "$TURBO_ROOT$/packages/plugin-sdk/src/**",
+        "!$TURBO_ROOT$/packages/plugin-sdk/src/**/node_modules/.vite/**",
         "$TURBO_ROOT$/packages/provider-bridge-acp/package.json",
         "$TURBO_ROOT$/packages/provider-bridge-acp/src/**",
         "$TURBO_ROOT$/plugins/provider-acp/package.json",
@@ -955,6 +959,7 @@
         "$TURBO_ROOT$/plugins/provider-claude-code/src/**",
         "$TURBO_ROOT$/packages/domain/src/**",
         "$TURBO_ROOT$/packages/plugin-sdk/src/**",
+        "!$TURBO_ROOT$/packages/plugin-sdk/src/**/node_modules/.vite/**",
         "$TURBO_ROOT$/packages/provider-bridge-protocol/src/**",
         "$TURBO_ROOT$/scripts/build-utils.mjs",
         "$TURBO_ROOT$/packages/plugin-build/src/zod-locale-stub.mjs",
