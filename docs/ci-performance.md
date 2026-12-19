@@ -36,9 +36,7 @@ node scripts/verify-ci-inputs.mjs
 ```
 
 Remove `--dry-run --json` and add `--report-file /absolute/path/run.json`
-for execution. On Linux prefix actual runs with
-`scripts/run-resource-isolated --profile package --`. Full runs need a frozen
-install in bb-box as well as the root and Xvfb. Full regression retains ordinary
+for execution. Run Local CI directly so its queue can admit Docker and native checks. Scheduled runs supplement Docker with native package smoke (including AppImage lifecycle under Xvfb) and fork maintenance whenever selected. Full regression retains ordinary
 integration tests and recorded provider fixtures. It does not exercise live models. The input probe uses the Git index and real Turbo dry runs.
 Fast preview limits standalone tests and ordinary client or plugin leaf edits
 to their owner. Helpers, shared packages, mixed edits and risk paths retain
@@ -91,9 +89,7 @@ arriving during a pass. An unchanged green revision skips incremental execution.
 Absent or divergent history requires a full baseline. The first tick after
 02:00 Asia/Shanghai catches up a missed nightly, including after initial setup.
 Sunday slots set TURBO_FORCE=true. Manual full runs leave the nightly slot due.
-A lock prevents concurrent batches. Nice 15, idle I/O and per-check resource
-scopes let foreground jobs start between checks. A busy scope fails the attempt and the
-next tick retries. Local CI retries a failed check once and records the first
+A lock prevents concurrent batches. The scheduler uses idle I/O, lower host priority and the shared Local CI queue. A failed reservation leaves the batch pending. Local CI retries a failed check once and records the first
 failure. Incomplete results cannot advance green. To rebuild coverage after
 state loss, run incremental again.
 
@@ -122,6 +118,87 @@ Record setup and hosted runs separately. Use an empty TURBO_CACHE_DIR for cold
 runs and share that directory only across matching warm trials. Repeat warm
 trials at least three times in the same and a second worktree. Report median,
 range, platform, SHA, worker limits, wall and execution times, queue delay,
-cache summaries, selections, actual checks and failures. This native scope
-rejects contention instead of queueing. Record refusals separately. Check the
+cache summaries, selections, actual checks and failures. Record the shared queue wait from the report. Record refusals separately. Check the
 10 s commit, 30 s push and 180 s PR targets against actual successful runs.
+
+## Local CI parity and adaptive scheduling
+
+Local CI and GitHub Actions share one logical check definition in
+`scripts/lib/ci-checks.mjs`. Local execution resolves it directly; workflows run
+it through `scripts/ci-check-runner.mjs` after their own checkout, setup, cache,
+artifact and matrix steps. `scripts/ci-parity.mjs --verify` runs in CI and fails
+when a workflow omits a check, invokes an unknown one, or removes a job from the
+required aggregation. Platform-only and host-only definitions stay explicit and
+are reported as unverified locally instead of silently skipped.
+
+Preview scope and scheduling before a long run:
+
+```sh
+node scripts/local-ci.mjs --base origin/main --dry-run
+node scripts/local-ci.mjs --base origin/main --dry-run --json
+```
+
+The preview shows selection reasons, Docker mode and image identity, the
+effective CPU/memory budget, queue position and reusable receipts. It never
+acquires a queue slot or starts a container.
+
+Docker is the default Linux execution mode. It uses the image built from the
+shared `docker/local-ci/Dockerfile` and its digest-pinned base, runs as the host
+non-root UID/GID (`1000:1000` on a root host) with a clean HOME, a controlled
+environment, bounded CPU/memory/swap/PIDs and isolated outputs, while sharing
+pnpm and Turbo caches. Local builds are fully identical only when
+`docker/local-ci/image.json` records a published image digest; without one they
+share the Dockerfile and base digest, and receipts bind the locally built image
+ID. `--native-diagnostics` runs on the host for investigation and is
+reported separately; it is not equivalent coverage. `docker/local-ci/README.md`
+documents the reproducible build and shared-digest update process.
+
+Heavy runs reserve capacity through `scripts/ci-queue.mjs`, a host-wide queue
+shared by all worktrees. A capable host may admit up to two Docker verification
+jobs; native verification owns the single fixed `bb-local-verification` scope,
+waits for any current owner instead of interrupting it, and is exclusive. A small host starts with one heavy slot in either mode. Package
+scopes remain serialized as a single host-wide job. Lightweight checks may use
+remaining capacity, and an older request that cannot fit is bypassed at
+most twice before the next fitting slot is reserved for it. Capacity comes from
+effective CPU, memory and ancestor limits and never treats an unknown limit as
+unlimited. Cancellation and crashed owners release reservations; a surviving
+container keeps its reservation until it exits. `node scripts/ci-queue.mjs
+status` shows the queue and measured reservations.
+
+Use the current wrapper in every worktree. Admission waits for an already
+populated legacy native scope. An older wrapper that starts later cannot see
+Docker reservations and can overlap them. Check the scope during measurements
+and record any overlap before attributing changes to concurrency.
+
+Retries reuse validated stage receipts only for checks marked resumable
+(for example fork checks and MCP gateway conformance). Receipts
+bind the revision, base, tree, lockfile, image, execution mode, check definition,
+effective worker configuration and declared outputs. Turbo remains the first
+recovery mechanism for its own tasks; receipts do not duplicate it. A dirty
+checkout cannot produce reusable clean evidence, and changed inputs or missing or
+modified outputs invalidate the receipt. `--no-resume` forces execution.
+
+Report selection reasons, execution mode, image identity, revisions, logical
+coverage, queue and run durations, measured resource peaks when the container
+cgroup exposes them, and reused stages. A local
+Docker pass does not establish that GitHub-hosted execution passed; record real
+Actions runs separately when they are available. Tune concurrency from measured
+queue wait and peak usage, not from a fixed assumption about the host.
+
+### Docker build measurements
+
+On a 32-CPU, 62 GiB Linux host at `2beaa96002`, one warm-up and six measured
+`--full --docker --only build --no-resume` requests passed. Each used a private
+cache seeded with the pnpm store and executed 73 of 79 Turbo tasks. We cleared
+Turbo caches between batches and sampled container memory every 200 ms.
+
+| Submissions | Concurrent builds | Wall (s) | Builds/min | Mean latency (s) | Longest wait (s) | Peak GiB including install |
+| ----------- | ----------------- | -------- | ---------- | ---------------- | ---------------- | -------------------------- |
+| 1           | 1                 | 213.9    | 0.280      | 213.9            | 0.075            | 9.56                       |
+| 2           | 2                 | 274.0    | 0.438      | 273.3            | 0.074            | 12.71                      |
+| 3           | 2                 | 815.6    | 0.221      | 453.5            | 582.675          | 13.48                      |
+
+The queue capped simultaneous builds at two. Legacy native tasks overlapped
+nearly the entire two-build phase and delayed the third admission. These single
+batches support keeping the two-slot ceiling on this host. Repeat on an idle
+host before estimating the speedup or raising the ceiling.

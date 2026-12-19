@@ -35,7 +35,7 @@
 
 ## Build And Test
 
-- Run resource-heavy local builds, full-package tests, and source app launches through `scripts/run-resource-isolated -- <command>`; use `--profile package` for the serialized package build. Treat scope refusal or an OOM exit as a failed check. Keep only one scoped verification or package job active at a time.
+- Run resource-heavy local builds, full-package tests, and source app launches through `scripts/run-resource-isolated -- <command>`; use `--profile package` for the serialized package build. Treat scope refusal or an OOM exit as a failed check. Keep package scopes serialized. Native verification owns the single fixed `bb-local-verification` scope and is exclusive; Docker verification jobs may run concurrently only when the shared CI queue and frozen budget admit them, up to the queue's safe heavy-slot limit.
 - Use Turbo for builds, typechecks, and tests so upstream dependencies run first: `pnpm exec turbo run <task> --filter=@bb/<pkg>`. Use the package's actual name for other scopes. Bypass orchestration only for deliberate investigation; do not invoke package scripts or raw `tsc` routinely.
 - Generated modules are gitignored: `packages/templates/src/generated/`, `packages/plugin-build/src/generated/`, `packages/plugin-sdk/bundled-types/`, and the bb-plugin-authoring skill's `references/*-api-index.md` (the SDK export lists, from `packages/plugin-sdk/scripts/api-index.mjs`). Never commit them or add a `--check` mode. New generated modules need Turbo tasks with explicit inputs, outputs, and consumer dependencies.
 - If a plugin cannot resolve `@get-bb/plugin-sdk`, run `pnpm exec turbo run build:types --filter=@get-bb/plugin-sdk`.
@@ -46,6 +46,7 @@
 
 ## Issues, Pull Requests, And Operations
 
+- Use the [contributor evidence matrix](CONTRIBUTING.md#what-to-include-in-your-pr) to select checks and report results for the current PR head. Include a performance comparison when the guide calls for one. Keep maintainer review separate from contributor verification.
 - End every agent-created issue and PR body with `> AGENT GENERATED`; use `.github/PULL_REQUEST_TEMPLATE.md` for PRs.
 - Never tail the production bb connect gate (`bb-connect`) with `wrangler tail` or live logs: attaching resets its Durable Objects and drops every tunnel. Query stored Workers Logs or the GraphQL Analytics API, or reproduce against `bb-connect-staging`.
 - Do not create, update or reopen PRs against get-bb/bb. Obtain explicit authorization for each upstream issue or comment.

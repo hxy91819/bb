@@ -111,6 +111,7 @@ function isStandaloneMaintenancePath(path) {
       "scripts/local-release.test.mjs",
       "scripts/fork-cutover.mjs",
       "scripts/run-resource-isolated",
+      ".github/PULL_REQUEST_TEMPLATE.md",
       ".github/workflows/fork-release.yml",
       ".github/workflows/fork-maintenance.yml",
       ".github/workflows/safari-compat.yml",
@@ -118,6 +119,7 @@ function isStandaloneMaintenancePath(path) {
       ".github/workflows/deploy-telemetry.yml",
       ".github/workflows/deploy-telemetry-db.yml",
     ].includes(path) ||
+    /^\.github\/ISSUE_TEMPLATE\/[^/]+\.(?:ya?ml|md)$/u.test(path) ||
     /^(?:scripts\/(?:safari|fork-release)\/|\.bb\/skills\/)/u.test(path)
   );
 }
@@ -162,15 +164,7 @@ function select() {
   const prose =
     /^(?:README|CONTRIBUTING|GLOSSARY|AGENTS|CLAUDE|scripts\/safari\/README|docs\/(?:adr\/[^/]+|migration\/[^/]+|plugin-compatibility[^/]*|ROADMAP|VISION|DEVELOPMENT|ci-performance|windows-ci|debugging-and-qa|filing-issues|feature-index|fork-maintenance|cli-guide-and-skill))\.md$/u;
   const paths = workspace.filter(
-    (path) =>
-      !prose.test(path) &&
-      !isStandaloneMaintenancePath(path) &&
-      !(
-        fast &&
-        /^\.github\/(?:PULL_REQUEST_TEMPLATE\.md|ISSUE_TEMPLATE\/[^/]+\.(?:ya?ml|md))$/u.test(
-          path,
-        )
-      ),
+    (path) => !prose.test(path) && !isStandaloneMaintenancePath(path),
   );
   if (!values.full && workspace.length > 0 && paths.length === 0)
     return {

@@ -35,6 +35,7 @@ function completed(record) {
   return (
     record?.status === "passed" &&
     record.platform === "linux" &&
+    record.schemaVersion === 2 &&
     ["incremental", "full"].includes(record.stage) &&
     Number.isSafeInteger(record.finished) &&
     record.finished >= record.started &&
@@ -82,6 +83,7 @@ export function batch({ state, git, head, verify, night = null }) {
       night,
       lastGreen: last,
       platform: "linux",
+      schemaVersion: 2,
       started,
       record,
       candidates: git(
@@ -111,61 +113,127 @@ export function batch({ state, git, head, verify, night = null }) {
   }
 }
 
-export function validateReport(plan, report, job) {
+const mandatory = [
+  "version-lockstep",
+  "plugin-sdk-version",
+  "safari",
+  "source-nul",
+  "provider-ratchet",
+  "repo-rules",
+  "test-process-identity",
+  "maintenance-fixtures",
+  "branch-ref-owner",
+  "ci-parity",
+];
+const regression = [
+  "format",
+  "bb-box-static",
+  "bb-box-platform",
+  "bb-box-machines",
+  "bb-box-package",
+  "sdk-build",
+  "bundle-budget",
+  "query-functions",
+  "mcp-gateway",
+  "test:server (2 shards)",
+  "test:app (8 shards)",
+  "test:plugins-1",
+  "test:plugins-2",
+  "test:packages-host",
+  "test:packages-build",
+  "test:packages-other",
+  "build",
+  "static",
+  "test:integration",
+  "render-invariants",
+  "plugin-forks",
+  "package-smoke",
+];
+function nativeChecks(plan) {
+  const checks = [];
+  for (const { id } of plan.unverified) {
+    if (id === "appimage-lifecycle") checks.push("package-smoke");
+    else if (id === "fork-maintenance") checks.push(id);
+    else if (
+      ![
+        "actions-cache-usage",
+        "node-compat-smoke",
+        "windows-foundation",
+        "windows-app-smoke",
+        "windows-desktop-smoke",
+        "windows-tests",
+        "package-smoke-macos",
+      ].includes(id)
+    )
+      throw new Error("Unverified check " + id);
+  }
+  return checks;
+}
+
+function validateExecution(plan, report, job, mode) {
   if (
-    plan.headSha !== job.sha ||
-    plan.baseSha !== job.base ||
-    plan.dirty !== false ||
+    plan.executionMode !== mode ||
+    report.environment?.mode !== mode ||
+    report.schemaVersion !== 2 ||
+    !["passed", "incomplete"].includes(report.outcome) ||
     report.ok !== true ||
+    plan.treeSha !== report.treeSha ||
+    !plan.treeSha ||
+    plan.dirty !== false ||
     report.dirty !== false ||
+    plan.headSha !== job.sha ||
     report.headSha !== job.sha ||
+    plan.baseSha !== job.base ||
     report.baseSha !== job.base ||
+    plan.stage !== job.stage ||
+    report.stage !== job.stage ||
     report.platform !== "linux" ||
+    (job.night?.force &&
+      (report.forced !== true || report.results.some((r) => r.reused))) ||
     !plan.steps.length ||
     plan.steps.length !== report.results.length ||
     !plan.steps.every(
-      ({ id, skipReason }, i) =>
+      ({ id, status }, i) =>
         report.results[i].id === id &&
-        report.results[i].status === (skipReason ? "skipped" : "passed"),
+        (status === "run"
+          ? report.results[i].status === "passed"
+          : status === "skip" && report.results[i].status === "skipped"),
+    ) ||
+    report.coverage.unverified.length !== plan.unverified.length ||
+    !report.coverage.unverified.every((gap) =>
+      plan.unverified.some((check) => check.id === gap.id),
     )
   )
     throw new Error("Incomplete or mismatched Local CI report");
-  const passed = new Set(
+  return new Set(
     report.results.filter((r) => r.status === "passed").map((r) => r.id),
   );
-  for (const id of [
-    "version-lockstep",
-    "plugin-sdk-version",
-    "safari",
-    "plan-guards",
-  ])
-    if (!passed.has(id)) throw new Error("Missing mandatory check " + id);
-  if (job.stage === "full") {
-    for (const id of [
-      "format",
-      "bb-box-static",
-      "sdk-build",
-      "bundle-budget",
-      "query-functions",
-      "mcp-gateway",
-      "test:server (2 shards)",
-      "test:app (8 shards)",
-      "test:plugins-1",
-      "test:plugins-2",
-      "test:packages-host",
-      "test:packages-build",
-      "test:packages-other",
-      "desktop-smoke",
-      "browser-address",
-      "build",
-      "static-checks",
-      "test:integration",
-      "render-invariants",
-      "plugin-forks",
-      "package-smoke",
-      "bb-box-tests",
-    ])
-      if (!passed.has(id)) throw new Error("Missing full check " + id);
+}
+
+export function validateReport(plan, report, job, native) {
+  const passed = validateExecution(plan, report, job, "docker");
+  for (const id of [...mandatory, ...(job.stage === "full" ? regression : [])])
+    if (!passed.has(id)) throw new Error("Missing required check " + id);
+  const required = nativeChecks(plan);
+  if (job.stage === "full" && !required.includes("fork-maintenance"))
+    throw new Error("Missing fork maintenance");
+  if (passed.has("package-smoke") && !required.includes("package-smoke"))
+    throw new Error("Missing AppImage lifecycle");
+  if (required.length) {
+    if (
+      !native ||
+      native.plan.unverified.length ||
+      native.plan.treeSha !== plan.treeSha
+    )
+      throw new Error("Missing native coverage");
+    const verified = validateExecution(
+      native.plan,
+      native.report,
+      job,
+      "native",
+    );
+    for (const id of required)
+      if (!verified.has(id)) throw new Error("Missing native check " + id);
   }
 }
 
@@ -179,7 +247,7 @@ function verify(job) {
   const run = (bin, args, options = {}) =>
     execFileSync(bin, args, { cwd, env, stdio: "inherit", ...options });
   try {
-    run("git", ["clone", "--local", "--no-checkout", process.cwd(), "."]);
+    run("git", ["clone", "--shared", "--no-checkout", process.cwd(), "."]);
     run("git", ["checkout", "--detach", job.sha]);
     const args = [
       "scripts/local-ci.mjs",
@@ -190,44 +258,31 @@ function verify(job) {
       job.stage,
     ];
     run("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"]);
-    if (
-      job.stage === "full" ||
-      execFileSync(
-        "git",
-        [
-          "diff",
-          "--name-only",
-          job.base,
-          job.sha,
-          "--",
-          "bb-box",
-          ".github/workflows/bb-box.yml",
-        ],
-        { cwd },
-      ).length
-    )
-      run("pnpm", [
-        "--dir",
-        "bb-box",
-        "install",
-        "--frozen-lockfile",
-        "--prefer-offline",
+    function execute(mode, options) {
+      const prefix = job.record + (mode === "docker" ? "" : ".native");
+      const plan = JSON.parse(
+        run(process.execPath, [...args, ...options, "--dry-run", "--json"], {
+          stdio: "pipe",
+          maxBuffer: 16777216,
+        }),
+      );
+      save(prefix + ".plan.json", plan);
+      const report = prefix + ".report.json";
+      run(process.execPath, [
+        ...args,
+        ...options,
+        "--continue-on-error",
+        "--report-file",
+        report,
       ]);
-    const plan = JSON.parse(
-      run(process.execPath, [...args, "--dry-run", "--json"], {
-        stdio: "pipe",
-        maxBuffer: 16777216,
-      }),
-    );
-    save(job.record + ".plan.json", plan);
-    const report = job.record + ".report.json";
-    run(process.execPath, [
-      ...args,
-      "--continue-on-error",
-      "--report-file",
-      report,
-    ]);
-    validateReport(plan, load(report), job);
+      return { plan, report: load(report) };
+    }
+    const { plan, report } = execute("docker", ["--docker"]);
+    const ids = nativeChecks(plan);
+    const native = ids.length
+      ? execute("native", ["--native-diagnostics", "--only", ids.join(",")])
+      : null;
+    validateReport(plan, report, job, native);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

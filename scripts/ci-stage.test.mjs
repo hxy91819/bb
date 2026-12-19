@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  statSync,
+  accessSync,
+  constants,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -164,15 +167,29 @@ await test("rejects a different revision, partial report, skipped work or incomp
     headSha: "head",
     baseSha: "base",
     dirty: false,
+    executionMode: "docker",
+    stage: job.stage,
+    treeSha: "tree",
+    unverified: [],
     steps: [
       "safari",
       "version-lockstep",
       "plugin-sdk-version",
-      "plan-guards",
-    ].map((id) => ({ id })),
+      "source-nul",
+      "provider-ratchet",
+      "repo-rules",
+      "test-process-identity",
+      "maintenance-fixtures",
+      "branch-ref-owner",
+      "ci-parity",
+    ].map((id) => ({ id, status: "run" })),
   };
   const report = {
     ...plan,
+    schemaVersion: 2,
+    environment: { mode: "docker" },
+    outcome: "passed",
+    coverage: { unverified: [] },
     platform: "linux",
     ok: true,
     results: plan.steps.map(({ id }) => ({ id, status: "passed" })),
@@ -180,6 +197,10 @@ await test("rejects a different revision, partial report, skipped work or incomp
   validateReport(plan, report, job);
   for (const patch of [
     { headSha: "other" },
+    { schemaVersion: 1 },
+    { environment: { mode: "native" } },
+    { stage: "fast" },
+    { coverage: { unverified: [{ id: "failed" }] } },
     { results: [] },
     { results: [{ id: "build", status: "skipped" }] },
     { platform: "win32" },
@@ -245,7 +266,16 @@ await test(
   { skip: process.platform !== "linux" },
   (t) => {
     const { cwd, git, commit } = fixture(t);
-    const state = join(cwd, "state");
+    let state = join(cwd, "state");
+    try {
+      accessSync("/dev/shm", constants.W_OK);
+      if (statSync("/dev/shm").dev !== statSync(cwd).dev) {
+        state = mkdtempSync("/dev/shm/ci-stage-");
+        t.after(() => rmSync(state, { recursive: true, force: true }));
+      }
+    } catch (error) {
+      if (!["ENOENT", "EACCES"].includes(error.code)) throw error;
+    }
     mkdirSync(join(cwd, "scripts"));
     writeFileSync(
       join(cwd, "scripts/local-ci.mjs"),
@@ -254,13 +284,16 @@ await test(
  import {writeFileSync} from "node:fs";
  const args=process.argv;
  const full=args.includes("full");
- const ids=["version-lockstep","plugin-sdk-version","safari","plan-guards"];
- if(full) ids.push("build","static-checks","test:integration","render-invariants","plugin-forks","package-smoke","bb-box-tests","bb-box-static","desktop-smoke","browser-address","test:server (2 shards)","test:app (8 shards)","test:plugins-1","test:plugins-2","test:packages-host","test:packages-build","test:packages-other","format","sdk-build","bundle-budget","mcp-gateway","query-functions");
- const meta={headSha:execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),baseSha:args[args.indexOf("--base")+1],dirty:false};
- if(args.includes("--dry-run")) console.log(JSON.stringify({...meta,steps:ids.map(id=>({id}))}));
+ const mode=args.includes("--docker")?"docker":"native";
+ const ids=["version-lockstep","plugin-sdk-version","safari","source-nul","provider-ratchet","repo-rules","test-process-identity","maintenance-fixtures","branch-ref-owner","ci-parity"];
+ if(full)ids.push("build","static","test:integration","render-invariants","plugin-forks","package-smoke","bb-box-platform","bb-box-machines","bb-box-package","bb-box-static","test:server (2 shards)","test:app (8 shards)","test:plugins-1","test:plugins-2","test:packages-host","test:packages-build","test:packages-other","format","sdk-build","bundle-budget","mcp-gateway","query-functions");
+ if(mode==="native")ids.splice(0,ids.length,...args[args.indexOf("--only")+1].split(","));
+ const unverified=full&&mode==="docker"?[{id:"appimage-lifecycle"},{id:"fork-maintenance"}]:[];
+ const meta={headSha:execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),treeSha:"tree",stage:full?"full":"incremental",baseSha:args[args.indexOf("--base")+1],dirty:false};
+ if(args.includes("--dry-run")) console.log(JSON.stringify({...meta,executionMode:mode,unverified,steps:ids.map(id=>({id,status:"run"}))}));
  else {
  if(!args.includes("--retry-failed"))process.exit(1);
- writeFileSync(args[args.indexOf("--report-file")+1],JSON.stringify({...meta,platform:"linux",ok:true,results:ids.map(id=>({id,status:"passed"}))}));
+ writeFileSync(args[args.indexOf("--report-file")+1],JSON.stringify({...meta,schemaVersion:2,environment:{mode},coverage:{unverified},outcome:"incomplete",platform:"linux",ok:true,results:ids.map(id=>({id,status:"passed"}))}));
  if(process.env.FAIL_BATCH)process.exit(1);
  }
  `,
@@ -361,6 +394,10 @@ await test("Local CI retries only failed checks and returns nonzero on persisten
   const { cwd, git, commit } = fixture(t);
   for (const dir of ["scripts", ".github/workflows", "node_modules"])
     mkdirSync(join(cwd, dir), { recursive: true });
+  writeFileSync(
+    join(cwd, "scripts/ci-test-shards.json"),
+    readFileSync(join(import.meta.dirname, "ci-test-shards.json")),
+  );
   writeFileSync(join(cwd, "scripts/plan-ci.mjs"), 'console.log("{}");');
   writeFileSync(
     join(cwd, "scripts/ci-dependencies-changed.mjs"),
@@ -380,6 +417,9 @@ await test("Local CI retries only failed checks and returns nonzero on persisten
     process.execPath,
     [
       join(import.meta.dirname, "local-ci.mjs"),
+      "--native-diagnostics",
+      "--no-queue",
+      "--no-resume",
       "--stage",
       "full",
       "--retry-failed",
@@ -394,8 +434,11 @@ await test("Local CI retries only failed checks and returns nonzero on persisten
   const report = JSON.parse(result.stdout);
   assert.equal(report.ok, false);
   const failed = report.results[1];
-  assert.equal(failed.firstFailure, "Cached: 1 cached, 2 total\nversion drift");
-  assert.equal(failed.tail, "version drift");
+  assert.match(
+    failed.firstFailure,
+    /Cached: 1 cached, 2 total\nversion drift/u,
+  );
+  assert.match(failed.tail, /version drift/u);
   assert.deepEqual(failed.cacheSummary, []);
   assert.deepEqual(failed.firstAttempt.cacheSummary, [
     "Cached: 1 cached, 2 total",
@@ -418,6 +461,10 @@ await test(
       "bb-box",
     ])
       mkdirSync(join(cwd, dir), { recursive: true });
+    writeFileSync(
+      join(cwd, "scripts/ci-test-shards.json"),
+      readFileSync(join(import.meta.dirname, "ci-test-shards.json")),
+    );
     writeFileSync(join(cwd, "scripts/plan-ci.mjs"), 'console.log("{}");');
     writeFileSync(
       join(cwd, "scripts/ci-dependencies-changed.mjs"),
@@ -437,9 +484,14 @@ await test(
       process.execPath,
       [
         join(import.meta.dirname, "local-ci.mjs"),
+        "--native-diagnostics",
+        "--no-queue",
+        "--no-resume",
         "--stage",
         "full",
         "--retry-failed",
+        "--only",
+        "bb-box-static",
         "--continue-on-error",
         "--base",
         base,

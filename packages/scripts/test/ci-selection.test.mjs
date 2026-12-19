@@ -291,6 +291,40 @@ it.each([
   30_000,
 );
 
+it("keeps GitHub templates and contributor docs on lightweight CI", () => {
+  const f = fixture();
+  f.put(".github/ISSUE_TEMPLATE/bug.yml", "name: Bug");
+  f.put(".github/ISSUE_TEMPLATE/feature.yml", "name: Feature");
+  f.put("AGENTS.md", "# Agents");
+  f.put("CONTRIBUTING.md", "# Contributing");
+  f.put("docs/filing-issues.md", "# Issues");
+  const plan = f.plan(".github/PULL_REQUEST_TEMPLATE.md");
+  expect(plan.lightweight).toBe(true);
+  expect(plan.tests.include).toEqual([]);
+  expect(plan.buildNeeded).toBe(false);
+  expect(plan.packaging).toBe(false);
+}, 30_000);
+
+it("keeps the same affected checks when adding a GitHub template to an app change", () => {
+  const appOnly = fixture().plan("apps/app/src/index.ts");
+  const f = fixture();
+  f.put(".github/ISSUE_TEMPLATE/config.yml", "blank_issues_enabled: false");
+  expect(f.plan("apps/app/src/index.ts")).toEqual(appOnly);
+}, 30_000);
+
+it.each([".github/workflows/ci.yml", ".github/ISSUE_TEMPLATE/helper.mjs"])(
+  "retains full Linux coverage for %s alongside a GitHub template",
+  (path) => {
+    const f = fixture();
+    f.put(".github/PULL_REQUEST_TEMPLATE.md", "# Summary");
+    const plan = f.plan(path);
+    expect(plan.tests.include.length).toBeGreaterThan(0);
+    expect(plan.packaging).toBe(true);
+    expect(plan.appBuild).toBe(true);
+  },
+  30_000,
+);
+
 it("selects Windows checks on desktop changes while deferring macOS smoke to full runs", () => {
   const f = fixture();
   f.put("docs/ROADMAP.md", "# Direction");
