@@ -21,9 +21,9 @@ import {
 import { Icon, type IconName } from "@bb/shared-ui/icon";
 import { InfoListRow, InfoRowTime } from "@bb/shared-ui/info-list-row";
 import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+  experimental_createPluginI18n,
+  experimental_getLocale,
+} from "@get-bb/plugin-sdk/app";
 import { OptionPicker } from "@bb/shared-ui/option-picker";
 import { ThreadUnarchiveButton } from "@bb/shared-ui/thread-unarchive-button";
 import DirectoryRow from "../thread-info/directory-row";
@@ -31,7 +31,7 @@ import EnvironmentRow from "../thread-info/environment-row";
 import ParentRow from "../thread-info/parent-row";
 import ThreadStorageSection from "../thread-info/thread-storage-section";
 
-const threadInfoI18n = createSharedTranslator({
+const threadInfoI18n = experimental_createPluginI18n({
   en: {
     autoLabel: "Auto",
     autoDesc: "Every finished turn, failure, and blocker",
@@ -92,7 +92,7 @@ const threadInfoI18n = createSharedTranslator({
 });
 
 function ParentNotificationsRow({ threadId }: ExperimentalThreadInfoProps) {
-  const { t } = threadInfoI18n.useTranslate();
+  const { t } = threadInfoI18n.useI18n();
   const { thread } = useThread(threadId);
   const sdk = useSdk();
   const [isPending, setIsPending] = useState(false);
@@ -142,7 +142,7 @@ function ParentNotificationsRow({ threadId }: ExperimentalThreadInfoProps) {
 }
 
 function ProjectRow({ projectId }: ExperimentalThreadInfoProps) {
-  const { t } = threadInfoI18n.useTranslate();
+  const { t } = threadInfoI18n.useI18n();
   const { projects } = useSidebarThreads({
     experimental_paginateActive: true,
   });
@@ -162,7 +162,7 @@ function ProjectRow({ projectId }: ExperimentalThreadInfoProps) {
 function EnvironmentProvisioningFailureRow({
   threadId,
 }: ExperimentalThreadInfoProps) {
-  const { t } = threadInfoI18n.useTranslate();
+  const { t } = threadInfoI18n.useI18n();
   const { thread } = useThread(threadId);
   if (
     thread === null ||
@@ -184,7 +184,7 @@ function EnvironmentProvisioningFailureRow({
 }
 
 function ArchivedRow({ threadId }: ExperimentalThreadInfoProps) {
-  const { t } = threadInfoI18n.useTranslate();
+  const { t } = threadInfoI18n.useI18n();
   const { thread } = useThread(threadId);
   const sdk = useSdk();
   const [isPending, setIsPending] = useState(false);
@@ -247,7 +247,7 @@ function rawDisplayTitle(thread: PluginSidebarThread): string {
   if (thread.titleFallback && thread.titleFallback.trim().length > 0) {
     return thread.titleFallback;
   }
-  return threadInfoI18n.translate(getDocumentLocale(), "threadFallback", {
+  return threadInfoI18n.tFor(experimental_getLocale(), "threadFallback", {
     id: thread.id.slice(0, 8),
   });
 }
@@ -306,7 +306,7 @@ function ChildThreadsSection({
   projectId,
   threadId,
 }: ExperimentalThreadInfoProps) {
-  const { t } = threadInfoI18n.useTranslate();
+  const { t } = threadInfoI18n.useI18n();
   const { threads } = useSidebarThreads({
     experimental_projectFilter: { projectId, parentThreadId: threadId },
   });
@@ -323,7 +323,7 @@ function ChildThreadsSection({
 }
 
 function ForksSection({ projectId, threadId }: ExperimentalThreadInfoProps) {
-  const { t } = threadInfoI18n.useTranslate();
+  const { t } = threadInfoI18n.useI18n();
   const { threads } = useSidebarThreads({
     experimental_projectFilter: { projectId, sourceThreadId: threadId },
   });

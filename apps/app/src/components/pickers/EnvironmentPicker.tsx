@@ -33,10 +33,7 @@ import {
   localizeSystemEnvironmentProviderName,
   REUSE_ENVIRONMENT_ICON_NAME,
 } from "@/lib/environment-workspace-display";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { formatHostUpdateStatus } from "@/lib/host-update-status";
 import { cn } from "@bb/shared-ui/lib/utils";
@@ -105,68 +102,71 @@ export interface EnvironmentPickerUIProps {
   onSelectReuse?: () => void;
 }
 
-const environmentPickerI18n = createSharedTranslator({
-  en: {
-    needsPluginControl: "Needs its plugin's control",
-    noHostConnected: "No host connected",
-    hostOffline: "Host is offline",
-    offline: "Offline",
-    noHost: "No host",
-    reuse: "Reuse",
-    chooseEnvironment: "Choose environment",
-    environment: "Environment",
-    loadingEnvironments: "Loading environments",
-    searchMachines: "Search machines",
-    reuseExisting: "Reuse existing",
-    machines: "Machines",
-    noMachinesFound: "No machines found",
-    thisMachine: "this machine",
-    lastSeen: "last seen {time}",
-    onHost: "On {name}",
-    setUpOnHost: "Set up on {name}…",
-    notSetUpForProject: "Not set up for this project",
+const environmentPickerI18n = createAppI18n(
+  "components-pickers-environment-picker",
+  {
+    en: {
+      needsPluginControl: "Needs its plugin's control",
+      noHostConnected: "No host connected",
+      hostOffline: "Host is offline",
+      offline: "Offline",
+      noHost: "No host",
+      reuse: "Reuse",
+      chooseEnvironment: "Choose environment",
+      environment: "Environment",
+      loadingEnvironments: "Loading environments",
+      searchMachines: "Search machines",
+      reuseExisting: "Reuse existing",
+      machines: "Machines",
+      noMachinesFound: "No machines found",
+      thisMachine: "this machine",
+      lastSeen: "last seen {time}",
+      onHost: "On {name}",
+      setUpOnHost: "Set up on {name}…",
+      notSetUpForProject: "Not set up for this project",
+    },
+    "zh-CN": {
+      needsPluginControl: "需要对应插件的控件支持",
+      noHostConnected: "未连接主机",
+      hostOffline: "主机已离线",
+      offline: "离线",
+      noHost: "无主机",
+      reuse: "复用环境",
+      chooseEnvironment: "选择环境",
+      environment: "运行环境",
+      loadingEnvironments: "正在加载环境",
+      searchMachines: "搜索设备",
+      reuseExisting: "复用已有环境",
+      machines: "设备",
+      noMachinesFound: "未找到设备",
+      thisMachine: "本机",
+      lastSeen: "上次在线 {time}",
+      onHost: "位于 {name}",
+      setUpOnHost: "在 {name} 上配置…",
+      notSetUpForProject: "尚未为此项目配置路径",
+    },
+    "zh-TW": {
+      needsPluginControl: "需要對應外掛的控制項支援",
+      noHostConnected: "未連線主機",
+      hostOffline: "主機已離線",
+      offline: "離線",
+      noHost: "無主機",
+      reuse: "重用環境",
+      chooseEnvironment: "選擇環境",
+      environment: "執行環境",
+      loadingEnvironments: "正在載入環境",
+      searchMachines: "搜尋裝置",
+      reuseExisting: "重用現有環境",
+      machines: "裝置",
+      noMachinesFound: "找不到裝置",
+      thisMachine: "此裝置",
+      lastSeen: "上次上線 {time}",
+      onHost: "位於 {name}",
+      setUpOnHost: "在 {name} 上設定…",
+      notSetUpForProject: "尚未為此專案設定路徑",
+    },
   },
-  "zh-CN": {
-    needsPluginControl: "需要对应插件的控件支持",
-    noHostConnected: "未连接主机",
-    hostOffline: "主机已离线",
-    offline: "离线",
-    noHost: "无主机",
-    reuse: "复用环境",
-    chooseEnvironment: "选择环境",
-    environment: "运行环境",
-    loadingEnvironments: "正在加载环境",
-    searchMachines: "搜索设备",
-    reuseExisting: "复用已有环境",
-    machines: "设备",
-    noMachinesFound: "未找到设备",
-    thisMachine: "本机",
-    lastSeen: "上次在线 {time}",
-    onHost: "位于 {name}",
-    setUpOnHost: "在 {name} 上配置…",
-    notSetUpForProject: "尚未为此项目配置路径",
-  },
-  "zh-TW": {
-    needsPluginControl: "需要對應外掛的控制項支援",
-    noHostConnected: "未連線主機",
-    hostOffline: "主機已離線",
-    offline: "離線",
-    noHost: "無主機",
-    reuse: "重用環境",
-    chooseEnvironment: "選擇環境",
-    environment: "執行環境",
-    loadingEnvironments: "正在載入環境",
-    searchMachines: "搜尋裝置",
-    reuseExisting: "重用現有環境",
-    machines: "裝置",
-    noMachinesFound: "找不到裝置",
-    thisMachine: "此裝置",
-    lastSeen: "上次上線 {time}",
-    onHost: "位於 {name}",
-    setUpOnHost: "在 {name} 上設定…",
-    notSetUpForProject: "尚未為此專案設定路徑",
-  },
-});
+);
 
 export const PROVIDER_INPUTS_CONTROL_MISSING_REASON =
   "Needs its plugin's control";
@@ -192,7 +192,7 @@ function providerDisabledReason(
     providerInputsControlRequired(provider)
   ) {
     return environmentPickerI18n.translate(
-      getDocumentLocale(),
+      getAppI18nLocale(),
       "needsPluginControl",
     );
   }

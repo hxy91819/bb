@@ -3,7 +3,7 @@ import type { PluginShellSummary, TerminalSession } from "@bb/server-contract";
 import { getEnvironmentFilePreviewSourceRef } from "@bb/client-core";
 import { COARSE_POINTER_COMPACT_ICON_SIZE_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@bb/shared-ui/icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { PluginIcon, PluginItemIcon } from "@/components/plugin/PluginIcon";
 import { resolvePluginDetailKey } from "@/components/plugin/management/installed-plugin-catalog";
 import { parsePluginDetailKey } from "@/components/plugin/plugin-detail-key";
@@ -42,23 +42,26 @@ interface PanelTabPluginAction {
 
 export const NO_WORKSPACE_TAGS: ReadonlyMap<string, string> = new Map();
 
-const panelTabPresenterI18n = createSharedTranslator({
-  en: {
-    browser: "Browser",
-    terminal: "Terminal",
-    newTab: "New tab",
+const panelTabPresenterI18n = createAppI18n(
+  "components-secondary-panel-use-panel-tab-presenter",
+  {
+    en: {
+      browser: "Browser",
+      terminal: "Terminal",
+      newTab: "New tab",
+    },
+    "zh-CN": {
+      browser: "浏览器",
+      terminal: "终端",
+      newTab: "新标签页",
+    },
+    "zh-TW": {
+      browser: "瀏覽器",
+      terminal: "終端機",
+      newTab: "新分頁",
+    },
   },
-  "zh-CN": {
-    browser: "浏览器",
-    terminal: "终端",
-    newTab: "新标签页",
-  },
-  "zh-TW": {
-    browser: "瀏覽器",
-    terminal: "終端機",
-    newTab: "新分頁",
-  },
-});
+);
 
 function joinStatus(
   parts: readonly (string | null | undefined)[],

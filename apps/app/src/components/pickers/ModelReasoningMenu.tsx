@@ -21,7 +21,7 @@ import {
   localizeReasoningDisplayLabel,
   localizeServiceTierLabel,
 } from "@/lib/reasoning-labels";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
 import {
   MENU_ITEM_LAST_HOVERED_CLASS,
@@ -95,7 +95,7 @@ export interface ModelReasoningMenuProps {
   onStartHandoff: (() => void) | null;
 }
 
-const modelMenuI18n = createSharedTranslator({
+const modelMenuI18n = createAppI18n("components-pickers-model-reasoning-menu", {
   en: {
     tierMode: "{label} mode",
     modelsAria: "Models",

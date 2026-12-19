@@ -17,7 +17,7 @@ import { COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS } from "@bb/shared-ui/co
 import { DropdownMenuItem } from "@bb/shared-ui/dropdown-menu";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { Popover, PopoverContent, PopoverTrigger } from "@bb/shared-ui/popover";
 import { appToast } from "@/components/ui/app-toast";
 import {
@@ -42,32 +42,35 @@ import {
 
 const PLUGIN_COMPOSER_INLINE_PLUGIN_LIMIT = 3;
 
-const composerPluginActionsI18n = createSharedTranslator({
-  en: {
-    morePluginActions: "More plugin actions",
-    pluginActionFailed: "Plugin action failed",
-    promptsMenu: "Prompts…",
-    sendLaterMenu: "Send later…",
-    automationMenu: "Automation",
-    sendLaterDesc: "Schedule the current draft to send at a time you pick.",
+const composerPluginActionsI18n = createAppI18n(
+  "components-plugin-plugin-composer-actions",
+  {
+    en: {
+      morePluginActions: "More plugin actions",
+      pluginActionFailed: "Plugin action failed",
+      promptsMenu: "Prompts…",
+      sendLaterMenu: "Send later…",
+      automationMenu: "Automation",
+      sendLaterDesc: "Schedule the current draft to send at a time you pick.",
+    },
+    "zh-CN": {
+      morePluginActions: "更多插件操作",
+      pluginActionFailed: "插件操作失败",
+      promptsMenu: "提示词库…",
+      sendLaterMenu: "定时发送…",
+      automationMenu: "自动化任务",
+      sendLaterDesc: "指定时间定时发送当前草稿。",
+    },
+    "zh-TW": {
+      morePluginActions: "更多外掛操作",
+      pluginActionFailed: "外掛操作失敗",
+      promptsMenu: "提示詞庫…",
+      sendLaterMenu: "排程傳送…",
+      automationMenu: "自動化工作",
+      sendLaterDesc: "指定時間排程傳送目前草稿。",
+    },
   },
-  "zh-CN": {
-    morePluginActions: "更多插件操作",
-    pluginActionFailed: "插件操作失败",
-    promptsMenu: "提示词库…",
-    sendLaterMenu: "定时发送…",
-    automationMenu: "自动化任务",
-    sendLaterDesc: "指定时间定时发送当前草稿。",
-  },
-  "zh-TW": {
-    morePluginActions: "更多外掛操作",
-    pluginActionFailed: "外掛操作失敗",
-    promptsMenu: "提示詞庫…",
-    sendLaterMenu: "排程傳送…",
-    automationMenu: "自動化工作",
-    sendLaterDesc: "指定時間排程傳送目前草稿。",
-  },
-});
+);
 
 type PluginComposerActionContribution = ResolvedComposerAction;
 

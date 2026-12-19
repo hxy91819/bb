@@ -6,7 +6,7 @@ import {
 import { Icon } from "@bb/shared-ui/icon";
 import { Button } from "@bb/shared-ui/button";
 import { Switch } from "@bb/shared-ui/switch";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { SettingsWithControl } from "@bb/shared-ui/settings-section";
 import { useReorderDnd } from "@bb/shared-ui/use-reorder-dnd";
 import { useSidebarSortable } from "@bb/shared-ui/sortable-motion";
@@ -16,26 +16,29 @@ import {
 } from "@/components/sidebar/sidebarFooterPreferences";
 import { FooterItemIcon } from "@/components/plugin/PluginSidebarFooterItems";
 
-const sidebarFooterSettingsI18n = createSharedTranslator({
-  en: {
-    label: "Sidebar footer",
-    description: "Drag to reorder.",
-    reorderAria: "Reorder {label}",
-    showInFooterAria: "Show {label} in footer",
+const sidebarFooterSettingsI18n = createAppI18n(
+  "components-settings-sidebar-footer-settings",
+  {
+    en: {
+      label: "Sidebar footer",
+      description: "Drag to reorder.",
+      reorderAria: "Reorder {label}",
+      showInFooterAria: "Show {label} in footer",
+    },
+    "zh-CN": {
+      label: "侧边栏底部栏",
+      description: "拖拽可调整按钮顺序。",
+      reorderAria: "调整 {label} 顺序",
+      showInFooterAria: "在底部栏显示 {label}",
+    },
+    "zh-TW": {
+      label: "側邊欄底部列",
+      description: "拖曳可調整按鈕順序。",
+      reorderAria: "調整 {label} 順序",
+      showInFooterAria: "在底部列顯示 {label}",
+    },
   },
-  "zh-CN": {
-    label: "侧边栏底部栏",
-    description: "拖拽可调整按钮顺序。",
-    reorderAria: "调整 {label} 顺序",
-    showInFooterAria: "在底部栏显示 {label}",
-  },
-  "zh-TW": {
-    label: "側邊欄底部列",
-    description: "拖曳可調整按鈕順序。",
-    reorderAria: "調整 {label} 順序",
-    showInFooterAria: "在底部列顯示 {label}",
-  },
-});
+);
 
 export function SidebarFooterSettings() {
   const { t } = sidebarFooterSettingsI18n.useTranslate();

@@ -1,22 +1,25 @@
 import { Button } from "@bb/shared-ui/button";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { CHROME_SECTION_LABEL_CLASS } from "@bb/shared-ui/chrome-style-tokens";
 
-const footerCustomizeHeaderI18n = createSharedTranslator({
-  en: {
-    customizeFooter: "Customize footer",
-    done: "Done",
+const footerCustomizeHeaderI18n = createAppI18n(
+  "components-sidebar-sidebar-footer-customize-header",
+  {
+    en: {
+      customizeFooter: "Customize footer",
+      done: "Done",
+    },
+    "zh-CN": {
+      customizeFooter: "自定义底栏",
+      done: "完成",
+    },
+    "zh-TW": {
+      customizeFooter: "自訂底部工具列",
+      done: "完成",
+    },
   },
-  "zh-CN": {
-    customizeFooter: "自定义底栏",
-    done: "完成",
-  },
-  "zh-TW": {
-    customizeFooter: "自訂底部工具列",
-    done: "完成",
-  },
-});
+);
 
 export function SidebarFooterCustomizeHeader({
   onDone,

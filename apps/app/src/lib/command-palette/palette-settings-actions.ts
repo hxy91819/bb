@@ -1,5 +1,5 @@
-import { DEFAULT_LOCALE, type SupportedLocale } from "@bb/domain";
-import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { DEFAULT_LOCALE } from "@bb/domain";
+import { getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import {
   getSettingsTargetPath,
   type SettingsNavSection,
@@ -12,13 +12,13 @@ interface BuildSettingsPaletteActionsArgs {
   navigate: (path: string) => void;
   pluginEntries: readonly PluginSettingsEntry[];
   sections: readonly SettingsNavSection[];
-  locale?: SupportedLocale;
+  locale?: string;
 }
 
 export function buildSettingsPaletteActions(
   args: BuildSettingsPaletteActionsArgs,
 ): PaletteAction[] {
-  const locale = args.locale ?? getDocumentLocale();
+  const locale = args.locale ?? getAppI18nLocale();
   return [
     ...args.sections.map((section) => ({
       id: `settings:${section.id}`,

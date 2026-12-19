@@ -1,35 +1,34 @@
-import { type SupportedLocale } from "@bb/domain";
 import { Icon } from "@bb/shared-ui/icon";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import {
   normalizeThreadLifecycleFilter,
   type ThreadArchiveFilter,
 } from "@/lib/thread-lifecycle-filter";
 import { DropdownMenuItem } from "@bb/shared-ui/dropdown-menu";
 
-const lifecycleFilterI18n = createSharedTranslator({
-  en: {
-    active: "Active",
-    archived: "Archived",
-    all: "All",
-    keepAtLeastOne: "Keep at least one filter selected",
+const lifecycleFilterI18n = createAppI18n(
+  "components-thread-thread-lifecycle-filter",
+  {
+    en: {
+      active: "Active",
+      archived: "Archived",
+      all: "All",
+      keepAtLeastOne: "Keep at least one filter selected",
+    },
+    "zh-CN": {
+      active: "进行中",
+      archived: "已归档",
+      all: "全部",
+      keepAtLeastOne: "请至少保留一个筛选项",
+    },
+    "zh-TW": {
+      active: "進行中",
+      archived: "已封存",
+      all: "全部",
+      keepAtLeastOne: "請至少保留一個篩選項目",
+    },
   },
-  "zh-CN": {
-    active: "进行中",
-    archived: "已归档",
-    all: "全部",
-    keepAtLeastOne: "请至少保留一个筛选项",
-  },
-  "zh-TW": {
-    active: "進行中",
-    archived: "已封存",
-    all: "全部",
-    keepAtLeastOne: "請至少保留一個篩選項目",
-  },
-});
+);
 
 export const THREAD_LIFECYCLE_OPTIONS = [
   { value: "active", label: "Active" },
@@ -37,7 +36,7 @@ export const THREAD_LIFECYCLE_OPTIONS = [
 ] as const satisfies readonly { value: ThreadArchiveFilter; label: string }[];
 
 export function getLocalizedThreadLifecycleOptions(
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ) {
   return [
     {
@@ -103,7 +102,7 @@ export function ThreadLifecycleFilterItems({
 
 export function threadLifecycleFilterLabel(
   savedValue: readonly ThreadArchiveFilter[],
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
   const options = getLocalizedThreadLifecycleOptions(locale);
   const value = normalizeThreadLifecycleFilter(savedValue);

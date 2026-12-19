@@ -113,6 +113,9 @@ export const threadListI18n = experimental_createPluginI18n({
     checkingThreadAncestry: "Checking thread ancestry…",
     groupingUnavailableShowingCustom:
       "Grouping unavailable; showing Custom. Your selection is saved.",
+    providerProjectCheckout: "Project checkout",
+    providerGitWorktree: "Worktree",
+    providerPersonalWorkspace: "Personal folder",
   },
   "zh-CN": {
     threads: "会话",
@@ -225,6 +228,9 @@ export const threadListI18n = experimental_createPluginI18n({
     checkingThreadAncestry: "正在检查会话层级…",
     groupingUnavailableShowingCustom:
       "当前分组方式不可用，已暂时显示为“自定义”（你的选择已保留）。",
+    providerProjectCheckout: "项目检出目录",
+    providerGitWorktree: "工作树",
+    providerPersonalWorkspace: "个人文件夹",
   },
   "zh-TW": {
     threads: "對話",
@@ -337,5 +343,8 @@ export const threadListI18n = experimental_createPluginI18n({
     checkingThreadAncestry: "正在檢查對話層級…",
     groupingUnavailableShowingCustom:
       "目前分組方式無法使用，已暫時顯示為「自訂」（你的選擇已保留）。",
+    providerProjectCheckout: "專案檢出目錄",
+    providerGitWorktree: "工作樹",
+    providerPersonalWorkspace: "個人資料夾",
   },
 });

@@ -8,7 +8,7 @@ import {
 } from "@dnd-kit/sortable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@bb/shared-ui/tooltip";
 import { Icon } from "@bb/shared-ui/icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { FooterItemIcon } from "@/components/plugin/PluginSidebarFooterItems";
 import {
@@ -22,32 +22,35 @@ import { SidebarTouchSensor } from "./sidebarTouchSensor";
 import { useSidebarSortable } from "@bb/shared-ui/sortable-motion";
 import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
-const footerCustomizeI18n = createSharedTranslator({
-  en: {
-    footerIcons: "Footer icons",
-    moreMenu: "More menu",
-    moreMenuItems: "More menu items",
-    reorderItem: "Reorder {label}",
-    removeFromFooter: "Remove {label} from footer",
-    addToFooter: "Add {label} to footer",
+const footerCustomizeI18n = createAppI18n(
+  "components-sidebar-sidebar-footer-customize",
+  {
+    en: {
+      footerIcons: "Footer icons",
+      moreMenu: "More menu",
+      moreMenuItems: "More menu items",
+      reorderItem: "Reorder {label}",
+      removeFromFooter: "Remove {label} from footer",
+      addToFooter: "Add {label} to footer",
+    },
+    "zh-CN": {
+      footerIcons: "底栏图标",
+      moreMenu: "更多菜单",
+      moreMenuItems: "更多菜单项",
+      reorderItem: "调整 {label} 顺序",
+      removeFromFooter: "从底栏移除 {label}",
+      addToFooter: "将 {label} 添加到底栏",
+    },
+    "zh-TW": {
+      footerIcons: "底部工具列圖示",
+      moreMenu: "更多選單",
+      moreMenuItems: "更多選單項目",
+      reorderItem: "調整 {label} 順序",
+      removeFromFooter: "從底部工具列移除 {label}",
+      addToFooter: "將 {label} 加入底部工具列",
+    },
   },
-  "zh-CN": {
-    footerIcons: "底栏图标",
-    moreMenu: "更多菜单",
-    moreMenuItems: "更多菜单项",
-    reorderItem: "调整 {label} 顺序",
-    removeFromFooter: "从底栏移除 {label}",
-    addToFooter: "将 {label} 添加到底栏",
-  },
-  "zh-TW": {
-    footerIcons: "底部工具列圖示",
-    moreMenu: "更多選單",
-    moreMenuItems: "更多選單項目",
-    reorderItem: "調整 {label} 順序",
-    removeFromFooter: "從底部工具列移除 {label}",
-    addToFooter: "將 {label} 加入底部工具列",
-  },
-});
+);
 
 const BADGE_CLASS =
   "flex size-4 cursor-pointer items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-sidebar-foreground outline-none after:absolute after:-inset-1.5 after:content-[''] hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:cursor-default disabled:opacity-40";

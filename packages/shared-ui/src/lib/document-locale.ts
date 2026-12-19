@@ -55,6 +55,43 @@ export function resolveBrowserFallbackLocale(
   return DEFAULT_SHARED_LOCALE;
 }
 
+export interface SharedLocaleSource {
+  readonly getLocale: () => string;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+interface PluginRuntimeLocaleBridge {
+  readonly experimental_getLocale?: () => string;
+}
+
+let registeredLocaleSource: SharedLocaleSource | null = null;
+const sourceRegistrationListeners = new Set<() => void>();
+
+export function registerSharedLocaleSource(
+  source: SharedLocaleSource | null,
+): void {
+  registeredLocaleSource = source;
+  sourceRegistrationListeners.forEach((listener) => listener());
+}
+
+function normalizeSharedUiLocale(
+  raw: string | null | undefined,
+): SharedUiLocale | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (isSharedUiLocale(trimmed)) return trimmed;
+  return resolveBrowserFallbackLocale([trimmed]);
+}
+
+function readPluginRuntimeLocale(): SharedUiLocale | null {
+  const host = globalThis as {
+    __bbPluginRuntime?: { pluginSdkApp?: PluginRuntimeLocaleBridge };
+  };
+  const getter = host.__bbPluginRuntime?.pluginSdkApp?.experimental_getLocale;
+  if (typeof getter !== "function") return null;
+  return normalizeSharedUiLocale(getter());
+}
+
 function readExplicitDocumentLocaleTag(): SharedUiLocale | null {
   if (typeof document === "undefined") return null;
   const datasetLocale = document.documentElement.dataset.bbLocale?.trim();
@@ -69,7 +106,14 @@ function readExplicitDocumentLocaleTag(): SharedUiLocale | null {
 }
 
 export function getDocumentLocale(): SharedUiLocale {
+  if (registeredLocaleSource !== null) {
+    return (
+      normalizeSharedUiLocale(registeredLocaleSource.getLocale()) ??
+      DEFAULT_SHARED_LOCALE
+    );
+  }
   return (
+    readPluginRuntimeLocale() ??
     readExplicitDocumentLocaleTag() ??
     resolveBrowserFallbackLocale(browserLanguageTags())
   );
@@ -87,12 +131,34 @@ export function setDocumentLocale(locale: SharedUiLocale): void {
 }
 
 export function subscribeDocumentLocale(listener: () => void): () => void {
-  if (typeof window === "undefined") {
-    return () => {};
+  let unsubscribeRegistered: (() => void) | null = null;
+
+  const bindRegistered = () => {
+    unsubscribeRegistered?.();
+    unsubscribeRegistered =
+      registeredLocaleSource !== null
+        ? registeredLocaleSource.subscribe(listener)
+        : null;
+  };
+
+  bindRegistered();
+
+  const onSourceChange = () => {
+    bindRegistered();
+    listener();
+  };
+  sourceRegistrationListeners.add(onSourceChange);
+
+  if (typeof window !== "undefined") {
+    window.addEventListener(DOCUMENT_LOCALE_EVENT, listener);
   }
-  window.addEventListener(DOCUMENT_LOCALE_EVENT, listener);
+
   return () => {
-    window.removeEventListener(DOCUMENT_LOCALE_EVENT, listener);
+    sourceRegistrationListeners.delete(onSourceChange);
+    unsubscribeRegistered?.();
+    if (typeof window !== "undefined") {
+      window.removeEventListener(DOCUMENT_LOCALE_EVENT, listener);
+    }
   };
 }
 

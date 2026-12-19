@@ -3,13 +3,9 @@ import {
   UTILITY_EXAMPLES,
   briefPrompt,
 } from "@bb/client-core";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 
-export const pluginsI18n = createSharedTranslator({
+export const pluginsI18n = createAppI18n("components-plugin-plugins-i18n", {
   en: {
     plugins: "Plugins",
     browse: "Browse",
@@ -425,7 +421,7 @@ export const pluginsI18n = createSharedTranslator({
 
 const CATEGORY_TRANSLATIONS: Record<
   string,
-  Record<"zh-CN" | "zh-TW", { label: string; description?: string }>
+  Partial<Record<string, { label: string; description?: string }>>
 > = {
   "bb-official": {
     "zh-CN": { label: "BB 官方" },
@@ -601,7 +597,7 @@ export function localizePluginShelfOrCategory(
   id: string | undefined,
   fallbackLabel: string,
   fallbackDescription?: string,
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): { label: string; description?: string } {
   if (locale === "en" || id === undefined) {
     return { label: fallbackLabel, description: fallbackDescription };
@@ -619,7 +615,7 @@ export function localizePluginShelfOrCategory(
 
 const ARCHETYPE_TRANSLATIONS: Record<
   string,
-  Record<"zh-CN" | "zh-TW", { noun: string; title: string; hook: string }>
+  Partial<Record<string, { noun: string; title: string; hook: string }>>
 > = {
   "kanban-board": {
     "zh-CN": {
@@ -697,7 +693,7 @@ const ARCHETYPE_TRANSLATIONS: Record<
 
 const UTILITY_TRANSLATIONS: Record<
   string,
-  Record<"zh-CN" | "zh-TW", { label: string; brief: string }>
+  Partial<Record<string, { label: string; brief: string }>>
 > = {
   panel: {
     "zh-CN": {
@@ -762,7 +758,7 @@ const UTILITY_TRANSLATIONS: Record<
 };
 
 export function getLocalizedBrowseArchetypes(
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ) {
   if (locale === "en") return BROWSE_ARCHETYPES;
   return BROWSE_ARCHETYPES.map((archetype) => {
@@ -774,7 +770,7 @@ export function getLocalizedBrowseArchetypes(
 }
 
 export function getLocalizedUtilityExamples(
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ) {
   if (locale === "en") return UTILITY_EXAMPLES;
   return UTILITY_EXAMPLES.map((example) => {
@@ -790,7 +786,7 @@ export function getLocalizedUtilityExamples(
 }
 
 export function getLocalizedPluginCreateTemplates(
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ) {
   const archetypes = getLocalizedBrowseArchetypes(locale);
   const examples = archetypes.map((example) => ({

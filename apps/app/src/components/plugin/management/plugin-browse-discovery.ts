@@ -2,10 +2,7 @@ import {
   PLUGIN_CATALOG_CATEGORIES,
   type PluginMarketplaceCategory,
 } from "@bb/domain";
-import {
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import type { PluginCatalogCollection } from "@bb/server-contract";
 import {
   localizePluginShelfOrCategory,
@@ -50,7 +47,7 @@ export function pluginCategoryFilterOptions(
   entries: readonly Pick<PluginCatalogSearchEntry, "categoryId" | "category">[],
   selected: readonly string[],
   categories: readonly PluginMarketplaceCategory[] = [],
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): PluginBrowseCategoryOption[] {
   const knownCategories = orderedCategories(categories);
   const labels = new Map<string, string>();
@@ -121,9 +118,9 @@ export function pluginBrowseShelves({
   entries,
   collections,
   categories,
-  locale = getDocumentLocale(),
+  locale = getAppI18nLocale(),
 }: PluginCatalogSearchData & {
-  locale?: SharedUiLocale;
+  locale?: string;
 }): PluginBrowseShelf[] {
   const knownCategories = orderedCategories(categories);
   const shelves: PluginBrowseShelf[] = collections.flatMap((collection) => {

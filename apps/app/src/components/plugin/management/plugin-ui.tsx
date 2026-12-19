@@ -2,7 +2,7 @@ import { pluginInstallBadge } from "@bb/domain/plugin-install-badge";
 import { PluginBrandIcon } from "@bb/shared-ui/plugin-icon";
 import { useState, type ReactNode } from "react";
 import { Icon } from "@bb/shared-ui/icon";
-import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { ResourceIconFrame } from "@bb/shared-ui/resource-list";
 import { PluginIcon } from "@/components/plugin/PluginIcon";
@@ -37,7 +37,7 @@ export function pluginInstallCountPresentation(
   entry: Parameters<typeof pluginInstallBadge>[0],
   now: number = Date.now(),
 ): PluginInstallCountPresentation | undefined {
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   const badge = pluginInstallBadge(entry, now);
   if (badge === null) return undefined;
   if (badge.kind === "builtin") {
@@ -57,7 +57,7 @@ export function pluginInstallCountPresentation(
 
 function countPresentation(
   installs: number,
-  locale = getDocumentLocale(),
+  locale = getAppI18nLocale(),
 ): PluginInstallCountPresentation {
   const unit = pluginsI18n.translate(
     locale,
@@ -65,10 +65,7 @@ function countPresentation(
   );
   return {
     display: PLUGIN_INSTALL_COUNT_FORMATTER.format(installs),
-    accessibleLabel:
-      locale === "en"
-        ? `${installs.toLocaleString()} ${unit}`
-        : `${installs.toLocaleString()} ${unit}`,
+    accessibleLabel: `${installs.toLocaleString()} ${unit}`,
     tone: "count",
   };
 }
@@ -263,7 +260,7 @@ export function CatalogEntryIconChip({
 }
 
 export function formatAbsoluteDate(epochMs: number): string {
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   return new Date(epochMs).toLocaleDateString(
     locale === "en" ? undefined : locale,
     {

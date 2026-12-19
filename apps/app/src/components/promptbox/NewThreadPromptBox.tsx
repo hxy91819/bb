@@ -8,11 +8,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { Host, ProjectSource, SupportedLocale } from "@bb/domain";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import type { Host, ProjectSource } from "@bb/domain";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import type {
   SystemEnvironmentProvider,
   SystemMachineProvider,
@@ -153,34 +150,37 @@ interface NewThreadPromptBoxUIProps {
   execution: ExecutionControlsProps;
 }
 
-const newThreadPromptI18n = createSharedTranslator({
-  en: {
-    askAnything: "Ask anything.",
-    askAnythingProject:
-      "Ask anything. @ to mention files, folders, or sections",
-    submitting: "Submitting...",
-    loadingModels: "Loading models...",
-    submitEnter: "Submit (Enter)",
+const newThreadPromptI18n = createAppI18n(
+  "components-promptbox-new-thread-prompt-box",
+  {
+    en: {
+      askAnything: "Ask anything.",
+      askAnythingProject:
+        "Ask anything. @ to mention files, folders, or sections",
+      submitting: "Submitting...",
+      loadingModels: "Loading models...",
+      submitEnter: "Submit (Enter)",
+    },
+    "zh-CN": {
+      askAnything: "输入任意任务。",
+      askAnythingProject: "输入任意任务，输入 @ 引用文件、文件夹或分组",
+      submitting: "正在提交...",
+      loadingModels: "正在加载模型...",
+      submitEnter: "发送 (Enter)",
+    },
+    "zh-TW": {
+      askAnything: "輸入任意任務。",
+      askAnythingProject: "輸入任意任務，輸入 @ 引用檔案、資料夾或分組",
+      submitting: "正在送出...",
+      loadingModels: "正在載入模型...",
+      submitEnter: "傳送 (Enter)",
+    },
   },
-  "zh-CN": {
-    askAnything: "输入任意任务。",
-    askAnythingProject: "输入任意任务，输入 @ 引用文件、文件夹或分组",
-    submitting: "正在提交...",
-    loadingModels: "正在加载模型...",
-    submitEnter: "发送 (Enter)",
-  },
-  "zh-TW": {
-    askAnything: "輸入任意任務。",
-    askAnythingProject: "輸入任意任務，輸入 @ 引用檔案、資料夾或分組",
-    submitting: "正在送出...",
-    loadingModels: "正在載入模型...",
-    submitEnter: "傳送 (Enter)",
-  },
-});
+);
 
 function getNewThreadPromptPlaceholder(
   isProjectless: boolean,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
   return isProjectless
     ? newThreadPromptI18n.translate(locale, "askAnything")

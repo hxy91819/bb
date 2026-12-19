@@ -14,12 +14,9 @@ import {
   useSidebarSplitLayout,
 } from "@get-bb/plugin-sdk/app";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 
-const threadActionsI18n = createSharedTranslator({
+const threadActionsI18n = experimental_createPluginI18n({
   en: {
     oneThread: "1 thread",
     manyThreads: "{count} threads",
@@ -197,12 +194,7 @@ function afterMenuCloses(run: () => void): void {
   window.setTimeout(run, 0);
 }
 
-function tAction(
-  key: keyof typeof threadActionsI18n.catalog.en,
-  params?: Readonly<Record<string, string | number>>,
-): string {
-  return threadActionsI18n.translate(getDocumentLocale(), key, params);
-}
+const tAction = threadActionsI18n.t;
 
 function describeThreadCount(count: number): string {
   return count === 1 ? tAction("oneThread") : tAction("manyThreads", { count });

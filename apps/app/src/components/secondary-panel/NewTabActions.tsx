@@ -7,7 +7,7 @@ import {
 } from "@dnd-kit/sortable";
 import { COARSE_POINTER_COMPACT_ICON_SIZE_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
@@ -70,26 +70,29 @@ interface NewTabActionRowProps {
   dragHandle?: ReactNode;
 }
 
-const newTabActionsI18n = createSharedTranslator({
-  en: {
-    actions: "Actions",
-    openBrowser: "Open browser",
-    startTerminal: "Start terminal",
-    reorder: "Reorder {label}",
+const newTabActionsI18n = createAppI18n(
+  "components-secondary-panel-new-tab-actions",
+  {
+    en: {
+      actions: "Actions",
+      openBrowser: "Open browser",
+      startTerminal: "Start terminal",
+      reorder: "Reorder {label}",
+    },
+    "zh-CN": {
+      actions: "快捷操作",
+      openBrowser: "打开浏览器",
+      startTerminal: "启动终端",
+      reorder: "排序 {label}",
+    },
+    "zh-TW": {
+      actions: "快捷操作",
+      openBrowser: "開啟瀏覽器",
+      startTerminal: "啟動終端機",
+      reorder: "排序 {label}",
+    },
   },
-  "zh-CN": {
-    actions: "快捷操作",
-    openBrowser: "打开浏览器",
-    startTerminal: "启动终端",
-    reorder: "排序 {label}",
-  },
-  "zh-TW": {
-    actions: "快捷操作",
-    openBrowser: "開啟瀏覽器",
-    startTerminal: "啟動終端機",
-    reorder: "排序 {label}",
-  },
-});
+);
 
 const NEW_TAB_ACTION_DRAG_HANDLE_CLASS =
   "relative cursor-grab touch-none opacity-0 transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing group-hover:opacity-100 [@media(hover:none)]:opacity-100";

@@ -12,7 +12,7 @@ import {
 import { EmptyStatePanel } from "@bb/shared-ui/empty-state";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
 import { Input } from "@bb/shared-ui/input";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { Pill } from "@bb/shared-ui/pill";
 import { ThreadUnarchiveButton } from "@bb/shared-ui/thread-unarchive-button";
 import { useUnarchiveThread } from "@/hooks/mutations/thread-state-mutations";
@@ -37,59 +37,62 @@ import {
 const ALL_PROJECTS = "all";
 const ARCHIVED_THREAD_SEARCH_LIMIT = 50;
 
-const archivedThreadsI18n = createSharedTranslator({
-  en: {
-    allThreads: "All threads",
-    threads: "Threads",
-    childThreads: "Child threads",
-    searchAria: "Search archived threads",
-    searchPlaceholder: "Search archived threads…",
-    loadingArchived: "Loading archived threads…",
-    noSearchMatches: "No archived threads match your search.",
-    noFilterMatches: "No archived threads match these filters.",
-    unknownProject: "Unknown project",
-    oneThread: "{count} thread",
-    manyThreads: "{count} threads",
-    childThreadPill: "child thread",
-    archivedAt: "Archived {time}",
-    loadingMore: "Loading…",
-    loadMore: "Load more",
+const archivedThreadsI18n = createAppI18n(
+  "components-settings-archived-threads-settings-section",
+  {
+    en: {
+      allThreads: "All threads",
+      threads: "Threads",
+      childThreads: "Child threads",
+      searchAria: "Search archived threads",
+      searchPlaceholder: "Search archived threads…",
+      loadingArchived: "Loading archived threads…",
+      noSearchMatches: "No archived threads match your search.",
+      noFilterMatches: "No archived threads match these filters.",
+      unknownProject: "Unknown project",
+      oneThread: "{count} thread",
+      manyThreads: "{count} threads",
+      childThreadPill: "child thread",
+      archivedAt: "Archived {time}",
+      loadingMore: "Loading…",
+      loadMore: "Load more",
+    },
+    "zh-CN": {
+      allThreads: "全部会话",
+      threads: "主会话",
+      childThreads: "子会话",
+      searchAria: "搜索已归档会话",
+      searchPlaceholder: "搜索已归档会话…",
+      loadingArchived: "正在加载已归档会话…",
+      noSearchMatches: "没有匹配搜索条件的已归档会话。",
+      noFilterMatches: "没有符合当前筛选条件的已归档会话。",
+      unknownProject: "未知项目",
+      oneThread: "{count} 个会话",
+      manyThreads: "{count} 个会话",
+      childThreadPill: "子会话",
+      archivedAt: "归档于 {time}",
+      loadingMore: "加载中…",
+      loadMore: "加载更多",
+    },
+    "zh-TW": {
+      allThreads: "所有對話",
+      threads: "主對話",
+      childThreads: "子對話",
+      searchAria: "搜尋已封存對話",
+      searchPlaceholder: "搜尋已封存對話…",
+      loadingArchived: "正在載入已封存對話…",
+      noSearchMatches: "沒有符合搜尋條件的已封存對話。",
+      noFilterMatches: "沒有符合目前篩選條件的已封存對話。",
+      unknownProject: "未知專案",
+      oneThread: "{count} 個對話",
+      manyThreads: "{count} 個對話",
+      childThreadPill: "子對話",
+      archivedAt: "封存於 {time}",
+      loadingMore: "載入中…",
+      loadMore: "載入更多",
+    },
   },
-  "zh-CN": {
-    allThreads: "全部会话",
-    threads: "主会话",
-    childThreads: "子会话",
-    searchAria: "搜索已归档会话",
-    searchPlaceholder: "搜索已归档会话…",
-    loadingArchived: "正在加载已归档会话…",
-    noSearchMatches: "没有匹配搜索条件的已归档会话。",
-    noFilterMatches: "没有符合当前筛选条件的已归档会话。",
-    unknownProject: "未知项目",
-    oneThread: "{count} 个会话",
-    manyThreads: "{count} 个会话",
-    childThreadPill: "子会话",
-    archivedAt: "归档于 {time}",
-    loadingMore: "加载中…",
-    loadMore: "加载更多",
-  },
-  "zh-TW": {
-    allThreads: "所有對話",
-    threads: "主對話",
-    childThreads: "子對話",
-    searchAria: "搜尋已封存對話",
-    searchPlaceholder: "搜尋已封存對話…",
-    loadingArchived: "正在載入已封存對話…",
-    noSearchMatches: "沒有符合搜尋條件的已封存對話。",
-    noFilterMatches: "沒有符合目前篩選條件的已封存對話。",
-    unknownProject: "未知專案",
-    oneThread: "{count} 個對話",
-    manyThreads: "{count} 個對話",
-    childThreadPill: "子對話",
-    archivedAt: "封存於 {time}",
-    loadingMore: "載入中…",
-    loadMore: "載入更多",
-  },
-});
+);
 
 interface ArchiveFilterMenuProps<T extends string> {
   icon: IconName;

@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import type { Thread } from "@bb/domain";
 import { Button } from "@bb/shared-ui/button";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import {
   Dialog,
   DialogContent,
@@ -12,11 +12,17 @@ import {
 } from "@bb/shared-ui/dialog";
 import { formatChildThreadCount } from "@/lib/child-thread-copy";
 
-const threadArchiveDialogI18n = createSharedTranslator({
+const CHILD_THREADS_PLACEHOLDER = "{childThreads}";
+
+const threadArchiveDialogI18n = createAppI18n("thread-archive-dialog", {
   en: {
     archiveOneTitle: "Archive thread?",
     archiveManyTitle: "Archive {count} threads?",
     stopsRunningWork: "This will stop current work. ",
+    childThreadsSingle:
+      "Its {childThreads} will be archived too. Archived threads stay available and can be unarchived.",
+    childThreadsMany:
+      "Their {childThreads} will be archived too. Archived threads stay available and can be unarchived.",
     cancel: "Cancel",
     archive: "Archive",
   },
@@ -24,6 +30,10 @@ const threadArchiveDialogI18n = createSharedTranslator({
     archiveOneTitle: "归档会话？",
     archiveManyTitle: "归档 {count} 个会话？",
     stopsRunningWork: "这将停止当前正在运行的任务。",
+    childThreadsSingle:
+      "其下 {childThreads} 也将一并归档。归档后的会话仍可查看并随时取消归档。",
+    childThreadsMany:
+      "其下 {childThreads} 也将一并归档。归档后的会话仍可查看并随时取消归档。",
     cancel: "取消",
     archive: "归档",
   },
@@ -31,6 +41,10 @@ const threadArchiveDialogI18n = createSharedTranslator({
     archiveOneTitle: "封存對話？",
     archiveManyTitle: "封存 {count} 個對話？",
     stopsRunningWork: "這將停止目前執行中的工作。",
+    childThreadsSingle:
+      "其下 {childThreads} 也將一併封存。封存後的對話仍可檢視並隨時取消封存。",
+    childThreadsMany:
+      "其下 {childThreads} 也將一併封存。封存後的對話仍可檢視並隨時取消封存。",
     cancel: "取消",
     archive: "封存",
   },
@@ -122,32 +136,23 @@ export function ThreadArchiveDialogContent<
         </DialogTitle>
         <DialogDescription>
           {stopsRunningWork ? t("stopsRunningWork") : null}
-          {locale === "zh-CN" ? (
-            <>
-              其下{" "}
-              <span className="font-semibold">
-                {formatChildThreadCount(childThreadCount, locale)}
-              </span>{" "}
-              也将一并归档。归档后的会话仍可查看并随时取消归档。
-            </>
-          ) : locale === "zh-TW" ? (
-            <>
-              其下{" "}
-              <span className="font-semibold">
-                {formatChildThreadCount(childThreadCount, locale)}
-              </span>{" "}
-              也將一併封存。封存後的對話仍可檢視並隨時取消封存。
-            </>
-          ) : (
-            <>
-              {single ? "Its" : "Their"}{" "}
-              <span className="font-semibold">
-                {formatChildThreadCount(childThreadCount, locale)}
-              </span>{" "}
-              will be archived too. Archived threads stay available and can be
-              unarchived.
-            </>
-          )}
+          {(() => {
+            const template = t(
+              single ? "childThreadsSingle" : "childThreadsMany",
+            );
+            const [before, after = ""] = template.split(
+              CHILD_THREADS_PLACEHOLDER,
+            );
+            return (
+              <>
+                {before}
+                <span className="font-semibold">
+                  {formatChildThreadCount(childThreadCount, locale)}
+                </span>
+                {after}
+              </>
+            );
+          })()}
         </DialogDescription>
       </DialogHeader>
       <DialogFooter>

@@ -1,5 +1,4 @@
-import { type SupportedLocale } from "@bb/domain";
-import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { atomWithStorage } from "jotai/utils";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import { commandPaletteI18n } from "./palette-i18n";
@@ -16,7 +15,7 @@ export const PALETTE_THREAD_SORT_OPTIONS = [
 ] as const;
 
 export function getLocalizedPaletteThreadSortOptions(
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ) {
   return [
     {

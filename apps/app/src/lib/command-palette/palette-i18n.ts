@@ -1,12 +1,9 @@
-import {
-  DEFAULT_LOCALE,
-  type AppCommandId,
-  type SupportedLocale,
-} from "@bb/domain";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import type { AppCommandId } from "@bb/domain";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
+import { appI18next } from "@/lib/i18n/i18next";
 import type { PaletteActionBucket } from "./palette-action";
 
-export const commandPaletteI18n = createSharedTranslator({
+export const commandPaletteI18n = createAppI18n("command-palette", {
   en: {
     quickPalette: "Quick palette",
     searchCommandsLabel: "Search commands",
@@ -52,8 +49,13 @@ export const commandPaletteI18n = createSharedTranslator({
     ascending: "ascending",
     descending: "descending",
     sortOptionAria: "{label}, {direction}. Sort {nextDirection}",
-    skillsTitle: "Skills",
-    automationsTitle: "Automations",
+    directionSuffix: ", {direction}",
+    openThreadN: "Open thread {index}",
+    focusPaneN: "Focus chat pane {index}",
+    chooseAnswerN: "Choose answer {index}",
+    openThreadNDesc: "Open visible sidebar thread {index}.",
+    focusPaneNDesc: "Focus chat pane {index} in reading order.",
+    chooseAnswerNDesc: "Choose visible answer {index} when bb asks a question.",
   },
   "zh-CN": {
     quickPalette: "快捷命令面板",
@@ -100,8 +102,13 @@ export const commandPaletteI18n = createSharedTranslator({
     ascending: "升序",
     descending: "降序",
     sortOptionAria: "{label}，{direction}。切换为{nextDirection}",
-    skillsTitle: "技能",
-    automationsTitle: "自动化",
+    directionSuffix: "，{direction}",
+    openThreadN: "打开第 {index} 个会话",
+    focusPaneN: "聚焦第 {index} 个会话窗格",
+    chooseAnswerN: "选择第 {index} 个选项",
+    openThreadNDesc: "打开侧边栏中第 {index} 个可见会话。",
+    focusPaneNDesc: "按阅读顺序聚焦第 {index} 个会话窗格。",
+    chooseAnswerNDesc: "当 bb 提问时选择第 {index} 个可见选项。",
   },
   "zh-TW": {
     quickPalette: "快捷命令面板",
@@ -148,16 +155,20 @@ export const commandPaletteI18n = createSharedTranslator({
     ascending: "升冪",
     descending: "降冪",
     sortOptionAria: "{label}，{direction}。切換為{nextDirection}",
-    skillsTitle: "技能",
-    automationsTitle: "自動化",
+    directionSuffix: "，{direction}",
+    openThreadN: "開啟第 {index} 個對話",
+    focusPaneN: "聚焦第 {index} 個對話窗格",
+    chooseAnswerN: "選擇第 {index} 個選項",
+    openThreadNDesc: "開啟側邊欄中第 {index} 個可見對話。",
+    focusPaneNDesc: "依閱讀順序聚焦第 {index} 個對話窗格。",
+    chooseAnswerNDesc: "當 bb 提問時選擇第 {index} 個可見選項。",
   },
 });
 
 export function localizePaletteBucket(
   bucket: PaletteActionBucket,
-  locale: SupportedLocale,
+  locale: string,
 ): string {
-  if (locale === DEFAULT_LOCALE) return bucket;
   switch (bucket) {
     case "Threads":
       return commandPaletteI18n.translate(locale, "bucketThreads");
@@ -593,39 +604,88 @@ const COMMAND_DESCRIPTION_TRANSLATIONS: Partial<
   },
 };
 
+function registerLocalizedRecordNamespace(
+  ns: string,
+  entries: Readonly<
+    Record<string, Readonly<Record<string, string>> | undefined>
+  >,
+): void {
+  const bundlesByLocale = new Map<string, Record<string, string>>();
+  for (const [key, translations] of Object.entries(entries)) {
+    if (translations === undefined) continue;
+    for (const [locale, text] of Object.entries(translations)) {
+      let bundle = bundlesByLocale.get(locale);
+      if (bundle === undefined) {
+        bundle = {};
+        bundlesByLocale.set(locale, bundle);
+      }
+      bundle[key] = text;
+    }
+  }
+  for (const [locale, bundle] of bundlesByLocale) {
+    appI18next.addResourceBundle(locale, ns, bundle, true, true);
+  }
+}
+
+export const PALETTE_GROUPS_NS = "palette-groups";
+export const PALETTE_COMMAND_LABELS_NS = "palette-command-labels";
+export const PALETTE_COMMAND_DESCRIPTIONS_NS = "palette-command-descriptions";
+
+registerLocalizedRecordNamespace(PALETTE_GROUPS_NS, GROUP_TRANSLATIONS);
+registerLocalizedRecordNamespace(
+  PALETTE_COMMAND_LABELS_NS,
+  COMMAND_LABEL_TRANSLATIONS,
+);
+registerLocalizedRecordNamespace(
+  PALETTE_COMMAND_DESCRIPTIONS_NS,
+  COMMAND_DESCRIPTION_TRANSLATIONS,
+);
+
 export function localizeAppCommandGroupLabel(
   groupLabel: string,
-  locale: SupportedLocale,
+  locale: string,
 ): string {
-  if (locale === DEFAULT_LOCALE) return groupLabel;
-  return GROUP_TRANSLATIONS[groupLabel]?.[locale] ?? groupLabel;
+  return appI18next.t(groupLabel, {
+    ns: PALETTE_GROUPS_NS,
+    lng: locale,
+    defaultValue: groupLabel,
+  });
 }
 
 export function localizeAppCommandLabel(
   command: AppCommandId,
   englishLabel: string,
-  locale: SupportedLocale,
+  locale: string,
 ): string {
-  if (locale === DEFAULT_LOCALE) return englishLabel;
-  const direct = COMMAND_LABEL_TRANSLATIONS[command]?.[locale];
-  if (direct) return direct;
+  if (
+    appI18next.exists(command, {
+      ns: PALETTE_COMMAND_LABELS_NS,
+      lng: locale,
+    })
+  ) {
+    return appI18next.t(command, {
+      ns: PALETTE_COMMAND_LABELS_NS,
+      lng: locale,
+      defaultValue: englishLabel,
+    });
+  }
   const openThreadMatch = /^Open thread (\d+)$/u.exec(englishLabel);
   if (openThreadMatch) {
-    return locale === "zh-CN"
-      ? `打开第 ${openThreadMatch[1]} 个会话`
-      : `開啟第 ${openThreadMatch[1]} 個對話`;
+    return commandPaletteI18n.translate(locale, "openThreadN", {
+      index: openThreadMatch[1]!,
+    });
   }
   const focusPaneMatch = /^Focus chat pane (\d+)$/u.exec(englishLabel);
   if (focusPaneMatch) {
-    return locale === "zh-CN"
-      ? `聚焦第 ${focusPaneMatch[1]} 个会话窗格`
-      : `聚焦第 ${focusPaneMatch[1]} 個對話窗格`;
+    return commandPaletteI18n.translate(locale, "focusPaneN", {
+      index: focusPaneMatch[1]!,
+    });
   }
   const chooseAnswerMatch = /^Choose answer (\d+)$/u.exec(englishLabel);
   if (chooseAnswerMatch) {
-    return locale === "zh-CN"
-      ? `选择第 ${chooseAnswerMatch[1]} 个选项`
-      : `選擇第 ${chooseAnswerMatch[1]} 個選項`;
+    return commandPaletteI18n.translate(locale, "chooseAnswerN", {
+      index: chooseAnswerMatch[1]!,
+    });
   }
   return englishLabel;
 }
@@ -633,35 +693,44 @@ export function localizeAppCommandLabel(
 export function localizeAppCommandDescription(
   command: AppCommandId,
   englishDescription: string,
-  locale: SupportedLocale,
+  locale: string,
 ): string {
-  if (locale === DEFAULT_LOCALE) return englishDescription;
-  const direct = COMMAND_DESCRIPTION_TRANSLATIONS[command]?.[locale];
-  if (direct) return direct;
+  if (
+    appI18next.exists(command, {
+      ns: PALETTE_COMMAND_DESCRIPTIONS_NS,
+      lng: locale,
+    })
+  ) {
+    return appI18next.t(command, {
+      ns: PALETTE_COMMAND_DESCRIPTIONS_NS,
+      lng: locale,
+      defaultValue: englishDescription,
+    });
+  }
   const openThreadMatch = /^Open visible sidebar thread (\d+)\.$/u.exec(
     englishDescription,
   );
   if (openThreadMatch) {
-    return locale === "zh-CN"
-      ? `打开侧边栏中第 ${openThreadMatch[1]} 个可见会话。`
-      : `開啟側邊欄中第 ${openThreadMatch[1]} 個可見對話。`;
+    return commandPaletteI18n.translate(locale, "openThreadNDesc", {
+      index: openThreadMatch[1]!,
+    });
   }
   const focusPaneMatch = /^Focus chat pane (\d+) in reading order\.$/u.exec(
     englishDescription,
   );
   if (focusPaneMatch) {
-    return locale === "zh-CN"
-      ? `按阅读顺序聚焦第 ${focusPaneMatch[1]} 个会话窗格。`
-      : `依閱讀順序聚焦第 ${focusPaneMatch[1]} 個對話窗格。`;
+    return commandPaletteI18n.translate(locale, "focusPaneNDesc", {
+      index: focusPaneMatch[1]!,
+    });
   }
   const chooseAnswerMatch =
     /^Choose visible answer (\d+) when bb asks a question\.$/u.exec(
       englishDescription,
     );
   if (chooseAnswerMatch) {
-    return locale === "zh-CN"
-      ? `当 bb 提问时选择第 ${chooseAnswerMatch[1]} 个可见选项。`
-      : `當 bb 提問時選擇第 ${chooseAnswerMatch[1]} 個可見選項。`;
+    return commandPaletteI18n.translate(locale, "chooseAnswerNDesc", {
+      index: chooseAnswerMatch[1]!,
+    });
   }
   return englishDescription;
 }

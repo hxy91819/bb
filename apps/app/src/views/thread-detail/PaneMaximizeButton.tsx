@@ -12,51 +12,54 @@ import { getBbDesktopInfo } from "@/lib/bb-desktop";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRef } from "react";
 import type { SplitSide } from "@/lib/split-layout";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { usePaneContext } from "./PaneContext";
 
-const paneArrangementI18n = createSharedTranslator({
-  en: {
-    moveLeft: "Move left",
-    moveRight: "Move right",
-    moveTop: "Move top",
-    moveBottom: "Move bottom",
-    exitFullScreen: "Exit Full Screen",
-    fullScreen: "Full Screen",
-    restoreSplit: "Restore split",
-    maximizePane: "Maximize pane",
-    paneArrangement: "Pane arrangement",
-    move: "Move",
-    movePane: "Move pane",
+const paneArrangementI18n = createAppI18n(
+  "views-thread-detail-pane-maximize-button",
+  {
+    en: {
+      moveLeft: "Move left",
+      moveRight: "Move right",
+      moveTop: "Move top",
+      moveBottom: "Move bottom",
+      exitFullScreen: "Exit Full Screen",
+      fullScreen: "Full Screen",
+      restoreSplit: "Restore split",
+      maximizePane: "Maximize pane",
+      paneArrangement: "Pane arrangement",
+      move: "Move",
+      movePane: "Move pane",
+    },
+    "zh-CN": {
+      moveLeft: "移至左侧",
+      moveRight: "移至右侧",
+      moveTop: "移至上方",
+      moveBottom: "移至下方",
+      exitFullScreen: "退出全屏",
+      fullScreen: "全屏",
+      restoreSplit: "还原分屏",
+      maximizePane: "最大化窗格",
+      paneArrangement: "窗格布局",
+      move: "移动",
+      movePane: "移动窗格",
+    },
+    "zh-TW": {
+      moveLeft: "移至左側",
+      moveRight: "移至右側",
+      moveTop: "移至上方",
+      moveBottom: "移至下方",
+      exitFullScreen: "離開全螢幕",
+      fullScreen: "全螢幕",
+      restoreSplit: "還原分割窗格",
+      maximizePane: "最大化窗格",
+      paneArrangement: "窗格排列",
+      move: "移動",
+      movePane: "移動窗格",
+    },
   },
-  "zh-CN": {
-    moveLeft: "移至左侧",
-    moveRight: "移至右侧",
-    moveTop: "移至上方",
-    moveBottom: "移至下方",
-    exitFullScreen: "退出全屏",
-    fullScreen: "全屏",
-    restoreSplit: "还原分屏",
-    maximizePane: "最大化窗格",
-    paneArrangement: "窗格布局",
-    move: "移动",
-    movePane: "移动窗格",
-  },
-  "zh-TW": {
-    moveLeft: "移至左側",
-    moveRight: "移至右側",
-    moveTop: "移至上方",
-    moveBottom: "移至下方",
-    exitFullScreen: "離開全螢幕",
-    fullScreen: "全螢幕",
-    restoreSplit: "還原分割窗格",
-    maximizePane: "最大化窗格",
-    paneArrangement: "窗格排列",
-    move: "移動",
-    movePane: "移動窗格",
-  },
-});
+);
 
 const ARRANGEMENT_SIDES: ReadonlyArray<{
   key: "moveLeft" | "moveRight" | "moveTop" | "moveBottom";

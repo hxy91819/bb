@@ -7,10 +7,7 @@ import type { ProjectWithThreadsResponse } from "@bb/server-contract";
 import { Button } from "@bb/shared-ui/button";
 import "@bb/shared-ui/icon-extended";
 import { Icon } from "@bb/shared-ui/icon";
-import {
-  createSharedTranslator,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   ResourceOverflowMenu,
@@ -45,63 +42,66 @@ import {
 } from "./sortable-settings-rows";
 import { getSettingsTargetPath } from "@/components/settings/settings-sections";
 
-const projectsSettingsI18n = createSharedTranslator({
-  en: {
-    notSetUp: "Not set up on any machine",
-    oneMachine: "1 machine",
-    someMachines: "{configured} of {total} machines",
-    openSettingsAria: "Open {name} settings",
-    needsSetupBadge: "needs setup",
-    offlineBadge: "offline",
-    noGitRemote: "No git remote",
-    oneThread: "{count} thread",
-    manyThreads: "{count} threads",
-    actionsAria: "{name} actions",
-    rename: "Rename",
-    deleteProject: "Delete project",
-    addProject: "Add a project",
-    loadFailed: "Couldn't load projects.",
-    loading: "Loading…",
-    empty:
-      "No projects yet. Add a project to start running threads in a repository.",
+const projectsSettingsI18n = createAppI18n(
+  "components-settings-projects-settings-section",
+  {
+    en: {
+      notSetUp: "Not set up on any machine",
+      oneMachine: "1 machine",
+      someMachines: "{configured} of {total} machines",
+      openSettingsAria: "Open {name} settings",
+      needsSetupBadge: "needs setup",
+      offlineBadge: "offline",
+      noGitRemote: "No git remote",
+      oneThread: "{count} thread",
+      manyThreads: "{count} threads",
+      actionsAria: "{name} actions",
+      rename: "Rename",
+      deleteProject: "Delete project",
+      addProject: "Add a project",
+      loadFailed: "Couldn't load projects.",
+      loading: "Loading…",
+      empty:
+        "No projects yet. Add a project to start running threads in a repository.",
+    },
+    "zh-CN": {
+      notSetUp: "尚未在任何机器上配置",
+      oneMachine: "1 台机器",
+      someMachines: "{configured}/{total} 台机器",
+      openSettingsAria: "打开 {name} 设置",
+      needsSetupBadge: "待配置",
+      offlineBadge: "离线",
+      noGitRemote: "无 Git 远程仓库",
+      oneThread: "{count} 个会话",
+      manyThreads: "{count} 个会话",
+      actionsAria: "{name} 操作",
+      rename: "重命名",
+      deleteProject: "删除项目",
+      addProject: "添加项目",
+      loadFailed: "无法加载项目列表。",
+      loading: "加载中…",
+      empty: "暂无项目。添加一个项目以在代码仓库中发起会话。",
+    },
+    "zh-TW": {
+      notSetUp: "尚未在任何電腦上設定",
+      oneMachine: "1 台電腦",
+      someMachines: "{configured}/{total} 台電腦",
+      openSettingsAria: "開啟 {name} 設定",
+      needsSetupBadge: "待設定",
+      offlineBadge: "離線",
+      noGitRemote: "無 Git 遠端儲存庫",
+      oneThread: "{count} 個對話",
+      manyThreads: "{count} 個對話",
+      actionsAria: "{name} 操作",
+      rename: "重新命名",
+      deleteProject: "刪除專案",
+      addProject: "新增專案",
+      loadFailed: "無法載入專案清單。",
+      loading: "載入中…",
+      empty: "尚無專案。新增專案即可在程式碼儲存庫中發起對話。",
+    },
   },
-  "zh-CN": {
-    notSetUp: "尚未在任何机器上配置",
-    oneMachine: "1 台机器",
-    someMachines: "{configured}/{total} 台机器",
-    openSettingsAria: "打开 {name} 设置",
-    needsSetupBadge: "待配置",
-    offlineBadge: "离线",
-    noGitRemote: "无 Git 远程仓库",
-    oneThread: "{count} 个会话",
-    manyThreads: "{count} 个会话",
-    actionsAria: "{name} 操作",
-    rename: "重命名",
-    deleteProject: "删除项目",
-    addProject: "添加项目",
-    loadFailed: "无法加载项目列表。",
-    loading: "加载中…",
-    empty: "暂无项目。添加一个项目以在代码仓库中发起会话。",
-  },
-  "zh-TW": {
-    notSetUp: "尚未在任何電腦上設定",
-    oneMachine: "1 台電腦",
-    someMachines: "{configured}/{total} 台電腦",
-    openSettingsAria: "開啟 {name} 設定",
-    needsSetupBadge: "待設定",
-    offlineBadge: "離線",
-    noGitRemote: "無 Git 遠端儲存庫",
-    oneThread: "{count} 個對話",
-    manyThreads: "{count} 個對話",
-    actionsAria: "{name} 操作",
-    rename: "重新命名",
-    deleteProject: "刪除專案",
-    addProject: "新增專案",
-    loadFailed: "無法載入專案清單。",
-    loading: "載入中…",
-    empty: "尚無專案。新增專案即可在程式碼儲存庫中發起對話。",
-  },
-});
+);
 
 export function formatGitRemote(url: string): string {
   const sshMatch = /^[^@]+@([^:]+):(.+?)(?:\.git)?$/.exec(url);
@@ -168,7 +168,7 @@ function summarizeMachines(
   };
 }
 
-function machineLabel(summary: ProjectSummary, locale: SharedUiLocale): string {
+function machineLabel(summary: ProjectSummary, locale: string): string {
   if (summary.configuredMachineCount === 0)
     return projectsSettingsI18n.translate(locale, "notSetUp");
   if (summary.totalMachineCount <= 1)

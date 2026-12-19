@@ -45,7 +45,7 @@ import {
   SETTINGS_DROPDOWN_CONTENT_CLASS,
   SETTINGS_DROPDOWN_TRIGGER_CLASS,
 } from "@/components/settings/settings-dropdown";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import {
   localizePluginDescription,
   localizePluginDisplayName,
@@ -53,65 +53,68 @@ import {
   usePluginLocalesMap,
 } from "@/lib/plugin-locales";
 
-const pluginSettingsPageI18n = createSharedTranslator({
-  en: {
-    selectPlaceholder: "Select…",
-    selectProjectPlaceholder: "Select a project…",
-    secretSetPlaceholder: "[set]",
-    secretNotSetPlaceholder: "[not set]",
-    enterFiniteNumber: "Enter a finite number",
-    couldNotSaveSetting: "Could not save this setting",
-    secretBadge: "secret",
-    loadingPluginSettings: "Loading plugin settings…",
-    couldNotLoadPluginSettings: "Could not load plugin settings.",
-    pluginNotInstalled: "This plugin is not installed.",
-    pluginDetails: "Plugin details",
-    disablePluginAria: "Disable {id}",
-    enablePluginAria: "Enable {id}",
-    configurationSection: "Configuration",
-    settingsUnavailableWhileStatus:
-      "Settings are unavailable while the plugin is {status}.",
-    enablePluginToEditSettings: "Enable this plugin to edit its settings.",
+const pluginSettingsPageI18n = createAppI18n(
+  "components-plugin-plugin-settings",
+  {
+    en: {
+      selectPlaceholder: "Select…",
+      selectProjectPlaceholder: "Select a project…",
+      secretSetPlaceholder: "[set]",
+      secretNotSetPlaceholder: "[not set]",
+      enterFiniteNumber: "Enter a finite number",
+      couldNotSaveSetting: "Could not save this setting",
+      secretBadge: "secret",
+      loadingPluginSettings: "Loading plugin settings…",
+      couldNotLoadPluginSettings: "Could not load plugin settings.",
+      pluginNotInstalled: "This plugin is not installed.",
+      pluginDetails: "Plugin details",
+      disablePluginAria: "Disable {id}",
+      enablePluginAria: "Enable {id}",
+      configurationSection: "Configuration",
+      settingsUnavailableWhileStatus:
+        "Settings are unavailable while the plugin is {status}.",
+      enablePluginToEditSettings: "Enable this plugin to edit its settings.",
+    },
+    "zh-CN": {
+      selectPlaceholder: "请选择…",
+      selectProjectPlaceholder: "选择项目…",
+      secretSetPlaceholder: "[已设置]",
+      secretNotSetPlaceholder: "[未设置]",
+      enterFiniteNumber: "请输入有效数字",
+      couldNotSaveSetting: "无法保存此设置项",
+      secretBadge: "密钥",
+      loadingPluginSettings: "正在加载插件设置…",
+      couldNotLoadPluginSettings: "无法加载插件设置。",
+      pluginNotInstalled: "该插件尚未安装。",
+      pluginDetails: "插件详情",
+      disablePluginAria: "停用 {id}",
+      enablePluginAria: "启用 {id}",
+      configurationSection: "配置项",
+      settingsUnavailableWhileStatus:
+        "插件当前处于 {status} 状态，暂无法修改设置。",
+      enablePluginToEditSettings: "启用此插件后即可修改其设置。",
+    },
+    "zh-TW": {
+      selectPlaceholder: "請選擇…",
+      selectProjectPlaceholder: "選擇專案…",
+      secretSetPlaceholder: "[已設定]",
+      secretNotSetPlaceholder: "[未設定]",
+      enterFiniteNumber: "請輸入有效數字",
+      couldNotSaveSetting: "無法儲存此設定項目",
+      secretBadge: "密鑰",
+      loadingPluginSettings: "正在載入外掛設定…",
+      couldNotLoadPluginSettings: "無法載入外掛設定。",
+      pluginNotInstalled: "此外掛尚未安裝。",
+      pluginDetails: "外掛詳情",
+      disablePluginAria: "停用 {id}",
+      enablePluginAria: "啟用 {id}",
+      configurationSection: "設定項目",
+      settingsUnavailableWhileStatus:
+        "外掛目前處於 {status} 狀態，暫時無法修改設定。",
+      enablePluginToEditSettings: "啟用此外掛後即可修改其設定。",
+    },
   },
-  "zh-CN": {
-    selectPlaceholder: "请选择…",
-    selectProjectPlaceholder: "选择项目…",
-    secretSetPlaceholder: "[已设置]",
-    secretNotSetPlaceholder: "[未设置]",
-    enterFiniteNumber: "请输入有效数字",
-    couldNotSaveSetting: "无法保存此设置项",
-    secretBadge: "密钥",
-    loadingPluginSettings: "正在加载插件设置…",
-    couldNotLoadPluginSettings: "无法加载插件设置。",
-    pluginNotInstalled: "该插件尚未安装。",
-    pluginDetails: "插件详情",
-    disablePluginAria: "停用 {id}",
-    enablePluginAria: "启用 {id}",
-    configurationSection: "配置项",
-    settingsUnavailableWhileStatus:
-      "插件当前处于 {status} 状态，暂无法修改设置。",
-    enablePluginToEditSettings: "启用此插件后即可修改其设置。",
-  },
-  "zh-TW": {
-    selectPlaceholder: "請選擇…",
-    selectProjectPlaceholder: "選擇專案…",
-    secretSetPlaceholder: "[已設定]",
-    secretNotSetPlaceholder: "[未設定]",
-    enterFiniteNumber: "請輸入有效數字",
-    couldNotSaveSetting: "無法儲存此設定項目",
-    secretBadge: "密鑰",
-    loadingPluginSettings: "正在載入外掛設定…",
-    couldNotLoadPluginSettings: "無法載入外掛設定。",
-    pluginNotInstalled: "此外掛尚未安裝。",
-    pluginDetails: "外掛詳情",
-    disablePluginAria: "停用 {id}",
-    enablePluginAria: "啟用 {id}",
-    configurationSection: "設定項目",
-    settingsUnavailableWhileStatus:
-      "外掛目前處於 {status} 狀態，暫時無法修改設定。",
-    enablePluginToEditSettings: "啟用此外掛後即可修改其設定。",
-  },
-});
+);
 
 const MULTILINE_MIN_ROWS = 6;
 const MULTILINE_MAX_ROWS = 24;

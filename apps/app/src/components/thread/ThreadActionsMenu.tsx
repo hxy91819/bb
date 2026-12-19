@@ -31,7 +31,7 @@ import {
 import { ActionMenuSeparator } from "@bb/shared-ui/action-menu-items";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { CompactLongPressMenu } from "@bb/shared-ui/compact-long-press-menu";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import {
   ThreadActionMenuRows,
   useThreadActionMenuGroups,
@@ -39,29 +39,32 @@ import {
   type ThreadActionMenuSurface,
 } from "./ThreadActionMenuItems";
 
-const threadActionsMenuI18n = createSharedTranslator({
-  en: {
-    menuLabel: "Thread actions",
-    oneThread: "1 thread",
-    manyThreads: "{count} threads",
-    actionsForThreads: "Actions for {threads}",
-    threadsSelected: "{threads} selected",
+const threadActionsMenuI18n = createAppI18n(
+  "components-thread-thread-actions-menu",
+  {
+    en: {
+      menuLabel: "Thread actions",
+      oneThread: "1 thread",
+      manyThreads: "{count} threads",
+      actionsForThreads: "Actions for {threads}",
+      threadsSelected: "{threads} selected",
+    },
+    "zh-CN": {
+      menuLabel: "会话操作",
+      oneThread: "1 个会话",
+      manyThreads: "{count} 个会话",
+      actionsForThreads: "{threads}的操作",
+      threadsSelected: "已选择 {threads}",
+    },
+    "zh-TW": {
+      menuLabel: "對話操作",
+      oneThread: "1 個對話",
+      manyThreads: "{count} 個對話",
+      actionsForThreads: "{threads}的操作",
+      threadsSelected: "已選擇 {threads}",
+    },
   },
-  "zh-CN": {
-    menuLabel: "会话操作",
-    oneThread: "1 个会话",
-    manyThreads: "{count} 个会话",
-    actionsForThreads: "{threads}的操作",
-    threadsSelected: "已选择 {threads}",
-  },
-  "zh-TW": {
-    menuLabel: "對話操作",
-    oneThread: "1 個對話",
-    manyThreads: "{count} 個對話",
-    actionsForThreads: "{threads}的操作",
-    threadsSelected: "已選擇 {threads}",
-  },
-});
+);
 
 function ThreadActionsMenuItems({
   thread,

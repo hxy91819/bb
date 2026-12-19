@@ -20,9 +20,9 @@ import type {
 } from "@get-bb/plugin-sdk";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
 import {
-  getDocumentLocale,
-  useDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+  getAppI18nLocale,
+  useAppI18nLocale,
+} from "@/lib/i18n/create-namespace";
 import {
   useAppCommandRunner,
   useAppCommandShortcut,
@@ -155,7 +155,7 @@ async function disableNavigationPlugin({
   disable: () => Promise<unknown>;
   label: string;
 }): Promise<void> {
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   try {
     await disable();
     appToast.success(
@@ -185,7 +185,7 @@ export function SidebarNavigationModelProvider({
   ...host
 }: SidebarNavigationHostOptions & { children: ReactNode }) {
   const store = useStore();
-  const locale = useDocumentLocale();
+  const locale = useAppI18nLocale();
   const panelEntries = usePluginNavPanelChrome();
   const rows = useMemo(
     () => createSidebarNavigationRows(panelEntries, locale),

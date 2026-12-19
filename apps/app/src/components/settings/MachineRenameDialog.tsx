@@ -8,31 +8,34 @@ import {
   DialogTitle,
 } from "@bb/shared-ui/dialog";
 import { Input } from "@bb/shared-ui/input";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { RenameDialog } from "@bb/shared-ui/rename-dialog";
 
 const HOST_NAME_MAX_LENGTH = 100;
 
-const machineRenameI18n = createSharedTranslator({
-  en: {
-    title: "Rename machine",
-    description: "Choose a new name for {name}.",
-    machineNameAria: "Machine name",
-    submit: "Rename machine",
+const machineRenameI18n = createAppI18n(
+  "components-settings-machine-rename-dialog",
+  {
+    en: {
+      title: "Rename machine",
+      description: "Choose a new name for {name}.",
+      machineNameAria: "Machine name",
+      submit: "Rename machine",
+    },
+    "zh-CN": {
+      title: "重命名设备",
+      description: "为 {name} 输入新名称。",
+      machineNameAria: "设备名称",
+      submit: "重命名设备",
+    },
+    "zh-TW": {
+      title: "重新命名裝置",
+      description: "為 {name} 輸入新名稱。",
+      machineNameAria: "裝置名稱",
+      submit: "重新命名裝置",
+    },
   },
-  "zh-CN": {
-    title: "重命名设备",
-    description: "为 {name} 输入新名称。",
-    machineNameAria: "设备名称",
-    submit: "重命名设备",
-  },
-  "zh-TW": {
-    title: "重新命名裝置",
-    description: "為 {name} 輸入新名稱。",
-    machineNameAria: "裝置名稱",
-    submit: "重新命名裝置",
-  },
-});
+);
 
 interface MachineRenameDialogProps {
   target: Host | null;

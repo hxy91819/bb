@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { type SupportedLocale } from "@bb/domain";
-import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { commandPaletteI18n } from "@/lib/command-palette/palette-i18n";
 
 export const PALETTE_INPUT_CLASS =
@@ -25,9 +24,7 @@ export const COMMAND_PALETTE_INPUT = {
   placeholder: "Search commands…",
 };
 
-export function getCommandPaletteInput(
-  locale: SupportedLocale = getDocumentLocale(),
-) {
+export function getCommandPaletteInput(locale: string = getAppI18nLocale()) {
   return {
     label: commandPaletteI18n.translate(locale, "searchCommandsLabel"),
     description: commandPaletteI18n.translate(locale, "searchCommandsDesc"),

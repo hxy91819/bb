@@ -1,9 +1,5 @@
 import { matchPath } from "react-router-dom";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import {
   getPluginsRoutePath,
   PLUGIN_DETAIL_ROUTE_PATH,
@@ -11,7 +7,7 @@ import {
   isPluginsRoutePath,
 } from "@/lib/route-paths";
 
-const toolsNavI18n = createSharedTranslator({
+const toolsNavI18n = createAppI18n("components-tools-tools-navigation", {
   en: {
     plugins: "Plugins",
     createAPlugin: "Create a plugin",
@@ -56,7 +52,7 @@ interface ToolsBreadcrumbSegment {
 function resolvePluginCreateBreadcrumbs(
   pathname: string,
   search: string,
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): ToolsBreadcrumbSegment[] | null {
   if (
     pathname !== PLUGINS_SECTION.to ||
@@ -88,7 +84,7 @@ export function resolveToolsBreadcrumbs(
   search = "",
   resourceLabel?: string | null,
 ): ToolsBreadcrumbSegment[] | null {
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   const view = new URLSearchParams(search).get("view");
   const pluginCreateBreadcrumbs = resolvePluginCreateBreadcrumbs(
     pathname,
@@ -153,7 +149,7 @@ export const PLUGIN_PAGES: readonly ResourcePageDefinition[] = [
 ];
 
 export function getPluginPages(
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): readonly ResourcePageDefinition[] {
   return [
     {
@@ -187,7 +183,7 @@ export function resolvePluginsWorkspaceHeaderMeta(
   search = "",
 ): ResourceWorkspaceHeaderMeta | null {
   if (!isPluginsRoutePath(pathname)) return null;
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   const pluginCreateBreadcrumbs = resolvePluginCreateBreadcrumbs(
     pathname,
     search,

@@ -23,10 +23,7 @@ import {
   DialogTitle,
 } from "@bb/shared-ui/dialog";
 import { Input } from "@bb/shared-ui/input";
-import {
-  createSharedTranslator,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { LazyRemotePathBrowser } from "@/components/dialogs/LazyRemotePathBrowser";
 import { MachineStatusDot } from "@/components/machines/MachineStatusDot";
@@ -87,107 +84,111 @@ export interface ProjectPathDialogProps {
   onSubmit: ProjectPathDialogSubmitHandler;
 }
 
-const projectPathDialogI18n = createSharedTranslator({
-  en: {
-    titleCreate: "Add project",
-    titleUpdate: "Update project path",
-    titleAddSource: "Add project source",
-    titleAddFolder: "Add folder",
-    titleChangeFolder: "Change folder",
-    submitCreate: "Add project",
-    submitUpdate: "Save path",
-    submitAddSource: "Add source",
-    submitAddFolder: "Add folder",
-    submitChangeFolder: "Save folder",
-    wslDesc:
-      "Enter an absolute WSL path{hostSuffix} to the project folder, such as /home/me/repo or /mnt/c/...",
-    winDesc:
-      "Enter an absolute Windows path{hostSuffix} to the project folder, such as C:\\Users\\me\\repo.",
-    defaultDesc: "Enter an absolute path{hostSuffix} to the project folder.",
-    onHostSuffix: " on {host}",
-    chooseFolderError: "Choose a folder.",
-    chooseProjectFolderError: "Choose a project folder.",
-    deriveNameError: "Could not derive a project name from that path.",
-    folderTargetDesc:
-      "Every thread in {project} on {host} can read and write this folder. Pick a folder outside the project's checkout.",
-    browseDesc:
-      "Browse to the project folder{hostSuffix}, or edit the path directly.",
-    noMachineOnlineDesc:
-      "No machine is online. Start one to choose a project folder.",
-    machineAria: "Machine",
-    selectMachine: "Select a machine",
-    offline: "Offline",
-    allMachinesOffline:
-      "Every machine is offline. Bring one online to browse its folders.",
-    projectPathAria: "Project path",
-    projectNamePrefix: "Project name:",
+const projectPathDialogI18n = createAppI18n(
+  "components-dialogs-project-path-dialog",
+  {
+    en: {
+      titleCreate: "Add project",
+      titleUpdate: "Update project path",
+      titleAddSource: "Add project source",
+      titleAddFolder: "Add folder",
+      titleChangeFolder: "Change folder",
+      submitCreate: "Add project",
+      submitUpdate: "Save path",
+      submitAddSource: "Add source",
+      submitAddFolder: "Add folder",
+      submitChangeFolder: "Save folder",
+      wslDesc:
+        "Enter an absolute WSL path{hostSuffix} to the project folder, such as /home/me/repo or /mnt/c/...",
+      winDesc:
+        "Enter an absolute Windows path{hostSuffix} to the project folder, such as C:\\Users\\me\\repo.",
+      defaultDesc: "Enter an absolute path{hostSuffix} to the project folder.",
+      onHostSuffix: " on {host}",
+      chooseFolderError: "Choose a folder.",
+      chooseProjectFolderError: "Choose a project folder.",
+      deriveNameError: "Could not derive a project name from that path.",
+      folderTargetDesc:
+        "Every thread in {project} on {host} can read and write this folder. Pick a folder outside the project's checkout.",
+      browseDesc:
+        "Browse to the project folder{hostSuffix}, or edit the path directly.",
+      noMachineOnlineDesc:
+        "No machine is online. Start one to choose a project folder.",
+      machineAria: "Machine",
+      selectMachine: "Select a machine",
+      offline: "Offline",
+      allMachinesOffline:
+        "Every machine is offline. Bring one online to browse its folders.",
+      projectPathAria: "Project path",
+      projectNamePrefix: "Project name:",
+    },
+    "zh-CN": {
+      titleCreate: "添加项目",
+      titleUpdate: "更新项目路径",
+      titleAddSource: "添加项目来源",
+      titleAddFolder: "添加文件夹",
+      titleChangeFolder: "更改文件夹",
+      submitCreate: "添加项目",
+      submitUpdate: "保存路径",
+      submitAddSource: "添加来源",
+      submitAddFolder: "添加文件夹",
+      submitChangeFolder: "保存文件夹",
+      wslDesc:
+        "请输入{hostSuffix}项目目录的 WSL 绝对路径，例如 /home/me/repo 或 /mnt/c/...",
+      winDesc:
+        "请输入{hostSuffix}项目目录的 Windows 绝对路径，例如 C:\\Users\\me\\repo。",
+      defaultDesc: "请输入{hostSuffix}项目目录的绝对路径。",
+      onHostSuffix: " {host} 上",
+      chooseFolderError: "请选择文件夹。",
+      chooseProjectFolderError: "请选择项目文件夹。",
+      deriveNameError: "无法从该路径推导项目名称。",
+      folderTargetDesc:
+        "{host} 上 {project} 的所有会话均可读写此文件夹。请选择项目检出目录之外的文件夹。",
+      browseDesc: "浏览选择{hostSuffix}项目目录，或直接输入路径。",
+      noMachineOnlineDesc:
+        "当前没有在线的机器，请先启动一台机器再选择项目目录。",
+      machineAria: "机器",
+      selectMachine: "选择机器",
+      offline: "离线",
+      allMachinesOffline:
+        "所有机器均处于离线状态，请使一台机器上线以浏览文件夹。",
+      projectPathAria: "项目路径",
+      projectNamePrefix: "项目名称：",
+    },
+    "zh-TW": {
+      titleCreate: "新增專案",
+      titleUpdate: "更新專案路徑",
+      titleAddSource: "新增專案來源",
+      titleAddFolder: "新增資料夾",
+      titleChangeFolder: "變更資料夾",
+      submitCreate: "新增專案",
+      submitUpdate: "儲存路徑",
+      submitAddSource: "新增來源",
+      submitAddFolder: "新增資料夾",
+      submitChangeFolder: "儲存資料夾",
+      wslDesc:
+        "請輸入{hostSuffix}專案資料夾的 WSL 絕對路徑，例如 /home/me/repo 或 /mnt/c/...",
+      winDesc:
+        "請輸入{hostSuffix}專案資料夾的 Windows 絕對路徑，例如 C:\\Users\\me\\repo。",
+      defaultDesc: "請輸入{hostSuffix}專案資料夾的絕對路徑。",
+      onHostSuffix: " {host} 上",
+      chooseFolderError: "請選擇資料夾。",
+      chooseProjectFolderError: "請選擇專案資料夾。",
+      deriveNameError: "無法從該路徑推導專案名稱。",
+      folderTargetDesc:
+        "{host} 上 {project} 的所有對話皆可讀寫此資料夾。請選擇專案簽出目錄以外的資料夾。",
+      browseDesc: "瀏覽選擇{hostSuffix}專案資料夾，或直接編輯路徑。",
+      noMachineOnlineDesc:
+        "目前沒有連線中的電腦，請先啟動一台電腦再選擇專案資料夾。",
+      machineAria: "電腦",
+      selectMachine: "選擇電腦",
+      offline: "離線",
+      allMachinesOffline:
+        "所有電腦皆處於離線狀態，請先讓一台電腦上線以瀏覽資料夾。",
+      projectPathAria: "專案路徑",
+      projectNamePrefix: "專案名稱：",
+    },
   },
-  "zh-CN": {
-    titleCreate: "添加项目",
-    titleUpdate: "更新项目路径",
-    titleAddSource: "添加项目来源",
-    titleAddFolder: "添加文件夹",
-    titleChangeFolder: "更改文件夹",
-    submitCreate: "添加项目",
-    submitUpdate: "保存路径",
-    submitAddSource: "添加来源",
-    submitAddFolder: "添加文件夹",
-    submitChangeFolder: "保存文件夹",
-    wslDesc:
-      "请输入{hostSuffix}项目目录的 WSL 绝对路径，例如 /home/me/repo 或 /mnt/c/...",
-    winDesc:
-      "请输入{hostSuffix}项目目录的 Windows 绝对路径，例如 C:\\Users\\me\\repo。",
-    defaultDesc: "请输入{hostSuffix}项目目录的绝对路径。",
-    onHostSuffix: " {host} 上",
-    chooseFolderError: "请选择文件夹。",
-    chooseProjectFolderError: "请选择项目文件夹。",
-    deriveNameError: "无法从该路径推导项目名称。",
-    folderTargetDesc:
-      "{host} 上 {project} 的所有会话均可读写此文件夹。请选择项目检出目录之外的文件夹。",
-    browseDesc: "浏览选择{hostSuffix}项目目录，或直接输入路径。",
-    noMachineOnlineDesc: "当前没有在线的机器，请先启动一台机器再选择项目目录。",
-    machineAria: "机器",
-    selectMachine: "选择机器",
-    offline: "离线",
-    allMachinesOffline:
-      "所有机器均处于离线状态，请使一台机器上线以浏览文件夹。",
-    projectPathAria: "项目路径",
-    projectNamePrefix: "项目名称：",
-  },
-  "zh-TW": {
-    titleCreate: "新增專案",
-    titleUpdate: "更新專案路徑",
-    titleAddSource: "新增專案來源",
-    titleAddFolder: "新增資料夾",
-    titleChangeFolder: "變更資料夾",
-    submitCreate: "新增專案",
-    submitUpdate: "儲存路徑",
-    submitAddSource: "新增來源",
-    submitAddFolder: "新增資料夾",
-    submitChangeFolder: "儲存資料夾",
-    wslDesc:
-      "請輸入{hostSuffix}專案資料夾的 WSL 絕對路徑，例如 /home/me/repo 或 /mnt/c/...",
-    winDesc:
-      "請輸入{hostSuffix}專案資料夾的 Windows 絕對路徑，例如 C:\\Users\\me\\repo。",
-    defaultDesc: "請輸入{hostSuffix}專案資料夾的絕對路徑。",
-    onHostSuffix: " {host} 上",
-    chooseFolderError: "請選擇資料夾。",
-    chooseProjectFolderError: "請選擇專案資料夾。",
-    deriveNameError: "無法從該路徑推導專案名稱。",
-    folderTargetDesc:
-      "{host} 上 {project} 的所有對話皆可讀寫此資料夾。請選擇專案簽出目錄以外的資料夾。",
-    browseDesc: "瀏覽選擇{hostSuffix}專案資料夾，或直接編輯路徑。",
-    noMachineOnlineDesc:
-      "目前沒有連線中的電腦，請先啟動一台電腦再選擇專案資料夾。",
-    machineAria: "電腦",
-    selectMachine: "選擇電腦",
-    offline: "離線",
-    allMachinesOffline:
-      "所有電腦皆處於離線狀態，請先讓一台電腦上線以瀏覽資料夾。",
-    projectPathAria: "專案路徑",
-    projectNamePrefix: "專案名稱：",
-  },
-});
+);
 
 export function ProjectPathDialog({
   target,
@@ -236,7 +237,7 @@ interface PlatformCopy {
 
 function getDialogTitle(
   kind: ProjectPathDialogTarget["kind"],
-  locale: SharedUiLocale,
+  locale: string,
 ): string {
   switch (kind) {
     case "create":
@@ -254,7 +255,7 @@ function getDialogTitle(
 
 function getDialogSubmitLabel(
   kind: ProjectPathDialogTarget["kind"],
-  locale: SharedUiLocale,
+  locale: string,
 ): string {
   switch (kind) {
     case "create":
@@ -273,7 +274,7 @@ function getDialogSubmitLabel(
 function getPlatformCopy(
   platform: HostPlatform | null,
   hostName: string | null,
-  locale: SharedUiLocale,
+  locale: string,
 ): PlatformCopy {
   const placeholder = "/path/to/project";
   const hostSuffix = hostName

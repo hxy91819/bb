@@ -9,44 +9,47 @@ import {
   DialogTitle,
 } from "@bb/shared-ui/dialog";
 import { Textarea } from "@bb/shared-ui/textarea";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { parseEnvFile, type ParsedEnvEntry } from "@/lib/parse-env-file";
 
-const envImportDialogI18n = createSharedTranslator({
-  en: {
-    title: "Import from .env",
-    description:
-      "Paste the contents of a .env file. Existing variables with the same name are replaced; nothing is saved until you save the section.",
-    contentsAria: "Environment file contents",
-    commentsIgnored: "Comments and blank lines are ignored.",
-    oneVariableFound: "1 variable found.",
-    manyVariablesFound: "{count} variables found.",
-    cancel: "Cancel",
-    import: "Import",
+const envImportDialogI18n = createAppI18n(
+  "components-settings-machine-environment-import-dialog",
+  {
+    en: {
+      title: "Import from .env",
+      description:
+        "Paste the contents of a .env file. Existing variables with the same name are replaced; nothing is saved until you save the section.",
+      contentsAria: "Environment file contents",
+      commentsIgnored: "Comments and blank lines are ignored.",
+      oneVariableFound: "1 variable found.",
+      manyVariablesFound: "{count} variables found.",
+      cancel: "Cancel",
+      import: "Import",
+    },
+    "zh-CN": {
+      title: "从 .env 导入",
+      description:
+        "粘贴 .env 文件内容。同名现有变量将被替换；点击本节“保存”前不会实际写入。",
+      contentsAria: "环境变量文件内容",
+      commentsIgnored: "注释与空行会自动忽略。",
+      oneVariableFound: "已识别 1 个变量。",
+      manyVariablesFound: "已识别 {count} 个变量。",
+      cancel: "取消",
+      import: "导入",
+    },
+    "zh-TW": {
+      title: "從 .env 匯入",
+      description:
+        "貼上 .env 檔案內容。同名既有變數將被取代；點擊本區「儲存」前不會實際寫入。",
+      contentsAria: "環境變數檔案內容",
+      commentsIgnored: "註解與空白行會自動忽略。",
+      oneVariableFound: "已辨識 1 個變數。",
+      manyVariablesFound: "已辨識 {count} 個變數。",
+      cancel: "取消",
+      import: "匯入",
+    },
   },
-  "zh-CN": {
-    title: "从 .env 导入",
-    description:
-      "粘贴 .env 文件内容。同名现有变量将被替换；点击本节“保存”前不会实际写入。",
-    contentsAria: "环境变量文件内容",
-    commentsIgnored: "注释与空行会自动忽略。",
-    oneVariableFound: "已识别 1 个变量。",
-    manyVariablesFound: "已识别 {count} 个变量。",
-    cancel: "取消",
-    import: "导入",
-  },
-  "zh-TW": {
-    title: "從 .env 匯入",
-    description:
-      "貼上 .env 檔案內容。同名既有變數將被取代；點擊本區「儲存」前不會實際寫入。",
-    contentsAria: "環境變數檔案內容",
-    commentsIgnored: "註解與空白行會自動忽略。",
-    oneVariableFound: "已辨識 1 個變數。",
-    manyVariablesFound: "已辨識 {count} 個變數。",
-    cancel: "取消",
-    import: "匯入",
-  },
-});
+);
 
 export function MachineEnvironmentImportDialog({
   open,

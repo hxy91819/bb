@@ -37,11 +37,7 @@ import {
   getFileNameFromPath,
   resolveRightPanelFileIconName,
 } from "@bb/shared-ui/right-panel-file-visuals";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
@@ -162,72 +158,75 @@ const FILE_SEARCH_SECTION_ORDER: readonly FileSearchSectionKind[] = [
   "recent",
 ];
 
-const newTabFileSearchI18n = createSharedTranslator({
-  en: {
-    sectionActions: "Actions",
-    sectionFiles: "Files",
-    sectionRecent: "Recent",
-    sourceWorkspace: "Folder",
-    sourceThreadStorage: "Thread storage",
-    showLess: "Show less",
-    showMore: "Show {count} more",
-    searchFilesAndActions: "Search files and actions",
-    searchFiles: "Search files",
-    noSearchableSource: "No searchable source",
-    noSearchableSourceAvailable: "No searchable source is available.",
-    noResultsMatch: "No results match your search.",
-    typeToSearchFiles: "Type to search files.",
-    searchFailed: "Search failed.",
-    searchingFiles: "Searching files...",
-    noFilesMatch: "No files match your search.",
-    searchResults: "Search results",
-    recentEmptyHint: "Plans, mockups, and files you open will show up here.",
+const newTabFileSearchI18n = createAppI18n(
+  "components-secondary-panel-new-tab-file-search",
+  {
+    en: {
+      sectionActions: "Actions",
+      sectionFiles: "Files",
+      sectionRecent: "Recent",
+      sourceWorkspace: "Folder",
+      sourceThreadStorage: "Thread storage",
+      showLess: "Show less",
+      showMore: "Show {count} more",
+      searchFilesAndActions: "Search files and actions",
+      searchFiles: "Search files",
+      noSearchableSource: "No searchable source",
+      noSearchableSourceAvailable: "No searchable source is available.",
+      noResultsMatch: "No results match your search.",
+      typeToSearchFiles: "Type to search files.",
+      searchFailed: "Search failed.",
+      searchingFiles: "Searching files...",
+      noFilesMatch: "No files match your search.",
+      searchResults: "Search results",
+      recentEmptyHint: "Plans, mockups, and files you open will show up here.",
+    },
+    "zh-CN": {
+      sectionActions: "快捷操作",
+      sectionFiles: "文件",
+      sectionRecent: "最近打开",
+      sourceWorkspace: "文件夹",
+      sourceThreadStorage: "会话存储",
+      showLess: "收起",
+      showMore: "展开其余 {count} 项",
+      searchFilesAndActions: "搜索文件和快捷操作",
+      searchFiles: "搜索文件",
+      noSearchableSource: "暂无可搜索来源",
+      noSearchableSourceAvailable: "当前没有可搜索的文件来源。",
+      noResultsMatch: "没有匹配的搜索结果。",
+      typeToSearchFiles: "输入关键词搜索文件。",
+      searchFailed: "搜索失败。",
+      searchingFiles: "正在搜索文件...",
+      noFilesMatch: "没有匹配的文件。",
+      searchResults: "搜索结果",
+      recentEmptyHint: "你打开的方案、原型和文件将显示在这里。",
+    },
+    "zh-TW": {
+      sectionActions: "快捷操作",
+      sectionFiles: "檔案",
+      sectionRecent: "最近開啟",
+      sourceWorkspace: "資料夾",
+      sourceThreadStorage: "對話儲存空間",
+      showLess: "收合",
+      showMore: "展開其餘 {count} 項",
+      searchFilesAndActions: "搜尋檔案與快捷操作",
+      searchFiles: "搜尋檔案",
+      noSearchableSource: "尚無可搜尋來源",
+      noSearchableSourceAvailable: "目前沒有可搜尋的檔案來源。",
+      noResultsMatch: "沒有相符的搜尋結果。",
+      typeToSearchFiles: "輸入關鍵字以搜尋檔案。",
+      searchFailed: "搜尋失敗。",
+      searchingFiles: "正在搜尋檔案...",
+      noFilesMatch: "沒有相符的檔案。",
+      searchResults: "搜尋結果",
+      recentEmptyHint: "你開啟的方案、原型與檔案會顯示在這裡。",
+    },
   },
-  "zh-CN": {
-    sectionActions: "快捷操作",
-    sectionFiles: "文件",
-    sectionRecent: "最近打开",
-    sourceWorkspace: "文件夹",
-    sourceThreadStorage: "会话存储",
-    showLess: "收起",
-    showMore: "展开其余 {count} 项",
-    searchFilesAndActions: "搜索文件和快捷操作",
-    searchFiles: "搜索文件",
-    noSearchableSource: "暂无可搜索来源",
-    noSearchableSourceAvailable: "当前没有可搜索的文件来源。",
-    noResultsMatch: "没有匹配的搜索结果。",
-    typeToSearchFiles: "输入关键词搜索文件。",
-    searchFailed: "搜索失败。",
-    searchingFiles: "正在搜索文件...",
-    noFilesMatch: "没有匹配的文件。",
-    searchResults: "搜索结果",
-    recentEmptyHint: "你打开的方案、原型和文件将显示在这里。",
-  },
-  "zh-TW": {
-    sectionActions: "快捷操作",
-    sectionFiles: "檔案",
-    sectionRecent: "最近開啟",
-    sourceWorkspace: "資料夾",
-    sourceThreadStorage: "對話儲存空間",
-    showLess: "收合",
-    showMore: "展開其餘 {count} 項",
-    searchFilesAndActions: "搜尋檔案與快捷操作",
-    searchFiles: "搜尋檔案",
-    noSearchableSource: "尚無可搜尋來源",
-    noSearchableSourceAvailable: "目前沒有可搜尋的檔案來源。",
-    noResultsMatch: "沒有相符的搜尋結果。",
-    typeToSearchFiles: "輸入關鍵字以搜尋檔案。",
-    searchFailed: "搜尋失敗。",
-    searchingFiles: "正在搜尋檔案...",
-    noFilesMatch: "沒有相符的檔案。",
-    searchResults: "搜尋結果",
-    recentEmptyHint: "你開啟的方案、原型與檔案會顯示在這裡。",
-  },
-});
+);
 
 function getFileSearchSectionLabel(
   kind: FileSearchSectionKind,
-  locale: SharedUiLocale,
+  locale: string,
 ): string {
   switch (kind) {
     case "actions":
@@ -241,7 +240,7 @@ function getFileSearchSectionLabel(
 
 function getFileSearchSourceLabel(
   source: FileSearchSource,
-  locale: SharedUiLocale,
+  locale: string,
 ): string {
   return source === "workspace"
     ? newTabFileSearchI18n.translate(locale, "sourceWorkspace")
@@ -274,7 +273,7 @@ function getFileSearchEntryId(entry: FileSearchSectionEntry): string {
 function getFileSearchResultTitle(
   suggestion: FilePathSearchSuggestion,
 ): string {
-  return `${getFileSearchSourceLabel(suggestion.source, getDocumentLocale())}: ${suggestion.path}`;
+  return `${getFileSearchSourceLabel(suggestion.source, getAppI18nLocale())}: ${suggestion.path}`;
 }
 
 const HOME_PATH_PREFIX = "~/";

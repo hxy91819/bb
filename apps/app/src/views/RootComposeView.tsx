@@ -74,7 +74,7 @@ import {
   preloadThreadSecondaryPanel,
 } from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import { Icon } from "@bb/shared-ui/icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { PageShell } from "@/components/ui/page-shell.js";
 import { Button } from "@bb/shared-ui/button";
@@ -253,7 +253,7 @@ interface RootComposeRightPanelToggleProps {
   onToggle: () => void;
 }
 
-const rootPanelToggleI18n = createSharedTranslator({
+const rootPanelToggleI18n = createAppI18n("views-root-compose-view", {
   en: {
     hideRightPanel: "Hide right panel",
     showRightPanel: "Show right panel",

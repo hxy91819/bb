@@ -45,7 +45,7 @@ import {
 import { TabPill } from "@/components/ui/tab-pill";
 import { useDragClickSuppression } from "@bb/shared-ui/use-drag-click-suppression";
 import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   MACOS_APP_REGION_NO_DRAG_CLASS,
@@ -59,35 +59,38 @@ import {
 
 const CHEVRON_SCROLL_STEP_PX = 140;
 
-const panelTabStripI18n = createSharedTranslator({
-  en: {
-    tabActions: "{label} tab actions",
-    closeTab: "Close tab",
-    closeOtherTabs: "Close other tabs",
-    closeTabsToRight: "Close tabs to the right",
-    scrollLeft: "Scroll tabs left",
-    scrollRight: "Scroll tabs right",
-    closeLabel: "Close {label}",
+const panelTabStripI18n = createAppI18n(
+  "components-secondary-panel-secondary-panel-tab-strip",
+  {
+    en: {
+      tabActions: "{label} tab actions",
+      closeTab: "Close tab",
+      closeOtherTabs: "Close other tabs",
+      closeTabsToRight: "Close tabs to the right",
+      scrollLeft: "Scroll tabs left",
+      scrollRight: "Scroll tabs right",
+      closeLabel: "Close {label}",
+    },
+    "zh-CN": {
+      tabActions: "{label} 标签页操作",
+      closeTab: "关闭标签页",
+      closeOtherTabs: "关闭其他标签页",
+      closeTabsToRight: "关闭右侧标签页",
+      scrollLeft: "向左滚动标签页",
+      scrollRight: "向右滚动标签页",
+      closeLabel: "关闭 {label}",
+    },
+    "zh-TW": {
+      tabActions: "{label} 分頁操作",
+      closeTab: "關閉分頁",
+      closeOtherTabs: "關閉其他分頁",
+      closeTabsToRight: "關閉右側分頁",
+      scrollLeft: "向左捲動分頁",
+      scrollRight: "向右捲動分頁",
+      closeLabel: "關閉 {label}",
+    },
   },
-  "zh-CN": {
-    tabActions: "{label} 标签页操作",
-    closeTab: "关闭标签页",
-    closeOtherTabs: "关闭其他标签页",
-    closeTabsToRight: "关闭右侧标签页",
-    scrollLeft: "向左滚动标签页",
-    scrollRight: "向右滚动标签页",
-    closeLabel: "关闭 {label}",
-  },
-  "zh-TW": {
-    tabActions: "{label} 分頁操作",
-    closeTab: "關閉分頁",
-    closeOtherTabs: "關閉其他分頁",
-    closeTabsToRight: "關閉右側分頁",
-    scrollLeft: "向左捲動分頁",
-    scrollRight: "向右捲動分頁",
-    closeLabel: "關閉 {label}",
-  },
-});
+);
 
 const TAB_STRIP_SCROLL_BUTTON_CLASS =
   "h-7 w-5 rounded-md p-0 [&_[data-icon-root]]:size-3.5 max-md:pointer-coarse:h-9 max-md:pointer-coarse:w-9 max-md:pointer-coarse:[&_[data-icon-root]]:size-5";

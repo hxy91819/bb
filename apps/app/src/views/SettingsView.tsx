@@ -123,13 +123,12 @@ import {
   useLocalePreference,
   useUpdateAppLocale,
 } from "@/hooks/useAppLocale";
-import { useNamespaceI18n } from "@/lib/i18n/create-namespace";
+import { useNamespaceI18n, createAppI18n } from "@/lib/i18n/create-namespace";
 import { settingsI18n } from "@/lib/i18n/settings-messages";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
 
-const sshHostsSettingsI18n = createSharedTranslator({
+const sshHostsSettingsI18n = createAppI18n("views-settings-view", {
   en: {
     title: "VS Code over SSH",
     description:

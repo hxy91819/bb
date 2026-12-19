@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   getDocumentLocale,
   isSharedUiLocale,
+  registerSharedLocaleSource,
   resolveBrowserFallbackLocale,
   setDocumentLocale,
+  subscribeDocumentLocale,
   type SharedUiLocale,
 } from "./document-locale";
 import {
@@ -15,6 +17,8 @@ import {
 } from "./schedule-time";
 
 afterEach(() => {
+  registerSharedLocaleSource(null);
+  delete (globalThis as { __bbPluginRuntime?: unknown }).__bbPluginRuntime;
   delete document.documentElement.dataset.bbLocale;
   document.documentElement.lang = "en";
 });
@@ -84,5 +88,44 @@ describe("document locale validation and host isolation", () => {
     setDocumentLocale("zh-TW");
     expect(listSchedulePresets(now)[0]?.label).toBe("5 分鐘後");
     expect(formatScheduleTime(oneHourLater, now)).toMatch(/^今天 /);
+  });
+
+  it("prefers registered locale source and plugin runtime over document dataset", () => {
+    document.documentElement.dataset.bbLocale = "en";
+    (
+      globalThis as {
+        __bbPluginRuntime?: {
+          pluginSdkApp?: { experimental_getLocale?: () => string };
+        };
+      }
+    ).__bbPluginRuntime = {
+      pluginSdkApp: {
+        experimental_getLocale: () => "zh-TW",
+      },
+    };
+    expect(getDocumentLocale()).toBe("zh-TW");
+
+    let current = "zh-CN";
+    const listeners = new Set<() => void>();
+    registerSharedLocaleSource({
+      getLocale: () => current,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    });
+    expect(getDocumentLocale()).toBe("zh-CN");
+
+    let notifications = 0;
+    const unsubscribe = subscribeDocumentLocale(() => {
+      notifications += 1;
+    });
+    current = "en";
+    listeners.forEach((listener) => listener());
+    expect(notifications).toBe(1);
+    expect(getDocumentLocale()).toBe("en");
+    unsubscribe();
   });
 });

@@ -7,10 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import {
-  pickLocaleValue,
-  useDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { PERSONAL_PROJECT_ID, THREAD_JUMP_APP_COMMAND_IDS } from "@bb/domain";
 import { useNavigate } from "react-router-dom";
@@ -104,6 +101,12 @@ interface AppSidebarProps {
   alternateBody: ReactNode;
 }
 
+const appSidebarI18n = createAppI18n("app-sidebar", {
+  en: { settings: "Settings" },
+  "zh-CN": { settings: "设置" },
+  "zh-TW": { settings: "設定" },
+});
+
 export function AppSidebar({
   onResizeMouseDown,
   isResizing,
@@ -113,7 +116,7 @@ export function AppSidebar({
   isSettingsActive,
   alternateBody,
 }: AppSidebarProps) {
-  const locale = useDocumentLocale();
+  const { t } = appSidebarI18n.useTranslate();
   const placement = sidebarNavigationPlacement(navigation);
   const [desktopInfo] = useState(getBbDesktopInfo);
   const isFramed = useIsSidebarFramed();
@@ -322,11 +325,7 @@ export function AppSidebar({
                     id: "settings" as const,
                     href: settingsRoutePath,
                     ariaLabel: (() => {
-                      const settingsText = pickLocaleValue(locale, {
-                        en: "Settings",
-                        "zh-CN": "设置",
-                        "zh-TW": "設定",
-                      });
+                      const settingsText = t("settings");
                       return settingsShortcut
                         ? `${settingsText} (${settingsShortcut.label})`
                         : settingsText;

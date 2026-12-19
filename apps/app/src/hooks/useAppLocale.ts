@@ -9,7 +9,10 @@ import {
   type AppLocalePreference,
   type SupportedLocale,
 } from "@bb/domain";
-import { setDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import {
+  registerSharedLocaleSource,
+  setDocumentLocale,
+} from "@bb/shared-ui/lib/document-locale";
 import { useQueryClient } from "@tanstack/react-query";
 import { readCachedGeneralSettings } from "@/hooks/cache-owners/system-config-cache-owner";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
@@ -90,15 +93,22 @@ function ensureLocaleObserver(): void {
   initialized = true;
   currentPreference = getLocalePreference();
   currentLocale = getResolvedLocale();
-  syncHostDocumentLocale(currentLocale);
+  setDocumentLocale(currentLocale);
+  if (currentLocale !== DEFAULT_LOCALE) {
+    syncI18nextLocale(currentLocale);
+  }
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = currentLocale;
+  }
   getDefaultStore().sub(localePreferenceAtom, emitLocale);
   window.addEventListener("languagechange", emitLocale);
 }
 
-export function setPreferredLocale(preference: AppLocalePreference): void {
+export function setPreferredLocale(preference: AppLocalePreference): number {
   localWriteEpoch += 1;
   getDefaultStore().set(localePreferenceAtom, preference);
   emitLocale();
+  return localWriteEpoch;
 }
 
 function subscribeLocalePreference(listener: LocaleListener): () => void {
@@ -116,6 +126,11 @@ function subscribeResolvedLocale(listener: LocaleListener): () => void {
     localeSubscribers.delete(listener);
   };
 }
+
+registerSharedLocaleSource({
+  getLocale: getResolvedLocale,
+  subscribe: subscribeResolvedLocale,
+});
 
 export function useLocalePreference(): AppLocalePreference {
   return React.useSyncExternalStore(
@@ -193,10 +208,25 @@ export function useUpdateAppLocale(): (next: AppLocalePreference) => void {
 
   return React.useCallback(
     (next: AppLocalePreference) => {
-      setPreferredLocale(next);
+      const previousPreference = getLocalePreference();
+      const writeEpoch = setPreferredLocale(next);
       if (readCachedGeneralSettings(queryClient) !== undefined) {
         setPendingServerLocaleWrite(null);
-        mutate({ locale: next });
+        mutate(
+          { locale: next },
+          {
+            onError: () => {
+              if (writeEpoch !== localWriteEpoch) return;
+              const authoritative =
+                readCachedGeneralSettings(queryClient)?.locale ??
+                previousPreference;
+              if (getLocalePreference() !== authoritative) {
+                getDefaultStore().set(localePreferenceAtom, authoritative);
+                emitLocale();
+              }
+            },
+          },
+        );
       } else {
         setPendingServerLocaleWrite(next);
       }

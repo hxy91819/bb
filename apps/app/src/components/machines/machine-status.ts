@@ -1,14 +1,10 @@
 import type { Host, MachineLifecycle } from "@bb/domain";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { formatRelativeTime } from "@/lib/relative-time";
 
 export type MachineStatusTone = "online" | "attention" | "failed" | "offline";
 
-const machineStatusI18n = createSharedTranslator({
+const machineStatusI18n = createAppI18n("components-machines-machine-status", {
   en: {
     online: "Online",
     offline: "Offline",
@@ -59,7 +55,7 @@ export function machinePhaseLabel(
 
 function localizedPhaseLabel(
   phase: ReturnType<typeof machinePhaseLabel>,
-  locale: SharedUiLocale,
+  locale: string,
 ): string | null {
   switch (phase) {
     case "Paused":
@@ -91,11 +87,11 @@ export function machineStatusTone(host: Host): MachineStatusTone {
 export function machineStatusLabel({
   host,
   now,
-  locale = getDocumentLocale(),
+  locale = getAppI18nLocale(),
 }: {
   host: Host;
   now: number;
-  locale?: SharedUiLocale;
+  locale?: string;
 }): string {
   const parts: string[] = [];
   const phase = localizedPhaseLabel(machinePhaseLabel(host.lifecycle), locale);

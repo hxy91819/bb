@@ -87,7 +87,7 @@ import {
   isOfficialPlugin,
   OFFICIAL_PLUGIN_MARKETPLACE,
 } from "@/lib/official-plugins";
-import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { pluginsI18n } from "@/components/plugin/plugins-i18n";
 import {
   localizePluginDescription,
@@ -112,7 +112,7 @@ function copyMarketplaceLinkItems(
   url: string | null,
 ): ResourceOverflowMenuItem[] {
   if (url === null) return [];
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   return [
     {
       label: pluginsI18n.translate(locale, "copyMarketplaceLink"),
@@ -137,14 +137,14 @@ export function pluginIsLocalSource(plugin: PluginListItem): boolean {
 }
 
 export function pluginRemovalLabel(plugin: PluginListItem): string {
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   return pluginIsLocalSource(plugin)
     ? pluginsI18n.translate(locale, "removeFromBb")
     : pluginsI18n.translate(locale, "uninstall");
 }
 
 export function pluginRemovalDescription(plugin: PluginListItem): string {
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   return pluginIsLocalSource(plugin)
     ? pluginsI18n.translate(locale, "removeLocalConfirmDesc", { id: plugin.id })
     : pluginsI18n.translate(locale, "uninstallConfirmDesc", { id: plugin.id });

@@ -16,14 +16,11 @@ import {
 import { Button } from "@bb/shared-ui/button";
 import { COARSE_POINTER_TEXT_SM_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@bb/shared-ui/icon";
-import {
-  createSharedTranslator,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { cn } from "@bb/shared-ui/lib/utils";
 import ParentThreadPicker from "./parent-thread-picker";
 
-const parentRowI18n = createSharedTranslator({
+const parentRowI18n = experimental_createPluginI18n({
   en: {
     none: "None",
     parentThread: "Parent thread",
@@ -86,10 +83,10 @@ function buildParentOptions({
   projectThreads: readonly PluginSidebarThread[];
   parentThreadId: string | null;
   parentLabel: string;
-  locale: SharedUiLocale;
+  locale: string;
 }): ParentOption[] {
-  const noneLabel = parentRowI18n.translate(locale, "none");
-  const parentFallback = parentRowI18n.translate(locale, "parentThread");
+  const noneLabel = parentRowI18n.tFor(locale, "none");
+  const parentFallback = parentRowI18n.tFor(locale, "parentThread");
   const descendants = collectDescendantIds(threadId, projectThreads);
   const options: ParentOption[] = [
     { value: "none", label: noneLabel, searchText: `${noneLabel} None` },
@@ -133,7 +130,7 @@ function buildParentOptions({
 }
 
 export default function ParentRow({ threadId }: ExperimentalThreadInfoProps) {
-  const { locale, t } = parentRowI18n.useTranslate();
+  const { locale, t } = parentRowI18n.useI18n();
   const { thread } = useThread(threadId);
   const parentThreadId = thread?.parentThreadId ?? null;
   const parent = useThread(parentThreadId ?? "");

@@ -1,7 +1,9 @@
 import { usePageTitleValue } from "@/components/layout/page-title";
 import { PageTitleHeader } from "@/components/layout/PageTitleHeader";
-import { sidebarNavigationHostI18n } from "@/components/sidebar/sidebarNavigationItems";
-import { AUTOMATIONS_PLUGIN_ID, SKILLS_PLUGIN_ID } from "@/lib/route-paths";
+import {
+  localizePluginNavPanelTitle,
+  usePluginLocalesMap,
+} from "@/lib/plugin-locales";
 import { Component, type ReactNode } from "react";
 import type { PluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
@@ -49,7 +51,9 @@ export function PluginPanelHeaderCenter({
 }) {
   const HeaderTitle = panel?.experimental_headerTitle;
   usePluginCss(HeaderTitle === undefined ? null : chrome.pluginId);
-  const defaultCenter = <DefaultPluginPanelHeaderCenter chrome={chrome} />;
+  const defaultCenter = (
+    <DefaultPluginPanelHeaderCenter chrome={chrome} panelId={panel?.id} />
+  );
   if (panel === undefined || HeaderTitle === undefined) return defaultCenter;
   return (
     <HeaderContentBoundary
@@ -72,18 +76,22 @@ export function PluginPanelHeaderCenter({
 
 function DefaultPluginPanelHeaderCenter({
   chrome,
+  panelId,
 }: {
   chrome: Pick<PluginNavPanelChrome, "pluginId" | "icon" | "title">;
+  panelId: string | undefined;
 }) {
-  const { t } = sidebarNavigationHostI18n.useTranslate();
+  const pluginLocales = usePluginLocalesMap();
   const pageTitle = usePageTitleValue();
   const localizedTitle =
-    chrome.pluginId === SKILLS_PLUGIN_ID && chrome.title === "Skills"
-      ? t("skills")
-      : chrome.pluginId === AUTOMATIONS_PLUGIN_ID &&
-          chrome.title === "Automations"
-        ? t("automations")
-        : chrome.title;
+    panelId === undefined
+      ? chrome.title
+      : localizePluginNavPanelTitle(
+          chrome.pluginId,
+          panelId,
+          chrome.title,
+          pluginLocales,
+        );
   return (
     <PageTitleHeader
       icon={

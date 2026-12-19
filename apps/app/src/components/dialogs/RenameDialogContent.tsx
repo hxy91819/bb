@@ -8,10 +8,7 @@ import {
   DialogTitle,
 } from "@bb/shared-ui/dialog";
 import { Input } from "@bb/shared-ui/input";
-import {
-  createSharedTranslator,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { useNameValidation } from "@bb/shared-ui/rename-dialog";
 
 interface RenameDialogContentProps {
@@ -23,43 +20,46 @@ interface RenameDialogContentProps {
   inputRef: RefObject<HTMLInputElement | null>;
 }
 
-const renameDialogI18n = createSharedTranslator({
-  en: {
-    emptyError: "{entityCap} name cannot be empty.",
-    title: "Rename {entity}",
-    description: "Choose a new name for this {entity}.",
-    inputAria: "{entityCap} name",
-    submit: "Rename {entity}",
-    entityProject: "project",
-    entityMachine: "machine",
-    entityThread: "thread",
-    entitySection: "section",
+const renameDialogI18n = createAppI18n(
+  "components-dialogs-rename-dialog-content",
+  {
+    en: {
+      emptyError: "{entityCap} name cannot be empty.",
+      title: "Rename {entity}",
+      description: "Choose a new name for this {entity}.",
+      inputAria: "{entityCap} name",
+      submit: "Rename {entity}",
+      entityProject: "project",
+      entityMachine: "machine",
+      entityThread: "thread",
+      entitySection: "section",
+    },
+    "zh-CN": {
+      emptyError: "{entityCap}名称不能为空。",
+      title: "重命名{entity}",
+      description: "为此{entity}输入新名称。",
+      inputAria: "{entityCap}名称",
+      submit: "重命名{entity}",
+      entityProject: "项目",
+      entityMachine: "机器",
+      entityThread: "会话",
+      entitySection: "分组",
+    },
+    "zh-TW": {
+      emptyError: "{entityCap}名稱不能為空。",
+      title: "重新命名{entity}",
+      description: "為此{entity}輸入新名稱。",
+      inputAria: "{entityCap}名稱",
+      submit: "重新命名{entity}",
+      entityProject: "專案",
+      entityMachine: "電腦",
+      entityThread: "對話",
+      entitySection: "分組",
+    },
   },
-  "zh-CN": {
-    emptyError: "{entityCap}名称不能为空。",
-    title: "重命名{entity}",
-    description: "为此{entity}输入新名称。",
-    inputAria: "{entityCap}名称",
-    submit: "重命名{entity}",
-    entityProject: "项目",
-    entityMachine: "机器",
-    entityThread: "会话",
-    entitySection: "分组",
-  },
-  "zh-TW": {
-    emptyError: "{entityCap}名稱不能為空。",
-    title: "重新命名{entity}",
-    description: "為此{entity}輸入新名稱。",
-    inputAria: "{entityCap}名稱",
-    submit: "重新命名{entity}",
-    entityProject: "專案",
-    entityMachine: "電腦",
-    entityThread: "對話",
-    entitySection: "分組",
-  },
-});
+);
 
-function localizeEntity(entityLabel: string, locale: SharedUiLocale): string {
+function localizeEntity(entityLabel: string, locale: string): string {
   if (locale === "en") return entityLabel;
   switch (entityLabel.toLowerCase()) {
     case "project":

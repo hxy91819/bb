@@ -18,7 +18,7 @@ import {
   getThreadFixedTabTargetKey,
   type ThreadFixedTabEntry,
 } from "@/components/plugin/PluginThreadFixedTabs";
-import { useDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { useAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { queueSplitDownload } from "@/lib/split-prefetch";
 import {
   useCallback,
@@ -741,7 +741,7 @@ function ThreadDetailViewInternal(
   const toggleConversationCollapse = useCallback(() => {
     setStoredConversationCollapsed((collapsed) => !collapsed);
   }, [setStoredConversationCollapsed]);
-  const documentLocale = useDocumentLocale();
+  const documentLocale = useAppI18nLocale();
   const secondaryPanelFixedTabs = useMemo<
     readonly SecondaryPanelFixedTab[]
   >(() => {

@@ -3,15 +3,19 @@ import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogContent,
 } from "@bb/shared-ui/confirm-delete-dialog";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { formatChildThreadCount } from "@/lib/child-thread-copy";
 
-const threadDeleteDialogI18n = createSharedTranslator({
+const CHILD_THREADS_PLACEHOLDER = "{childThreads}";
+
+const threadDeleteDialogI18n = createAppI18n("thread-delete-dialog", {
   en: {
     deleteOneTitle: "Delete thread?",
     deleteManyTitle: "Delete {count} threads?",
     deleteOneConfirm: "Delete thread",
     deleteManyConfirm: "Delete {count} threads",
+    childThreadsSingle: "Its {childThreads} will be deleted too. ",
+    childThreadsMany: "Their {childThreads} will be deleted too. ",
     cannotUndo: "This action cannot be undone.",
   },
   "zh-CN": {
@@ -19,6 +23,8 @@ const threadDeleteDialogI18n = createSharedTranslator({
     deleteManyTitle: "删除 {count} 个会话？",
     deleteOneConfirm: "删除会话",
     deleteManyConfirm: "删除 {count} 个会话",
+    childThreadsSingle: "其下 {childThreads} 也将一并删除。 ",
+    childThreadsMany: "其下 {childThreads} 也将一并删除。 ",
     cannotUndo: "此操作无法撤销。",
   },
   "zh-TW": {
@@ -26,6 +32,8 @@ const threadDeleteDialogI18n = createSharedTranslator({
     deleteManyTitle: "刪除 {count} 個對話？",
     deleteOneConfirm: "刪除對話",
     deleteManyConfirm: "刪除 {count} 個對話",
+    childThreadsSingle: "其下 {childThreads} 也將一併刪除。 ",
+    childThreadsMany: "其下 {childThreads} 也將一併刪除。 ",
     cannotUndo: "此操作無法復原。",
   },
 });
@@ -90,33 +98,25 @@ export function ThreadDeleteDialogContent<
       title={single ? t("deleteOneTitle") : t("deleteManyTitle", { count })}
       description={
         <>
-          {target.childThreadCount ? (
-            locale === "zh-CN" ? (
-              <>
-                其下{" "}
-                <span className="font-semibold">
-                  {formatChildThreadCount(target.childThreadCount, locale)}
-                </span>{" "}
-                也将一并删除。{" "}
-              </>
-            ) : locale === "zh-TW" ? (
-              <>
-                其下{" "}
-                <span className="font-semibold">
-                  {formatChildThreadCount(target.childThreadCount, locale)}
-                </span>{" "}
-                也將一併刪除。{" "}
-              </>
-            ) : (
-              <>
-                {single ? "Its" : "Their"}{" "}
-                <span className="font-semibold">
-                  {formatChildThreadCount(target.childThreadCount, locale)}
-                </span>{" "}
-                will be deleted too.{" "}
-              </>
-            )
-          ) : null}
+          {target.childThreadCount
+            ? (() => {
+                const template = t(
+                  single ? "childThreadsSingle" : "childThreadsMany",
+                );
+                const [before, after = ""] = template.split(
+                  CHILD_THREADS_PLACEHOLDER,
+                );
+                return (
+                  <>
+                    {before}
+                    <span className="font-semibold">
+                      {formatChildThreadCount(target.childThreadCount, locale)}
+                    </span>
+                    {after}
+                  </>
+                );
+              })()
+            : null}
           {t("cannotUndo")}
         </>
       }

@@ -10,7 +10,7 @@ import {
   CommandSeparator,
 } from "@bb/shared-ui/command";
 import { Icon } from "@bb/shared-ui/icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   OPTION_BASE_CLASS_NAME,
@@ -23,7 +23,7 @@ import { useScrollOverflowState } from "@bb/shared-ui/use-scroll-overflow-state"
 import { searchPickerOptions } from "@bb/fuzzy-match";
 import { useResetPickerScroll } from "@bb/shared-ui/hooks/use-reset-picker-scroll";
 
-const projectSelectorI18n = createSharedTranslator({
+const projectSelectorI18n = createAppI18n("project-selector", {
   en: {
     loadingProjects: "Loading projects…",
     loadingCompact: "Loading…",
@@ -122,11 +122,9 @@ export function ProjectSelector({
   defaultOpen,
   modal = false,
 }: ProjectSelectorProps) {
-  const { locale, t } = projectSelectorI18n.useTranslate();
+  const { t } = projectSelectorI18n.useTranslate();
   const localizedNoProjectLabel =
-    locale !== "en" && noProjectLabel === "Agent chooses"
-      ? t("agentChooses")
-      : noProjectLabel;
+    noProjectLabel === "Agent chooses" ? t("agentChooses") : noProjectLabel;
   const [open, setOpen] = useState(defaultOpen ?? false);
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedValue, setHighlightedValue] = useState(NO_HIGHLIGHT_VALUE);

@@ -1,9 +1,5 @@
-import {
-  DEFAULT_LOCALE,
-  type AppCommandId,
-  type SupportedLocale,
-} from "@bb/domain";
-import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { DEFAULT_LOCALE, type AppCommandId } from "@bb/domain";
+import { getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { APP_COMMAND_GROUPS } from "@/lib/app-command-metadata";
 import type { AppShortcutPresentation } from "@/lib/app-keybindings";
 import type { PaletteAction } from "./palette-action";
@@ -31,13 +27,13 @@ export interface BuildAppCommandActionsArgs {
   ) => boolean;
   dispatch: (command: AppCommandId, target: EventTarget | null) => void;
   shortcuts: ReadonlyMap<AppCommandId, AppShortcutPresentation>;
-  locale?: SupportedLocale;
+  locale?: string;
 }
 
 export function buildAppCommandActions(
   args: BuildAppCommandActionsArgs,
 ): PaletteAction[] {
-  const locale = args.locale ?? getDocumentLocale();
+  const locale = args.locale ?? getAppI18nLocale();
   const actions: PaletteAction[] = [];
   for (const group of APP_COMMAND_GROUPS) {
     const localizedGroup = localizeAppCommandGroupLabel(group.label, locale);

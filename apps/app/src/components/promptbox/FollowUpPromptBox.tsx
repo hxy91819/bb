@@ -66,7 +66,7 @@ import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@bb/shared-ui/hooks/use-pointer-coarse";
 import { COARSE_POINTER_INLINE_ICON_ACTION_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { ThreadTimelineScrollToBottomButton } from "@/views/thread-detail/ThreadTimelineScrollToBottomButton";
 import { ThreadContextWindowIndicator } from "@/components/thread/timeline";
@@ -80,53 +80,56 @@ import {
   PROMPT_STACK_TRACK_CLASS,
 } from "@/components/promptbox/banner/PromptStackCard";
 
-const followUpBoxI18n = createSharedTranslator({
-  en: {
-    modifierQueue: ", {shortcut} to queue",
-    modifierSteer: ", {shortcut} to steer",
-    submitting: "Submitting...",
-    loadingModels: "Loading models...",
-    unavailable: "Unavailable",
-    compactThenSend: "Compact {tokens} tokens, then send (Enter)",
-    queueAfterStop: "Queue for after the stop (Enter)",
-    steerWhenReady: "Steer when ready (Enter){hint}",
-    steerCurrentRun: "Steer current run (Enter){hint}",
-    queueFollowUp: "Queue follow-up (Enter){hint}",
-    submitEnter: "Submit (Enter)",
-    handoffToNewThread: "Handoff to new thread",
-    exitHandoff: "Exit handoff",
+const followUpBoxI18n = createAppI18n(
+  "components-promptbox-follow-up-prompt-box",
+  {
+    en: {
+      modifierQueue: ", {shortcut} to queue",
+      modifierSteer: ", {shortcut} to steer",
+      submitting: "Submitting...",
+      loadingModels: "Loading models...",
+      unavailable: "Unavailable",
+      compactThenSend: "Compact {tokens} tokens, then send (Enter)",
+      queueAfterStop: "Queue for after the stop (Enter)",
+      steerWhenReady: "Steer when ready (Enter){hint}",
+      steerCurrentRun: "Steer current run (Enter){hint}",
+      queueFollowUp: "Queue follow-up (Enter){hint}",
+      submitEnter: "Submit (Enter)",
+      handoffToNewThread: "Handoff to new thread",
+      exitHandoff: "Exit handoff",
+    },
+    "zh-CN": {
+      modifierQueue: "，按 {shortcut} 排队发送",
+      modifierSteer: "，按 {shortcut} 引导当前任务",
+      submitting: "正在提交...",
+      loadingModels: "正在加载模型...",
+      unavailable: "不可用",
+      compactThenSend: "压缩 {tokens} tokens 后发送 (Enter)",
+      queueAfterStop: "停止后排队执行 (Enter)",
+      steerWhenReady: "就绪后引导 (Enter){hint}",
+      steerCurrentRun: "引导当前运行任务 (Enter){hint}",
+      queueFollowUp: "排队发送后续消息 (Enter){hint}",
+      submitEnter: "发送 (Enter)",
+      handoffToNewThread: "接力到新会话",
+      exitHandoff: "退出接力模式",
+    },
+    "zh-TW": {
+      modifierQueue: "，按 {shortcut} 排隊傳送",
+      modifierSteer: "，按 {shortcut} 引導目前工作",
+      submitting: "正在送出...",
+      loadingModels: "正在載入模型...",
+      unavailable: "不可用",
+      compactThenSend: "壓縮 {tokens} tokens 後傳送 (Enter)",
+      queueAfterStop: "停止後排隊執行 (Enter)",
+      steerWhenReady: "就緒後引導 (Enter){hint}",
+      steerCurrentRun: "引導目前執行工作 (Enter){hint}",
+      queueFollowUp: "排隊傳送後續訊息 (Enter){hint}",
+      submitEnter: "傳送 (Enter)",
+      handoffToNewThread: "接力至新對話",
+      exitHandoff: "結束接力模式",
+    },
   },
-  "zh-CN": {
-    modifierQueue: "，按 {shortcut} 排队发送",
-    modifierSteer: "，按 {shortcut} 引导当前任务",
-    submitting: "正在提交...",
-    loadingModels: "正在加载模型...",
-    unavailable: "不可用",
-    compactThenSend: "压缩 {tokens} tokens 后发送 (Enter)",
-    queueAfterStop: "停止后排队执行 (Enter)",
-    steerWhenReady: "就绪后引导 (Enter){hint}",
-    steerCurrentRun: "引导当前运行任务 (Enter){hint}",
-    queueFollowUp: "排队发送后续消息 (Enter){hint}",
-    submitEnter: "发送 (Enter)",
-    handoffToNewThread: "接力到新会话",
-    exitHandoff: "退出接力模式",
-  },
-  "zh-TW": {
-    modifierQueue: "，按 {shortcut} 排隊傳送",
-    modifierSteer: "，按 {shortcut} 引導目前工作",
-    submitting: "正在送出...",
-    loadingModels: "正在載入模型...",
-    unavailable: "不可用",
-    compactThenSend: "壓縮 {tokens} tokens 後傳送 (Enter)",
-    queueAfterStop: "停止後排隊執行 (Enter)",
-    steerWhenReady: "就緒後引導 (Enter){hint}",
-    steerCurrentRun: "引導目前執行工作 (Enter){hint}",
-    queueFollowUp: "排隊傳送後續訊息 (Enter){hint}",
-    submitEnter: "傳送 (Enter)",
-    handoffToNewThread: "接力至新對話",
-    exitHandoff: "結束接力模式",
-  },
-});
+);
 
 type PromptBoxWithScrollAnchorProps = ComponentProps<typeof ComposerBox> & {
   scrollToBottomOnSubmit?: boolean;

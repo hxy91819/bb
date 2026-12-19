@@ -38,12 +38,9 @@ import {
   isAbortLikeError,
 } from "@/lib/mutation-errors";
 import { getSettingsTargetPath } from "@/components/settings/settings-sections";
-import {
-  createSharedTranslator,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 
-const addMachineI18n = createSharedTranslator({
+const addMachineI18n = createAppI18n("components-dialogs-add-machine-dialog", {
   en: {
     serverNoticeGeneric:
       "The new machine will connect to your bb server. Keep the server machine on so the new machine can keep working.",
@@ -235,7 +232,7 @@ export function AddMachineContent({
 
 function serverMachineNotice(
   serverMachineName: string | null,
-  locale: SharedUiLocale,
+  locale: string,
 ): string {
   return serverMachineName === null
     ? addMachineI18n.translate(locale, "serverNoticeGeneric")

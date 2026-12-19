@@ -1,9 +1,6 @@
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@bb/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 
 type PanelToggleAction = "enter-full-screen" | "exit-full-screen";
 
@@ -15,20 +12,23 @@ interface PanelToggleActionPresentation {
   isFullScreen: boolean;
 }
 
-const panelToggleI18n = createSharedTranslator({
-  en: {
-    enterFullScreen: "Full Screen",
-    exitFullScreen: "Exit Full Screen",
+const panelToggleI18n = createAppI18n(
+  "components-secondary-panel-panel-toggle-control-state",
+  {
+    en: {
+      enterFullScreen: "Full Screen",
+      exitFullScreen: "Exit Full Screen",
+    },
+    "zh-CN": {
+      enterFullScreen: "全屏",
+      exitFullScreen: "退出全屏",
+    },
+    "zh-TW": {
+      enterFullScreen: "全螢幕",
+      exitFullScreen: "離開全螢幕",
+    },
   },
-  "zh-CN": {
-    enterFullScreen: "全屏",
-    exitFullScreen: "退出全屏",
-  },
-  "zh-TW": {
-    enterFullScreen: "全螢幕",
-    exitFullScreen: "離開全螢幕",
-  },
-});
+);
 
 const PANEL_TOGGLE_ACTION_PRESENTATION = {
   "enter-full-screen": {
@@ -64,10 +64,7 @@ export function resolveConversationCollapseControl({
     : "enter-full-screen";
   const presentation = PANEL_TOGGLE_ACTION_PRESENTATION[action];
   return {
-    label: panelToggleI18n.translate(
-      getDocumentLocale(),
-      presentation.labelKey,
-    ),
+    label: panelToggleI18n.translate(getAppI18nLocale(), presentation.labelKey),
     iconName: presentation.iconName,
     isFullScreen: presentation.isFullScreen,
     onClick: onToggleConversationCollapse,

@@ -1,73 +1,72 @@
 import { useMemo } from "react";
-import {
-  DEFAULT_LOCALE,
-  type PermissionMode,
-  type SupportedLocale,
-} from "@bb/domain";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { DEFAULT_LOCALE, type PermissionMode } from "@bb/domain";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { OptionPicker, type PickerOption } from "@bb/shared-ui/option-picker";
 
 type PermissionModeOption = PickerOption<PermissionMode>;
 
-const permissionPickerI18n = createSharedTranslator({
-  en: {
-    pickerLabel: "Permission mode",
-    acceptEditsLabel: "Accept Edits",
-    acceptEditsCompact: "Edits",
-    acceptEditsDesc:
-      "Applies edits inside the thread's folders automatically. Anything beyond them asks you first.",
-    autoLabel: "Approve for me",
-    autoCompact: "Auto",
-    autoDesc:
-      "Same folder sandbox, with requests reviewed automatically. High-risk actions can still come back to you.",
-    fullLabel: "Full Access",
-    fullCompact: "Full",
-    fullDesc:
-      "No sandbox and no approvals — the agent can run anything on your machine.",
-    planModeLabel: "Plan Mode",
-    planModeCompact: "Plan",
-    aboveMachineLimit:
-      "Above the selected machine's permission limit. Change it in Settings → Machines.",
+const permissionPickerI18n = createAppI18n(
+  "components-pickers-permission-mode-picker",
+  {
+    en: {
+      pickerLabel: "Permission mode",
+      acceptEditsLabel: "Accept Edits",
+      acceptEditsCompact: "Edits",
+      acceptEditsDesc:
+        "Applies edits inside the thread's folders automatically. Anything beyond them asks you first.",
+      autoLabel: "Approve for me",
+      autoCompact: "Auto",
+      autoDesc:
+        "Same folder sandbox, with requests reviewed automatically. High-risk actions can still come back to you.",
+      fullLabel: "Full Access",
+      fullCompact: "Full",
+      fullDesc:
+        "No sandbox and no approvals — the agent can run anything on your machine.",
+      planModeLabel: "Plan Mode",
+      planModeCompact: "Plan",
+      aboveMachineLimit:
+        "Above the selected machine's permission limit. Change it in Settings → Machines.",
+    },
+    "zh-CN": {
+      pickerLabel: "权限模式",
+      acceptEditsLabel: "自动接受编辑",
+      acceptEditsCompact: "编辑",
+      acceptEditsDesc:
+        "自动应用会话目录内的文件修改，超出目录范围的操作会先向你确认。",
+      autoLabel: "自动批准",
+      autoCompact: "自动",
+      autoDesc: "在相同目录沙箱内自动审核工具请求，高风险操作仍会交由你确认。",
+      fullLabel: "完全访问权限",
+      fullCompact: "完全",
+      fullDesc: "无沙箱且无需审批——智能体可在你的设备上运行任何命令。",
+      planModeLabel: "规划模式",
+      planModeCompact: "规划",
+      aboveMachineLimit: "超出所选设备的权限上限。可在“设置 → 设备”中修改。",
+    },
+    "zh-TW": {
+      pickerLabel: "權限模式",
+      acceptEditsLabel: "自動接受編輯",
+      acceptEditsCompact: "編輯",
+      acceptEditsDesc:
+        "自動套用對話目錄內的檔案修改，超出目錄範圍的操作會先向你確認。",
+      autoLabel: "自動核准",
+      autoCompact: "自動",
+      autoDesc: "在相同目錄沙盒內自動審核工具請求，高風險操作仍會交由你確認。",
+      fullLabel: "完整存取權限",
+      fullCompact: "完整",
+      fullDesc: "無沙盒且無需核准——代理可在你的裝置上執行任何命令。",
+      planModeLabel: "規劃模式",
+      planModeCompact: "規劃",
+      aboveMachineLimit: "超出所選裝置的權限上限。可在「設定 → 裝置」中修改。",
+    },
   },
-  "zh-CN": {
-    pickerLabel: "权限模式",
-    acceptEditsLabel: "自动接受编辑",
-    acceptEditsCompact: "编辑",
-    acceptEditsDesc:
-      "自动应用会话目录内的文件修改，超出目录范围的操作会先向你确认。",
-    autoLabel: "自动批准",
-    autoCompact: "自动",
-    autoDesc: "在相同目录沙箱内自动审核工具请求，高风险操作仍会交由你确认。",
-    fullLabel: "完全访问权限",
-    fullCompact: "完全",
-    fullDesc: "无沙箱且无需审批——智能体可在你的设备上运行任何命令。",
-    planModeLabel: "规划模式",
-    planModeCompact: "规划",
-    aboveMachineLimit: "超出所选设备的权限上限。可在“设置 → 设备”中修改。",
-  },
-  "zh-TW": {
-    pickerLabel: "權限模式",
-    acceptEditsLabel: "自動接受編輯",
-    acceptEditsCompact: "編輯",
-    acceptEditsDesc:
-      "自動套用對話目錄內的檔案修改，超出目錄範圍的操作會先向你確認。",
-    autoLabel: "自動核准",
-    autoCompact: "自動",
-    autoDesc: "在相同目錄沙盒內自動審核工具請求，高風險操作仍會交由你確認。",
-    fullLabel: "完整存取權限",
-    fullCompact: "完整",
-    fullDesc: "無沙盒且無需核准——代理可在你的裝置上執行任何命令。",
-    planModeLabel: "規劃模式",
-    planModeCompact: "規劃",
-    aboveMachineLimit: "超出所選裝置的權限上限。可在「設定 → 裝置」中修改。",
-  },
-});
+);
 
 function getPermissionModeCompactLabel(
   value: PermissionMode,
-  locale: SupportedLocale,
+  locale: string,
 ): string {
   switch (value) {
     case "full":
@@ -81,7 +80,7 @@ function getPermissionModeCompactLabel(
 
 function localizePermissionModeOptions(
   options: readonly PermissionModeOption[],
-  locale: SupportedLocale,
+  locale: string,
 ): PermissionModeOption[] {
   if (locale === DEFAULT_LOCALE) {
     return options.map((option) => ({

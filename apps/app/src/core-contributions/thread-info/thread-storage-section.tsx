@@ -18,7 +18,7 @@ import {
 } from "@bb/shared-ui/info-list-more-row";
 import { InfoListRow } from "@bb/shared-ui/info-list-row";
 import { Input } from "@bb/shared-ui/input";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { resolveRightPanelFileIconName } from "@bb/shared-ui/right-panel-file-visuals";
@@ -49,7 +49,7 @@ function threadStorageRowKey(row: ThreadStorageTreeRow): string {
 const STORAGE_SEARCH_BUTTON_CLASS =
   "flex size-5 shrink-0 items-center justify-center rounded text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:-my-2 max-md:pointer-coarse:size-9";
 
-const threadStorageI18n = createSharedTranslator({
+const threadStorageI18n = experimental_createPluginI18n({
   en: {
     moreCount: "{count} more",
     openPath: "Open {path}",
@@ -86,7 +86,7 @@ function ThreadStorageList({
   controller: ThreadStorageBrowserController;
   errorMessage: string | null;
 }) {
-  const { t } = threadStorageI18n.useTranslate();
+  const { t } = threadStorageI18n.useI18n();
   const {
     expandedFolders,
     foldersShowingAll,

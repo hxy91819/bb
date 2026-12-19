@@ -10,7 +10,7 @@ import {
   CopyableInlineLabelView,
   useCopiedFeedback,
 } from "@bb/shared-ui/copy-button";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { formatHomePathForDisplay } from "@bb/shared-ui/lib/utils";
 import { useFittedPathMiddle } from "@bb/shared-ui/truncate-path-middle";
 
@@ -22,7 +22,7 @@ function measureCopyIconWidth(container: HTMLElement): number {
   return icon.getBoundingClientRect().width + (Number.isNaN(gap) ? 0 : gap);
 }
 
-const directoryRowI18n = createSharedTranslator({
+const directoryRowI18n = experimental_createPluginI18n({
   en: {
     directoryCopied: "Directory copied",
     failedToCopyDirectory: "Failed to copy directory",
@@ -44,7 +44,7 @@ const directoryRowI18n = createSharedTranslator({
 });
 
 function DirectoryValue({ path }: { path: string }) {
-  const { t } = directoryRowI18n.useTranslate();
+  const { t } = directoryRowI18n.useI18n();
   const { containerRef, fitted } = useFittedPathMiddle<HTMLDivElement>(
     formatHomePathForDisplay(path),
     measureCopyIconWidth,

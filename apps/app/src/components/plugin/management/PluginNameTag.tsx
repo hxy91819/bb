@@ -2,7 +2,7 @@ import {
   splitPluginDisplayName,
   type PluginNameTag as PluginNameTagValue,
 } from "@bb/domain/plugin-display-name";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 
 const TONE_CLASS: Record<PluginNameTagValue["tone"], string> = {
@@ -10,23 +10,26 @@ const TONE_CLASS: Record<PluginNameTagValue["tone"], string> = {
   neutral: "border-border bg-surface-recessed text-muted-foreground",
 };
 
-const pluginTagI18n = createSharedTranslator({
-  en: {
-    experimental: "Experimental",
-    earlyAccess: "Early access",
-    beta: "Beta",
+const pluginTagI18n = createAppI18n(
+  "components-plugin-management-plugin-name-tag",
+  {
+    en: {
+      experimental: "Experimental",
+      earlyAccess: "Early access",
+      beta: "Beta",
+    },
+    "zh-CN": {
+      experimental: "实验性",
+      earlyAccess: "抢先体验",
+      beta: "测试版",
+    },
+    "zh-TW": {
+      experimental: "實驗性",
+      earlyAccess: "搶先體驗",
+      beta: "測試版",
+    },
   },
-  "zh-CN": {
-    experimental: "实验性",
-    earlyAccess: "抢先体验",
-    beta: "测试版",
-  },
-  "zh-TW": {
-    experimental: "實驗性",
-    earlyAccess: "搶先體驗",
-    beta: "測試版",
-  },
-});
+);
 
 export function PluginNameTag({
   tag,

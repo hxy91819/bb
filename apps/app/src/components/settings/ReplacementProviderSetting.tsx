@@ -7,7 +7,7 @@ import {
   type ExclusiveRule,
 } from "@/lib/plugin-replacement-preference";
 import { useBbPluginIds } from "@/lib/plugin-slots";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import {
   ChoiceDropdownSetting,
   type ChoiceDropdownOption,
@@ -25,44 +25,47 @@ export interface BuiltInChoice {
   description: string;
 }
 
-const replacementProviderI18n = createSharedTranslator({
-  en: {
-    notChosenTitle: "Not chosen",
-    notChosenDesc:
-      "Shows a plugin picker in the message, with the directive text, until you pick a plugin.",
-    automaticTitle: "Automatic",
-    choosesBuiltin: "Chooses {name}.",
-    choosesProvider: "Chooses {title} ({source}).",
-    fromBb: "from bb",
-    bundledTitle: "{title} (from bb)",
-    fromPlugin: "From the {pluginId} plugin.",
-    pluginWithDesc: "{pluginId} plugin. {description}",
+const replacementProviderI18n = createAppI18n(
+  "components-settings-replacement-provider-setting",
+  {
+    en: {
+      notChosenTitle: "Not chosen",
+      notChosenDesc:
+        "Shows a plugin picker in the message, with the directive text, until you pick a plugin.",
+      automaticTitle: "Automatic",
+      choosesBuiltin: "Chooses {name}.",
+      choosesProvider: "Chooses {title} ({source}).",
+      fromBb: "from bb",
+      bundledTitle: "{title} (from bb)",
+      fromPlugin: "From the {pluginId} plugin.",
+      pluginWithDesc: "{pluginId} plugin. {description}",
+    },
+    "zh-CN": {
+      notChosenTitle: "未选择",
+      notChosenDesc:
+        "在消息中直接显示指令文本并提供插件选择器，直到你手动选定插件。",
+      automaticTitle: "自动",
+      choosesBuiltin: "自动选择 {name}。",
+      choosesProvider: "自动选择 {title}（{source}）。",
+      fromBb: "bb 官方内置",
+      bundledTitle: "{title}（bb 内置）",
+      fromPlugin: "来自 {pluginId} 插件。",
+      pluginWithDesc: "{pluginId} 插件。{description}",
+    },
+    "zh-TW": {
+      notChosenTitle: "未選擇",
+      notChosenDesc:
+        "在訊息中直接顯示指令文字並提供外掛選擇器，直到你手動選定外掛。",
+      automaticTitle: "自動",
+      choosesBuiltin: "自動選擇 {name}。",
+      choosesProvider: "自動選擇 {title}（{source}）。",
+      fromBb: "bb 官方內建",
+      bundledTitle: "{title}（bb 內建）",
+      fromPlugin: "來自 {pluginId} 外掛。",
+      pluginWithDesc: "{pluginId} 外掛。{description}",
+    },
   },
-  "zh-CN": {
-    notChosenTitle: "未选择",
-    notChosenDesc:
-      "在消息中直接显示指令文本并提供插件选择器，直到你手动选定插件。",
-    automaticTitle: "自动",
-    choosesBuiltin: "自动选择 {name}。",
-    choosesProvider: "自动选择 {title}（{source}）。",
-    fromBb: "bb 官方内置",
-    bundledTitle: "{title}（bb 内置）",
-    fromPlugin: "来自 {pluginId} 插件。",
-    pluginWithDesc: "{pluginId} 插件。{description}",
-  },
-  "zh-TW": {
-    notChosenTitle: "未選擇",
-    notChosenDesc:
-      "在訊息中直接顯示指令文字並提供外掛選擇器，直到你手動選定外掛。",
-    automaticTitle: "自動",
-    choosesBuiltin: "自動選擇 {name}。",
-    choosesProvider: "自動選擇 {title}（{source}）。",
-    fromBb: "bb 官方內建",
-    bundledTitle: "{title}（bb 內建）",
-    fromPlugin: "來自 {pluginId} 外掛。",
-    pluginWithDesc: "{pluginId} 外掛。{description}",
-  },
-});
+);
 
 export function ReplacementProviderSetting({
   anchor,

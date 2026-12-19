@@ -16,11 +16,11 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { COMPACT_VIEWPORT_QUERY } from "@bb/shared-ui/hooks/use-compact-viewport";
 import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+  experimental_createPluginI18n,
+  experimental_getLocale,
+} from "@get-bb/plugin-sdk/app";
 
-const messageActionsI18n = createSharedTranslator({
+const messageActionsI18n = experimental_createPluginI18n({
   en: {
     copied: "Copied",
     copiedTextOnly: "Copied text; image could not be copied",
@@ -77,7 +77,7 @@ async function copyMessage(
   message: ThreadChatMessageReference,
   announceSuccess: boolean,
 ): Promise<boolean> {
-  const locale = getDocumentLocale();
+  const locale = experimental_getLocale();
   const text = copyableText(message);
   const imageUrl = message.experimental_imageUrls[0];
   if (
@@ -86,7 +86,7 @@ async function copyMessage(
     )
   ) {
     if (announceSuccess)
-      toast.success(messageActionsI18n.translate(locale, "copied"));
+      toast.success(messageActionsI18n.tFor(locale, "copied"));
     return true;
   }
   if (
@@ -94,10 +94,10 @@ async function copyMessage(
     text.length > 0 &&
     (await experimental_copyToClipboard({ text }))
   ) {
-    toast.success(messageActionsI18n.translate(locale, "copiedTextOnly"));
+    toast.success(messageActionsI18n.tFor(locale, "copiedTextOnly"));
     return true;
   }
-  toast.error(messageActionsI18n.translate(locale, "failedToCopy"));
+  toast.error(messageActionsI18n.tFor(locale, "failedToCopy"));
   return false;
 }
 
@@ -145,12 +145,12 @@ export default definePluginApp((app) => {
     experimental_item: ({ message, navigate }) =>
       message.experimental_settled
         ? {
-            label: messageActionsI18n.translate(
-              getDocumentLocale(),
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
               "copyLink",
             ),
             async run() {
-              const locale = getDocumentLocale();
+              const locale = experimental_getLocale();
               const url = new URL(
                 navigate.experimental_threadHref(message.threadId, {
                   messageSeq: message.experimental_messageSeq,
@@ -159,14 +159,11 @@ export default definePluginApp((app) => {
               ).toString();
               if (await experimental_copyToClipboard({ text: url })) {
                 toast.success(
-                  messageActionsI18n.translate(locale, "messageLinkCopied"),
+                  messageActionsI18n.tFor(locale, "messageLinkCopied"),
                 );
               } else {
                 toast.error(
-                  messageActionsI18n.translate(
-                    locale,
-                    "failedToCopyMessageLink",
-                  ),
+                  messageActionsI18n.tFor(locale, "failedToCopyMessageLink"),
                 );
               }
             },
@@ -182,8 +179,8 @@ export default definePluginApp((app) => {
     experimental_item: ({ message }) =>
       hasCopyableContent(message)
         ? {
-            label: messageActionsI18n.translate(
-              getDocumentLocale(),
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
               "copyMessage",
             ),
             async run({ invokedFrom, confirm }) {
@@ -204,8 +201,8 @@ export default definePluginApp((app) => {
       requestEdit === null
         ? null
         : {
-            label: messageActionsI18n.translate(
-              getDocumentLocale(),
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
               "editMessage",
             ),
             run: () => requestEdit(),
@@ -223,8 +220,8 @@ export default definePluginApp((app) => {
       (hasCopyableContent(message) ||
         message.experimental_attachments.length > 0)
         ? {
-            label: messageActionsI18n.translate(
-              getDocumentLocale(),
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
               "addToChat",
             ),
             run: () =>
@@ -246,8 +243,8 @@ export default definePluginApp((app) => {
       composer === null
         ? null
         : {
-            label: messageActionsI18n.translate(
-              getDocumentLocale(),
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
               "addToChat",
             ),
             run: () => addToChat(composer, selection.markdown),
@@ -265,8 +262,8 @@ export default definePluginApp((app) => {
       message.role !== "assistant" || composer === null || !forkable
         ? null
         : {
-            label: messageActionsI18n.translate(
-              getDocumentLocale(),
+            label: messageActionsI18n.tFor(
+              experimental_getLocale(),
               "forkIntoNewThread",
             ),
             async run() {
@@ -283,8 +280,8 @@ export default definePluginApp((app) => {
               } catch (error) {
                 experimental_showErrorToast({
                   error,
-                  fallbackMessage: messageActionsI18n.translate(
-                    getDocumentLocale(),
+                  fallbackMessage: messageActionsI18n.tFor(
+                    experimental_getLocale(),
                     "failedToForkThread",
                   ),
                 });

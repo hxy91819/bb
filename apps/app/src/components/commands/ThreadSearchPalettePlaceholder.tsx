@@ -1,8 +1,7 @@
 import { useId, type ReactNode } from "react";
-import { type SupportedLocale } from "@bb/domain";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { ListLoadingPlaceholder } from "@bb/shared-ui/list-loading-placeholder";
-import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { TooltipProvider } from "@bb/shared-ui/tooltip";
 import { commandPaletteI18n } from "@/lib/command-palette/palette-i18n";
@@ -15,9 +14,7 @@ export const THREAD_SEARCH_INPUT = {
   placeholder: "Search title, project, or message…",
 };
 
-export function getThreadSearchInput(
-  locale: SupportedLocale = getDocumentLocale(),
-) {
+export function getThreadSearchInput(locale: string = getAppI18nLocale()) {
   return {
     label: commandPaletteI18n.translate(locale, "searchThreadsLabel"),
     placeholder: commandPaletteI18n.translate(
@@ -30,7 +27,7 @@ export function getThreadSearchInput(
 export function threadSearchModeChip(
   onExit: () => void,
   isCompact: boolean,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ) {
   return {
     icon: "Search" as const,

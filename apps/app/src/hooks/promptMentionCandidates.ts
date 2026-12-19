@@ -4,12 +4,9 @@ import {
   type OrderedMentionSuggestions,
   type PromptMentionSuggestion,
 } from "@bb/client-core";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 
-const mentionCandidatesI18n = createSharedTranslator({
+const mentionCandidatesI18n = createAppI18n("hooks-prompt-mention-candidates", {
   en: {
     threads: "Threads",
     projects: "Projects",
@@ -75,7 +72,7 @@ function threadMentionCandidate(
     supportingTerms:
       suggestion.projectName === undefined ? [] : [suggestion.projectName],
     groupKey: "threads",
-    groupLabel: mentionCandidatesI18n.translate(getDocumentLocale(), "threads"),
+    groupLabel: mentionCandidatesI18n.translate(getAppI18nLocale(), "threads"),
   };
 }
 
@@ -88,10 +85,7 @@ function projectMentionCandidate(
     identityTerms: [suggestion.projectId],
     supportingTerms: [],
     groupKey: "projects",
-    groupLabel: mentionCandidatesI18n.translate(
-      getDocumentLocale(),
-      "projects",
-    ),
+    groupLabel: mentionCandidatesI18n.translate(getAppI18nLocale(), "projects"),
   };
 }
 
@@ -104,10 +98,7 @@ function sectionMentionCandidate(
     identityTerms: [suggestion.sectionId],
     supportingTerms: [],
     groupKey: "sections",
-    groupLabel: mentionCandidatesI18n.translate(
-      getDocumentLocale(),
-      "sections",
-    ),
+    groupLabel: mentionCandidatesI18n.translate(getAppI18nLocale(), "sections"),
   };
 }
 
@@ -115,7 +106,7 @@ function pathMentionCandidate(
   suggestion: PathMentionSuggestion,
 ): MentionCandidate {
   const isThreadStorage = suggestion.source === "thread-storage";
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   return {
     suggestion,
     visibleTitle: suggestion.name,

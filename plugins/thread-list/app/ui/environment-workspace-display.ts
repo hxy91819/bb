@@ -1,9 +1,22 @@
 import {
+  experimental_getLocale,
   experimental_machineIconName,
   type PluginEnvironmentProvider,
 } from "@get-bb/plugin-sdk/app";
 import type { IconName } from "@/components/ui/icon";
-import { experimental_getLocale } from "@get-bb/plugin-sdk/app";
+import { threadListI18n } from "../i18n";
+
+const KNOWN_PROVIDER_LABEL_KEYS = {
+  "project-checkout": "providerProjectCheckout",
+  "git-worktree": "providerGitWorktree",
+  "personal-workspace": "providerPersonalWorkspace",
+} as const;
+
+type KnownProviderId = keyof typeof KNOWN_PROVIDER_LABEL_KEYS;
+
+function isKnownProviderId(value: string): value is KnownProviderId {
+  return Object.prototype.hasOwnProperty.call(KNOWN_PROVIDER_LABEL_KEYS, value);
+}
 
 export type EnvironmentWorkspaceDisplayProviderLookup =
   | { status: "loading" }
@@ -58,20 +71,14 @@ function environmentProviderLabel(
   locale = experimental_getLocale(),
 ): string | null {
   if (lookup.status === "loading") return null;
-  if (locale !== "en") {
-    if (environmentProviderId === "project-checkout") {
-      return locale === "zh-CN" ? "项目检出目录" : "專案檢出目錄";
-    }
-    if (environmentProviderId === "git-worktree") {
-      return locale === "zh-CN" ? "工作树" : "工作樹";
-    }
-    if (environmentProviderId === "personal-workspace") {
-      return locale === "zh-CN" ? "个人文件夹" : "個人資料夾";
+  if (lookup.provider === null) return environmentProviderId;
+  if (isKnownProviderId(environmentProviderId)) {
+    const key = KNOWN_PROVIDER_LABEL_KEYS[environmentProviderId];
+    if (lookup.provider.displayName === threadListI18n.tFor("en", key)) {
+      return threadListI18n.tFor(locale, key);
     }
   }
-  return lookup.provider === null
-    ? environmentProviderId
-    : lookup.provider.displayName;
+  return lookup.provider.displayName;
 }
 
 export function resolveEnvironmentDisplayName(

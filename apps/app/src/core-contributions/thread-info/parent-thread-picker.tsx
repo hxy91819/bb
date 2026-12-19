@@ -15,7 +15,7 @@ import {
   CommandList,
 } from "@bb/shared-ui/command";
 import { Icon } from "@bb/shared-ui/icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { useResetPickerScroll } from "@bb/shared-ui/hooks/use-reset-picker-scroll";
 import { ListLoadingPlaceholder } from "@bb/shared-ui/list-loading-placeholder";
@@ -37,7 +37,7 @@ interface ParentThreadPickerProps {
   onOpenChange: (open: boolean) => void;
 }
 
-const parentThreadPickerI18n = createSharedTranslator({
+const parentThreadPickerI18n = experimental_createPluginI18n({
   en: {
     none: "None",
     assignParentThread: "Assign parent thread",
@@ -72,7 +72,7 @@ export default function ParentThreadPicker({
   onChange,
   onOpenChange,
 }: ParentThreadPickerProps) {
-  const { t } = parentThreadPickerI18n.useTranslate();
+  const { t } = parentThreadPickerI18n.useI18n();
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const listRef = useResetPickerScroll<HTMLDivElement>(searchQuery);

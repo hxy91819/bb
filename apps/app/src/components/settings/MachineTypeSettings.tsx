@@ -4,11 +4,7 @@ import {
   type Host,
   type MachineKind,
 } from "@bb/domain";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { MACHINE_KIND_LABELS } from "@bb/shared-ui/machine-icon";
 import {
@@ -31,80 +27,83 @@ import { showMutationErrorToast } from "@/lib/mutation-errors";
 
 const DETECTED_VALUE = "detected";
 
-const machineTypeI18n = createSharedTranslator({
-  en: {
-    unknownKind: "Unknown",
-    kind_laptop: "Laptop",
-    kind_desktop: "Desktop",
-    kind_server: "Server",
-    kind_cloud: "Cloud",
-    plural_laptop: "laptops",
-    plural_desktop: "desktops",
-    plural_server: "servers",
-    plural_cloud: "cloud machines",
-    plural_unknown: "machines of unknown type",
-    stateOn: "on",
-    stateOff: "off",
-    defaultForMachines: "Default for {machines}: {state}.",
-    couldntChangeSettings: "Couldn't change the settings for {name}.",
-    detectedSuffix: "{kind} (detected)",
-    sectionTitle: "Machine type",
-    typeLabel: "Type",
-    typeDesc:
-      "Sets the machine's icon and whether it warns when offline. bb detects it from the hardware.",
-    warnOfflineLabel: "Warn when offline",
-    warnOfflineDesc:
-      "Show a warning in the sidebar while this machine is offline. {defaultText}",
+const machineTypeI18n = createAppI18n(
+  "components-settings-machine-type-settings",
+  {
+    en: {
+      unknownKind: "Unknown",
+      kind_laptop: "Laptop",
+      kind_desktop: "Desktop",
+      kind_server: "Server",
+      kind_cloud: "Cloud",
+      plural_laptop: "laptops",
+      plural_desktop: "desktops",
+      plural_server: "servers",
+      plural_cloud: "cloud machines",
+      plural_unknown: "machines of unknown type",
+      stateOn: "on",
+      stateOff: "off",
+      defaultForMachines: "Default for {machines}: {state}.",
+      couldntChangeSettings: "Couldn't change the settings for {name}.",
+      detectedSuffix: "{kind} (detected)",
+      sectionTitle: "Machine type",
+      typeLabel: "Type",
+      typeDesc:
+        "Sets the machine's icon and whether it warns when offline. bb detects it from the hardware.",
+      warnOfflineLabel: "Warn when offline",
+      warnOfflineDesc:
+        "Show a warning in the sidebar while this machine is offline. {defaultText}",
+    },
+    "zh-CN": {
+      unknownKind: "未知",
+      kind_laptop: "笔记本电脑",
+      kind_desktop: "台式机",
+      kind_server: "服务器",
+      kind_cloud: "云主机",
+      plural_laptop: "笔记本电脑",
+      plural_desktop: "台式机",
+      plural_server: "服务器",
+      plural_cloud: "云主机",
+      plural_unknown: "未知类型设备",
+      stateOn: "开启",
+      stateOff: "关闭",
+      defaultForMachines: "{machines}默认为：{state}。",
+      couldntChangeSettings: "无法更改 {name} 的设置。",
+      detectedSuffix: "{kind}（自动识别）",
+      sectionTitle: "设备类型",
+      typeLabel: "类型",
+      typeDesc: "设置设备图标以及离线时是否提示警告。bb 会根据硬件自动识别。",
+      warnOfflineLabel: "离线时提醒",
+      warnOfflineDesc: "当此设备离线时在侧边栏显示警告。{defaultText}",
+    },
+    "zh-TW": {
+      unknownKind: "未知",
+      kind_laptop: "筆記型電腦",
+      kind_desktop: "桌上型電腦",
+      kind_server: "伺服器",
+      kind_cloud: "雲端主機",
+      plural_laptop: "筆記型電腦",
+      plural_desktop: "桌上型電腦",
+      plural_server: "伺服器",
+      plural_cloud: "雲端主機",
+      plural_unknown: "未知類型裝置",
+      stateOn: "開啟",
+      stateOff: "關閉",
+      defaultForMachines: "{machines}預設為：{state}。",
+      couldntChangeSettings: "無法變更 {name} 的設定。",
+      detectedSuffix: "{kind}（自動偵測）",
+      sectionTitle: "裝置類型",
+      typeLabel: "類型",
+      typeDesc: "設定裝置圖示以及離線時是否顯示警告。bb 會根據硬體自動偵測。",
+      warnOfflineLabel: "離線時提醒",
+      warnOfflineDesc: "當此裝置離線時於側邊欄顯示警告。{defaultText}",
+    },
   },
-  "zh-CN": {
-    unknownKind: "未知",
-    kind_laptop: "笔记本电脑",
-    kind_desktop: "台式机",
-    kind_server: "服务器",
-    kind_cloud: "云主机",
-    plural_laptop: "笔记本电脑",
-    plural_desktop: "台式机",
-    plural_server: "服务器",
-    plural_cloud: "云主机",
-    plural_unknown: "未知类型设备",
-    stateOn: "开启",
-    stateOff: "关闭",
-    defaultForMachines: "{machines}默认为：{state}。",
-    couldntChangeSettings: "无法更改 {name} 的设置。",
-    detectedSuffix: "{kind}（自动识别）",
-    sectionTitle: "设备类型",
-    typeLabel: "类型",
-    typeDesc: "设置设备图标以及离线时是否提示警告。bb 会根据硬件自动识别。",
-    warnOfflineLabel: "离线时提醒",
-    warnOfflineDesc: "当此设备离线时在侧边栏显示警告。{defaultText}",
-  },
-  "zh-TW": {
-    unknownKind: "未知",
-    kind_laptop: "筆記型電腦",
-    kind_desktop: "桌上型電腦",
-    kind_server: "伺服器",
-    kind_cloud: "雲端主機",
-    plural_laptop: "筆記型電腦",
-    plural_desktop: "桌上型電腦",
-    plural_server: "伺服器",
-    plural_cloud: "雲端主機",
-    plural_unknown: "未知類型裝置",
-    stateOn: "開啟",
-    stateOff: "關閉",
-    defaultForMachines: "{machines}預設為：{state}。",
-    couldntChangeSettings: "無法變更 {name} 的設定。",
-    detectedSuffix: "{kind}（自動偵測）",
-    sectionTitle: "裝置類型",
-    typeLabel: "類型",
-    typeDesc: "設定裝置圖示以及離線時是否顯示警告。bb 會根據硬體自動偵測。",
-    warnOfflineLabel: "離線時提醒",
-    warnOfflineDesc: "當此裝置離線時於側邊欄顯示警告。{defaultText}",
-  },
-});
+);
 
 function kindLabel(
   kind: MachineKind | null,
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
   if (kind === null) {
     return machineTypeI18n.translate(locale, "unknownKind");
@@ -119,7 +118,7 @@ function isMachineKind(value: string): value is MachineKind {
 
 export function offlineWarningDefaultText(
   kind: MachineKind | null,
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
   const machines =
     kind === null

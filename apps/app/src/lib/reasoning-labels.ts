@@ -5,9 +5,8 @@ import {
   type ProviderInfo,
   type ReasoningLevel,
   type StandardReasoningLevel,
-  type SupportedLocale,
 } from "@bb/domain";
-import { getDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 
 const STANDARD_REASONING_LABELS: Record<StandardReasoningLevel, string> = {
   none: "None",
@@ -20,33 +19,63 @@ const STANDARD_REASONING_LABELS: Record<StandardReasoningLevel, string> = {
   ultra: "Ultra",
 };
 
-const LOCALIZED_STANDARD_REASONING_LABELS: Record<
-  StandardReasoningLevel,
-  { "zh-CN": string; "zh-TW": string }
-> = {
-  none: { "zh-CN": "无", "zh-TW": "無" },
-  low: { "zh-CN": "低", "zh-TW": "低" },
-  medium: { "zh-CN": "中", "zh-TW": "中" },
-  high: { "zh-CN": "高", "zh-TW": "高" },
-  xhigh: { "zh-CN": "极高", "zh-TW": "極高" },
-  ultracode: { "zh-CN": "超强编程", "zh-TW": "超強編碼" },
-  max: { "zh-CN": "最高", "zh-TW": "最高" },
-  ultra: { "zh-CN": "超强", "zh-TW": "超強" },
-};
+const reasoningLabelsI18n = createAppI18n("reasoning-labels", {
+  en: {
+    off: "Off",
+    none: "None",
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+    xhigh: "Extra High",
+    ultracode: "Ultracode",
+    max: "Max",
+    ultra: "Ultra",
+    tierDefault: "Default",
+    tierFast: "Fast",
+    tierUltrafast: "Ultrafast",
+  },
+  "zh-CN": {
+    off: "关闭",
+    none: "无",
+    low: "低",
+    medium: "中",
+    high: "高",
+    xhigh: "极高",
+    ultracode: "超强编程",
+    max: "最高",
+    ultra: "超强",
+    tierDefault: "默认",
+    tierFast: "快速",
+    tierUltrafast: "极速",
+  },
+  "zh-TW": {
+    off: "關閉",
+    none: "無",
+    low: "低",
+    medium: "中",
+    high: "高",
+    xhigh: "極高",
+    ultracode: "超強編碼",
+    max: "最高",
+    ultra: "超強",
+    tierDefault: "預設",
+    tierFast: "快速",
+    tierUltrafast: "極速",
+  },
+});
 
 export function localizeReasoningDisplayLabel(
   level: ReasoningLevel,
   label: string,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
-  if (locale === DEFAULT_LOCALE) return label;
   if (label === "Off") {
-    return locale === "zh-CN" ? "关闭" : "關閉";
+    return reasoningLabelsI18n.translate(locale, "off");
   }
   if (isStandardReasoningLevel(level)) {
     const expectedEn = STANDARD_REASONING_LABELS[level].toLowerCase();
     if (label.toLowerCase() === expectedEn || label.toLowerCase() === level) {
-      return LOCALIZED_STANDARD_REASONING_LABELS[level][locale];
+      return reasoningLabelsI18n.translate(locale, level);
     }
   }
   return label;
@@ -55,18 +84,17 @@ export function localizeReasoningDisplayLabel(
 export function localizeServiceTierLabel(
   id: string,
   label: string,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
-  if (locale === DEFAULT_LOCALE) return label;
   const key = id.toLowerCase();
   if (key === "default" || label === "Default") {
-    return locale === "zh-CN" ? "默认" : "預設";
+    return reasoningLabelsI18n.translate(locale, "tierDefault");
   }
   if (key === "fast" || label === "Fast") {
-    return locale === "zh-CN" ? "快速" : "快速";
+    return reasoningLabelsI18n.translate(locale, "tierFast");
   }
   if (key === "ultrafast" || label === "Ultrafast") {
-    return locale === "zh-CN" ? "极速" : "極速";
+    return reasoningLabelsI18n.translate(locale, "tierUltrafast");
   }
   return label;
 }
@@ -86,7 +114,7 @@ export function reasoningLevelLabel(
   level: ReasoningLevel,
   provider: ReasoningLabelSource | undefined,
   effort?: Pick<ModelReasoningEffort, "label">,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
   const raw =
     effort?.label ??
@@ -102,7 +130,7 @@ const SHARED_LABEL_PREFIX_SEPARATOR = ": ";
 export function reasoningLadderLabels(
   efforts: readonly Pick<ModelReasoningEffort, "reasoningEffort" | "label">[],
   provider: ReasoningLabelSource | undefined,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string[] {
   const englishLabels = efforts.map((effort) =>
     reasoningLevelLabel(

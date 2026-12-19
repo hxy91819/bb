@@ -3,15 +3,13 @@ import { matchPath } from "react-router-dom";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import { LazySettingsSidebar } from "@/components/settings/LazySettingsSidebar";
 import { SectionSidebar } from "@/components/sidebar/SectionSidebar";
-import { sidebarNavigationHostI18n } from "@/components/sidebar/sidebarNavigationItems";
 import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
-import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
 import {
-  AUTOMATIONS_PLUGIN_ID,
-  isPluginsRoutePath,
-  SETTINGS_ROUTE_PATH,
-  SKILLS_PLUGIN_ID,
-} from "@/lib/route-paths";
+  localizePluginNavPanelTitle,
+  usePluginLocalesMap,
+} from "@/lib/plugin-locales";
+import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
+import { isPluginsRoutePath, SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 
 export interface RouteSidebarProps {
   backTo: string | null;
@@ -47,16 +45,15 @@ function PluginPanelRouteSidebarView({
   panel: PluginNavPanelSlot;
   subPath: string;
 }) {
-  const { t } = sidebarNavigationHostI18n.useTranslate();
+  const pluginLocales = usePluginLocalesMap();
   const PanelSidebar = panel.experimental_sidebar;
   if (PanelSidebar === undefined) return null;
-  const localizedTitle =
-    panel.pluginId === SKILLS_PLUGIN_ID && panel.title === "Skills"
-      ? t("skills")
-      : panel.pluginId === AUTOMATIONS_PLUGIN_ID &&
-          panel.title === "Automations"
-        ? t("automations")
-        : panel.title;
+  const localizedTitle = localizePluginNavPanelTitle(
+    panel.pluginId,
+    panel.id,
+    panel.title,
+    pluginLocales,
+  );
   return (
     <SectionSidebar title={localizedTitle} testIdPrefix="plugin" {...props}>
       <PluginSlotMount

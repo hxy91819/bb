@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SUPPORTED_LOCALES,
   appLocalePreferenceSchema,
+  buildInlineLocaleBootScript,
   formatMessage,
   isAppLocalePreference,
   isSupportedLocale,
@@ -62,5 +63,113 @@ describe("locale registry and resolution", () => {
       "On MacBook",
     );
     expect(formatMessage("Keep {missing}", {})).toBe("Keep {missing}");
+  });
+
+  it("generates an inline boot script with exact parity to resolveAppLocale", () => {
+    const script = buildInlineLocaleBootScript();
+    const runBoot = (args: {
+      stored?: string | null;
+      storageThrows?: boolean;
+      languages?: readonly string[];
+      language?: string;
+    }) => {
+      const documentElement = {
+        lang: "",
+        dataset: {} as Record<string, string>,
+      };
+      const runScript = new Function(
+        "document",
+        "navigator",
+        "localStorage",
+        script,
+      ) as (
+        document: { documentElement: typeof documentElement },
+        navigator: { languages?: readonly string[]; language?: string },
+        localStorage: { getItem: () => string | null },
+      ) => void;
+      runScript(
+        { documentElement },
+        {
+          languages: args.languages,
+          language: args.language,
+        },
+        {
+          getItem: () => {
+            if (args.storageThrows) throw new Error("blocked");
+            return args.stored ?? null;
+          },
+        },
+      );
+      return {
+        lang: documentElement.lang,
+        bbLocale: documentElement.dataset.bbLocale,
+      };
+    };
+
+    const browserCases: readonly (readonly string[])[] = [
+      ["zh-CN", "en-US"],
+      ["zh-Hans-CN"],
+      ["zh-Hans-HK"],
+      ["zh-Hans-TW"],
+      ["zh-SG"],
+      ["zh-MY"],
+      ["zh"],
+      ["zh-x-tw"],
+      ["zh-TW", "zh-CN"],
+      ["zh-HK"],
+      ["zh-MO"],
+      ["zh-Hant-HK"],
+      ["zh-Hant-MO"],
+      ["zh-Hant-SG"],
+      ["zh-cmn-Hant-TW"],
+      ["zh-yue-HK"],
+      ["en-GB"],
+      ["fr-FR", "zh-TW"],
+      ["fr-FR"],
+      [],
+    ];
+
+    for (const languages of browserCases) {
+      const expected = resolveAppLocale("system", languages);
+      expect(runBoot({ stored: "system", languages })).toEqual({
+        lang: expected,
+        bbLocale: expected,
+      });
+    }
+
+    expect(runBoot({ stored: "zh-TW", languages: ["en-US"] })).toEqual({
+      lang: "zh-TW",
+      bbLocale: "zh-TW",
+    });
+    expect(runBoot({ stored: "invalid-tag", languages: ["zh-HK"] })).toEqual({
+      lang: "zh-TW",
+      bbLocale: "zh-TW",
+    });
+    expect(runBoot({ storageThrows: true, language: "zh_CN" })).toEqual({
+      lang: "zh-CN",
+      bbLocale: "zh-CN",
+    });
+
+    const scriptWithJa = buildInlineLocaleBootScript("bb.locale", [
+      ...SUPPORTED_LOCALES,
+      { id: "ja", matchPrefixes: ["ja"] },
+    ]);
+    const jaDoc = { lang: "", dataset: {} as Record<string, string> };
+    const runJaScript = new Function(
+      "document",
+      "navigator",
+      "localStorage",
+      scriptWithJa,
+    ) as (
+      document: { documentElement: typeof jaDoc },
+      navigator: { languages: readonly string[] },
+      localStorage: { getItem: () => string },
+    ) => void;
+    runJaScript(
+      { documentElement: jaDoc },
+      { languages: ["ja-JP", "en-US"] },
+      { getItem: () => "system" },
+    );
+    expect(jaDoc).toEqual({ lang: "ja", dataset: { bbLocale: "ja" } });
   });
 });

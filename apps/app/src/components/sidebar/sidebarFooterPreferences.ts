@@ -1,7 +1,7 @@
 import { type RefObject, useLayoutEffect } from "react";
 import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import {
   usePluginSlotKind,
   type PluginSidebarFooterItemSlot,
@@ -43,23 +43,26 @@ export function useMeasureSidebarFooterCapacity(
   }, [rowRef, moreRef, setCapacity]);
 }
 
-const sidebarFooterPrefsI18n = createSharedTranslator({
-  en: {
-    settings: "Settings",
-    mobileApps: "Mobile apps",
-    reportBug: "Report a bug",
+const sidebarFooterPrefsI18n = createAppI18n(
+  "components-sidebar-sidebar-footer-preferences",
+  {
+    en: {
+      settings: "Settings",
+      mobileApps: "Mobile apps",
+      reportBug: "Report a bug",
+    },
+    "zh-CN": {
+      settings: "设置",
+      mobileApps: "移动应用",
+      reportBug: "反馈问题",
+    },
+    "zh-TW": {
+      settings: "設定",
+      mobileApps: "行動版應用程式",
+      reportBug: "回報問題",
+    },
   },
-  "zh-CN": {
-    settings: "设置",
-    mobileApps: "移动应用",
-    reportBug: "反馈问题",
-  },
-  "zh-TW": {
-    settings: "設定",
-    mobileApps: "行動版應用程式",
-    reportBug: "回報問題",
-  },
-});
+);
 
 export type BuiltinFooterId = "settings" | "mobile" | "report-bug";
 export type FooterItem = { key: string; label: string; icon: string } & (

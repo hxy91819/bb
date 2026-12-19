@@ -1,6 +1,6 @@
 import { PluginMobileSettingsSections } from "@/components/plugin/PluginSettingsSections";
 import { MobilePlatformIcon } from "@bb/shared-ui/mobile-platform-icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { MobileServerAccess } from "./MachineAccessSettings";
 import { mobileAppDownloads } from "@bb/domain";
 import { buttonVariants } from "@bb/shared-ui/button";
@@ -8,7 +8,7 @@ import { SettingsSection } from "@bb/shared-ui/settings-section";
 import { useMobileAppReleases } from "@/hooks/queries/system-settings-queries";
 import { getNativeShell } from "@/lib/native-shell";
 
-const mobileAppI18n = createSharedTranslator({
+const mobileAppI18n = createAppI18n("components-settings-mobile-app-section", {
   en: {
     downloadsAria: "Mobile app downloads",
     iosDesc: "Available through TestFlight.",

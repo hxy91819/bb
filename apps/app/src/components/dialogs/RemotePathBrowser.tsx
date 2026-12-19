@@ -33,71 +33,70 @@ import { sdk } from "@/lib/sdk";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 
-const remotePathBrowserI18n = createSharedTranslator({
-  en: {
-    enterFolderName: "Enter a folder name.",
-    noSlashes: "Folder names can't contain slashes.",
-    createFailed: "Couldn't create that folder.",
-    readFailed: "Couldn't read this folder.",
-    loading: "Loading…",
-    emptyFolder: "This folder is empty.",
-    projectPathAria: "Project path",
-    goToPathAria: "Go to path",
-    parentFolderAria: "Go to parent folder",
-    driveTitle: "Drive",
-    newFolderAria: "New folder",
-    editPathAria: "Edit path",
-    createNewFolderAria: "Create new folder",
-    newFolderNameAria: "New folder name",
-    folderNamePlaceholder: "Folder name",
-    createFolderAria: "Create folder",
-    cancelNewFolderAria: "Cancel new folder",
+const remotePathBrowserI18n = createAppI18n(
+  "components-dialogs-remote-path-browser",
+  {
+    en: {
+      enterFolderName: "Enter a folder name.",
+      noSlashes: "Folder names can't contain slashes.",
+      createFailed: "Couldn't create that folder.",
+      readFailed: "Couldn't read this folder.",
+      loading: "Loading…",
+      emptyFolder: "This folder is empty.",
+      projectPathAria: "Project path",
+      goToPathAria: "Go to path",
+      parentFolderAria: "Go to parent folder",
+      driveTitle: "Drive",
+      newFolderAria: "New folder",
+      editPathAria: "Edit path",
+      createNewFolderAria: "Create new folder",
+      newFolderNameAria: "New folder name",
+      folderNamePlaceholder: "Folder name",
+      createFolderAria: "Create folder",
+      cancelNewFolderAria: "Cancel new folder",
+    },
+    "zh-CN": {
+      enterFolderName: "请输入文件夹名称。",
+      noSlashes: "文件夹名称不能包含斜杠。",
+      createFailed: "无法创建该文件夹。",
+      readFailed: "无法读取此文件夹。",
+      loading: "加载中…",
+      emptyFolder: "此文件夹为空。",
+      projectPathAria: "项目路径",
+      goToPathAria: "跳转至路径",
+      parentFolderAria: "返回上级文件夹",
+      driveTitle: "磁盘分区",
+      newFolderAria: "新建文件夹",
+      editPathAria: "编辑路径",
+      createNewFolderAria: "创建新文件夹",
+      newFolderNameAria: "新文件夹名称",
+      folderNamePlaceholder: "文件夹名称",
+      createFolderAria: "创建文件夹",
+      cancelNewFolderAria: "取消新建文件夹",
+    },
+    "zh-TW": {
+      enterFolderName: "請輸入資料夾名稱。",
+      noSlashes: "資料夾名稱不能包含斜線。",
+      createFailed: "無法建立該資料夾。",
+      readFailed: "無法讀取此資料夾。",
+      loading: "載入中…",
+      emptyFolder: "此資料夾為空。",
+      projectPathAria: "專案路徑",
+      goToPathAria: "前往路徑",
+      parentFolderAria: "返回上層資料夾",
+      driveTitle: "磁碟機",
+      newFolderAria: "新增資料夾",
+      editPathAria: "編輯路徑",
+      createNewFolderAria: "建立新資料夾",
+      newFolderNameAria: "新資料夾名稱",
+      folderNamePlaceholder: "資料夾名稱",
+      createFolderAria: "建立資料夾",
+      cancelNewFolderAria: "取消新增資料夾",
+    },
   },
-  "zh-CN": {
-    enterFolderName: "请输入文件夹名称。",
-    noSlashes: "文件夹名称不能包含斜杠。",
-    createFailed: "无法创建该文件夹。",
-    readFailed: "无法读取此文件夹。",
-    loading: "加载中…",
-    emptyFolder: "此文件夹为空。",
-    projectPathAria: "项目路径",
-    goToPathAria: "跳转至路径",
-    parentFolderAria: "返回上级文件夹",
-    driveTitle: "磁盘分区",
-    newFolderAria: "新建文件夹",
-    editPathAria: "编辑路径",
-    createNewFolderAria: "创建新文件夹",
-    newFolderNameAria: "新文件夹名称",
-    folderNamePlaceholder: "文件夹名称",
-    createFolderAria: "创建文件夹",
-    cancelNewFolderAria: "取消新建文件夹",
-  },
-  "zh-TW": {
-    enterFolderName: "請輸入資料夾名稱。",
-    noSlashes: "資料夾名稱不能包含斜線。",
-    createFailed: "無法建立該資料夾。",
-    readFailed: "無法讀取此資料夾。",
-    loading: "載入中…",
-    emptyFolder: "此資料夾為空。",
-    projectPathAria: "專案路徑",
-    goToPathAria: "前往路徑",
-    parentFolderAria: "返回上層資料夾",
-    driveTitle: "磁碟機",
-    newFolderAria: "新增資料夾",
-    editPathAria: "編輯路徑",
-    createNewFolderAria: "建立新資料夾",
-    newFolderNameAria: "新資料夾名稱",
-    folderNamePlaceholder: "資料夾名稱",
-    createFolderAria: "建立資料夾",
-    cancelNewFolderAria: "取消新增資料夾",
-  },
-});
+);
 
 interface Crumb {
   label: string;
@@ -121,7 +120,7 @@ export function toBreadcrumb(directory: string): Crumb[] {
 
 export function getFolderNameValidationMessage(
   name: string,
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string | null {
   if (!name || name === "." || name === "..") {
     return remotePathBrowserI18n.translate(locale, "enterFolderName");

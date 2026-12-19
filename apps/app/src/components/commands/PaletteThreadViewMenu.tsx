@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { type SupportedLocale } from "@bb/domain";
 import { Button } from "@bb/shared-ui/button";
 import { usePointerCoarse } from "@bb/shared-ui/hooks/use-pointer-coarse";
 import { Icon } from "@bb/shared-ui/icon";
@@ -28,7 +27,7 @@ const MENU_SECTION_LABEL_CLASS = "font-normal text-subtle-foreground";
 
 const MENU_GAP_PX = 8;
 
-function sortLabel(value: PaletteThreadSort, locale: SupportedLocale): string {
+function sortLabel(value: PaletteThreadSort, locale: string): string {
   const options = getLocalizedPaletteThreadSortOptions(locale);
   return (
     options.find((option) => option.value === value)?.label ?? options[0].label
@@ -61,7 +60,7 @@ export function PaletteThreadViewMenu({
   const directionSuffix =
     sort === "relevance"
       ? ""
-      : `${locale === "en" ? ", " : "，"}${t(sortDirection)}`;
+      : t("directionSuffix", { direction: t(sortDirection) });
   return (
     <DropdownMenu
       modal={false}

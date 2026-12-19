@@ -8,7 +8,7 @@ import {
 } from "@bb/shared-ui/dropdown-menu";
 import { Icon } from "@bb/shared-ui/icon";
 import { SettingsWithControl } from "@bb/shared-ui/settings-section";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { useAtom } from "jotai";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
@@ -25,26 +25,29 @@ const PROVIDER_ICON_COLOR_VALUES: readonly ProviderIconColorPreference[] = [
   "monochrome",
 ];
 
-const providerIconColorI18n = createSharedTranslator({
-  en: {
-    label: "Provider icons",
-    description: "Show provider logos in brand colors or monochrome.",
-    color: "Color",
-    monochrome: "Monochrome",
+const providerIconColorI18n = createAppI18n(
+  "components-settings-provider-icon-color-setting",
+  {
+    en: {
+      label: "Provider icons",
+      description: "Show provider logos in brand colors or monochrome.",
+      color: "Color",
+      monochrome: "Monochrome",
+    },
+    "zh-CN": {
+      label: "服务商图标",
+      description: "以品牌彩色或单色显示服务商图标。",
+      color: "彩色",
+      monochrome: "单色",
+    },
+    "zh-TW": {
+      label: "服務商圖示",
+      description: "以品牌彩色或單色顯示服務商圖示。",
+      color: "彩色",
+      monochrome: "單色",
+    },
   },
-  "zh-CN": {
-    label: "服务商图标",
-    description: "以品牌彩色或单色显示服务商图标。",
-    color: "彩色",
-    monochrome: "单色",
-  },
-  "zh-TW": {
-    label: "服務商圖示",
-    description: "以品牌彩色或單色顯示服務商圖示。",
-    color: "彩色",
-    monochrome: "單色",
-  },
-});
+);
 
 export function ProviderIconColorSetting() {
   const { t } = providerIconColorI18n.useTranslate();

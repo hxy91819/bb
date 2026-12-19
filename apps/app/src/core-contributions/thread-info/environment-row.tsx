@@ -9,14 +9,14 @@ import {
   useEnvironmentProviders,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@bb/shared-ui/icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { experimental_createPluginI18n } from "@get-bb/plugin-sdk/app";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@bb/shared-ui/tooltip";
 
 const DETAIL_ROW_ICON_CLASS =
   "size-(--bb-detail-row-icon-size) min-h-0 min-w-0 shrink-0 text-subtle-foreground";
 
-const environmentRowI18n = createSharedTranslator({
+const environmentRowI18n = experimental_createPluginI18n({
   en: {
     environment: "Environment",
     newThreadInEnv: "New thread in environment",
@@ -63,7 +63,7 @@ const environmentRowI18n = createSharedTranslator({
 
 function localizeEnvironmentRowLabel(
   label: string,
-  t: ReturnType<typeof environmentRowI18n.useTranslate>["t"],
+  t: ReturnType<typeof environmentRowI18n.useI18n>["t"],
 ): string {
   if (label === "Project checkout") return t("projectCheckoutName");
   if (label === "Worktree") return t("gitWorktreeName");
@@ -77,7 +77,7 @@ export default function EnvironmentRow({
   threadId,
   environment: threadEnvironment,
 }: ExperimentalThreadInfoProps) {
-  const { t } = environmentRowI18n.useTranslate();
+  const { t } = environmentRowI18n.useI18n();
   const { environment } = useEnvironment(threadEnvironment?.id ?? "");
   const { thread } = useThread(threadId);
   const environmentProviders = useEnvironmentProviders();

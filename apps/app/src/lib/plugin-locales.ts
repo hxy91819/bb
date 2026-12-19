@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { DEFAULT_LOCALE, type PluginLocaleCatalog } from "@bb/domain";
 import { pluginLocalesResponseSchema } from "@bb/server-contract";
+import { pluginLocalesQueryKey } from "@/hooks/queries/query-keys";
 import { useResolvedLocale } from "@/hooks/useAppLocale";
 import { fetchWithAppSurface } from "@/lib/app-surface";
 
@@ -146,7 +147,7 @@ export function usePluginLocalesSync(): void {
   const locale = useResolvedLocale();
   const enabled = locale !== DEFAULT_LOCALE;
   const query = useQuery({
-    queryKey: ["plugins", "locales", locale] as const,
+    queryKey: pluginLocalesQueryKey(locale),
     queryFn: ({ signal }) => fetchPluginLocales(locale, signal),
     enabled,
     staleTime: PLUGIN_LOCALES_STALE_TIME_MS,

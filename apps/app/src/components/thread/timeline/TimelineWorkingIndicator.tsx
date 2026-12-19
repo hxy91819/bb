@@ -1,10 +1,10 @@
 import { extractThinkingStatusLine } from "@bb/thread-view";
 import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import {
-  createSharedTranslator,
-  getDocumentLocale,
-  useDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+  createAppI18n,
+  getAppI18nLocale,
+  useAppI18nLocale,
+} from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { ExpandableTimelineRow } from "./ExpandableTimelineRow.js";
 import { TimelineReasoningDetail } from "./TimelineReasoningDetail.js";
@@ -19,28 +19,31 @@ interface TimelineWorkingIndicatorProps {
   reasoningId?: string;
 }
 
-const workingIndicatorI18n = createSharedTranslator({
-  en: {
-    thinking: "Thinking…",
-    working: "Working...",
+const workingIndicatorI18n = createAppI18n(
+  "components-thread-timeline-timeline-working-indicator",
+  {
+    en: {
+      thinking: "Thinking…",
+      working: "Working...",
+    },
+    "zh-CN": {
+      thinking: "思考中…",
+      working: "执行中...",
+    },
+    "zh-TW": {
+      thinking: "思考中…",
+      working: "執行中...",
+    },
   },
-  "zh-CN": {
-    thinking: "思考中…",
-    working: "执行中...",
-  },
-  "zh-TW": {
-    thinking: "思考中…",
-    working: "執行中...",
-  },
-});
+);
 
 export function workingIndicatorLabel({
   label,
   isThinking = false,
   details,
-  locale = getDocumentLocale(),
+  locale = getAppI18nLocale(),
 }: Pick<TimelineWorkingIndicatorProps, "label" | "isThinking" | "details"> & {
-  locale?: ReturnType<typeof getDocumentLocale>;
+  locale?: ReturnType<typeof getAppI18nLocale>;
 }): string {
   if (label !== undefined) {
     return label;
@@ -60,7 +63,7 @@ export function TimelineWorkingIndicator({
   details,
   reasoningId,
 }: TimelineWorkingIndicatorProps) {
-  const locale = useDocumentLocale();
+  const locale = useAppI18nLocale();
   const resolvedLabel = workingIndicatorLabel({
     label,
     isThinking,

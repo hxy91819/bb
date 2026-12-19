@@ -1,15 +1,21 @@
 import { useMemo } from "react";
 import type { ExperimentalSidebarNavigationPlacement } from "@get-bb/plugin-sdk";
-import {
-  pickLocaleValue,
-  useDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import type { SidebarVisibilityItem } from "@bb/shared-ui/sidebar-visibility-customize";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
 import {
   SidebarNavigationIcon,
   useSidebarNavigationModel,
 } from "./SidebarNavigationModel";
+
+const sidebarNavigationCustomizeI18n = createAppI18n(
+  "sidebar-navigation-customize",
+  {
+    en: { sidebarNavigation: "Sidebar navigation" },
+    "zh-CN": { sidebarNavigation: "侧边栏导航" },
+    "zh-TW": { sidebarNavigation: "側邊欄導覽" },
+  },
+);
 
 export function SidebarNavigationCustomize({
   title,
@@ -20,7 +26,7 @@ export function SidebarNavigationCustomize({
   placement: ExperimentalSidebarNavigationPlacement;
   onClose: (restoreFocus: boolean) => void;
 }) {
-  const locale = useDocumentLocale();
+  const { t } = sidebarNavigationCustomizeI18n.useTranslate();
   const model = useSidebarNavigationModel();
   const items = useMemo<SidebarVisibilityItem[]>(
     () =>
@@ -45,11 +51,7 @@ export function SidebarNavigationCustomize({
     >
       <SidebarVisibilityCustomize
         title={title}
-        listLabel={pickLocaleValue(locale, {
-          en: "Sidebar navigation",
-          "zh-CN": "侧边栏导航",
-          "zh-TW": "側邊欄導覽",
-        })}
+        listLabel={t("sidebarNavigation")}
         variant="compact"
         items={items}
         visibleIds={arrangement.visibleKeys}

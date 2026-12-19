@@ -1,9 +1,6 @@
 import { machineRemovalLabels } from "./machine-removal-display";
-import { DEFAULT_LOCALE, type Host, type SupportedLocale } from "@bb/domain";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { DEFAULT_LOCALE, type Host } from "@bb/domain";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import type {
   EnvironmentDisplayInfo,
   EnvironmentDisplayProviderLookup,
@@ -90,7 +87,7 @@ export function findEnvironmentDisplayProvider(
   };
 }
 
-const envDisplayI18n = createSharedTranslator({
+const envDisplayI18n = createAppI18n("lib-environment-workspace-display", {
   en: {
     projectCheckoutName: "Project checkout",
     projectCheckoutDesc: "Work in a project checkout on this machine.",
@@ -137,7 +134,7 @@ const envDisplayI18n = createSharedTranslator({
 
 export function localizeSystemEnvironmentProviderName(
   provider: Pick<SystemEnvironmentProvider, "id" | "displayName">,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
   if (locale === DEFAULT_LOCALE) return provider.displayName;
   if (provider.id === "project-checkout") {
@@ -154,7 +151,7 @@ export function localizeSystemEnvironmentProviderName(
 
 export function localizeSystemEnvironmentProviderDescription(
   provider: Pick<SystemEnvironmentProvider, "id" | "description">,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string | undefined {
   if (locale === DEFAULT_LOCALE) return provider.description ?? undefined;
   if (provider.id === "project-checkout") {
@@ -174,7 +171,7 @@ export function formatLocalizedEnvironmentDisplayLabel(
     label: string;
     environmentProviderId?: string | null;
   },
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string {
   if (locale === DEFAULT_LOCALE) return environment.label;
   if (
@@ -201,7 +198,7 @@ export function formatLocalizedEnvironmentDisplayLabel(
 
 export function getEnvironmentProviderDisplayName(
   providerLookup: EnvironmentWorkspaceDisplayProviderLookup,
-  locale: SupportedLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string | null {
   if (providerLookup.status === "loading") return null;
   if (providerLookup.provider !== null) {
@@ -222,7 +219,7 @@ function getEnvironmentWorkspaceLabel({
   providerLookup,
   locality,
 }: EnvironmentWorkspaceLabelWithLocalityArgs): string {
-  const locale = getDocumentLocale();
+  const locale = getAppI18nLocale();
   if (display.lifecycle === "provisioning") {
     return envDisplayI18n.translate(locale, "provisioning");
   }
@@ -254,7 +251,7 @@ export function getEnvironmentWorkspaceSummaryDisplay({
   hostName,
 }: EnvironmentWorkspaceSummaryDisplayArgs): EnvironmentWorkspaceSummaryDisplay | null {
   if (display.lifecycle === "provisioning") {
-    const label = envDisplayI18n.translate(getDocumentLocale(), "provisioning");
+    const label = envDisplayI18n.translate(getAppI18nLocale(), "provisioning");
     return {
       label,
       compactLabel: label,

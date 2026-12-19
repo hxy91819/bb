@@ -7,7 +7,7 @@ import {
   type DesktopBrowserImportSource,
 } from "@bb/host-daemon-contract";
 import { Button } from "@bb/shared-ui/button";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { appToast } from "@/components/ui/app-toast";
 import {
@@ -44,59 +44,62 @@ const DOT_TONE_CLASS: Record<SourceRowTone, string> = {
   idle: "border border-muted-foreground",
 };
 
-const browserSettingsI18n = createSharedTranslator({
-  en: {
-    checkFailed: "Could not check installed browsers.",
-    importedAgo: "imported {time}",
-    showDetails: "Show details",
-    importedCookiesToast: "Imported {cookies} from {name}",
-    noCookiesImportedToast: "No cookies were imported from {name}",
-    readCookiesFailedToast: "Could not read {name}'s cookies.",
-    sectionTitle: "Browsers on this machine",
-    sectionDesc:
-      "Bring their signed-in sessions into the bb browser so previews and agent tabs open logged in.",
-    refresh: "Refresh",
-    desktopOnly: "Only available in the bb desktop app.",
-    loading: "Loading…",
-    empty: "No supported browsers were found on this machine.",
-    cliHintPrefix: "Also from the CLI:",
-    cliHintAnd: "and",
+const browserSettingsI18n = createAppI18n(
+  "components-settings-browser-settings-section",
+  {
+    en: {
+      checkFailed: "Could not check installed browsers.",
+      importedAgo: "imported {time}",
+      showDetails: "Show details",
+      importedCookiesToast: "Imported {cookies} from {name}",
+      noCookiesImportedToast: "No cookies were imported from {name}",
+      readCookiesFailedToast: "Could not read {name}'s cookies.",
+      sectionTitle: "Browsers on this machine",
+      sectionDesc:
+        "Bring their signed-in sessions into the bb browser so previews and agent tabs open logged in.",
+      refresh: "Refresh",
+      desktopOnly: "Only available in the bb desktop app.",
+      loading: "Loading…",
+      empty: "No supported browsers were found on this machine.",
+      cliHintPrefix: "Also from the CLI:",
+      cliHintAnd: "and",
+    },
+    "zh-CN": {
+      checkFailed: "无法检查本机已安装的浏览器。",
+      importedAgo: "{time}导入",
+      showDetails: "查看详情",
+      importedCookiesToast: "已从 {name} 导入 {cookies}",
+      noCookiesImportedToast: "未从 {name} 导入任何 Cookie",
+      readCookiesFailedToast: "无法读取 {name} 的 Cookie。",
+      sectionTitle: "此电脑上的浏览器",
+      sectionDesc:
+        "将浏览器中已登录的会话导入 bb 内置浏览器，以便预览页和智能体标签页直接保持登录状态。",
+      refresh: "刷新",
+      desktopOnly: "仅在 bb 桌面应用中可用。",
+      loading: "加载中…",
+      empty: "在此电脑上未找到受支持的浏览器。",
+      cliHintPrefix: "也可通过 CLI 执行：",
+      cliHintAnd: "与",
+    },
+    "zh-TW": {
+      checkFailed: "無法檢查本機已安裝的瀏覽器。",
+      importedAgo: "{time}匯入",
+      showDetails: "顯示詳情",
+      importedCookiesToast: "已從 {name} 匯入 {cookies}",
+      noCookiesImportedToast: "未從 {name} 匯入任何 Cookie",
+      readCookiesFailedToast: "無法讀取 {name} 的 Cookie。",
+      sectionTitle: "此電腦上的瀏覽器",
+      sectionDesc:
+        "將瀏覽器中已登入的工作階段匯入 bb 內建瀏覽器，讓預覽頁面與代理分頁直接保持登入狀態。",
+      refresh: "重新整理",
+      desktopOnly: "僅在 bb 桌面應用程式中提供。",
+      loading: "載入中…",
+      empty: "在此電腦上找不到支援的瀏覽器。",
+      cliHintPrefix: "也可透過 CLI 執行：",
+      cliHintAnd: "與",
+    },
   },
-  "zh-CN": {
-    checkFailed: "无法检查本机已安装的浏览器。",
-    importedAgo: "{time}导入",
-    showDetails: "查看详情",
-    importedCookiesToast: "已从 {name} 导入 {cookies}",
-    noCookiesImportedToast: "未从 {name} 导入任何 Cookie",
-    readCookiesFailedToast: "无法读取 {name} 的 Cookie。",
-    sectionTitle: "此电脑上的浏览器",
-    sectionDesc:
-      "将浏览器中已登录的会话导入 bb 内置浏览器，以便预览页和智能体标签页直接保持登录状态。",
-    refresh: "刷新",
-    desktopOnly: "仅在 bb 桌面应用中可用。",
-    loading: "加载中…",
-    empty: "在此电脑上未找到受支持的浏览器。",
-    cliHintPrefix: "也可通过 CLI 执行：",
-    cliHintAnd: "与",
-  },
-  "zh-TW": {
-    checkFailed: "無法檢查本機已安裝的瀏覽器。",
-    importedAgo: "{time}匯入",
-    showDetails: "顯示詳情",
-    importedCookiesToast: "已從 {name} 匯入 {cookies}",
-    noCookiesImportedToast: "未從 {name} 匯入任何 Cookie",
-    readCookiesFailedToast: "無法讀取 {name} 的 Cookie。",
-    sectionTitle: "此電腦上的瀏覽器",
-    sectionDesc:
-      "將瀏覽器中已登入的工作階段匯入 bb 內建瀏覽器，讓預覽頁面與代理分頁直接保持登入狀態。",
-    refresh: "重新整理",
-    desktopOnly: "僅在 bb 桌面應用程式中提供。",
-    loading: "載入中…",
-    empty: "在此電腦上找不到支援的瀏覽器。",
-    cliHintPrefix: "也可透過 CLI 執行：",
-    cliHintAnd: "與",
-  },
-});
+);
 
 function localStorageOrNull(): Storage | null {
   try {

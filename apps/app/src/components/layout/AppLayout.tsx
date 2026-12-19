@@ -62,10 +62,7 @@ import {
 } from "@/hooks/queries/thread-queries";
 import { useRouteState } from "@/hooks/useRouteState";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
-import {
-  createSharedTranslator,
-  useDocumentLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, useAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { APP_OVERLAY_LAYER } from "@/components/ui/app-overlay-layers";
 import {
@@ -259,7 +256,7 @@ interface SidebarTriggerOverlayProps {
   usesDesktopChrome: boolean;
 }
 
-const appLayoutI18n = createSharedTranslator({
+const appLayoutI18n = createAppI18n("components-layout-app-layout", {
   en: {
     toggleSidebar: "Toggle sidebar",
     settings: "Settings",
@@ -523,7 +520,7 @@ export function AppLayout({ children }: AppLayoutProps) {
 }
 
 function AppLayoutContent({ children }: AppLayoutProps) {
-  const locale = useDocumentLocale();
+  const locale = useAppI18nLocale();
   const quickCreateProject = useQuickCreateProjectController();
   const isCompactViewport = useIsCompactViewport();
   const store = useStore();

@@ -6,11 +6,7 @@ import type {
   SystemInstallCliSkillsResponse,
 } from "@bb/server-contract";
 import { Button } from "@bb/shared-ui/button";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import {
   SettingsSection,
   SettingsWithControl,
@@ -30,63 +26,66 @@ interface CliSkillsSettingsSectionContentProps {
   statusBadge: string | null;
 }
 
-const cliSkillsI18n = createSharedTranslator({
-  en: {
-    sectionTitle: "Skills",
-    label: "bb CLI skills",
-    connectedDesc:
-      "Install them into ~/.agents/skills and ~/.claude/skills so agents outside bb can use the bb CLI.",
-    disconnectedDesc:
-      "Connect a machine to install them into ~/.agents/skills and ~/.claude/skills.",
-    installed: "Installed",
-    installedOnMany: "Installed on {count} machines",
-    installedOnSome: "Installed on {installed} of {total} machines",
-    outOfDate: "Out of date",
-    notInstalled: "Not installed",
-    install: "Install",
-    installing: "Installing…",
-    installAria: "Install {label}",
-    installedToast: "Installed the bb CLI skills on {hosts}",
+const cliSkillsI18n = createAppI18n(
+  "components-settings-cli-skills-settings-section",
+  {
+    en: {
+      sectionTitle: "Skills",
+      label: "bb CLI skills",
+      connectedDesc:
+        "Install them into ~/.agents/skills and ~/.claude/skills so agents outside bb can use the bb CLI.",
+      disconnectedDesc:
+        "Connect a machine to install them into ~/.agents/skills and ~/.claude/skills.",
+      installed: "Installed",
+      installedOnMany: "Installed on {count} machines",
+      installedOnSome: "Installed on {installed} of {total} machines",
+      outOfDate: "Out of date",
+      notInstalled: "Not installed",
+      install: "Install",
+      installing: "Installing…",
+      installAria: "Install {label}",
+      installedToast: "Installed the bb CLI skills on {hosts}",
+    },
+    "zh-CN": {
+      sectionTitle: "技能",
+      label: "bb CLI 技能",
+      connectedDesc:
+        "安装到 ~/.agents/skills 与 ~/.claude/skills，以便 bb 外部的智能体也能熟练调用 bb CLI。",
+      disconnectedDesc:
+        "请先连接一台机器，以将其安装到 ~/.agents/skills 与 ~/.claude/skills。",
+      installed: "已安装",
+      installedOnMany: "已在 {count} 台机器上安装",
+      installedOnSome: "已在 {installed}/{total} 台机器上安装",
+      outOfDate: "可更新",
+      notInstalled: "未安装",
+      install: "安装",
+      installing: "正在安装…",
+      installAria: "安装 {label}",
+      installedToast: "已在 {hosts} 上安装 bb CLI 技能",
+    },
+    "zh-TW": {
+      sectionTitle: "技能",
+      label: "bb CLI 技能",
+      connectedDesc:
+        "安裝至 ~/.agents/skills 與 ~/.claude/skills，以便 bb 外部的代理也能呼叫 bb CLI。",
+      disconnectedDesc:
+        "請先連接一台電腦，以將其安裝至 ~/.agents/skills 與 ~/.claude/skills。",
+      installed: "已安裝",
+      installedOnMany: "已在 {count} 台電腦上安裝",
+      installedOnSome: "已在 {installed}/{total} 台電腦上安裝",
+      outOfDate: "可更新",
+      notInstalled: "未安裝",
+      install: "安裝",
+      installing: "正在安裝…",
+      installAria: "安裝 {label}",
+      installedToast: "已在 {hosts} 上安裝 bb CLI 技能",
+    },
   },
-  "zh-CN": {
-    sectionTitle: "技能",
-    label: "bb CLI 技能",
-    connectedDesc:
-      "安装到 ~/.agents/skills 与 ~/.claude/skills，以便 bb 外部的智能体也能熟练调用 bb CLI。",
-    disconnectedDesc:
-      "请先连接一台机器，以将其安装到 ~/.agents/skills 与 ~/.claude/skills。",
-    installed: "已安装",
-    installedOnMany: "已在 {count} 台机器上安装",
-    installedOnSome: "已在 {installed}/{total} 台机器上安装",
-    outOfDate: "可更新",
-    notInstalled: "未安装",
-    install: "安装",
-    installing: "正在安装…",
-    installAria: "安装 {label}",
-    installedToast: "已在 {hosts} 上安装 bb CLI 技能",
-  },
-  "zh-TW": {
-    sectionTitle: "技能",
-    label: "bb CLI 技能",
-    connectedDesc:
-      "安裝至 ~/.agents/skills 與 ~/.claude/skills，以便 bb 外部的代理也能呼叫 bb CLI。",
-    disconnectedDesc:
-      "請先連接一台電腦，以將其安裝至 ~/.agents/skills 與 ~/.claude/skills。",
-    installed: "已安裝",
-    installedOnMany: "已在 {count} 台電腦上安裝",
-    installedOnSome: "已在 {installed}/{total} 台電腦上安裝",
-    outOfDate: "可更新",
-    notInstalled: "未安裝",
-    install: "安裝",
-    installing: "正在安裝…",
-    installAria: "安裝 {label}",
-    installedToast: "已在 {hosts} 上安裝 bb CLI 技能",
-  },
-});
+);
 
 export function summarizeMachineStatuses(
   statuses: readonly CliSkillMachineStatus[],
-  locale: SharedUiLocale = getDocumentLocale(),
+  locale: string = getAppI18nLocale(),
 ): string | null {
   const known = statuses.filter((status) => status !== "unknown");
   if (known.length === 0) return null;
@@ -145,7 +144,7 @@ export function CliSkillsSettingsSectionContent({
 
 function reportInstallResults(
   result: SystemInstallCliSkillsResponse,
-  locale: SharedUiLocale,
+  locale: string,
 ): void {
   const installed = result.results.filter((entry) => entry.ok);
   const failed = result.results.filter((entry) => !entry.ok);

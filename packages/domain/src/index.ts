@@ -36,6 +36,7 @@ export * from "./plugin-thread-context.js";
 export * from "./plugin-catalog-category.js";
 export * from "./plugin-marketplace-entry.js";
 export * from "./plugin-id.js";
+export * from "./plugin-i18n.js";
 export * from "./plugin-locale.js";
 export * from "./plugin-manifest.js";
 export * from "./plugin-sdk-version.js";

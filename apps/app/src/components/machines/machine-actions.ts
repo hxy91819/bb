@@ -1,11 +1,7 @@
 import type { Host } from "@bb/domain";
 import type { SystemMachineProvider } from "@bb/server-contract";
 import { RETRY_ACTION_ICON } from "@bb/domain/update-state";
-import {
-  createSharedTranslator,
-  getDocumentLocale,
-  type SharedUiLocale,
-} from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n, getAppI18nLocale } from "@/lib/i18n/create-namespace";
 import type { ResourceOverflowMenuItem } from "@bb/shared-ui/resource-list";
 import { serverMachineRemoveDisabledReason } from "@/components/machines/MachineRemoveDialog";
 import { machineLifecycleAction } from "@/components/machines/MachineLifecycleActions";
@@ -33,7 +29,7 @@ export interface MachineActionsArgs {
   serverMoveEnabled?: boolean;
   lifecycleActionPending?: boolean;
   retryUpdatePending?: boolean;
-  locale?: SharedUiLocale;
+  locale?: string;
   onRename: () => void;
   onReconnect: () => void;
   onRetryUpdate?: () => void;
@@ -44,35 +40,38 @@ export interface MachineActionsArgs {
   onRemove?: () => void;
 }
 
-const machineActionsI18n = createSharedTranslator({
-  en: {
-    rename: "Rename",
-    reconnect: "Reconnect",
-    retryingUpdate: "Retrying update…",
-    retryUpdate: "Retry update",
-    moveServerHere: "Move server here",
-    removeMachine: "Remove machine",
+const machineActionsI18n = createAppI18n(
+  "components-machines-machine-actions",
+  {
+    en: {
+      rename: "Rename",
+      reconnect: "Reconnect",
+      retryingUpdate: "Retrying update…",
+      retryUpdate: "Retry update",
+      moveServerHere: "Move server here",
+      removeMachine: "Remove machine",
+    },
+    "zh-CN": {
+      rename: "重命名",
+      reconnect: "重新连接",
+      retryingUpdate: "正在重试更新…",
+      retryUpdate: "重试更新",
+      moveServerHere: "将服务端迁移至此",
+      removeMachine: "移除机器",
+    },
+    "zh-TW": {
+      rename: "重新命名",
+      reconnect: "重新連線",
+      retryingUpdate: "正在重試更新…",
+      retryUpdate: "重試更新",
+      moveServerHere: "將伺服器轉移至此",
+      removeMachine: "移除電腦",
+    },
   },
-  "zh-CN": {
-    rename: "重命名",
-    reconnect: "重新连接",
-    retryingUpdate: "正在重试更新…",
-    retryUpdate: "重试更新",
-    moveServerHere: "将服务端迁移至此",
-    removeMachine: "移除机器",
-  },
-  "zh-TW": {
-    rename: "重新命名",
-    reconnect: "重新連線",
-    retryingUpdate: "正在重試更新…",
-    retryUpdate: "重試更新",
-    moveServerHere: "將伺服器轉移至此",
-    removeMachine: "移除電腦",
-  },
-});
+);
 
 export function machineActions(args: MachineActionsArgs): MachineAction[] {
-  const locale = args.locale ?? getDocumentLocale();
+  const locale = args.locale ?? getAppI18nLocale();
   const t = (key: keyof typeof machineActionsI18n.catalog.en) =>
     machineActionsI18n.translate(locale, key);
   const actions: MachineAction[] = [

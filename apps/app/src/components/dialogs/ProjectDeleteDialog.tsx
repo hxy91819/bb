@@ -2,7 +2,7 @@ import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogContent,
 } from "@bb/shared-ui/confirm-delete-dialog";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 
 export interface ProjectDeleteDialogTarget {
   id: string;
@@ -16,24 +16,27 @@ export interface ProjectDeleteDialogProps {
   onDelete: (projectId: string) => void;
 }
 
-const projectDeleteI18n = createSharedTranslator({
-  en: {
-    title: "Remove project?",
-    description:
-      'Remove "{name}" and all of its threads? This cannot be undone.',
-    confirm: "Remove project",
+const projectDeleteI18n = createAppI18n(
+  "components-dialogs-project-delete-dialog",
+  {
+    en: {
+      title: "Remove project?",
+      description:
+        'Remove "{name}" and all of its threads? This cannot be undone.',
+      confirm: "Remove project",
+    },
+    "zh-CN": {
+      title: "移除项目？",
+      description: "确定移除“{name}”及其所有会话？此操作不可撤销。",
+      confirm: "移除项目",
+    },
+    "zh-TW": {
+      title: "移除專案？",
+      description: "確定移除「{name}」及其所有對話？此操作無法復原。",
+      confirm: "移除專案",
+    },
   },
-  "zh-CN": {
-    title: "移除项目？",
-    description: "确定移除“{name}”及其所有会话？此操作不可撤销。",
-    confirm: "移除项目",
-  },
-  "zh-TW": {
-    title: "移除專案？",
-    description: "確定移除「{name}」及其所有對話？此操作無法復原。",
-    confirm: "移除專案",
-  },
-});
+);
 
 export function ProjectDeleteDialog({
   target,

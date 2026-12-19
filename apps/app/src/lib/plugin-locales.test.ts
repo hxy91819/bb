@@ -1,4 +1,8 @@
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
+import { invalidatePluginList } from "@/hooks/cache-owners/plugin-cache-owner";
+import { pluginLocalesQueryKey } from "@/hooks/queries/query-keys";
+import { createRealtimeCacheEffects } from "@/hooks/realtime-cache-effects";
 import {
   localizePluginCommandTitle,
   localizePluginDescription,
@@ -89,5 +93,40 @@ describe("plugin-locales", () => {
       description: "Pick a mode",
       optionLabels: { fast: "快速", slow: "Slow" },
     });
+  });
+
+  it("invalidates cached plugin locale catalogs on invalidatePluginList and plugins-changed realtime events", async () => {
+    const queryClient = new QueryClient();
+    const zhCnKey = pluginLocalesQueryKey("zh-CN");
+    const zhTwKey = pluginLocalesQueryKey("zh-TW");
+    queryClient.setQueryData(zhCnKey, {
+      demo: { manifest: { name: "旧名称" } },
+    });
+    queryClient.setQueryData(zhTwKey, {
+      demo: { manifest: { name: "舊名稱" } },
+    });
+
+    await invalidatePluginList({ queryClient });
+
+    expect(queryClient.getQueryState(zhCnKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(zhTwKey)?.isInvalidated).toBe(true);
+
+    const freshClient = new QueryClient();
+    freshClient.setQueryData(zhCnKey, {
+      demo: { manifest: { name: "旧名称" } },
+    });
+    const effects = createRealtimeCacheEffects({
+      queryClient: freshClient,
+    });
+    try {
+      effects.handleChanged({
+        type: "changed",
+        entity: "system",
+        changes: ["plugins-changed"],
+      });
+      expect(freshClient.getQueryState(zhCnKey)?.isInvalidated).toBe(true);
+    } finally {
+      effects.dispose();
+    }
   });
 });

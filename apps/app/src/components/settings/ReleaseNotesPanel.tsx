@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { useQuery } from "@tanstack/react-query";
 import { Icon } from "@bb/shared-ui/icon";
-import { createSharedTranslator } from "@bb/shared-ui/lib/document-locale";
+import { createAppI18n } from "@/lib/i18n/create-namespace";
 import { OverflowFade } from "@bb/shared-ui/overflow-fade";
 import { forkReleaseTagUrl } from "@bb/config/fork-release";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
@@ -31,50 +31,53 @@ const PULL_REQUEST_BASE_URL = "https://github.com/get-bb/bb/pull/";
 const FOOTER_LINK_CLASS_NAME =
   "inline-flex w-fit shrink-0 cursor-pointer items-center gap-1 rounded-sm text-xs whitespace-nowrap text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none";
 
-const releaseNotesI18n = createSharedTranslator({
-  en: {
-    oneCommitOnMain: "1 new commit on main",
-    manyCommitsOnMain: "{count} new commits on main",
-    andMore: "and {count} more",
-    changelogAria: "bb {version} changelog",
-    whatsNewInVersion: "What's new in bb {version}",
-    loadingChangelog: "Loading the changelog…",
-    couldntLoadChangelog: "Couldn't load the changelog.",
-    noChangelogInApp: "bb {version} has no changelog in the app.",
-    includesChangesSince: "This build includes changes since {version}",
-    fullChangelog: "Full changelog",
-    compareOnGitHub: "Compare on GitHub",
-    viewTagOnGitHub: "View {tag} on GitHub",
+const releaseNotesI18n = createAppI18n(
+  "components-settings-release-notes-panel",
+  {
+    en: {
+      oneCommitOnMain: "1 new commit on main",
+      manyCommitsOnMain: "{count} new commits on main",
+      andMore: "and {count} more",
+      changelogAria: "bb {version} changelog",
+      whatsNewInVersion: "What's new in bb {version}",
+      loadingChangelog: "Loading the changelog…",
+      couldntLoadChangelog: "Couldn't load the changelog.",
+      noChangelogInApp: "bb {version} has no changelog in the app.",
+      includesChangesSince: "This build includes changes since {version}",
+      fullChangelog: "Full changelog",
+      compareOnGitHub: "Compare on GitHub",
+      viewTagOnGitHub: "View {tag} on GitHub",
+    },
+    "zh-CN": {
+      oneCommitOnMain: "main 分支有 1 个新提交",
+      manyCommitsOnMain: "main 分支有 {count} 个新提交",
+      andMore: "另有 {count} 项",
+      changelogAria: "bb {version} 更新日志",
+      whatsNewInVersion: "bb {version} 更新内容",
+      loadingChangelog: "正在加载更新日志…",
+      couldntLoadChangelog: "无法加载更新日志。",
+      noChangelogInApp: "应用内暂无 bb {version} 的更新日志。",
+      includesChangesSince: "当前构建包含自 {version} 以来的变更",
+      fullChangelog: "完整更新日志",
+      compareOnGitHub: "在 GitHub 上对比",
+      viewTagOnGitHub: "在 GitHub 上查看 {tag}",
+    },
+    "zh-TW": {
+      oneCommitOnMain: "main 分支有 1 個新提交",
+      manyCommitsOnMain: "main 分支有 {count} 個新提交",
+      andMore: "另有 {count} 項",
+      changelogAria: "bb {version} 更新日誌",
+      whatsNewInVersion: "bb {version} 更新內容",
+      loadingChangelog: "正在載入更新日誌…",
+      couldntLoadChangelog: "無法載入更新日誌。",
+      noChangelogInApp: "應用程式內暫無 bb {version} 的更新日誌。",
+      includesChangesSince: "目前建置包含自 {version} 以來的變更",
+      fullChangelog: "完整更新日誌",
+      compareOnGitHub: "在 GitHub 上比較",
+      viewTagOnGitHub: "在 GitHub 上檢視 {tag}",
+    },
   },
-  "zh-CN": {
-    oneCommitOnMain: "main 分支有 1 个新提交",
-    manyCommitsOnMain: "main 分支有 {count} 个新提交",
-    andMore: "另有 {count} 项",
-    changelogAria: "bb {version} 更新日志",
-    whatsNewInVersion: "bb {version} 更新内容",
-    loadingChangelog: "正在加载更新日志…",
-    couldntLoadChangelog: "无法加载更新日志。",
-    noChangelogInApp: "应用内暂无 bb {version} 的更新日志。",
-    includesChangesSince: "当前构建包含自 {version} 以来的变更",
-    fullChangelog: "完整更新日志",
-    compareOnGitHub: "在 GitHub 上对比",
-    viewTagOnGitHub: "在 GitHub 上查看 {tag}",
-  },
-  "zh-TW": {
-    oneCommitOnMain: "main 分支有 1 個新提交",
-    manyCommitsOnMain: "main 分支有 {count} 個新提交",
-    andMore: "另有 {count} 項",
-    changelogAria: "bb {version} 更新日誌",
-    whatsNewInVersion: "bb {version} 更新內容",
-    loadingChangelog: "正在載入更新日誌…",
-    couldntLoadChangelog: "無法載入更新日誌。",
-    noChangelogInApp: "應用程式內暫無 bb {version} 的更新日誌。",
-    includesChangesSince: "目前建置包含自 {version} 以來的變更",
-    fullChangelog: "完整更新日誌",
-    compareOnGitHub: "在 GitHub 上比較",
-    viewTagOnGitHub: "在 GitHub 上檢視 {tag}",
-  },
-});
+);
 
 function ExternalLink({
   href,

@@ -22,7 +22,7 @@ import type {
   PluginThreadActionTarget,
   PluginThreadActionsOptions,
 } from "@get-bb/plugin-sdk";
-import { useDocumentLocale } from "@bb/shared-ui/lib/document-locale";
+import { useAppI18nLocale } from "@/lib/i18n/create-namespace";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import {
   FocusedAppNavigationSurfaceProvider,
@@ -563,7 +563,7 @@ function useThreadEntries(
   options: PluginThreadActionsOptions | undefined,
   placement: PluginThreadActionPlacement,
 ): readonly PluginThreadActionEntry[] {
-  const locale = useDocumentLocale();
+  const locale = useAppI18nLocale();
   const [owner] = useState(() => ({}));
   const thread = useThreadActionTarget(threadId);
   const entries = useSyncExternalStore(subscribe, () =>
@@ -607,7 +607,7 @@ export function useThreadHeaderActionEntries(thread: {
 export function useThreadBulkActionEntries(
   selection: readonly { id: string }[],
 ): readonly PluginThreadActionEntry[] {
-  useDocumentLocale();
+  useAppI18nLocale();
   const registry = useSyncExternalStore(subscribe, getSnapshot);
   const surfaceVisible = useContext(ThreadActionSurfaceVisibleContext);
   const threadIds = useStableThreadIds(selection);
@@ -634,7 +634,7 @@ export function useDefaultRequestRename(): (threadId: string) => void {
 }
 
 export function useThreadActionRegistrationInfos(): readonly PluginThreadActionRegistrationInfo[] {
-  useDocumentLocale();
+  useAppI18nLocale();
   const { records } = useSyncExternalStore(subscribe, getSnapshot);
   return records
     .filter((record) => hasPlacement(record, "menu"))
