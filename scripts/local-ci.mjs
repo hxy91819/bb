@@ -408,22 +408,6 @@ export function buildCheckSteps({
     });
   }
 
-  if (plan.fullRegression)
-    steps.push({
-      id: "integration",
-      env: { VITEST_MAX_WORKERS: "1" },
-      gate: "Linux regression",
-      command: "pnpm",
-      args: [
-        "exec",
-        "turbo",
-        "run",
-        "test:integration",
-        "--filter=@bb/integration-tests",
-        "--concurrency=2",
-      ],
-      isolated: true,
-    });
   if (plan.forks) {
     steps.push({
       id: "plugin-forks",
@@ -627,7 +611,7 @@ function computeCiPlan({ repoRoot, baseSha, full, stage, tempDir, env }) {
       foundation: false,
       windowsPackaging: false,
       packagingMacos: false,
-      reason: "Forced full Linux coverage (--full)",
+      reason: "Full Linux regression (live provider tests are opt-in)",
     };
   }
   const affectedPath = join(tempDir, "ci-affected.json");

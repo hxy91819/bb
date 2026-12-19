@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "17 19 * * *"
   workflow_dispatch:
+    inputs:
+      live_provider_probe:
+        description: Run the live Claude Code model listing probe
+        type: boolean
+        default: false
 
 env:
   PRIMARY_NODE_VERSION: "22.x"
@@ -91,7 +96,7 @@ jobs:
 
       - name: Select live provider probe
         id: provider-probe
-        if: ${{ github.event_name != 'pull_request' && fromJSON(steps.select.outputs.selection).providers }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.live_provider_probe }}
         env:
           HAS_CREDENTIAL: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: |

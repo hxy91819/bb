@@ -255,7 +255,7 @@ await test(
  const args=process.argv;
  const full=args.includes("full");
  const ids=["version-lockstep","plugin-sdk-version","safari","plan-guards"];
- if(full) ids.push("build","static-checks","integration","test:integration","render-invariants","plugin-forks","package-smoke","bb-box-tests","bb-box-static","desktop-smoke","browser-address","test:server (2 shards)","test:app (8 shards)","test:plugins-1","test:plugins-2","test:packages-host","test:packages-build","test:packages-other","format","sdk-build","bundle-budget","mcp-gateway","query-functions");
+ if(full) ids.push("build","static-checks","test:integration","render-invariants","plugin-forks","package-smoke","bb-box-tests","bb-box-static","desktop-smoke","browser-address","test:server (2 shards)","test:app (8 shards)","test:plugins-1","test:plugins-2","test:packages-host","test:packages-build","test:packages-other","format","sdk-build","bundle-budget","mcp-gateway","query-functions");
  const meta={headSha:execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),baseSha:args[args.indexOf("--base")+1],dirty:false};
  if(args.includes("--dry-run")) console.log(JSON.stringify({...meta,steps:ids.map(id=>({id}))}));
  else {

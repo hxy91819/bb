@@ -159,15 +159,27 @@ await test("touchesBbBox, touchesForkMaintenance, parseCliArgs, and formatMarkdo
   assert.match(md, /> AGENT GENERATED\s*$/);
 });
 
-await test("full regression installs every fork and exercises real integration", () => {
+await test("full regression installs every fork and runs offline integration without live models", () => {
   const steps = buildCheckSteps({
-    plan: { fullRegression: true, forks: true, packaging: true },
+    plan: {
+      fullRegression: true,
+      forks: true,
+      packaging: true,
+      tests: {
+        include: [
+          { shard: "integration", filter: "--filter=@bb/integration-tests" },
+        ],
+      },
+    },
     changedFiles: [],
     baseRef: "main",
     baseSha: "abc",
   });
+  const offline = steps.find((step) => step.id === "test:integration");
+  assert.ok(offline.args.includes("test"));
+  assert.ok(offline.args.includes("--filter=@bb/integration-tests"));
+  assert.ok(!steps.some((step) => step.args?.includes("test:integration")));
   for (const task of [
-    "test:integration",
     "smoke:browser-address",
     "smoke:appimage-lifecycle",
     "@bb/desktop#desktop:build:linux",
@@ -207,8 +219,6 @@ await test("process-heavy checks keep all filters while bounding concurrent suit
       ),
     );
   }
-  for (const id of ["integration", "render-invariants"]) {
-    const step = steps.find((step) => step.id === id);
-    assert.equal(step.env.VITEST_MAX_WORKERS, "1");
-  }
+  const render = steps.find((step) => step.id === "render-invariants");
+  assert.equal(render.env.VITEST_MAX_WORKERS, "1");
 });

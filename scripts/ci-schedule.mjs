@@ -159,7 +159,6 @@ export function validateReport(plan, report, job) {
       "browser-address",
       "build",
       "static-checks",
-      "integration",
       "test:integration",
       "render-invariants",
       "plugin-forks",

@@ -38,19 +38,34 @@ node scripts/verify-ci-inputs.mjs
 Remove `--dry-run --json` and add `--report-file /absolute/path/run.json`
 for execution. On Linux prefix actual runs with
 `scripts/run-resource-isolated --profile package --`. Full runs need a frozen
-install in bb-box as well as the root, Xvfb and real provider integration
-prerequisites. The input probe uses the Git index and real Turbo dry runs.
+install in bb-box as well as the root and Xvfb. Full regression retains ordinary
+integration tests and recorded provider fixtures. It does not exercise live models. The input probe uses the Git index and real Turbo dry runs.
 Fast preview limits standalone tests and ordinary client or plugin leaf edits
 to their owner. Helpers, shared packages, mixed edits and risk paths retain
 affected coverage. Missing evidence expands coverage or stops planning.
 Compare the selected commands with subsequent incremental and full reports
 before enabling any lighter gate.
 
+### Optional live provider checks
+
+When a change warrants live verification, for example before shipping a provider
+change, run the following separately on the candidate revision with configured
+providers. Release and nightly verification do not require this run.
+
+```sh
+VITEST_MAX_WORKERS=1 scripts/run-resource-isolated --profile package -- \
+  pnpm exec turbo run test:integration --filter=@bb/integration-tests --concurrency=2 --force
+```
+
+This includes the agent runtime provider tests. Record the revision, provider and
+outcome separately. A green nightly report makes no claim about live providers.
+The optional `live_provider_probe` input on a manual GitHub CI run only checks
+Claude Code model listing when credentials are available.
+
 ### Designated Linux host
 
 Use a persistent checkout of merged main with origin pointing at the fork,
-a user systemd manager, pnpm and Node on PATH, and the provider environment
-available to that manager. No contributor install enables the timer.
+a user systemd manager, and pnpm and Node on its PATH. No contributor install enables the timer.
 From that checkout run the following one-shot checks before activation.
 
 ```sh
